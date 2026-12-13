@@ -8,7 +8,11 @@ computes the Lean definition, and compiled code calls the assembly.
 **For an executable or shared library that passes `lake run asm_extern_imagecheck`, a native
 call to a routine runs bytes that a kernel-checked theorem, in Kraken's model, proves compute the
 Lean definition** (image-checked; [`docs/soundness.md`](docs/soundness.md) §1 states the guarantee
-exactly). `lake build` alone checks the theorem and that the object file built for each routine
+exactly). The call must come from the same ELF component and meet the call profile B1–B13 of
+`docs/soundness.md` §3.3 (among them: an aligned stack, a usable red zone, a clear direction flag,
+no unwinding, a caller compiled by Lean's C backend in the supported configuration, and a shadow
+stack, if active, that agrees with the return slot), with a return address outside the routine's
+own section. `lake build` alone checks the theorem and that the object file built for each routine
 encodes exactly its literal (object-checked). `lake run asm_extern_replay --image` additionally
 re-checks the image's certificates in the kernel against the pinned modules (replay-checked). All
 of this is against the threat model of §1.1: arbitrary Lean source, mistaken lakefile settings and
@@ -41,7 +45,8 @@ Pre-release. This is a port of a working prototype to Lean `v4.37.0-rc2`; the so
 proof automation and documentation described in [PLAN.md](PLAN.md) are still to come. Progress is
 tracked in [STATUS.md](STATUS.md), and branch dependencies in [DEPENDENCIES.md](DEPENDENCIES.md).
 
-Milestone 1 (soundness closure) is complete: what holds is a theorem in Kraken's model about a
+Milestone 1 (soundness closure) is open; the remaining item is `USize` signatures (PR 1g). What
+holds so far is a theorem in Kraken's model about a
 literal program; an object check, on every build, of each routine's object file against the
 literal of a certificate that the reader audited, built in the supported configuration; an image
 check of the linked executable or shared library, when you run it; and a logical replay of the
@@ -136,11 +141,20 @@ replay reduces).
   bytes, no dynamic relocation to write into them (unsupported relocation types, `DT_REL`,
   `DT_RELR` and `DT_TEXTREL` are rejected), the symbol trace to show the definition coming only
   from the checked aggregate and references only from checked caller objects, and each caller's C
-  prototype to be the reader's. Any reserved symbol that is not a checked routine, any
+  prototype to be the reader's. It also reads the symbol tables of every link input (archive
+  members included): outside the checked aggregates and caller objects, no symbol may have the
+  reserved prefix, and a caller may only reference routines its C file names, by global
+  undefined symbols (not weak). Any reserved symbol that is not a checked routine, any
   reference to one from another component, and an IBT-marked image are rejected. The checked image
   is written, with its record `image.json` (its SHA-256, kind, SHSTK marking and every routine,
-  retained or discarded), to `.lake/build/asm_extern/image/<target>/`; Lake's own build of the
-  target is not changed.
+  retained or discarded, and the target's kind, package and name), to
+  `.lake/build/asm_extern/image/<kind>/<package>/<name>/` (`<kind>` is `exe` or `shared`); Lake's
+  own build of the target is not changed. Every routine of every linked module must be in the
+  record, retained or removed by the linker; each linked aggregate must be the result of the
+  current build's `asm_extern.o` facet job, whose binding records the reader record, library
+  inventory, member record and evidence it was checked against; and the link may take objects
+  only from the native facets of its modules (no `moreLinkObjs`, extern libraries or
+  `moreLinkLibs`).
 
 Known limitations:
 - **Only checked images carry the guarantee.** `lake build` and `lake exe` produce Lake's own
@@ -176,6 +190,7 @@ arguments (at most six) and results.
 | The `@[asm_extern]` attribute, the `asm_extern.read` and `asm_extern.o` facets, `asm_extern_read`, `asm_extern_objcheck`, `lake run asm_extern_imagecheck` and `asm_extern_imagecheck`, `lake run asm_extern_replay` and `asm_extern_replay` | each could wrongly accept. (The subset check is not in this row: the kernel evaluates it on the literal) |
 | Lean's compiler, including its call-site substitutions | which Lean calls of `foo` compile to a call of the assembly |
 | Lean's C ABI for `UInt8`–`UInt64` and `Bool` | maps arguments and results to registers |
+| No other code in the image writes the routine's bytes, or what reaches it, at run time | the image check shows what the file maps, not what the process does later: any FFI or C linked into the image could patch the routine (with `mprotect`, say). An inline extern pattern cannot add such code: it must be a single C expression (`docs/soundness.md` §8.3) |
 | A real call meets Kraken's `SysV.Call`, including that the `d ≤ 128` bytes below `rsp` (the red zone) are usable by the callee | the call precondition assumes it |
 
 ## Using it from another package
@@ -195,9 +210,9 @@ objects, and links them into every executable that imports the module. It runs t
 per library, on every module of the library, so every module of a library with this facet must
 build. [`tests/downstream`](tests/downstream) is a complete example package. In it,
 ```
-lake run asm_extern_imagecheck downstream        # image-checked: .lake/build/asm_extern/image/downstream/
+lake run asm_extern_imagecheck downstream        # image-checked: .lake/build/asm_extern/image/exe/asm_external_downstream/downstream/
 lake run asm_extern_replay --image downstream    # replay-checked: .../downstream/replay.json
-.lake/build/asm_extern/image/downstream/downstream
+.lake/build/asm_extern/image/exe/asm_external_downstream/downstream/downstream
 ```
 check the executable, replay its certificates, and run the checked copy.
 
@@ -210,15 +225,21 @@ check the executable, replay its certificates, and run the checked copy.
   audit, built in the supported configuration. Nothing is said about the linked image.
 - **Image-checked**: `lake run asm_extern_imagecheck TARGET` passed for the image. This is the level
   at which the guarantee of `docs/soundness.md` §1 holds: a native transfer to a routine's symbol
-  in that image, from the same ELF component, runs the checked bytes, which the certificate proves
-  compute the Lean definition. The checked image and its record `image.json` are in
-  `.lake/build/asm_extern/image/<target>/` (for `LIB:shared`, `<LIB>_shared`); ship that file.
-  The SHSTK marking of the image is
-  reported: the routine objects carry the SHSTK property, but Lean's C objects do not, so a
-  default link is unmarked; a link forced with `-z shstk` is accepted and marked.
+  in that image, from the same ELF component, meeting the call profile B1–B13 of
+  `docs/soundness.md` §3.3 and with a return address outside the routine's section, runs the
+  checked bytes, which the certificate proves compute the Lean definition. The checked image and
+  its record `image.json` are in `.lake/build/asm_extern/image/<kind>/<package>/<name>/` (`exe`
+  or `shared`; `LIB:shared` is `shared/<package>/LIB`); ship that file. The SHSTK marking of the
+  image is reported: the routine objects carry the SHSTK property, but Lean's C objects do not,
+  so a supported link is unmarked. (The supported Lake invocation does not allow the link flag
+  `-z shstk`; that the checker accepts and marks such a link is shown by a standalone checker
+  fixture, `tests/image-fixture`, not by a supported build.)
 - **Replay-checked**: in addition, `lake run asm_extern_replay --image TARGET` passed. It requires
-  the checked image and the inventory of the image check's reader run to still have the digests
-  in `image.json`, and replays every module with a routine, with exactly the certificates of that
+  `image.json` to be the record of that target (kind, package and name), the checked image and
+  the inventory of the image check's reader run to still have the digests in `image.json`, and
+  the image's routines, retained or discarded, to be exactly the inventory's. It takes the pinned
+  `Kraken` through `asm_external`'s own dependency on it, which must not be the root package and
+  must be a clean git checkout at the revision `asm_external`'s manifest pins. It replays every module with a routine, with exactly the certificates of that
   inventory and against the `.olean` files the reader read (same SHA-256), against the pinned
   modules. Its record, `replay.json` beside `image.json`, holds the image's ELF digest and the
   digests of the image record, the inventory and every per-module replay record. This removes one

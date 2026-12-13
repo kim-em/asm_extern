@@ -54,7 +54,19 @@ configuration (§3.4), whose image check passed (§9.3). Then:
 > the routine's section `[S, S + size)`, runs to its first `ret`, returns to the caller's
 > continuation, and leaves in `rax` the representation of `P` applied to the arguments it was
 > entered with**, under the trusted-base rows of §14. A routine whose section was discarded has no
-> bytes in the image, and the image check requires that nothing references it.
+> bytes in the image, and the image check requires that nothing surviving into the final image
+references it (§9.3).
+
+The guarantee assumes the integrity of the image's own code at run time: no other code in the
+image (or loaded into its process) writes to the routine's bytes, or to the relocations and
+pointers through which a transfer reaches `S`. The image check shows what the file maps; it
+cannot show what the process does later. Any code that runs in the image can change it, for
+example a C constructor that calls `mprotect` and rewrites the routine, reached through plain
+`@[extern "mprotect"]` FFI or C linked into the image. What *is* closed is the route by which a
+Lean source file could add such C to a caller without it being visible as C: an inline extern
+pattern must be a single C expression (§8.3), so it cannot add file-scope code, and the image
+check reads every link input's symbol tables (§9.3). Run-time integrity of the image's code is a
+row of the trusted base (§14).
 
 The guarantee is about transfers to `S`. It does **not** claim that every source-level call of
 `foo` executes `S`. Which Lean calls compile to a transfer to `S` is Lean compiler behaviour:
@@ -493,15 +505,20 @@ executable's own link options are its package's, checked with it). It then perfo
 libraries and link arguments, with `leanc` (the toolchain's `clang`, which links with the
 toolchain's LLD, not GNU `ld`), plus `-Wl,-Map=…`, `-Wl,--trace`, `-Wl,--print-gc-sections` and
 `-Wl,-y,S` for every routine. It records the command and the SHA-256 of every input file the
-linker's trace lists, archives included. Every linked object is classified as a facet aggregate
-(whose SHA-256 must be the one its member record lists), a Lean module's C object, or another
-input. Every Lean module's C object is recompiled from the C file of its build result (whose hash
+linker's trace lists, archives included. Every linked object must be a native facet result,
+fetched by the same job, of a module linked into the target: a facet aggregate (whose SHA-256 must
+be the one its member record lists) or a Lean module's C object. Any other input (`moreLinkObjs`,
+another native facet, a path the job did not return) and any library (extern libraries,
+`moreLinkLibs`) is rejected (§9.3), so nothing is linked that the configuration check and the
+recompilation do not cover. The configuration check is run once per library, identified by its
+package's directory and its name (two packages may each have a library of the same name). Every
+Lean module's C object is recompiled from the C file of its build result (whose hash
 is checked against Lake's), with the arguments of `Lake.Internal.buildLeanO`, and must be
 byte-identical to the object linked; recompilation was observed to be deterministic, independent
 of the output path. Since `weakLeancArgs` is untraced, `lake build` does not rebuild an object
 built under another value; the error says to remove the object and build again, and the
 incompatible→clean fixture does exactly that (§13). The checked image is written to
-`.lake/build/asm_extern/image/<target>/`, not to Lake's `bin` or `lib` directory.
+`.lake/build/asm_extern/image/<kind>/<package>/<name>/`, not to Lake's `bin` or `lib` directory.
 
 In the review, the same four-argument C prototype compiled with GCC under SysV and under
 `-mabi=ms` put its first argument in `edi` and `ecx` respectively, so this is not hypothetical. The cross-target fixture
@@ -805,8 +822,14 @@ manifest reader (§8.2) uses the same `unreifyProgram` on the certificate's type
      every linked module) to still have the digests recorded there, requires the image's routines,
      retained and discarded, to be exactly the inventory's, replays every module with a routine
      against that inventory (so with its certificates and its `.olean` digests, step 2), and
-     writes `replay.json`: the ELF digest, the digests of the image record, the inventory and every
-     per-module record, and the status `replay-checked`. Without `--image`, each module is
+     writes `replay.json`: the target, the ELF digest, the digests of the image record, the
+     inventory and every per-module record, and the status `replay-checked`. The image record must
+     be that target's (its kind, package and name, §9.3), not another's at a colliding path. The
+     pinned `Kraken` is the package that `asm_external`'s own dependency edge resolves to (Lake
+     resolves a dependency to any workspace package of that name, so a root package named
+     `Kraken` would otherwise be taken); it must not be the root package, and must be a git
+     checkout of its own at the revision `asm_external`'s `lake-manifest.json` pins, with no
+     change to a tracked file. This is checked before anything is built (`tests/samekraken`). Without `--image`, each module is
      replayed against the inventory of its library, produced afresh by the `asm_extern.read`
      facet.
 
@@ -1370,7 +1393,18 @@ For each module, the reader computes three sets of declarations, and requires th
   `_Pragma("redefine_extname …")`). Outside the toolchain, an inline pattern may not contain:
   `#` other than an argument placeholder `#N`; the digraph `%:`; the trigraph `??=`; a backslash;
   a newline or carriage return; `_Pragma` or `__pragma`; `asm` (which also covers `__asm`,
-  `__asm__` and the reserved prefix in every spelling); and the reserved prefix itself;
+  `__asm__` and the reserved prefix in every spelling); and the reserved prefix itself.
+  *As implemented (PR 1f), the expression grammar.* A pattern must also stay a single C
+  expression, in a conservative grammar: no `{`, `}` or `;` (which could close the caller's
+  function and open file-scope C), no `"` or `'` (string and character literals, which could
+  spell the reserved prefix in pieces, `"as" "m_extern_…"`, and so name a routine through
+  `__attribute__((weakref(…)))` or an `asm` label), no `__attribute__`, `__declspec`,
+  `__extension__` or `typeof` (`__typeof__` included), and balanced parentheses. So a pattern
+  is built from identifiers, numbers, operators, parentheses, commas and `#N`. This applies to
+  every module the reader reads outside the toolchain (the whole import closure, as above). The
+  red team's pattern that closed a boxed wrapper, declared a `weakref` alias of a routine and
+  defined a C function calling it with another prototype, and its variant with a constructor
+  that patched the routine at startup, are rejected here (`InlineStatement`; §13);
 - `C`: the `X` for which `X._asm_verified` exists;
 - `M`: the `X` for which `X._asm_manifest` exists.
 
@@ -1614,7 +1648,10 @@ symbol table: every retained input section named `.text.asm_extern_*`, with the 
 aggregate member it came from. Each must be the `.text.S` of a facet object whose evidence and
 `ld -r` member record (§8.3) identify it, for the module that owns `S` in the inventories.
 Stripping or renaming symbols therefore cannot empty the check. A routine whose section was
-garbage-collected is not defined in the image, and then must not be referenced either.
+garbage-collected is not defined in the image, and then nothing that survives into the final
+image may reference it: no symbol of the image (defined or undefined, in `.symtab` or `.dynsym`)
+names it. A reference from an input section that the linker removes too (the symbol trace lists
+it, since it is traced before garbage collection) is not one.
 
 For each such routine `S`:
 - **Symbol.** `.symtab` has exactly one definition of `S`, `STT_FUNC`, with the size from the
@@ -1670,6 +1707,50 @@ record, is of those bytes. Deviations from the text above, all conservative:
   (`DF_TEXTREL` included); `DT_PLTREL` must be `DT_RELA`.
 - A routine discarded by `--gc-sections` is recorded as discarded; a reserved symbol of the image
   that is not a retained routine (including one only referenced) is rejected.
+- **Completeness.** Every routine of every module linked into the image (from the reader's run on
+  all of them) is in the record: retained (placed by the map) or discarded (its `.text.S` reported
+  removed from its module's linked aggregate). A routine of a module whose aggregate is not
+  linked, for example because its library's native facets omit `asm_extern.o`, is an error, not
+  an omission: "`S` is a routine of `M`, which is linked into `X`, but the `asm_extern.o`
+  aggregate of `M` is not". The replay requires the same set (§5.5).
+- **Link inputs.** Every object of the link must be a native facet result of a module linked into
+  the target, fetched by the same job: its C object (`o`, `o.export`, `o.noexport` and the `c.o`
+  forms), or its `asm_extern.o` aggregate. Anything else, a `moreLinkObjs` input (an object or
+  archive, a leftover aggregate from an earlier build, an archive with Lean objects), another
+  native facet, or an object at another path (such as an artifact-cache path the job did not
+  return), is rejected: "the link input `o` is not a native object of a module linked into `T`".
+  Extern libraries and `moreLinkLibs` (including the dynlibs of `precompileModules`) are rejected
+  too. So the supported link has no inputs other than C objects and aggregates the image check
+  can attribute, check the configuration of (by package and library, not by library name:
+  two packages may each have a library `Caller`) and recompile. (Plain C objects through
+  `moreLinkObjs` are not supported either; they would need §3.4's recompilation, which is only
+  defined for Lean's own C files.)
+- **Binding the aggregate to its check.** The `asm_extern.o` facet writes, beside each aggregate,
+  `binding.json`: the aggregate's digest, and the path and SHA-256 of the reader record of the
+  module, the library inventory, the member record and each routine's evidence file it was
+  checked against. The image check requires the binding to be the aggregate's (path, module,
+  digest), the member record and evidence to have the bound digests, the bound inventory to be one
+  of the image's library inventories, still with the bound digest, and to list the bound record
+  digest for the module, and the bound record digest to be the one that the image's own reader
+  run gives for the module ("the aggregate `P` was checked against other records of `M` … : it
+  is not the current build's").
+- **Link inputs' symbol tables.** The symbol trace (`-y`) is not relied on for provenance: LLD
+  does not report a weak definition that loses to the checked one, nor the references from the
+  object that holds it. So the image check reads the symbol tables (`.symtab` and `.dynsym`) of
+  every input that the linker's input trace (`--trace`) lists, and of every member of an archive
+  that has a name the trace lists. A checked aggregate may have only definitions of its own
+  routines; a checked caller object only global undefined references (not weak), each to a
+  routine that its C file names as an identifier, whose prototype is then checked; every other
+  input may have no symbol with the reserved prefix at all, defined or undefined, at any binding.
+  The trace must list every checked aggregate and caller object.
+- **Callers' references.** Each reference in the symbol trace from a caller object must be to a
+  routine that the caller's C file declares, with the reader's prototype ("`f` references `S`, but
+  its C file `c` does not declare it"); a C file that uses a routine without its prototype is
+  rejected.
+- **Target identity.** The image of a target is written to
+  `.lake/build/asm_extern/image/<kind>/<package>/<name>/` (`<kind>` `exe` or `shared`, each
+  component escaped), so `Foo:shared` and an executable `Foo_shared` do not share a directory,
+  and the record holds the target's kind, package and name, which the replay checks (§5.5).
 
 ### 9.4 Binding, and what is diagnosed
 
@@ -1746,9 +1827,13 @@ entry with `FEATURE_1_AND = SHSTK` (32 bytes, 8-aligned), to every routine sourc
 empty object. The object check requires a section `.note.gnu.property` of exactly those bytes, and
 the aggregate check requires it in the aggregate too. `tests/objcheck/cli.sh` checks that `ld -r`
 of two marked routines keeps SHSTK, that an aggregate with an unmarked member is rejected, and
-that the empty object is accepted with the note and rejected without it. `tests/image-fixture`
-relinks the checked image: the default link is accepted and unmarked (Lean's C objects carry no
-note), `-z shstk` is accepted and marked, and `-z force-ibt` is rejected as IBT-marked.
+that the empty object is accepted with the note and rejected without it, and that an aggregate
+whose note is present but not exactly the SHSTK note (IBT and SHSTK) is rejected.
+`tests/image-fixture` relinks the checked image: the default link is accepted and unmarked
+(Lean's C objects carry no note), and `-z force-ibt` is rejected as IBT-marked. That a link
+forced with `-z shstk` is accepted and marked is a standalone checker fixture (the relink run
+directly, then the checker on its request): the supported Lake invocation rejects that link flag
+(`moreLinkArgs` must be empty, §3.4), so no supported build produces such an image.
 
 ---
 
@@ -2034,7 +2119,7 @@ fixture has an isolated negative for each set relation (`DropManifest`, `DropExt
 (`NonTheorem`), a non-canonical entry (`NonCanonical`), an exported name (`ExportPrefix`), an
 inline entry (`InlinePrefix`), forbidden inline patterns (`InlineDigraph`, the red team's
 digraph and `_Pragma("redefine_extname …")` pattern, and `InlineHash`, `InlineTrigraph`,
-`InlineSplice`, `InlineNewline`, `InlinePragma`, `InlineAsm`), an imported module of a library
+`InlineSplice`, `InlineNewline`, `InlinePragma`, `InlineAsm`; and, for the expression grammar of PR 1f, the red team's `weakref` pattern `InlineStatement`, `InlineSemicolon`, `InlineString`, `InlineAttribute` and `InlineParen`), an imported module of a library
 without the facet with a reserved extern symbol of another signature (`ClosureExtern`) or a
 forbidden inline pattern (`ClosureInline`), omitted inputs (`DropInputs`), declared borrow bits
 (`PerturbSignature`), the final signature's borrow bits (`Lowering`, 8b), parameter type
@@ -2098,8 +2183,19 @@ check"):
 | | *(build)* a constructed ELF with an `R_X86_64_COPY` relocation, and one with overlapping `PT_LOAD` ranges over `S` | `imagecheck: relocation type R_X86_64_COPY is not supported` / `… is mapped by more than one segment` |
 | | *(build)* a static executable | accepted, with `S` `GLOBAL HIDDEN`. *(As implemented: a `-no-pie` `ET_EXEC`, in which LLD makes `S` `LOCAL HIDDEN`; §9.4)* |
 | | *(build, PR 1f)* a reference from an object that is not a checked caller; a caller C file whose prototype is not the reader's | `imagecheck: `file` references `asm_extern_foo`, but it is not a checked caller object` / `imagecheck: the C file … declares `…`, but the reader's prototype is …` |
+| | *(build, PR 1f)* constructed ELFs: `DF_TEXTREL`; `DT_PLTREL` = `DT_REL`; `DT_RELAENT` = 16; the routine's segment file-backed only up to `S`; a `.dynsym` entry defining `S` that no relocation names; one leaving `S` undefined; a second `.symtab` definition of `S` | `DT_TEXTREL is not supported` / `DT_PLTREL is not DT_RELA` / `DT_RELAENT is not 24` / `… is not inside the file-backed part of exactly one PT_LOAD segment` / `` `.dynsym` of `X` has an entry for `S` `` / `` `X` references `S` from another component … `` / `` `.symtab` of `X` has 2 definitions of `S`, not one `` |
+| | *(build, PR 1f)* a linker trace without the definition of `S`; a caller C file that does not mention a routine its object references; one that uses it without the prototype | `the linker's symbol trace has 0 definitions of `S`` / `` `f` references `S`, but its C file `c` does not declare it `` / `` … uses `S` without its prototype `` |
+| | *(build, PR 1f)* a leftover aggregate of an earlier build linked through `moreLinkObjs` instead of the current facet's (`-K leftover=1`) | `imagecheck: the link input `o` is not a native object of a module linked into `staleapp` …` |
+| | *(build, PR 1f)* a C object with a weak definition of `S` (another prototype) and a call to it, linked after the facet object, directly or as an archive member; a caller object whose C file reaches `S` through a `weakref` alias spelled in two string literals, with and without the symbol trace's line for it | `the link input o has the symbol `S` (defined, weak), but it is neither a checked aggregate nor a checked caller object` (also for `lib.a(member)`) / `` … references `S`, but its C file … does not declare it `` / `the caller object o has the symbol `S` (undefined, weak): a caller may only reference a routine, by a global undefined symbol` |
+| | *(build, PR 1f)* an image check that fails, after one that passed | no image record of the target is left |
+| | *(build, PR 1f)* the reader's run on the image's modules lists a module whose routine has no aggregate, section, symbol or reference in the image | `` `S` is a routine of `M`, which is linked into `X`, but the `asm_extern.o` aggregate of `M` is not `` |
+| | *(build, PR 1f)* the aggregate's binding: an inventory that is not the image's, or changed, or listing other records or routines; an image reader run with other records of the module; a changed member record or evidence | `… which is not a library inventory of this image` / `… is not the one the aggregate of `M` was checked against` / `… lists other records of `M` …` / `… are not those the reader found …` / `… : it is not the current build's` / `the member record of … is not the one its binding records` / `the evidence of `S` is not the one the binding … records` |
+| | *(build, PR 1f)* two packages, each with a library `Caller`, one with a disallowed option | `asm_extern: C compiler option `-DSAMELIB_OPTION=1` is not allowed …` (with libraries identified by name alone, it was not checked) |
+| | *(build, PR 1f)* `Routines:shared` and an executable `Routines_shared`, both image-checked; the executable's record put in the library's directory | separate directories and records; the replay rejects: `it is the record of another target` |
+| replay | *(build, PR 1f)* `--image`: the scan inventory changed after the image check; an image record whose routine set is not the inventory's; a transitive `.olean` (`Kraken/Attribute.olean`) with another digest; the positive case, every digest of `replay.json` recomputed | `the inventory … no longer has the digest the image record lists` / `the routines of the image record are not those of its inventory` / `… is not the file the reader read` / all digests match |
+| | *(build, PR 1f)* a root package named `Kraken` (`tests/samekraken`) | `the dependency `Kraken` of `asm_external` resolves to the root package …`, before anything is built |
 | binding | *(build)* the provider/consumer fixtures of §9.4 | as described there |
-| CET | *(build)* default, `-z shstk` and `-z ibt` links | the output properties as §9.5 says; IBT-marked image reported. *(As implemented: LLD's `-z force-ibt` for `-z ibt`)* |
+| CET | *(build)* default, `-z shstk` and `-z ibt` links | the output properties as §9.5 says; IBT-marked image reported. *(As implemented: LLD's `-z force-ibt` for `-z ibt`; the `-z shstk` link is a standalone checker fixture, since the supported invocation rejects the flag, §9.5)* |
 | configuration | *(build)* `backend := .llvm` | `asm_extern: the LLVM backend is not supported (C backend only)` |
 | | *(build)* `weakLeancArgs := #["-mabi=ms"]` | `asm_extern: `weakLeancArgs` must be empty (package `P` has `-mabi=ms`)` |
 | | *(build)* `moreLeancArgs := #["-Dasm_extern_foo=other"]`; `moreLinkArgs := #["-Wl,--wrap=asm_extern_foo"]` | `asm_extern: C compiler option `-D…` is not allowed` / `asm_extern: `moreLinkArgs` must be empty` |
@@ -2128,6 +2224,7 @@ The rows of PLAN.md's table that milestone 1 makes true, and the rows it adds or
 | Our own checkers | the attribute, `Freeze.lean`'s `unreifyProgram`, the facet, `asm_extern_read` (its certificate-type reconstruction, axiom walk and decoding), `asm_extern_objcheck`, `asm_extern_imagecheck` (including the checked link invocation and caller-object recompilation of §3.4), `asm_extern_replay`. The subset check is *not* in this row: it is kernel-checked, and its meaning is tied to Kraken by §7's lemmas |
 | LLVM's decoder and the ISA documentation agree with hardware for the admitted rows | the per-row citations of §6.2 |
 | A native transfer to `S` meets `SysV.Call` | B1–B13 of §3.3, within the supported configuration of §3.4 |
+| No other code of the image writes the routine's bytes, or the relocations and pointers that reach `S`, at run time | §1. The image's own code is trusted not to patch it (any FFI or linked C could, for example with `mprotect`); inline extern patterns cannot add such code (§8.3) |
 | The stack budget `d ≤ 128` lies in the red zone | B4a, B4b |
 | The supported CPU profile | x86-64-v1, the matrix of §6.2 |
 
@@ -2162,7 +2259,7 @@ must discharge it (§17). None is left to "later".
 | checked link invocation (§3.4) | the link performed by the image check, input hashes, recompiled caller objects, the incompatible→clean fixture | 1f (done, §3.4; with the toolchain's LLD) |
 | replay binding (§5.5) | match the record's inventory and transitive `.olean` hashes to the image's build; record the ELF digest | 1f (done, §5.5) |
 | image check, binding, CET (§9.3–9.5) | all of it, including the SHSTK note | 1f (done, §9.3–9.5) |
-| `USize` (§2.4, §10) | accept `USize` arguments and results (the width argument in the canonical instance builder, the `size_t` probe) with the bit-63 fixture of §13 | not in any row of §17; until it lands, the attribute rejects `USize` as an unsupported type, so nothing is claimed for it. Owned by the first PR after 1f that touches the signature rules |
+| `USize` (§2.4, §10) | accept `USize` arguments and results (the width argument in the canonical instance builder, the `size_t` probe) with the bit-63 fixture of §13 | 1g. Milestone 1 stays open until it lands; until then, the attribute rejects `USize` as an unsupported type, so nothing is claimed for it |
 | Q18: an independent kernel for replay | not part of milestone 1 | — |
 
 ---
@@ -2221,7 +2318,8 @@ fixtures of §13.
 This is too much for one PR, and some parts can only be built once others exist. The order below
 is the one the confirmation review proposed. Each PR keeps CI green, lands with the fixtures for
 the checks it adds (no fixture lands before its check), and earns exactly the claim in its last
-column. The milestone-1 guarantee of §1 is claimed only after 1f.
+column. The milestone-1 guarantee of §1 is claimed only after 1f, and for `USize` only after 1g; milestone 1
+is complete after 1g.
 
 | PR | Content | Claim it earns |
 |---|---|---|
@@ -2231,3 +2329,4 @@ column. The milestone-1 guarantee of §1 is claimed only after 1f.
 | **1d. Emitter and standalone object check** | `Emit.lean` with `.hidden` and `.L` labels; `asm_extern_objcheck` with the comparison representation and the physical layout, tested on unit inputs; `imm_interp_congr`; Q13; the source-only emitter-fault fixture and the alias fixtures | The object checker accepts exactly the objects that match a given literal, on unit inputs. No public status: nothing yet ties its input to an audited certificate |
 | **1e. Reader integration, correspondence, configuration** | `asm_extern_read` (§8.2–8.3) replacing the cast, with the proof-policy and prototype checks; module-format part selection; the expected-object records, evidence produced by objcheck after comparison, and the `ld -r` member records; signature checks (§10, all three parts); the configuration checks of §3.4; `include_asm`'s directive table, `inputs`, `extraDepTrace` and the `needs` setup; fixtures 7, 8a–8c, 9a–9b, the correspondence rows (joint fault, prototype mismatch, missing pair, reserved prefix, forbidden-axiom triple), the reader rows and the configuration rows other than incompatible→clean | **Object-checked**: the facet's object for each routine matches the literal of a certificate that passed the reader's audit, built in the supported configuration |
 | **1f. Image, binding, CET, replay binding** | `asm_extern_imagecheck` and `lake run asm_extern_imagecheck`, with the checked link invocation (input hashes, recompiled caller objects, the incompatible→clean fixture), link-map provenance and the ELF checks of §9.3; binding (§9.4) and its fixtures; the SHSTK note with the empty-object, `ld -r` and forced-link tests (§9.5); binding the replay record to an image's inventory, transitive `.olean` hashes and ELF digest; the end-to-end fixture against this repository's `AsmExternal`; the manual's account of the three build levels | **Image-checked**: the guarantee of §1, for images that pass. **Replay-checked** for an image whose exact inventory and `.olean` inputs were replayed against the pinned modules |
+| **1g. `USize`** | `USize` arguments and results (§2.4, §10): the width argument in the canonical instance builder, the `size_t` probe, the bit-63 fixture of §13 | The guarantee of §1 for routines with `USize` in their signature. Milestone 1 is complete after this PR |
