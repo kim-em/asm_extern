@@ -80,6 +80,9 @@ reject() { # NAME EXPECTED-MESSAGE
 }
 
 sym=asm_extern_Routines_inc
+# The C fixtures are built without CET marking (some distributions' compilers default to
+# `-fcf-protection`), so that each reaches the check it is about rather than the IBT rejection.
+cflags="-O2 -fcf-protection=none"
 
 # The checked request, unchanged, and the default image: not SHSTK-marked, since the caller
 # objects are not (§9.5).
@@ -175,9 +178,9 @@ accept nopie "ET_EXEC"
 "$work/nopie/app" > /dev/null
 
 # §9.3 provenance: another definition, or a reference from an object that is not a checked caller.
-cc -c -O2 -o "$work/strong.o" consumers/other.c
-cc -c -O2 -DWEAK -o "$work/weak.o" consumers/other.c
-cc -c -O2 -fPIC -o "$work/plt.o" consumers/plt.c
+cc $cflags -c -o "$work/strong.o" consumers/other.c
+cc $cflags -c -DWEAK -o "$work/weak.o" consumers/other.c
+cc $cflags -c -fPIC -o "$work/plt.o" consumers/plt.c
 if relink strong "\"$work/strong.o\""; then
   echo "FAIL: strong: a second strong definition linked"; fail=1
 elif grep -qF "duplicate symbol: $sym" "$work/strong/link.err"; then
@@ -212,7 +215,7 @@ reject ibt "IBT-marked image"
 # §9.4 binding. The shared library's routine is hidden: a consumer executable with its own
 # definition of the symbol does not interpose on the library's internal call.
 so=$img/Routines_shared
-cc -O2 -o "$work/consumer" consumers/consumer.c -L "$so" -lasm__external__image__fixture_Routines \
+cc $cflags -o "$work/consumer" consumers/consumer.c -L "$so" -lasm__external__image__fixture_Routines \
   -Wl,-rpath,"$PWD/$so" -Wl,--allow-shlib-undefined
 "$work/consumer"
 echo "ok: consumer (the library's call runs the checked routine)"
@@ -222,7 +225,7 @@ empty='aggregates=[] callers=[] libraryInventories=[] scan=null map=null linkerO
 request consumer "$work/consumer" $empty
 reject consumer "has the symbol \`$sym\`, which is not a checked routine of the image"
 for c in plt got; do
-  cc -O2 -shared -fPIC -o "$work/lib$c.so" consumers/$c.c
+  cc $cflags -shared -fPIC -o "$work/lib$c.so" consumers/$c.c
   request "$c" "$work/lib$c.so" $empty
 done
 reject plt "references \`$sym\` from another component (a R_X86_64_JUMP_SLOT"
