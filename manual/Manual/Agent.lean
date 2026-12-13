@@ -101,7 +101,7 @@ Every body longer than one line is elided.
 TODO: replace the stand-in with each solution file, pinned to the commit of its run.
 :::
 
-{sourceFile "manual/placeholders/RSqrtFastSolved.lean" (commit := "0000000000000000000000000000000000000000") (elideOver := 1)}
+{sourceFile "manual/placeholders/RSqrtFastSolved.lean" (commit := "52faee8456dbf8594dab21daa54476b82a4973e1") (elideOver := 1)}
 
 # How the runs are done
 
