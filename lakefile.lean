@@ -911,6 +911,11 @@ lean_exe asm_extern_replay_exe where
   exeName := "asm_extern_replay"
   root := `AsmExternalTools.Replay
 
+/-- The axiom and override audit of `scripts/audit.sh`: `asm_extern_audit (--library M | --module
+M)…`, run under `lake env`. See `AsmExternalTools/Audit.lean`. -/
+lean_exe asm_extern_audit where
+  root := `AsmExternalTools.Audit
+
 /-- The SHA-256 of a file, by `sha256sum`. -/
 def sha256Of (f : FilePath) : IO String := do
   let out ← IO.Process.output { cmd := "sha256sum", args := #[f.toString] }
