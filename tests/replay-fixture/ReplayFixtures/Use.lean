@@ -12,6 +12,8 @@ certificate's closure contains `bad_spec`, which logical replay rejects. -/
 
 namespace ReplayFixtures
 
-@[asm_extern bad_spec] def plusTwo (x : UInt64) : UInt64 := x + 2
+def plusTwo_prototype (x : UInt64) : UInt64 := x + 2
+
+@[asm_extern bad_spec] def plusTwo := plusTwo_prototype
 
 end ReplayFixtures

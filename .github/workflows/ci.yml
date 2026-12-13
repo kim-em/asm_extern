@@ -30,7 +30,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .lake/packages
-          key: lake-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'tests/downstream/lean-toolchain', 'tests/downstream/lake-manifest.json', 'tests/replay-fixture/lake-manifest.json') }}
+          key: lake-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'tests/downstream/lean-toolchain', 'tests/downstream/lake-manifest.json', 'tests/replay-fixture/lake-manifest.json', 'tests/reader-fixture/lake-manifest.json') }}
 
       # The object check (`asm_extern_objcheck`, docs/soundness.md §9.2) reads the disassembly syntax
       # of LLVM 15 (`AsmExternal.ObjCheck.llvmMajor`) and refuses any other version, so CI pins
@@ -62,6 +62,10 @@ jobs:
       # Includes the emitter and object-check unit tests (tests/AsmExternalTests/ObjCheck.lean).
       - name: Run tests
         run: lake test
+
+      # The reader's cost per library (docs/soundness.md Q19), as measured by `asm_extern_read`.
+      - name: Reader timing
+        run: cat .lake/build/asm_extern/lib/*/timing.json
 
       - name: Object checker executable
         run: tests/objcheck/cli.sh
@@ -102,6 +106,12 @@ jobs:
           fi
           lake exe downstream
           lake run asm_extern_replay
+
+      # The reader, facet, signature and configuration fixtures of docs/soundness.md §13: each
+      # case is a library whose `asm_extern.o` facet must build, or fail with a given message.
+      - name: Reader, facet and configuration fixtures
+        working-directory: tests/reader-fixture
+        run: ./run.sh
 
       # A spec added with kernel checking skipped is accepted by the attribute, and replay must
       # reject the certificate that depends on it.
