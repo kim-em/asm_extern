@@ -38,8 +38,7 @@ facets:
 import Lake
 open Lake DSL System
 
-package my_package where
-  leanOptions := #[⟨`warningAsError, true⟩]
+package my_package
 
 require asm_external from git "https://github.com/kim-em/asm_external" @ "main"
 
@@ -109,7 +108,7 @@ end MyLib
 ```
 
 {ref "specs"}[The next chapter] explains the proof line by line.
-Most of it is the same for every straight-line routine.
+Most of it is the same in every straight-line routine.
 
 Then create a `Main.lean` that calls it:
 
