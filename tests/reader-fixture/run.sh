@@ -339,6 +339,15 @@ expect_fail ProbeM32 \
 expect_fail ProbeSizeT 'asm_extern: size_t must be 64 bits' -R -K cfg=ProbeSizeT "$(facet ProbeSizeT)"
 grep -qF 'asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of library `ProbeSizeT`' \
   "$work/ProbeSizeT.log" || { echo "FAIL: ProbeSizeT: not reported by the probe"; fail=1; }
+# A `size_t` typedef of 32 bits with `__SIZE_TYPE__` left at 64: an assertion on the macro would
+# pass, so this fails only because the probe asserts on `size_t` itself.
+expect_fail ProbeTypedef \
+  "static assertion failed due to requirement 'sizeof(unsigned int) * 8 == 64': asm_extern: size_t must be 64 bits" \
+  -R -K cfg=ProbeTypedef "$(facet ProbeTypedef)"
+# `LAKE_OVERRIDE_LEAN` makes Lake select another Lean installation than the one it is co-located
+# with, whose runtime the `numBits` check below would not measure.
+LAKE_OVERRIDE_LEAN=1 expect_fail LakeOverrideLean \
+  'asm_extern: the environment variables `LAKE_OVERRIDE_LEAN` must be unset' -R "$(facet Ok)"
 # A runtime whose `System.Platform.numBits` is not 64, simulated (the variable can only make the
 # check fail).
 ASM_EXTERN_TESTING_ASSUME_32BIT=1 expect_fail NumBits \

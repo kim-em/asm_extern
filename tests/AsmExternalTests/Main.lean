@@ -68,6 +68,7 @@ def main : IO UInt32 := do
     0x0123456789ABCDEF
   check "usizeToUInt64 0x8000000000000001" (USizeRoutines.usizeToUInt64 0x8000000000000001)
     0x8000000000000001
+  check "usizeZero 0x8000000000000000" (USizeRoutines.usizeZero 0x8000000000000000) 0
   let n ← failures.get
   if n == 0 then
     IO.println "all checks passed"

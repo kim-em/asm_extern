@@ -62,6 +62,21 @@ error: asm_extern: `AsmExternalTests.Errors.usizeXor32` has `USize` in its signa
 set_option asm_extern.testing.assume32Bit true in
 @[asm_extern USizeRoutines.xor_spec] def usizeXor32 := USizeRoutines.xor_prototype
 
+-- The same for a `USize` argument only, and for a `USize` result only.
+/--
+error: asm_extern: `AsmExternalTests.Errors.usizeToUInt64_32` has `USize` in its signature, but this Lean reports `System.Platform.numBits = 32`; `USize` is supported only where it is 64 bits wide
+-/
+#guard_msgs in
+set_option asm_extern.testing.assume32Bit true in
+@[asm_extern USizeRoutines.toUInt64_spec] def usizeToUInt64_32 := USizeRoutines.toUInt64_prototype
+
+/--
+error: asm_extern: `AsmExternalTests.Errors.usizeZero32` has `USize` in its signature, but this Lean reports `System.Platform.numBits = 32`; `USize` is supported only where it is 64 bits wide
+-/
+#guard_msgs in
+set_option asm_extern.testing.assume32Bit true in
+@[asm_extern USizeRoutines.zero_spec] def usizeZero32 := USizeRoutines.zero_prototype
+
 -- Too many arguments for the argument registers.
 def sum7_prototype (a b c d e f g : UInt64) : UInt64 := a + b + c + d + e + f + g
 /--

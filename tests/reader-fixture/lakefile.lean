@@ -249,6 +249,15 @@ lean_lib ProbeSizeT where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
+/-- A `size_t` typedef that is 32 bits wide while `__SIZE_TYPE__` stays 64 bits (a `<stddef.h>`
+found first through `-I`): caught only by asserting on `size_t` itself, not on the macro. -/
+lean_lib ProbeTypedef where
+  roots := #[`Cases.ProbeTypedef]
+  moreLeancArgs := if (get_config? cfg) == some "ProbeTypedef" then
+    #["-I", (__dir__ / "NarrowSizeT").toString] else #[]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
 /-- An untraced link option. -/
 lean_lib WeakLink where
   roots := #[`Cases.WeakLink]

@@ -49,7 +49,8 @@ reject() { # NAME EXPECTED-MESSAGE
 
 request checked
 accept checked "\`asm_extern_demo\` is image-checked"
-for s in "$xor" asm_extern_AsmExternalTests_USizeRoutines_usizeToUInt64; do
+for s in "$xor" asm_extern_AsmExternalTests_USizeRoutines_usizeToUInt64 \
+    asm_extern_AsmExternalTests_USizeRoutines_usizeZero; do
   if python3 -I -c "
 import json, sys
 r = json.load(open(sys.argv[1]))

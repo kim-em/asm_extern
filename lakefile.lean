@@ -84,11 +84,12 @@ def leancAllowlist : Array String :=
     "-fno-omit-frame-pointer"]
 
 /-- Environment variables that change what the C compiler or the linker does without appearing
-in Lake's argument lists. The build fails if any is set. -/
+in Lake's argument lists, or (`LAKE_OVERRIDE_LEAN`) which Lean installation, and so which runtime,
+Lake selects instead of the one it is co-located with. The build fails if any is set. -/
 def compilerEnvVars : Array String :=
   #["LEAN_CC", "CCC_OVERRIDE_OPTIONS", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH",
     "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
-    "LIBRARY_PATH", "LEAN_AR"]
+    "LIBRARY_PATH", "LEAN_AR", "LAKE_OVERRIDE_LEAN"]
 
 /-- The configuration probe: compiled with the library's C flags, it fails unless the target is
 LP64 x86-64 Linux with a 64-bit `size_t`. `size_t` is the type Lean's C uses for `USize`
@@ -192,8 +193,9 @@ def checkConfig (lib : LeanLib) : JobM String := do
       error s!"asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of \
         library `{lib.name}`:\n{o.stderr}"
   | .error e => error s!"asm_extern: could not run `{lean.cc}`: {e}"
-  -- `System.Platform.numBits`, as the toolchain's runtime reports it (Lake runs on the runtime
-  -- that images link): `USize` is encoded as 64 bits (§2.4), which covers every register value
+  -- `System.Platform.numBits`, as the running Lake process's runtime reports it. That is the
+  -- runtime images link only when Lake is co-located with the selected Lean installation (Lake's
+  -- default for a toolchain; `LAKE_OVERRIDE_LEAN`, which selects another, is rejected below): `USize` is encoded as 64 bits (§2.4), which covers every register value
   -- only at 64. `ASM_EXTERN_TESTING_ASSUME_32BIT` (testing) makes this check fail; it can only
   -- make the build stricter.
   let bits := if (← IO.getEnv "ASM_EXTERN_TESTING_ASSUME_32BIT").isSome then 32
@@ -206,8 +208,8 @@ def checkConfig (lib : LeanLib) : JobM String := do
   let set ← compilerEnvVars.filterM fun v => return (← IO.getEnv v).isSome
   unless set.isEmpty do
     error s!"asm_extern: the environment variables {", ".intercalate (set.toList.map (s!"`{·}`"))} \
-      must be unset (they change the C compiler's or the linker's behaviour outside Lake's \
-      arguments; checked: {" ".intercalate compilerEnvVars.toList})"
+      must be unset (they change the C compiler's or the linker's behaviour, or the Lean \
+      installation that Lake selects, outside Lake's arguments; checked: {" ".intercalate compilerEnvVars.toList})"
   if lean.customCc then
     error s!"asm_extern: the C compiler must be the toolchain's own, but it is `{lean.cc}`"
   -- The include path of the module's C job: Lake passes `-I` with the toolchain's include
