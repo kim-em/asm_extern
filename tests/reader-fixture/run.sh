@@ -165,7 +165,7 @@ expect_ok Ok-substituted-records "$(facet Ok)"
 check "substituted records are not used" \
   test "$(grep '"bytes"' "$okdir/asm_extern_Cases_Ok_f.evidence.json")" = "$good_bytes"
 # A substituted aggregate and evidence: the facet checks and links again.
-cp .lake/build/asm_extern/Needs.F/asm_extern.o "$okdir/asm_extern.o"
+cp .lake/build/asm_extern/Cases.AllowedFlags/asm_extern.o "$okdir/asm_extern.o"
 echo '{}' > "$okdir/asm_extern_Cases_Ok_f.evidence.json"
 expect_ok Ok-substituted-aggregate "$(facet Ok)"
 check "a substituted aggregate is replaced" cmp -s "$okdir/asm_extern.o" "$work/Ok.agg"
