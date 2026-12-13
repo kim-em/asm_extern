@@ -168,9 +168,11 @@ Known limitations:
   libraries (including the dynlibs of `precompileModules`), indirect entry under IBT, the
   interpreter and the LLVM backend are outside the guarantee; the first two are rejected by the
   image check.
-- **The access rule's per-row citations are unverified.** The first-return theorem is proved in
-  Kraken's model, but the table that ties each admitted instruction row to the Intel SDM and AMD
-  APM has not been checked against them (`docs/soundness.md` §15, milestone 2's audit).
+- **The ISA documentation is trusted.** The table that ties each admitted instruction row to the
+  Intel SDM and AMD APM was checked against named editions (`AsmExternal/Access/Rows.lean`,
+  `docs/soundness.md` §6.2); that the manuals describe the hardware, and that Kraken matches them
+  on the admitted rows, stays in the trusted base. `btc` is outside the profile: the APM leaves ZF
+  undefined after it, but Kraken keeps ZF.
 - **Which Lean calls reach the routine is the compiler's business.** The guarantee is about
   transfers to the routine's symbol. A `@[csimp]` lemma or `@[implemented_by]` added in a later
   module can redirect source-level calls; the attribute's override check is hygiene only.

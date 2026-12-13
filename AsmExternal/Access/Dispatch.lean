@@ -83,15 +83,6 @@ theorem op_stepOK [Labels] {w} (o : Operation w) (h : op o = true) :
   | shld d x c => right; simp only [op, Bool.and_eq_true] at h; exact stepOK_shld _ _ _ h.1.1.2
   | shrd d x c => right; simp only [op, Bool.and_eq_true] at h; exact stepOK_shrd _ _ _ h.1.1.2
   | bswap d => right; simp only [op, Bool.and_eq_true] at h; exact stepOK_bswap _ h.1
-  | btc d s =>
-    right
-    cases s with
-    | regOrMem m =>
-      simp only [op, Bool.and_eq_true] at h
-      obtain ⟨r, rfl⟩ := of_rmRd h.2
-      exact stepOK_btc _ _ h.1.1 (.inl ⟨r, rfl⟩)
-    | imm c => cases c <;> simp only [op, Bool.and_eq_true] at h <;>
-        first | exact stepOK_btc _ _ h.1.1 (.inr ⟨_, rfl⟩) | simp at h
   | cld => right; exact stepOK_cld
   | jcc cc l => right; exact stepOK_jcc _ _
   | jrcxz l => right; exact stepOK_jrcxz _

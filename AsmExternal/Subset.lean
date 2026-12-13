@@ -22,8 +22,9 @@ An admitted program:
   allowed (clang's `.Lfunc_end0`), but nothing may refer to them;
 - contains only labels and admitted instructions (no data directives): register operands only (no
   memory operands at all), no write to `rsp`, no high-byte registers, immediates that fit their
-  operand width, shift counts whose masked value is non-zero, 64-bit addressing, no vector
-  instructions, nothing outside x86-64-v1, no `call`, no indirect `jmp`, no alignment directive;
+  operand width, immediate shift counts whose masked value is non-zero, 64-bit addressing, no
+  vector instructions, nothing outside x86-64-v1, no `call`, no indirect `jmp`, no `btc`, no
+  alignment directive;
 - is closed (every label it refers to is defined in it), and defines each label once;
 - has only labels that are plain assembler identifiers (`labelOk`), since the assembly printer
   copies them into the source verbatim.
@@ -68,10 +69,11 @@ def src {w} : Operand w → Bool
   | .regOrMem m => rmRd m
   | .imm c => imm w c
 
-/-- The masked count (`count & 31`, or `& 63` at 64 bits) of an immediate must be non-zero, and a
-`%cl` count is not allowed at 32 bits. -/
+/-- The masked count (`count & 31`, or `& 63` at 64 bits) of an immediate must be non-zero. A
+`%cl` count is allowed at every width: the manuals settle the one case in question, a zero count at
+32 bits (Q16, `AsmExternal.Access.Rows`). -/
 def count (w : Width) : ShiftCountExpr → Bool
-  | .cl => w != .W32
+  | .cl => true
   | .imm8 (.int64 i) => 0 ≤ i.toInt && i.toInt < 256 &&
       (i.toInt.toNat &&& (if w == .W64 then 63 else 31)) != 0
   | .imm8 _ => false
@@ -105,12 +107,10 @@ def op {w} : Operation w → Bool
   | .shl d c | .shr d c | .sar d c | .rol d c | .ror d c | .rcl d c | .rcr d c => rmWr d && count w c
   | .shld d s c | .shrd d s c => wide w && rmWr d && rd s && count w c
   | .bswap d => wr d && (w == .W32 || w == .W64)
-  | .btc d s => rmWr d && wide w &&
-      (match s with | .regOrMem m => rmRd m | .imm (.int64 i) => 0 ≤ i.toInt && i.toInt < 256 | _ => false)
   -- operation width fixed at W64 for the forms whose width index Kraken ignores
   | .cld | .jcc _ _ | .jrcxz _ | .ret | .nop 1 => w == .W64
   | .jmp (.rel (.sub (.label _) .after_current_instruction)) => w == .W64
-  | _ => false                                  -- includes `xchg`
+  | _ => false                                  -- includes `xchg` and `btc`
 
 def instr : Instr → Bool
   | .regular .W64 _ o => op o        -- 64-bit addressing only (no `addr32` prefix)
@@ -179,7 +179,7 @@ def srcReason {w} : Operand w → Option String
   | .imm c => immReason w c
 
 def countReason (w : Width) : ShiftCountExpr → Option String
-  | .cl => if w == .W32 then some "a possibly-zero shift count is not supported at 32 bits" else none
+  | .cl => none
   | .imm8 (.int64 i) =>
     if !(0 ≤ i.toInt && i.toInt < 256) then some s!"shift count {i.toInt} does not fit in 8 bits"
     else if (i.toInt.toNat &&& (if w == .W64 then 63 else 31)) == 0 then
@@ -213,7 +213,8 @@ def opReason {w} (mnemonic : String) : Operation w → Option String
       firstReason [rmReason true d, countReason w c]
   | .shld d s c | .shrd d s c => firstReason [rmReason true d, regReason false s, countReason w c]
   | .bswap d => regReason true d
-  | .btc d s => firstReason [rmReason true d, srcReason s]
+  | .btc _ _ => some "`btc` is not supported in the integer profile (the AMD APM leaves ZF \
+      undefined after it, but Kraken keeps ZF)"
   | .push _ | .pop _ => some s!"`{mnemonic}` accesses memory and moves `rsp`"
   | .movs _ | .stos _ => some "string instructions access memory"
   | .prefetch _ _ => some "`prefetch` has a memory operand"

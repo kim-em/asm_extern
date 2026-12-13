@@ -40,7 +40,8 @@ example [L : WellFormedLayout Max.prog] (R : Mem 64 → Prop) (ra : Int64)
         SysVFn.Spec Max.umax_prototype (argRegs t) st.data.regs.rax) ⟨t, L.start⟩ :=
   firstReturn Max.umax_admits Max.umax_spec R ra hra t ht
 
-/-- Branches, an early `ret`, a full-width immediate and a trailing label are admitted. -/
+/-- Branches, an early `ret`, a full-width immediate, a 32-bit `%cl` shift (Q16) and a trailing
+label are admitted. -/
 def branchy : Program := ⸨prog|
 f:
   movabsq $0x123456789abcdef0, %rax
@@ -52,7 +53,7 @@ f:
   ret
 .Ldone:
   shldq $3, %rdx, %rax
-  btcq $5, %rax
+  shll %cl, %eax
   ret
 .Lfunc_end0:⸩
 
@@ -67,6 +68,14 @@ f:
 .Lend:⸩
 
 theorem fallsOff_rejected : admits fallsOff "f" = false := by decide +kernel
+
+/-- `btc` is rejected (its ZF: undefined in the AMD APM, kept by Kraken). -/
+def btcProg : Program := ⸨prog|
+f:
+  btcq $5, %rax
+  ret⸩
+
+theorem btc_rejected : admits btcProg "f" = false := by decide +kernel
 
 /-- A memory operand is rejected. -/
 def loads : Program := ⸨prog|

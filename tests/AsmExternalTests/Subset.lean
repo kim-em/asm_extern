@@ -418,21 +418,60 @@ error: asm_extern: directive 3 (`addq $8, %rsp`) is outside the integer profile:
 #guard_msgs in
 @[asm_extern rspWrite_spec] def rspWriteId := id_prototype
 
--- A `%cl` count at 32 bits may be zero.
+-- A `%cl` count at 32 bits may be zero, and is admitted: both manuals have the destination written
+-- (and zero-extended) at a zero count, as Kraken does (Q16, `AsmExternal.Access.Rows`). Every
+-- family that takes a count is admitted at 32 bits with `%cl`.
 def shlCl32Prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
   shll %cl, %eax
+  shrl %cl, %eax
+  sarl %cl, %eax
+  roll %cl, %eax
+  rorl %cl, %eax
+  rcll %cl, %eax
+  rcrl %cl, %eax
+  shldl %cl, %esi, %eax
+  shrdl %cl, %esi, %eax
   ret⸩
 
 theorem shlCl32_spec : Implements shlCl32Prog "f" id_prototype := by id_proof
 
-/--
-error: asm_extern: directive 3 (`shll %cl, %eax`) is outside the integer profile: a possibly-zero shift count is not supported at 32 bits
--/
 #guard_msgs in
 @[asm_extern shlCl32_spec] def shlCl32Id := id_prototype
+
+-- `btc` is rejected: the AMD APM leaves ZF undefined after it, while Kraken keeps ZF.
+def btcProg : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  btcq $5, %rax
+  ret⸩
+
+theorem btc_spec : Implements btcProg "f" id_prototype := by id_proof
+
+/--
+error: asm_extern: directive 3 (`btcq $5, %rax`) is outside the integer profile: `btc` is not supported in the integer profile (the AMD APM leaves ZF undefined after it, but Kraken keeps ZF)
+-/
+#guard_msgs in
+@[asm_extern btc_spec] def btcId := id_prototype
+
+-- The register-index form is rejected too.
+def btcRegProg : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  btcw %si, %ax
+  ret⸩
+
+theorem btcReg_spec : Implements btcRegProg "f" id_prototype := by id_proof
+
+/--
+error: asm_extern: directive 3 (`btcw %si, %ax`) is outside the integer profile: `btc` is not supported in the integer profile (the AMD APM leaves ZF undefined after it, but Kraken keeps ZF)
+-/
+#guard_msgs in
+@[asm_extern btcReg_spec] def btcRegId := id_prototype
 
 -- An immediate count whose masked value is zero.
 def shlMaskedProg : Program := ⸨prog|
