@@ -224,8 +224,10 @@ unchanged during the call (§6.3).
 
 Not in the pinned Kraken, so not expressible: SSE bitwise (`andps`, `xorps`, …: Kraken's
 `x64-sse-bitwise` branch, not pinned), rounding (`roundss`, SSE4.1), `ldmxcsr`/`stmxcsr`, any
-x87 or MMX instruction. So "no MXCSR writes, no x87/MMX" holds syntactically: the profile has no
-instruction that could do either. All rows are SSE or SSE2, in x86-64-v1.
+x87 or MMX instruction. So, syntactically, no admitted instruction writes MXCSR's control bits
+or touches x87/MMX state. Arithmetic rows (`divss`, `sqrtss`, the conversions, …) do set MXCSR's
+status flags, which are caller-saved (B8′) and not part of the guarantee (§4). All rows are SSE
+or SSE2, in x86-64-v1.
 
 **Semantics as Kraken states them** (`Kraken/X64/Semantics.lean`, SSE branch): legacy SSE writes
 keep bits 128 and up (`setAvxLegacyReg`); scalar operations replace the low 32 or 64 bits and keep
@@ -417,17 +419,18 @@ compiled `Float32.ofBits` already replaces every NaN by a quiet NaN, and compile
 returns `0x7fc00000` for any NaN, so the image-checked test executable checks values only
 (results against the prototypes, on ordinary values and on NaN).
 
-Rejections (`#guard_msgs`, and *(build)* rows in the object-check fixtures):
+Rejections (`#guard_msgs` in `tests/AsmExternalTests/FloatSubset.lean`, and the object-check
+unit cases in `tests/AsmExternalTests/ObjCheck.lean`):
 
 | Check | Fixture |
 |---|---|
 | store | `movss %xmm0, .LC(%rip)`; `movd %xmm0, (%rdi)` |
 | load outside the constants | `movss (%rdi), %xmm0`; `.LC(%rip)` with `.LC` a code label; a 4-byte load at the last 2 data bytes |
 | constants not after the code | a `byteArray` before the last instruction; a jump to a tail label |
-| other vector instructions | `addps`, `vmovss`; `xmm16` |
-| signature | `Float32` with `Implements`; 9 `Float32` arguments; 7 integer arguments. Accepted: 6 integer and 2 `Float32` (separate counters) |
-| object check *(build)* | a data byte changed by `asm_extern.testing.emitterFault`; a disassembled RIP target that is not the label |
-| image check *(build)* | a constant byte patched after linking |
+| other vector instructions | `addps`, `vmovdqu`; `xmm16` |
+| signature | 7 integer arguments (`Errors.lean`). `Float32` with `Implements` and a ninth `Float32` argument are refused by the attribute too, but a spec of either kind cannot be proved with the canonical instances (there is no `SysVScalar Float32`, and a ninth SSE argument makes `Spec` `False`), so they have no fixture |
+| object check | a constant byte changed in the source; constants one byte short or long; a RIP target at the wrong constant; extra REX.W, `66`, `3e` or `67` prefixes on SSE rows; the alternative `66 0f d6` `movq` encoding. Accepted: SSE rows with and without constants (LLVM's lane comments) |
+| image check | covered by the existing checks: the compared byte range is the whole routine, constants included, so a constant byte patched after linking fails like a code byte. No float-specific fixture |
 
 ## 10. Trusted-base changes (S§14)
 
