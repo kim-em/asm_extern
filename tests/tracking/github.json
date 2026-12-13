@@ -1,0 +1,19 @@
+{
+  "pulls": {
+    "example/alpha#1": {"state": "closed", "merged_at": "2026-12-01T00:00:00Z",
+                        "closed_at": "2026-12-01T00:00:00Z", "merge_commit_sha": "aaaaaaa"},
+    "example/beta#2": {"state": "closed", "merged_at": null, "closed_at": "2026-12-02T00:00:00Z"},
+    "example/gamma#3": {"state": "open", "merged_at": null},
+    "example/delta#4": {"state": "closed", "merged_at": "2026-12-04T00:00:00Z",
+                        "closed_at": "2026-12-04T00:00:00Z", "merge_commit_sha": "ddddddd"}
+  },
+  "issues": [
+    {"number": 7, "state": "closed",
+     "body": "<!-- asm_external dependency tracking: example/beta#2 -->\nearlier text"},
+    {"number": 9, "state": "open",
+     "body": "<!-- asm_external dependency tracking: example/delta#4 -->\nearlier text"},
+    {"number": 12, "state": "open",
+     "body": "<!-- asm_external dependency tracking: example/delta#4 -->\na later copy"},
+    {"number": 3, "state": "open", "body": "an unrelated issue that mentions example/alpha#1"}
+  ]
+}

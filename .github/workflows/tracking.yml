@@ -1,0 +1,54 @@
+name: Dependency tracking
+
+# The weekly job of PLAN.md ("Tracking branch dependencies"): every PR that a pinned dependency
+# waits on (DEPENDENCIES.md and the `TRACKING:` breadcrumbs) is queried, and once one is merged
+# or closed, an issue "Switch dependency X back to main" is opened or updated. The logic is in
+# scripts/tracking.py. On every PR, the script's offline tests run, and the script itself runs
+# in dry-run mode: it checks the table against the breadcrumbs and queries the PRs, but changes
+# nothing.
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Offline tests of the tracking script
+        run: tests/tracking/run.sh
+
+      - name: Dry run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/tracking.py --dry-run --repo "${{ github.repository }}"
+
+  track:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Query the tracked PRs and open or update issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/tracking.py --repo "${{ github.repository }}"

@@ -1,0 +1,13 @@
+skip: Epsilon (example/epsilon#5): not yet depended on
+skip: Zeta (no PR): not yet required
+track: Alpha: example/alpha#1 (lakefile.lean:8)
+track: Beta: example/beta#2 (lakefile.lean:9)
+track: Delta: example/delta#4 (lakefile.lean:11)
+track: Gamma: example/gamma#3 (lakefile.lean:10)
+example/alpha#1: merged
+  would open an issue: Switch dependency Alpha back to main
+example/beta#2: closed
+  would reopen issue #7: Switch dependency Beta back to main
+example/delta#4: merged
+  would update issue #9: Switch dependency Delta back to main
+example/gamma#3: open
