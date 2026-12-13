@@ -400,15 +400,29 @@ the callee-saved registers, and asserts the results and the preserved state.
   test vectors.
 - The assembly is the unedited output of a pinned `clang` version with
   `-O2 -fno-asynchronous-unwind-tables -S` on a pinned reference C source, committed as
-  `siphash13.s` and read with `include_asm`. It is about 100 straight-line instructions of adds,
-  xors and rotates. "Unedited" describes the input file. `include_asm` rejects directives it does
-  not understand rather than dropping them.
-- The proof is `by asm_vcgen <;> grind`. Clang reorders commutative operations, which is exactly
-  what `grind`'s AC normalization handles.
+  `siphash13.s` and read with `include_asm`. It is 86 straight-line instructions of adds,
+  xors, rotates and one `shrd`. "Unedited" describes the input file. `include_asm` rejects
+  directives it does not understand rather than dropping them, and accepts the tabs compilers emit.
+- The proof is `by asm_vcgen <;> grind`, with one lemma about `shrd`. Clang does more than reorder
+  commutative operations: it merges a rotate with an xor into `shrd`, and drops a final-round
+  update whose two copies cancel in the output. `grind` handles both, given the `shrd` lemma.
 
-A spike in milestone 4 confirms which kernel-checked closer (`grind`, `ac_rfl`, `simp` with `ac_nf`) works and how fast,
-on the 1-3 and 2-4 variants. If the full hash is too slow, the fallback is xxHash64's avalanche
-plus a SWAR popcount. The example then states the instruction count next to the one-line proof.
+A spike (December 2026, clang 15.0.7) settled the closer, on a hand-stepped proof:
+- `grind -lia -linarith` closes SipHash-1-3 in 2.7 s, with default heartbeats; plain `grind`
+  takes 48 s. Both the ring solver (for `+`) and the AC solver (for `^^^`) are needed.
+- `ac_rfl` cannot work (the cancellation is not an AC fact), and `ac_nf`, `simp` with AC lemmas,
+  and `bv_omega` time out or fail.
+- SipHash-2-4 (128 instructions) did not close with any closer in 20 minutes, so the example uses
+  1-3 only.
+
+The spike also found Kraken work that milestone 3 needs:
+- `kstep` gets stuck on shifts and rotates with an immediate count, because the count stays a local
+  `have` that its simp set never substitutes;
+- the parser rejects tabs;
+- `stripDirectives` silently drops unknown directives.
+
+These go to Kraken as small upstream PRs, tracked in `DEPENDENCIES.md`. `asm_vcgen` carries a
+workaround until they land.
 
 ### 3. Invented by an agent: an inverse square root and a cube root
 
