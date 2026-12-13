@@ -5,16 +5,14 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternal.Spec
+public import AsmExternal.Certify
+public meta import AsmExternal.Certify
 public meta import Lean.Compiler.ExternAttr
-public meta import Lean.Compiler.ImplementedByAttr
 public meta import Lean.Compiler.NameMangling
-public meta import Lean.Util.CollectAxioms
-public meta import Lean.Meta.Eval
 public meta import Lean.Elab.InfoTree.Main
 public meta import Lean.Elab.Term
 public meta import AsmExternal.Spec
-public meta import Kraken.X64.PrintATT
+public meta import AsmExternal.Emit
 
 /-!
 # The `@[asm_extern spec]` attribute
@@ -24,12 +22,22 @@ theorem foo_spec : AsmExternal.Implements prog "foo" foo_prototype := ...
 @[asm_extern foo_spec] def foo := foo_prototype
 ```
 
-checks that `foo_spec` is a `sorry`-free theorem stating `Implements prog entry f` (or
+checks that `foo_spec` is a theorem that depends only on the standard axioms (`propext`,
+`Classical.choice`, `Quot.sound`), stating `Implements prog entry f` (or
 `Implements (stack := d) prog entry f`, with `d` a numeral at most `maxStack`) for the canonical
-calling-convention instance of `foo`'s type and an `f` definitionally equal to `foo`. It then marks
-`foo` as `@[extern "asm_extern_<foo>"]` and records the assembly for `prog` (printed by
-`Kraken.X64.toATT`, with `asm_extern_<foo>` a global alias of `entry`) in the environment, where the
-Lake facet `asm_extern.o` picks it up and assembles it.
+calling-convention instance of `foo`'s type and an `f` definitionally equal to `foo`. It then
+freezes the program to a literal and adds, with forced kernel checking (`AsmExternal.Certify`):
+- `foo._asm_frozen : prog = <literal> ∧ entry = "<entry>"`;
+- `foo._asm_subset : IntProfile.admits <literal> "<entry>" = true` (the integer profile);
+- `foo._asm_layout : WellFormedLayout <literal>`;
+- `foo._asm_verified : Certified <literal> "<entry>" foo d`, the certificate, whose axioms are
+  audited.
+
+Finally it marks `foo` as `@[extern "asm_extern_<foo>"]` and records assembly source for the
+literal read back from the certificate's type, which the Lake facet `asm_extern.o` assembles. The
+source is printed by the emitter `AsmExternal.Emit.emit`, which defines the hidden symbol
+`asm_extern_<foo>` at the entry and names every label `.Lasm_extern_<foo>_<k>`. The object
+check (`AsmExternal.ObjCheck`) is not yet run on it (PR 1e).
 -/
 
 open Lean Meta
@@ -53,34 +61,6 @@ meta initialize asmExternExt : SimplePersistentEnvExtension Entry (Array Entry) 
     addImportedFn := fun _ => #[]
   }
 
-/-- Axioms a spec may depend on. Anything else (for example `Lean.ofReduceBool`) is reported. -/
-meta def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
-
-/-- Modules whose compiled code we trust to agree with their definitions. -/
-meta def trustedRoots : List Name := [`Init, `Std, `Lean, `Kraken]
-
-meta def isTrusted (env : Environment) (n : Name) : Bool :=
-  match env.getModuleIdxFor? n with
-  | some idx => trustedRoots.contains (env.header.moduleNames[idx.toNat]!).getRoot
-  | none => false
-
-/-- A constant reachable from `e` (through definition bodies), outside the trusted modules, whose
-compiled code may differ from its definition because of `@[implemented_by]` or `@[extern]`.
-
-The assembly is obtained by *evaluating* `toATT prog`, so without this check
-`@[implemented_by evil] def prog := good` would link `evil` while the proof is about `good`. -/
-meta def findOverride? (env : Environment) (e : Expr) : Option Name := Id.run do
-  let mut todo := e.getUsedConstants
-  let mut seen : NameSet := {}
-  while h : 0 < todo.size do
-    let n := todo[todo.size - 1]
-    todo := todo.pop
-    if seen.contains n || isTrusted env n then continue
-    seen := seen.insert n
-    if (Compiler.getImplementedBy? env n).isSome || isExtern env n then return some n
-    if let some (.defnInfo d) := env.find? n then todo := todo ++ d.value.getUsedConstants
-  return none
-
 /-- The `SysVScalar` instance for a supported Lean type. -/
 meta def scalarInst? (ty : Expr) : MetaM (Option Expr) := do
   let ty ← whnfR ty
@@ -90,21 +70,23 @@ meta def scalarInst? (ty : Expr) : MetaM (Option Expr) := do
      (``Bool, ``instSysVScalarBool)]
   return table.find? (fun (t, _) => ty.isConstOf t) |>.map (mkConst ·.2)
 
-/-- The canonical `SysVFn` instance for `ty`, and its arity. Throws if `ty` is unsupported. -/
-meta partial def canonicalFnInst (ty : Expr) : MetaM (Expr × Nat) := do
+/-- The canonical form of the function type `ty` (with the supported scalar types as constants),
+its canonical `SysVFn` instance, and its arity. Throws if `ty` is unsupported. -/
+meta partial def canonicalFnInst (ty : Expr) : MetaM (Expr × Expr × Nat) := do
   let ty ← whnfR ty
-  if let .forallE _ a b _ := ty then
+  if let .forallE n a b bi := ty then
     if b.hasLooseBVars then
       throwError "asm_extern: dependent function types are not supported:{indentExpr ty}"
     let some ia ← scalarInst? a
       | throwError "asm_extern: unsupported argument type{indentExpr a}\n\
           Supported: UInt8, UInt16, UInt32, UInt64, Bool."
-    let (ib, n) ← canonicalFnInst b
-    return (mkAppN (mkConst ``instSysVFnArg) #[a, b, ia, ib], n + 1)
+    let a ← whnfR a
+    let (b, ib, k) ← canonicalFnInst b
+    return (.forallE n a b bi, mkAppN (mkConst ``instSysVFnArg) #[a, b, ia, ib], k + 1)
   let some i ← scalarInst? ty
     | throwError "asm_extern: unsupported result type{indentExpr ty}\n\
         Supported: UInt8, UInt16, UInt32, UInt64, Bool."
-  return (mkAppN (mkConst ``instSysVFnRet) #[ty, i], 0)
+  return (ty, mkAppN (mkConst ``instSysVFnRet) #[ty, i], 0)
 
 /-- The stack budget `e` of `spec`, which must be a raw natural-number literal `n` or exactly
 `@OfNat.ofNat Nat n (instOfNatNat n)` with `n` a raw literal. Any other instance is rejected: a
@@ -124,26 +106,14 @@ meta def stackBudget (spec : Name) (e : Expr) : MetaM Nat := do
 /-- The C symbol for the assembly implementation of `decl`. -/
 meta def symbolFor (decl : Name) : String := decl.mangle "asm_extern_"
 
-/-- The assembler source for `prog`, exporting `entry` as `sym`. -/
-meta def asmSource (decl : Name) (sym entry body : String) : String :=
-  s!"/* Generated by @[asm_extern] for `{decl}`. */
-  .text
-  .p2align 4
-{body}
-  .globl {sym}
-  .type {sym}, @function
-  .set {sym}, {entry}
-  .section .note.GNU-stack,\"\",@progbits
-"
-
 meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let env ← getEnv
   let some (.defnInfo info) := env.find? decl
     | throwError "asm_extern: `{decl}` must be a definition"
   unless info.levelParams.isEmpty do
     throwError "asm_extern: `{decl}` must not be universe polymorphic"
-  -- Theorems imported from a `module` are not `thmInfo`s, so we instead check that `spec` is a proof
-  -- and (below) that it is not itself an axiom.
+  -- Theorems imported from a `module` are exported as axioms, so we check that `spec` is a proof
+  -- and that it was not originally declared as an axiom.
   let some thm := env.find? spec | throwError "asm_extern: unknown constant `{spec}`"
   unless thm.levelParams.isEmpty do
     throwError "asm_extern: `{spec}` must not be universe polymorphic"
@@ -156,7 +126,12 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   unless d ≤ maxStack do
     throwError "asm_extern: the stack budget in `{spec}` is {d} bytes, but at most {maxStack} \
       bytes (the red zone) are supported"
-  let (canonical, arity) ← canonicalFnInst info.type
+  checkKernelEnabled
+  if thm matches .axiomInfo _ then
+    unless getOriginalConstKind? env spec matches some .thm do
+      throwError "asm_extern: `{spec}` is an axiom"
+  auditAxioms spec
+  let (canonTy, canonical, arity) ← canonicalFnInst info.type
   if arity > 6 then
     throwError "asm_extern: `{decl}` takes {arity} arguments, but only 6 fit in registers"
   unless ← isDefEq α info.type do
@@ -167,26 +142,24 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   unless ← withTransparency .all <| isDefEq f (mkConst decl) do
     throwError "asm_extern: `{spec}` is about{indentExpr f}\n\
       which is not definitionally equal to `{decl}`"
-  let axioms ← collectAxioms spec
-  if axioms.contains ``sorryAx then
-    throwError "asm_extern: `{spec}` depends on `sorry`"
-  if axioms.contains spec then
-    throwError "asm_extern: `{spec}` is an axiom"
-  let extra := axioms.filter (!standardAxioms.contains ·)
-  unless extra.isEmpty do
-    logWarning m!"asm_extern: `{spec}` depends on the non-standard axioms {extra.toList}"
-  for e in [prog, entry] do
-    if let some n := findOverride? (← getEnv) e then
-      throwError "asm_extern: the program in `{spec}` depends on `{n}`, whose compiled code may \
-        differ from its definition (`@[implemented_by]` or `@[extern]`)"
-  let entry ← unsafe evalExpr String (mkConst ``String) entry
-  let body ← unsafe evalExpr String (mkConst ``String) (mkApp (mkConst ``Kraken.X64.toATT) prog)
+  -- The freeze, the subset, the layout and the certificate, all checked by the kernel.
+  let (cert, v) ← certify decl spec canonTy canonical prog entry d
+  -- Emit from the literal in the certificate's type, decoded syntactically; the evaluated value
+  -- is only used for a sanity check.
+  let (w, entry) ← readCertificate cert
+  unless decide (w = v) do
+    throwError "asm_extern: internal error: the decoded literal differs from the evaluated program"
+  -- Print with the emitter (`AsmExternal.Emit`): it admits the program again and names every
+  -- label `.L<sym>_<k>`, so no label text of the program reaches the assembler.
   let sym := symbolFor decl
+  let src ← match Emit.emit sym decl.toString (← getEnv).mainModule.toString w entry with
+    | .ok src => pure src
+    | .error e => throwError "asm_extern: the emitter rejects the certified program: {e}"
   let externData : ExternAttrData := { entries := [.standard `all sym] }
   match externAttr.setParam (← getEnv) decl externData with
   | .ok env => setEnv env
   | .error msg => throwError "asm_extern: {msg}"
-  modifyEnv (asmExternExt.addEntry · (sym, asmSource decl sym entry body))
+  modifyEnv (asmExternExt.addEntry · (sym, src))
 
 meta initialize registerBuiltinAttribute {
   name := `asm_extern
@@ -197,7 +170,11 @@ meta initialize registerBuiltinAttribute {
     unless kind == .global do throwError "asm_extern: attribute must be global"
     let spec ← Elab.realizeGlobalConstNoOverloadWithInfo stx[1]
     -- Inspect bodies even when they are not exported from a `module`.
-    withoutExporting (addAsmExtern decl spec).run'
+    -- On any error, drop every declaration and entry the attribute added (the certificate
+    -- included), so that a rejected `foo` leaves no `foo._asm_verified` behind.
+    let env ← getEnv
+    try withoutExporting (addAsmExtern decl spec).run'
+    catch e => setEnv env; throw e
 }
 
 end AsmExternal

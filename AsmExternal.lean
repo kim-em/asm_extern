@@ -7,9 +7,12 @@ module
 public import AsmExternal.Spec
 public import AsmExternal.Layout
 public import AsmExternal.NonVacuity
+public import AsmExternal.Certificate
+public import AsmExternal.Freeze
+public import AsmExternal.Subset
+public import AsmExternal.Certify
 public import AsmExternal.Attr
 public import AsmExternal.Include
-public import AsmExternal.Subset
 public import AsmExternal.Access
 public import AsmExternal.Emit
 public import AsmExternal.ObjCheck
