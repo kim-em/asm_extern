@@ -27,7 +27,7 @@ inc:
   ret⸩
 
 theorem inc_spec : Implements prog "inc" inc_prototype := by
-  refine Implements.intro 0 (by decide) fun R ra => ?_
+  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   sym => kstep; tactic =>

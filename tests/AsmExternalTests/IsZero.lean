@@ -35,7 +35,7 @@ private theorem setWidth_replaceLow (r : BitVec 64) (b : BitVec 8) :
   omega
 
 theorem isZero_spec : Implements prog "is_zero" isZero_prototype := by
-  refine Implements.intro 0 (by decide) fun R ra => ?_
+  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   sym => kstep; tactic =>
