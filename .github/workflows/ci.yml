@@ -114,6 +114,23 @@ jobs:
           git diff --exit-code examples/SipHash/siphash13.s
       # ---- end of example 2 -------------------------------------------------------------------
 
+      # ---- Example 3: the challenge (Challenge/README.md) --------------------------------------
+      # The setup files fail with exactly the expected messages (the attribute rejects a spec that
+      # is not proved); the checker accepts the completed fixture of tests/challenge/ in a fresh
+      # environment (.lake/check/), linked-image check included; and the benchmark runs on it.
+      - name: "Example 3: setup files"
+        run: tests/challenge/setup.sh
+
+      - name: "Example 3: the checker on the completed fixture"
+        run: lake exe check --fixture
+
+      - name: "Example 3: the benchmark on the completed fixture"
+        working-directory: .lake/check
+        run: |
+          Challenge/bench/run.sh rsqrt --cpu 1
+          Challenge/bench/run.sh cbrt --cpu 1
+      # ---- end of example 3 -------------------------------------------------------------------
+
       # The `USize` routines of the checked test executable (docs/soundness.md §13): retained in
       # the image, and a caller prototype over `uint64_t` rather than `size_t` is rejected.
       - name: USize image fixtures
