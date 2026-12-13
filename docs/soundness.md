@@ -323,6 +323,27 @@ part of B7 (§3.3) and of the supported configuration (§3.4): the build checks 
 in the C configuration probe, and the attribute refuses `USize` signatures when the elaborating
 Lean reports `System.Platform.numBits ≠ 64`. Fixtures pass and return values with bit 63 set.
 
+*As implemented (PR 1g).* The instance and both lemmas are in `AsmExternal/Spec.lean`. The
+manifest's scalar types (`AsmExternal/Manifest.lean`) include `USize`: Lean type `USize`, C type
+`size_t`, final type `USize`, and canonical instance `instSysVScalarUSize`. The canonical instance
+builder (`Signature.fnInst`, shared by the attribute and the reader) passes that instance as the
+`SysVScalar` argument of `instSysVFnArg` or `instSysVFnRet`. Its width is the literal `64`
+(`SysVScalar.width USize = 64` holds by `rfl`), so neither the certificate's type (§5.1) nor the
+reader's rebuilt type mentions `numBits`. The attribute refuses a signature that contains `USize`
+unless `System.Platform.numBits` is 64 in the elaborating process. The testing option
+`asm_extern.testing.assume32Bit` simulates a 32-bit platform for the fixture, and can only make
+the check stricter. The configuration check (§3.4) requires that the probe's `size_t` is 64 bits,
+and that the toolchain's runtime, which Lake runs on and which images link, reports
+`numBits = 64`. That runtime's `lean_system_platform_nbits` returns the constant 64 [observed,
+disassembled, `v4.37.0-rc2`].
+
+A consequence of the encoding, which the design intends: a proof about a `USize` routine must
+hold at both widths, since `Implements` has no `numBits = 64` hypothesis. So only functions whose
+zero extension does not depend on the width can be proved. That includes the bitwise operations,
+comparisons and `toUInt64`. `x + y` wraps at `2^numBits`, which an `addq` does not do at 32 bits,
+so `Implements` for it is not provable. The fixtures (`tests/AsmExternalTests/USizeRoutines.lean`)
+prove `x ^^^ y` and `x.toUInt64`.
+
 ---
 
 ## 3. Non-vacuity, and the bridge to a real call
@@ -485,6 +506,16 @@ package and, in the image check, for every package that contributes an object to
   it requires the hash recorded by the facet (§8.3). An object restored from a cache, or built
   under different options, is caught by these hashes; nothing is deleted. The facet also adds the
   effective compiler arguments, with `-dumpmachine`, to its own trace.
+
+*As implemented (PR 1g), the `size_t` probe.* The probe includes `<stddef.h>`, the header from
+which `lean/lean.h` takes `size_t`, and `static_assert`s `sizeof(size_t) * CHAR_BIT == 64` on
+that `size_t`, not on the compiler's `__SIZE_TYPE__` macro. It then includes `lean/lean.h`, so
+the toolchain's header must also compile under the library's flags. A `size_t` narrower than the
+pointers (fixture: `-D__SIZE_TYPE__=unsigned int`, which keeps 64-bit pointers) fails at that
+assertion. Right after the probe, the check requires `System.Platform.numBits = 64` as the
+toolchain's runtime reports it (Lake runs on the runtime that images link, §2.4). The value goes
+into the configuration record. The fixture sets `ASM_EXTERN_TESTING_ASSUME_32BIT`, a testing
+variable that can only make the check fail.
 
 *As implemented (PR 1e).* The check runs in the `asm_extern.read` library facet on every build,
 after the library's modules are elaborated and before the reader runs; nothing is assembled before
@@ -1777,6 +1808,15 @@ record, is of those bytes. Deviations from the text above, all conservative:
   `replay.json` does not collide with a record. A shared library whose library has `moreLinkLibs`
   or whose package has extern libraries is rejected, as for executables. Before a check runs,
   the target's directory is removed, so a check that fails leaves no record.
+- **`LIB:shared` and the libraries it imports.** Lake's own link of a shared library
+  (`LeanLib.recBuildShared`) also links the shared libraries of the libraries that its modules
+  import. The checked link does not do this, on purpose. It links only the native objects of the
+  library's own modules, which are the modules it scans, recompiles and checks. A call from the
+  checked shared library into an imported library's code is therefore a call into another
+  component (§9.4), outside the guarantee. For a routine, that call is a reference to an
+  `asm_extern_*` symbol that the image does not define, and the image check rejects it (§9.4).
+  To cover such a routine, link its module into the same component, for example in an
+  executable that imports both libraries.
 
 ### 9.4 Binding, and what is diagnosed
 
@@ -1883,9 +1923,14 @@ directly, then the checker on its request): the supported Lake invocation reject
 - The result is INTEGER, in `rax`.
 - Non-polymorphic. No dependent arrows. The type is matched after `whnfR` (so reducible aliases
   are fine).
-- *As implemented (PR 1e):* `USize` is not yet accepted. Its row needs the width argument of
-  §2.4 in the canonical instance builder and its *(build)* fixture with bit 63 set; until then a
-  `USize` argument or result is an unsupported type.
+- *As implemented (PR 1g):* `USize` is accepted, with the row above. The canonical instance
+  builder uses the zero-extension instance of §2.4, of width 64. The C type is `size_t` in each
+  check: in the manifest's expected prototype, in the prototype that the reader derives from the
+  final signature (part 2, where `USize` is the final type), in the facet's check of the C file
+  (part 3), and in the image check's check of every caller's prototype (§9.3). On LP64,
+  `uint64_t` has the same width but is another C type, and a prototype that uses it is rejected.
+  Before any of these, the attribute requires `System.Platform.numBits = 64` (§2.4). (In PR 1e
+  `USize` was still rejected as an unsupported type.)
 
 **Expected lowered signature.** From the type alone (not from options), the attribute computes the
 parameter list `(lean, c, borrow)`, where `borrow` is true exactly when the binder type is marked
@@ -2192,7 +2237,7 @@ check"):
 | | high-byte register | `…: `%ah`, `%bh`, `%ch` and `%dh` are not supported` |
 | | immediate out of range (`addb $300, %al`) | `…: immediate 300 does not fit in 8 bits` |
 | types | 7 arguments | `asm_extern: `foo` takes 7 integer arguments; at most 6 are passed in registers` |
-| | `USize` argument and result with bit 63 set *(build)* | the call returns the expected value |
+| | `USize` argument and result with bit 63 set *(build)* | the call returns the expected value. *(As implemented, PR 1g: `tests/AsmExternalTests/USizeRoutines.lean` proves `Implements` for `usizeXor : USize → USize → USize` and `usizeToUInt64 : USize → UInt64`. `asm_extern_demo` calls them with bit 63 set, and CI runs the image-checked copy. `tests/usize/imagecheck.sh` checks that both are retained routines of the checked image, and that a caller that declares one over `uint64_t` is rejected. `tests/reader-fixture` has the `size_t` probe, `numBits` and C-prototype cases. `tests/AsmExternalTests/Errors.lean` checks the attribute's refusal on a 32-bit platform, simulated)* |
 | correspondence | *(build)* `asm_extern.testing.jointFault`: the attribute changes one operand in both the manifest's `program` and `source` | reader: `asm_extern: the certificate type of `foo` does not match its manifest (directive 2)`. The source-only fault is the object-check row below |
 | | *(build)* a manifest whose `prototype` is not `foo`'s value | reader: `asm_extern: `foo` is defined as `P'`, but its manifest records the prototype `P`` |
 | | *(build)* a module where `asm_extern.testing.dropCertificate` omits both `_asm_verified` and `_asm_manifest` but keeps the extern | reader: `asm_extern: `foo` is registered as `asm_extern_foo` but has no certificate` |
@@ -2287,7 +2332,7 @@ must discharge it (§17). None is left to "later".
 | checked link invocation (§3.4) | the link performed by the image check, input hashes, recompiled caller objects, the incompatible→clean fixture | 1f (done, §3.4; with the toolchain's LLD) |
 | replay binding (§5.5) | match the record's inventory and transitive `.olean` hashes to the image's build; record the ELF digest | 1f (done, §5.5) |
 | image check, binding, CET (§9.3–9.5) | all of it, including the SHSTK note | 1f (done, §9.3–9.5) |
-| `USize` (§2.4, §10) | accept `USize` arguments and results (the width argument in the canonical instance builder, the `size_t` probe) with the bit-63 fixture of §13 | 1g. Milestone 1 stays open until it lands; until then, the attribute rejects `USize` as an unsupported type, so nothing is claimed for it |
+| `USize` (§2.4, §10) | accept `USize` arguments and results (the width argument in the canonical instance builder, the `size_t` probe) with the bit-63 fixture of §13 | 1g (done, §2.4, §3.4, §10, §13). With it, milestone 1 is complete |
 | Q18: an independent kernel for replay | not part of milestone 1 | — |
 
 ---
@@ -2347,7 +2392,7 @@ This is too much for one PR, and some parts can only be built once others exist.
 is the one the confirmation review proposed. Each PR keeps CI green, lands with the fixtures for
 the checks it adds (no fixture lands before its check), and earns exactly the claim in its last
 column. The milestone-1 guarantee of §1 is claimed only after 1f, and for `USize` only after 1g; milestone 1
-is complete after 1g.
+is complete after 1g. *All seven PRs have landed with 1g, and milestone 1 is complete.*
 
 | PR | Content | Claim it earns |
 |---|---|---|
@@ -2357,4 +2402,4 @@ is complete after 1g.
 | **1d. Emitter and standalone object check** | `Emit.lean` with `.hidden` and `.L` labels; `asm_extern_objcheck` with the comparison representation and the physical layout, tested on unit inputs; `imm_interp_congr`; Q13; the source-only emitter-fault fixture and the alias fixtures | The object checker accepts exactly the objects that match a given literal, on unit inputs. No public status: nothing yet ties its input to an audited certificate |
 | **1e. Reader integration, correspondence, configuration** | `asm_extern_read` (§8.2–8.3) replacing the cast, with the proof-policy and prototype checks; module-format part selection; the expected-object records, evidence produced by objcheck after comparison, and the `ld -r` member records; signature checks (§10, all three parts); the configuration checks of §3.4; `include_asm`'s directive table, `inputs`, `extraDepTrace` and the `needs` setup; fixtures 7, 8a–8c, 9a–9b, the correspondence rows (joint fault, prototype mismatch, missing pair, reserved prefix, forbidden-axiom triple), the reader rows and the configuration rows other than incompatible→clean | **Object-checked**: the facet's object for each routine matches the literal of a certificate that passed the reader's audit, built in the supported configuration |
 | **1f. Image, binding, CET, replay binding** | `asm_extern_imagecheck` and `lake run asm_extern_imagecheck`, with the checked link invocation (input hashes, recompiled caller objects, the incompatible→clean fixture), link-map provenance and the ELF checks of §9.3; binding (§9.4) and its fixtures; the SHSTK note with the empty-object, `ld -r` and forced-link tests (§9.5); binding the replay record to an image's inventory, transitive `.olean` hashes and ELF digest; the end-to-end fixture against this repository's `AsmExternal`; the manual's account of the three build levels | **Image-checked**: the guarantee of §1, for images that pass. **Replay-checked** for an image whose exact inventory and `.olean` inputs were replayed against the pinned modules |
-| **1g. `USize`** | `USize` arguments and results (§2.4, §10): the width argument in the canonical instance builder, the `size_t` probe, the bit-63 fixture of §13 | The guarantee of §1 for routines with `USize` in their signature. Milestone 1 is complete after this PR |
+| **1g. `USize`** | `USize` arguments and results (§2.4, §10): the width argument in the canonical instance builder, the `size_t` probe, the bit-63 fixture of §13. *(Done: also the attribute's `numBits` refusal, and the `numBits` check of the configuration, §2.4, §3.4)* | The guarantee of §1 for routines with `USize` in their signature. Milestone 1 is complete after this PR |

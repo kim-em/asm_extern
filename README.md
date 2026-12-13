@@ -47,8 +47,8 @@ Pre-release. This is a port of a working prototype to Lean `v4.37.0-rc2`; the so
 proof automation and documentation described in [PLAN.md](PLAN.md) are still to come. Progress is
 tracked in [STATUS.md](STATUS.md), and branch dependencies in [DEPENDENCIES.md](DEPENDENCIES.md).
 
-Milestone 1 (soundness closure) is open; the remaining item is `USize` signatures (PR 1g). What
-holds so far is a theorem in Kraken's model about a
+Milestone 1 (soundness closure) is complete, `USize` signatures included (PR 1g). What holds is
+a theorem in Kraken's model about a
 literal program; an object check, on every build, of each routine's object file against the
 literal of a certificate that the reader audited, built in the supported configuration; an image
 check of the linked executable or shared library, when you run it; and a logical replay of the
@@ -174,9 +174,19 @@ Known limitations:
   transfers to the routine's symbol. A `@[csimp]` lemma or `@[implemented_by]` added in a later
   module can redirect source-level calls; the attribute's override check is hygiene only.
 - `include_asm` files are tracked per library, not per module (see the manual below).
+- **`USize` proofs hold at both platform widths.** `USize` is encoded as its zero extension to
+  64 bits, and the kernel cannot reduce `System.Platform.numBits`, so a `USize` spec must be true
+  at 32 bits too. Bitwise operations, comparisons and `toUInt64` can be proved, but wrapping
+  arithmetic such as `x + y` cannot (`docs/soundness.md` §2.4). A `USize` signature is accepted
+  only where `System.Platform.numBits = 64`, and the configuration check requires a 64-bit
+  `size_t`.
+- **A checked `LIB:shared` links only its own modules.** Lake's own link of a shared library also
+  links the shared libraries of the libraries it imports. The checked link does not, so calls
+  into those libraries are calls into another component. A reference to a routine of an
+  imported module is rejected (`docs/soundness.md` §9.3).
 
-Only x86-64 Linux (ELF) is supported, with `UInt8`, `UInt16`, `UInt32`, `UInt64` and `Bool`
-arguments (at most six) and results.
+Only x86-64 Linux (ELF) is supported, with `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` and
+`USize` arguments (at most six) and results.
 
 ## Trusted base (milestone 1)
 
@@ -193,7 +203,7 @@ arguments (at most six) and results.
 | LLVM's disassembler (`llvm-objdump`, `llvm-readobj` 15) | decodes each routine's object for the object check |
 | The `@[asm_extern]` attribute, the `asm_extern.read` and `asm_extern.o` facets, `asm_extern_read`, `asm_extern_objcheck`, `lake run asm_extern_imagecheck` and `asm_extern_imagecheck`, `lake run asm_extern_replay` and `asm_extern_replay` | each could wrongly accept. (The subset check is not in this row: the kernel evaluates it on the literal) |
 | Lean's compiler, including its call-site substitutions | which Lean calls of `foo` compile to a call of the assembly |
-| Lean's C ABI for `UInt8`–`UInt64` and `Bool` | maps arguments and results to registers |
+| Lean's C ABI for `UInt8`–`UInt64`, `Bool` and `USize` (as `size_t`) | maps arguments and results to registers. For `USize`, that the runtime's `System.Platform.numBits` is 64 (the attribute and the configuration check test it, and the probe tests that `size_t` is 64 bits) |
 | No other code in the image writes the routine's bytes, or what reaches it, at run time | the image check shows what the file maps, not what the process does later: any FFI or C linked into the image could patch the routine (with `mprotect`, say), and so could a function that an inline extern pattern calls. The reader's inline guard is a token and parenthesis filter, not a C parser: it rejects braces, `;`, string and character literals, `#` other than `#N`, preprocessor and attribute keywords, `asm`, `typeof` and unbalanced parentheses, so a pattern cannot add file-scope C or name a routine in pieces; an expression it allows can still call functions with side effects (`docs/soundness.md` §8.3) |
 | A real call meets Kraken's `SysV.Call`, including that the `d ≤ 128` bytes below `rsp` (the red zone) are usable by the callee | the call precondition assumes it |
 
@@ -258,8 +268,11 @@ For tampered build state (outside §1.1), the defence is to do all three from a 
 
 **Declaring a routine.** `@[asm_extern foo_spec] def foo := P` requires `foo` to be defined as its
 executable prototype: a constant `P` (or its eta-expansion), of a type with 1 to 6 arguments of
-type `UInt8`, `UInt16`, `UInt32`, `UInt64` or `Bool` (optionally borrowed, `@&`), and a result of
-one of these types. The certificate is about `foo`, and so about `P`.
+type `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` or `USize` (optionally borrowed, `@&`), and a
+result of one of these types. `USize` is accepted only when `System.Platform.numBits` is 64, and
+its spec is about the zero extension to 64 bits (`Holds r x` is `r = x.toUInt64`), so it must hold
+at both platform widths (see the limitations above). The certificate is about `foo`, and so about
+`P`.
 
 **`include_asm`.** `include_asm "f.s"` reads a file relative to the Lean file. It accepts what C
 compilers print around a single routine: before the entry label (the first label), `.text`,
