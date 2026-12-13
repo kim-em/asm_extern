@@ -39,6 +39,9 @@ theorem umax_spec : Implements prog "umax" umax_prototype := by
     · rw [ite_eq_right (by simp only [BitVec.unsigned]; bv_omega)]
     · rw [ite_eq_left (by simp only [BitVec.unsigned]; bv_omega)]
 
+/-- The program is in the integer profile (checked by the kernel). -/
+theorem umax_admits : IntProfile.admits prog "umax" = true := by decide +kernel
+
 @[asm_extern umax_spec] def umax := umax_prototype
 
 end AsmExternalTests.Max

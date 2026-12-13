@@ -38,6 +38,9 @@ theorem double_spec : Implements prog "double" double_prototype := by
     intro x hx
     rw [hx]
 
+/-- The program is in the integer profile (checked by the kernel). -/
+theorem double_admits : IntProfile.admits prog "double" = true := by decide +kernel
+
 @[asm_extern double_spec] def double := double_prototype
 
 end AsmExternalTests.Double

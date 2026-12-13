@@ -38,6 +38,9 @@ theorem inc_spec : Implements prog "inc" inc_prototype := by
   · simp (config := { zetaDelta := true }) [argRegs, inc_prototype, BitVec.add_comm,
       ← UInt64.toBitVec_inj]
 
+/-- The program is in the integer profile (checked by the kernel). -/
+theorem inc_admits : IntProfile.admits prog "inc" = true := by decide +kernel
+
 @[asm_extern inc_spec] def inc := inc_prototype
 
 end AsmExternalTests.Inc
