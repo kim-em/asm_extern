@@ -9,6 +9,7 @@ import Kraken.Tactics
 import Kraken.X64.Sep
 public import AsmExternalTests.Inc
 import all AsmExternalTests.Inc
+public import AsmExternalTests.USizeRoutines
 
 /-! # `@[asm_extern]` rejects specs that do not prove the right thing -/
 
@@ -47,10 +48,19 @@ def incNat_prototype (x : Nat) : Nat := x + 1
 /--
 error: asm_extern: unsupported argument type
   Nat
-Supported: UInt8, UInt16, UInt32, UInt64, Bool.
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize.
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def incNat := incNat_prototype
+
+-- `USize` is refused when the elaborating platform is not 64-bit (`docs/soundness.md` §2.4),
+-- simulated by a testing option; `AsmExternalTests.USizeRoutines` accepts the same spec.
+/--
+error: asm_extern: `AsmExternalTests.Errors.usizeXor32` has `USize` in its signature, but this Lean reports `System.Platform.numBits = 32`; `USize` is supported only where it is 64 bits wide
+-/
+#guard_msgs in
+set_option asm_extern.testing.assume32Bit true in
+@[asm_extern USizeRoutines.xor_spec] def usizeXor32 := USizeRoutines.xor_prototype
 
 -- Too many arguments for the argument registers.
 def sum7_prototype (a b c d e f g : UInt64) : UInt64 := a + b + c + d + e + f + g

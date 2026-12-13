@@ -30,7 +30,8 @@ since its certificate (`AsmExternal.Certified`) includes a layout of the frozen 
 The argument and result types are `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` and `USize`, all of
 which Lean passes unboxed in general-purpose registers. Arguments narrower than 64 bits only
 determine the low bits of their register, and the result only needs to be in the low bits of
-`rax`, as in the psABI. (The `@[asm_extern]` attribute does not accept `USize` yet.)
+`rax`, as in the psABI. The `@[asm_extern]` attribute accepts `USize` only where
+`System.Platform.numBits = 64` (`docs/soundness.md` §2.4).
 
 Trusted: Kraken's x64 semantics, and that a real call meets `SysV.Call`, including that the
 `d ≤ 128` bytes below `rsp` (the red zone) are usable by the callee.
