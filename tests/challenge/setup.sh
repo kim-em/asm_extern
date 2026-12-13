@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Kim Morrison
+#
+# The setup files of example 3 do not build as distributed: every unfinished proof is reported, and
+# `@[asm_extern]` rejects a spec that is not proved. Each must fail with exactly the messages in
+# tests/challenge/<name>.expected, elaborated as `lake build` does (with `warningAsError`).
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+lake build AsmExternal Challenge > /dev/null
+failed=0
+for f in Challenge/RSqrt/Fast.lean Challenge/Cbrt/Exact.lean; do
+  expected="tests/challenge/$(basename "$f" .lean).expected"
+  if out="$(lake env lean -DwarningAsError=true "$f" 2>&1)"; then
+    echo "error: $f builds, but it must fail" >&2
+    failed=1
+  elif ! diff -u "$expected" <(printf '%s\n' "$out"); then
+    echo "error: $f fails with other messages than $expected" >&2
+    failed=1
+  else
+    echo "$f: fails with exactly the expected messages"
+  fi
+done
+exit "$failed"
