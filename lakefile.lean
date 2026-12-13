@@ -10,9 +10,11 @@ package asm_external where
   testDriver := "asm_extern_demo"
   leanOptions := #[⟨`warningAsError, true⟩]
 
--- TRACKING: AeneasVerif/kraken#359, #360, #361 and the SSE scalar branch (combined in
--- `kim-em/kraken` `combined/asm-external-m5`); switch to AeneasVerif main once merged (see
--- DEPENDENCIES.md)
+-- The pin is `kim-em/kraken` `combined/asm-external-m5`: #359, #360, #361 and the SSE scalar
+-- branch; switch to AeneasVerif main once all are merged (see DEPENDENCIES.md).
+-- TRACKING: AeneasVerif/kraken#359
+-- TRACKING: AeneasVerif/kraken#360
+-- TRACKING: AeneasVerif/kraken#361
 require Kraken from git "https://github.com/kim-em/kraken" @ "232d7afc99670d62e124346fbc5650803789fac4"
 
 @[default_target] lean_lib AsmExternal
