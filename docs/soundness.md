@@ -2364,6 +2364,21 @@ must discharge it (§17). None is left to "later".
 | `USize` under `numBits = 64` (§2.4) | let canonical `USize` signatures carry `System.Platform.numBits = 64 → Implements …`, checked by the kernel and replay, with the premise discharged for the image by the runtime ABI check (§3.4), so that width-dependent wrapping arithmetic can be proved | milestone 9 (ergonomics) |
 | Q18: an independent kernel for replay | not part of milestone 1 | — |
 
+**Milestone-5 backlog** (`docs/floats.md`). Hardening ideas, recorded and not chased:
+
+| Item | What | When |
+|---|---|---|
+| `float-v1` citations | verify the per-row SDM/APM citations of the SSE rows, as PR 2c did for `int-v1` | a milestone-2-style audit |
+| SSE bitwise | admit `andps`/`xorps`/… once Kraken's `x64-sse-bitwise` is pinned | after it is upstream |
+| integer constant loads | integer instructions with a constant memory source (`andl .LC(%rip), %eax`) | on demand |
+| red-zone stores | stores to the `stack` reservation (unused by `float-v1`) | on demand |
+| aligned constant loads | 16-byte `movaps .LC(%rip)`, which needs an alignment story for the data block | on demand |
+| natural alignment of scalar constants | have the object check require each constant load's target to be aligned to its width (with an aligned section start), replacing assumption B15 (`docs/floats.md` §4) | on demand |
+| `.byte` in `include_asm` | accept `.byte` so that constants can be written in the assembly file rather than as Lean `byteArray` directives (`docs/floats.md` §6.5) | on demand |
+| `Float` | binary64 arguments and results (`docs/floats.md` §3.3) | the follow-up to milestone 5 |
+| SDE difftest | every admitted SSE row under Intel SDE on several CPU models, with MXCSR status flags compared but not required | milestone 2's difftest |
+| FTZ/DAZ at start-up | an image-level check that no `crtfastmath.o`-style constructor changes MXCSR (today excluded by the configuration and link-input rules, `docs/floats.md` §4) | on demand |
+
 ---
 
 ## 16. What was elaborated and measured
