@@ -24,6 +24,13 @@ require Kraken from git "https://github.com/kim-em/kraken" @ "75260379d082e8ceb7
 lean_exe asm_extern_read where
   root := `AsmExternalTools.Read
 
+/-- The linked-image check of `docs/soundness.md` §9.3–9.5:
+`asm_extern_imagecheck <request.json>`, run by `lake run asm_extern_imagecheck` after the checked
+link. (The target has another name than the script.) -/
+lean_exe asm_extern_imagecheck_exe where
+  exeName := "asm_extern_imagecheck"
+  root := `AsmExternalTools.ImageCheck
+
 /-!
 ## The `asm_extern.read` library facet and the `asm_extern.o` module facet
 
@@ -492,6 +499,290 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
     proc { cmd := "ld", args := #["-r", "-o", oFile.toString] ++ objs }
     -- The aggregate holds exactly the checked routines; this writes the member record.
     aggregate evidence
+
+/-! ## The image check and the checked link invocation
+
+`lake run asm_extern_imagecheck TARGET…` (`docs/soundness.md` §3.4, §9.3–9.5), for each target, an
+executable `exe` or the shared library of a library, `lib:shared`:
+1. builds what the target links (the modules' objects and facet aggregates: so the
+   `asm_extern.read` and `asm_extern.o` facets run, with all their checks, in this invocation);
+2. checks the supported configuration (§3.4) for the library of every module linked into the
+   image, which covers each such library's package (every package, library and executable of it)
+   and the root package;
+3. classifies Lake's link inputs: the facet aggregate of a linked module (whose SHA-256 must be the
+   one its member record holds), the C object of a linked module, or another input;
+4. compiles each linked module's C file again, with the toolchain's C compiler and the checked
+   arguments (Lake's own for the module, with `weakLeancArgs` empty), and requires the result to be
+   byte-identical to the object that is linked: an object built under other options, or restored
+   from elsewhere, is caught, and nothing is deleted. (This relies on the compiler being
+   deterministic; if it is not, the check fails closed);
+5. runs the certificate reader on every module linked into the image (not only those an audited
+   library imports: §15), so that every module's reserved extern symbols, inline patterns,
+   certificates and manifests are checked, and their routines and C prototypes are known;
+6. performs the link itself, with Lake's link command for the target (the same arguments, the
+   checked empty flag lists), adding only the linker's diagnostics: the map (`-Map`), the input
+   trace (`--trace`), the discarded sections (`--print-gc-sections`) and the symbol trace of every
+   routine (`-y S`). It records the exact command and the SHA-256 of every input the linker
+   consumed: each caller object, each aggregate, and every archive, shared library and other
+   file;
+7. runs `asm_extern_imagecheck` (the ELF checks, `AsmExternal.ImageCheck`) on the image it linked.
+
+The checked image is `.lake/build/asm_extern/image/<target>/<file>`, not the file Lake links
+itself, and `image.json` beside it is its record. Only an image that passed this is image-checked.
+-/
+
+/-- The routines' symbol prefix. -/
+def symbolPrefix : String := "asm_extern_"
+
+/-- What an image check links. -/
+inductive ImageTarget where
+  | exe (exe : LeanExe)
+  | shared (lib : LeanLib)
+
+def ImageTarget.name : ImageTarget → String
+  | .exe e => e.name.toString
+  | .shared l => s!"{l.name}:shared"
+
+def resolveImageTarget (ws : Workspace) (t : String) : Except String ImageTarget :=
+  match t.dropSuffix? ":shared" with
+  | some l => match ws.findLeanLib? l.toString.toName with
+    | some lib => pure (.shared lib)
+    | none => throw s!"asm_extern_imagecheck: no library `{l}` in the workspace"
+  | none => match ws.findLeanExe? t.toName with
+    | some exe => pure (.exe exe)
+    | none => throw s!"asm_extern_imagecheck: no executable `{t}` in the workspace (a shared \
+        library is named `LIB:shared`)"
+
+/-- The aggregate of module `m` that the `asm_extern.o` facet writes. -/
+def aggregatePath (m : Module) : FilePath :=
+  m.pkg.buildDir / "asm_extern" / m.name.toString / "asm_extern.o"
+
+/-- SHA-256 digests of `files` (by `sha256sum`, in batches). -/
+def sha256Files (files : Array String) : JobM (Array String) := do
+  let mut out := #[]
+  for chunk in (List.range ((files.size + 255) / 256)).map (fun i => files.extract (256 * i) (256 * i + 256)) do
+    let text ← runOut "sha256sum" chunk
+    let lines := (text.splitOn "\n").filter (· ≠ "")
+    unless lines.length == chunk.size do error "asm_extern: sha256sum: unexpected output"
+    out := out ++ (lines.map fun l => (l.splitOn " ").headD "").toArray
+  return out
+
+/-- Run `cmds` (each a command and its arguments), at most `n` at a time; their outputs. -/
+def runParallel (n : Nat) (cmds : Array (String × Array String)) :
+    JobM (Array IO.Process.Output) := do
+  let mut out := #[]
+  for i in [0:(cmds.size + n - 1) / n] do
+    let tasks ← (cmds.extract (n * i) (n * i + n)).mapM fun (cmd, args) =>
+      IO.asTask (IO.Process.output { cmd, args })
+    for t in tasks do
+      match t.get with
+      | .ok o => out := out.push o
+      | .error e => error s!"asm_extern: could not run the C compiler: {e}"
+  return out
+
+/-- The image check of `t` (see above): returns the path of the image record. -/
+def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
+  withRegisterJob s!"{t.name}:asm_extern_imagecheck" do
+  let ws ← getWorkspace
+  let checkerJob ← (← asmExe `asm_extern_imagecheck_exe).exe.fetch
+  let readerJob ← (← asmExe `asm_extern_read).exe.fetch
+  -- What Lake links for the target, as `LeanExe.recBuildExe` and `LeanLib.recBuildShared` do.
+  let (linked, infoJob, outName, shared, sharedLean, exeArgs) ← match t with
+    | .exe exe =>
+      let info ← if exe.supportInterpreter then exe.root.linkInfoExport.fetch
+        else exe.root.linkInfoNoExport.fetch
+      let imps ← (← exe.root.transImports.fetch).await
+      let linked := #[exe.root] ++ imps.filter (·.name != exe.root.name)
+      pure (linked, info.map (sync := true) fun i => (i.objs, i.libs, i.args),
+        exe.file.fileName.getD exe.name.toString, false, exe.sharedLean, exe.exeOnlyLinkArgs)
+    | .shared lib =>
+      let mods ← (← lib.modules.fetch).await
+      let mut objJobs := #[]
+      for m in mods do
+        for f in m.nativeFacets true do
+          objJobs := objJobs.push (← f.fetch m)
+      for o in lib.moreLinkObjs do
+        objJobs := objJobs.push (← o.fetchIn lib.pkg)
+      let info := (Job.collectArray objJobs).map (sync := true) fun objs =>
+        (objs, (#[] : Array Dynlib), lib.weakLinkArgs ++ lib.linkArgs)
+      pure (mods, info, lib.sharedLibFile.fileName.getD lib.name.toString, true, true,
+        (#[] : Array String))
+  -- The dependencies of the reader run on every linked module: their imports outside the
+  -- toolchain, and the parts and C file of each.
+  let mut all : Array (Module × Bool) := #[]
+  let mut seen : Lean.NameSet := {}
+  for m in linked do
+    unless seen.contains m.name do
+      seen := seen.insert m.name
+      all := all.push (m, true)
+  for m in linked do
+    for d in (← (← m.transImports.fetch).await) do
+      unless seen.contains d.name do
+        seen := seen.insert d.name
+        all := all.push (d, false)
+  let mut artJobs := #[]
+  for (m, audit) in all do
+    artJobs := artJobs.push <| (← m.elabArts.fetch).map (sync := true) (m, audit, ·)
+  let mut irJobs := #[]
+  for m in linked do
+    irJobs := irJobs.push <| (← m.irArts.fetch).map (sync := true) (m, ·)
+  let dir := ws.root.buildDir / "asm_extern" / "image" / t.name.replace ":" "_"
+  let deps := checkerJob.zipWith (·, ·) <| readerJob.zipWith (·, ·) <| infoJob.zipWith (·, ·) <|
+    (Job.collectArray artJobs).zipWith (·, ·) (Job.collectArray irJobs)
+  deps.mapM fun (checker, reader, (objs, libs, args), arts, irs) => do
+    let lean ← getLeanInstall
+    if ← dir.pathExists then IO.FS.removeDirAll dir
+    IO.FS.createDirAll (dir / "recompiled")
+    -- 2. The configuration, for the library of every linked module.
+    let mut libsDone : Lean.NameSet := {}
+    for m in linked do
+      unless libsDone.contains m.lib.name do
+        libsDone := libsDone.insert m.lib.name
+        discard <| checkConfig m.lib
+    -- 3. The link inputs.
+    let byObject (o : FilePath) : Option (Module × Bool) :=
+      linked.findSome? fun m =>
+        if o == m.coExportFile then some (m, true)
+        else if o == m.coNoExportFile then some (m, false) else none
+    let mut callers : Array (Module × FilePath × Bool) := #[]
+    let mut aggregates : Array (Module × FilePath) := #[]
+    let mut others : Array FilePath := #[]
+    for o in objs do
+      if let some m := linked.find? (aggregatePath · == o) then
+        aggregates := aggregates.push (m, o)
+      else if let some (m, isExport) := byObject o then
+        callers := callers.push (m, o, isExport)
+      else
+        others := others.push o
+    -- 4. Each caller object against its checked recompilation.
+    let mut cmds := #[]
+    let mut cFiles : Array (Module × FilePath × FilePath × FilePath) := #[]
+    for (m, o, isExport) in callers do
+      let some (_, ir) := irs.find? (·.1.name == m.name)
+        | error s!"asm_extern: no build result for `{m.name}`"
+      let some c := ir.c?
+        | error s!"asm_extern: the build result of `{m.name}` has no C file"
+      unless (← computeBinFileHash c.path) == c.hash do
+        error s!"asm_extern: the C file of `{m.name}` ({c.path}) differs from its build result"
+      let re := dir / "recompiled" / (o.fileName.getD "o")
+      let re := re.withFileName s!"{m.name}.{o.fileName.getD "o"}"
+      -- `Lake.Internal.buildLeanO`: `-I` the toolchain's include directory, its C flags, the
+      -- (checked, empty) `weakLeancArgs`, and the module's `leancArgs`.
+      let traceArgs := m.leancArgs ++ (if isExport then #["-DLEAN_EXPORTING"] else #[])
+      let args := #["-c", "-o", re.toString, c.path.toString, "-I", lean.includeDir.toString] ++
+        lean.ccFlags ++ m.weakLeancArgs ++ traceArgs
+      cmds := cmds.push (lean.cc.toString, args)
+      cFiles := cFiles.push (m, o, c.path, re)
+    let outs ← runParallel 8 cmds
+    for ((_, o, cFile, re), out) in cFiles.zip outs do
+      unless out.exitCode == 0 do
+        error s!"asm_extern: the checked recompilation of {cFile} failed:\n{out.stderr}"
+      unless (← IO.FS.readBinFile o) == (← IO.FS.readBinFile re) do
+        error s!"imagecheck: caller object `{o.fileName.getD o.toString}` does not match its \
+          checked recompilation (from {cFile}, with `{" ".intercalate (cmds.find? (·.2.contains re.toString) |>.map (·.2) |>.getD #[]).toList}`): \
+          it was built with other options, or restored from elsewhere; remove it and run \
+          `lake build` again"
+    -- The aggregates, by their member records.
+    let mut aggJson := #[]
+    let mut libInvs : Array String := #[]
+    for (m, o) in aggregates do
+      let h ← sha256File o
+      aggJson := aggJson.push <| Lean.Json.mkObj [("module", encodeName m.name),
+        ("path", o.toString), ("sha256", h)]
+      let inv := readDir m.lib / "inventory.json"
+      unless libInvs.contains inv.toString do libInvs := libInvs.push inv.toString
+    -- 5. The reader, on every linked module.
+    let mut modules := #[]
+    for (m, audit, a) in arts do
+      modules := modules.push <| Lean.Json.mkObj [("module", encodeName m.name),
+        ("isModule", a.isModule), ("audit", audit), ("parts", Lean.Json.arr (← partsOf m a))]
+    let scan := dir / "scan"
+    IO.FS.createDirAll scan
+    let req := Lean.Json.mkObj [("schema", "asm_extern.read-request"), ("version", (2 : Nat)),
+      ("library", s!"image {t.name}"), ("sysroot", lean.sysroot.toString),
+      ("configuration", s!"image {t.name}"), ("modules", Lean.Json.arr modules)]
+    IO.FS.writeFile (scan / "request.json") (req.pretty ++ "\n")
+    proc { cmd := reader.toString, args := #[(scan / "request.json").toString, scan.toString] }
+      (quiet := true)
+    let inv ← match Lean.Json.parse (← IO.FS.readFile (scan / "inventory.json")) with
+      | .ok j => pure j
+      | .error e => error s!"asm_extern: cannot read the image's inventory: {e}"
+    let symbols : Array String := match inv.getObjVal? "routines" >>= (·.getArr?) with
+      | .ok rs => rs.filterMap fun r => (r.getObjValAs? String "symbol").toOption
+      | .error _ => #[]
+    -- 6. The checked link: Lake's command for the target (`buildLeanExeSync`,
+    -- `buildLeanSharedLibSync`), with the linker's diagnostics added.
+    let out := dir / outName
+    let libs ← if shared then pure #[] else mkLinkOrder libs
+    let mut lakeArgs := objs.map (·.toString)
+    for l in libs do
+      if let some d := l.dir? then lakeArgs := lakeArgs.push s!"-L{d}"
+      lakeArgs := lakeArgs.push s!"-l{l.name}"
+    lakeArgs := lakeArgs ++ exeArgs ++ args ++ #["-L", lean.leanLibDir.toString] ++
+      lean.ccLinkFlags sharedLean
+    let diag := #[s!"-Wl,-Map={dir / "link.map"}", "-Wl,--trace", "-Wl,--print-gc-sections"] ++
+      symbols.map (s!"-Wl,-y,{·}")
+    let rsp := dir / "link.rsp"
+    IO.FS.writeFile rsp <| "".intercalate <| (lakeArgs ++ diag).toList.map fun a =>
+      "\"" ++ (a.foldl (fun s c => if c == '\\' || c == '"' then s.push '\\' |>.push c else s.push c) "") ++ "\"\n"
+    let cmdArgs := (if shared then #["-shared"] else #[]) ++ #["-o", out.toString, s!"@{rsp}"]
+    let res ← IO.Process.output { cmd := lean.cc.toString, args := cmdArgs }
+    IO.FS.writeFile (dir / "link.out") res.stdout
+    IO.FS.writeFile (dir / "link.err") res.stderr
+    unless res.exitCode == 0 do
+      error s!"asm_extern: the checked link of `{t.name}` failed:\n{res.stderr}"
+    -- Every input the linker consumed (`--trace`: files, and archive members as `lib.a(member)`).
+    let mut inputs : Array String := #[]
+    for line in res.stdout.splitOn "\n" do
+      if line.isEmpty || line.startsWith "removing unused section " || (line.splitOn ": ").length > 1 then
+        continue
+      let file := if line.endsWith ")" && !(← FilePath.pathExists line) then
+        ((line.splitOn "(").dropLast |> "(".intercalate) else line
+      unless inputs.contains file do inputs := inputs.push file
+    let hashes ← sha256Files inputs
+    let callerJson ← cFiles.mapM fun (m, o, cFile, _) => do
+      return Lean.Json.mkObj [("module", encodeName m.name), ("object", o.toString),
+        ("c", cFile.toString), ("sha256", ← sha256File o)]
+    let link := Lean.Json.mkObj [("command", Lean.toJson (#[lean.cc.toString] ++ cmdArgs)),
+      ("arguments", Lean.toJson (lakeArgs ++ diag)), ("lakeArguments", Lean.toJson lakeArgs),
+      ("inputs", Lean.Json.arr <| (inputs.zip hashes).map fun (f, h) =>
+        Lean.Json.mkObj [("path", f), ("sha256", h)]),
+      ("callers", Lean.Json.arr callerJson), ("aggregates", Lean.Json.arr aggJson),
+      ("others", Lean.toJson (others.map (·.toString))),
+      ("scan", scan.toString), ("scanInventorySha256", ← sha256File (scan / "inventory.json"))]
+    -- 7. The ELF checks.
+    let request := Lean.Json.mkObj [("schema", "asm_extern.imagecheck-request"),
+      ("version", (1 : Nat)), ("name", outName), ("image", out.toString),
+      ("map", (dir / "link.map").toString), ("linkerOutput", (dir / "link.out").toString),
+      ("scan", scan.toString), ("libraryInventories", Lean.toJson libInvs),
+      ("aggregates", Lean.Json.arr aggJson),
+      ("callers", Lean.Json.arr <| cFiles.map fun (m, o, cFile, _) =>
+        Lean.Json.mkObj [("module", encodeName m.name), ("object", o.toString),
+          ("c", cFile.toString)]),
+      ("link", link), ("report", (dir / "image.json").toString)]
+    IO.FS.writeFile (dir / "request.json") (request.pretty ++ "\n")
+    proc { cmd := checker.toString, args := #[(dir / "request.json").toString] }
+    return dir / "image.json"
+
+/-- Image-check the given executables (`exe`) and shared libraries (`lib:shared`). -/
+script asm_extern_imagecheck (args) do
+  let ws ← getWorkspace
+  if args.isEmpty then
+    IO.eprintln "usage: lake run asm_extern_imagecheck TARGET…  (an executable, or LIB:shared)"
+    return 2
+  let mut failed := #[]
+  for a in args do
+    match resolveImageTarget ws a with
+    | .error e => IO.eprintln e; failed := failed.push a
+    | .ok t =>
+      try
+        let record ← runBuild (imageCheckJob t)
+        IO.println s!"asm_extern_imagecheck: `{a}` is image-checked; the checked image and its \
+          record are in {record.parent.getD "."}"
+      catch e =>
+        IO.eprintln s!"asm_extern_imagecheck: `{a}` is not image-checked: {e}"
+        failed := failed.push a
+  return if failed.isEmpty then 0 else 1
 
 /-! ## Logical replay
 
