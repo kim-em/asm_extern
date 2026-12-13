@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# With an explicit `shell: bash`, Actions runs `bash --noprofile --norc -eo pipefail`, so a failing
+# command anywhere in a pipeline (`lake build | tee`, `curl | sh`) fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # Only dependency checkouts and their build outputs are cached, keyed on the exact toolchains
+      # and dependency revisions; this package's own build always starts from scratch.
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: .lake/packages
+          key: lake-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'tests/downstream/lean-toolchain', 'tests/downstream/lake-manifest.json') }}
+
+      # Our own modules build with `warningAsError`. Any other warning (from Lake, such as an
+      # out-of-date manifest) also fails the build; only warnings inside Kraken's sources are allowed.
+      - name: Build library and tests
+        run: |
+          lake build 2>&1 | tee build.log
+          if grep -E '^warning:' build.log | grep -vE '^warning: Kraken/'; then
+            echo "::error::unexpected warnings in the build"
+            exit 1
+          fi
+
+      - name: Run tests
+        run: lake test
+
+      - name: Build and run the downstream fixture
+        working-directory: tests/downstream
+        run: |
+          lake build 2>&1 | tee build.log
+          if grep -E '^warning:' build.log | grep -vE '^warning: Kraken/'; then
+            echo "::error::unexpected warnings in the downstream build"
+            exit 1
+          fi
+          lake exe downstream
