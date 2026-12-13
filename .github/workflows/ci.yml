@@ -159,6 +159,25 @@ jobs:
             fi
           done
 
+      # ---- Milestone 2a: audit and ABI static assertions (begin) ----
+      # scripts/audit.sh: no unfinished proof outside the allowed files, no native evaluation
+      # anywhere, the axioms of every spec, certificate and library theorem (library, tests,
+      # examples, downstream), and no `@[extern]` or `@[implemented_by]` in the library outside the
+      # attribute's output. Needs the library, the tests, the examples and the downstream fixture
+      # built (the steps above).
+      - name: Audit
+        run: scripts/audit.sh
+
+      # Each check of the audit rejects its negative fixture (tests/audit/).
+      - name: Audit rejects its fixtures
+        run: tests/audit/run.sh
+
+      # lean.h's scalar types and boxing conventions, as static assertions compiled by the
+      # toolchain's C compiler; and negating each one must fail the compilation.
+      - name: ABI static assertions
+        run: tests/abi/run.sh
+      # ---- Milestone 2a: audit and ABI static assertions (end) ----
+
       # A root package that is itself named `asm_external` is rejected, and its same-named
       # executables are never used as checkers.
       - name: Root package named asm_external
