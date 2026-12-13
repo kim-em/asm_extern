@@ -426,6 +426,15 @@ theorem stepOK_btc [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = 
   simp [Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp, MachineData.set,
     MachineData.setReg, hn, rsp_set r hr]
 
+/-- `xchg` with two writable registers. `int-v1` rejects `xchg` (§6.2, Q17); this lemma is here
+for when it returns. -/
+theorem stepOK_xchg [Labels] {w} (d : RegOrMem w) (x : Reg w) (hd : rmWr d = true)
+    (hx : wr x = true) : StepOK (.regular .W64 w (.xchg d x)) := by
+  intro s p next jmp P hn _
+  obtain ⟨r, rfl, hr⟩ := of_rmWr hd
+  simp [Instr.interp, Operation.interp, RegOrMem.interp, MachineData.set, MachineData.setReg, hn,
+    rsp_set r hr, rsp_set x hx]
+
 /-! ### Flags and control flow -/
 
 theorem stepOK_cld [Labels] {w} : StepOK (.regular .W64 w .cld) := by
