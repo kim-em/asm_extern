@@ -750,7 +750,7 @@ Decided:
 - The runs are offline, and the agent gets a benchmark for its own routine but no baseline code.
 - The agent runs in a clone of this repository, which therefore contains no hints, history included. The
   analysis of the agents' solutions is written after the runs.
-- The names are the repository `asm_external`, the package `AsmExternal`, and the attribute
+- The names are the repository and Lake package `asm_external`, the library `AsmExternal`, and the attribute
   `@[asm_extern]`.
 
 ## Non-goals
