@@ -19,8 +19,18 @@ require asm_external from ".." / ".."
 module_data asm_extern.o : FilePath
 
 lean_lib Downstream where
+  globs := #[.submodules `Downstream]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
 @[default_target] lean_exe downstream where
   root := `Main
+
+/-! Executables with the names of `asm_external`'s checkers. The facets resolve their checkers in
+the `asm_external` package, so these are never built or run: if they were, the build would fail. -/
+
+lean_exe asm_extern_read where
+  root := `Shadow
+
+lean_exe asm_extern_objcheck where
+  root := `ShadowCheck

@@ -40,6 +40,47 @@ fi
 grep -qF 'unknown field `extra`' "$work/err"
 echo "ok: unknown fields are rejected"
 
+# The aggregate check (`--aggregate`): the `ld -r` output of checked objects is accepted, and the
+# member record is written only then.
+"$check" --evidence "$work/double.evidence.json" "$here/double.json" "$work/double.o" > /dev/null
+ld -r -o "$work/agg.o" "$work/double.o"
+"$check" --aggregate "$work/members.json" "$work/agg.o" "$work/double.evidence.json"
+grep -qF '"memberSha256"' "$work/members.json"
+echo "ok: the aggregate of the checked object is accepted"
+
+# expect_agg_fail NAME MESSAGE AGGREGATE EVIDENCE...
+expect_agg_fail() {
+  local name=$1 msg=$2; shift 2
+  rm -f "$work/members.json"
+  if "$check" --aggregate "$work/members.json" "$@" 2> "$work/err"; then
+    echo "FAIL: $name: the aggregate was accepted"; exit 1
+  fi
+  grep -qF -- "$msg" "$work/err" || { echo "FAIL: $name: unexpected message:"; cat "$work/err"; exit 1; }
+  [ ! -e "$work/members.json" ] || { echo "FAIL: $name: a member record was written"; exit 1; }
+  echo "ok: $name: $(cat "$work/err")"
+}
+
+# A member replaced after it was checked: its digest is no longer the evidence's.
+cp "$work/double.o" "$work/double.o.orig"
+cp "$work/double_fault.o" "$work/double.o"
+expect_agg_fail "replaced member" "but its evidence records" "$work/agg.o" "$work/double.evidence.json"
+cp "$work/double.o.orig" "$work/double.o"
+# An aggregate of other bytes than the checked ones.
+ld -r -o "$work/agg_fault.o" "$work/double_fault.o"
+expect_agg_fail "other bytes" 'are not the checked bytes of `asm_extern_double`' \
+  "$work/agg_fault.o" "$work/double.evidence.json"
+# An aggregate without the routine.
+printf '.section .note.GNU-stack,"",@progbits\n' > "$work/empty.s"
+as --64 -mx86-used-note=no --fatal-warnings -o "$work/empty.o" "$work/empty.s"
+expect_agg_fail "missing routine" 'the aggregate must have exactly one section' \
+  "$work/empty.o" "$work/double.evidence.json"
+# An aggregate with an extra section.
+printf '.section .text.extra,"ax",@progbits\nnop\n.section .note.GNU-stack,"",@progbits\n' > "$work/extra.s"
+as --64 -mx86-used-note=no --fatal-warnings -o "$work/extra.o" "$work/extra.s"
+ld -r -o "$work/agg_extra.o" "$work/double.o" "$work/extra.o"
+expect_agg_fail "extra section" 'unexpected section `.text.extra`' \
+  "$work/agg_extra.o" "$work/double.evidence.json"
+
 # Usage errors exit with 2.
 set +e
 "$check" "$here/double.json" > /dev/null 2>&1

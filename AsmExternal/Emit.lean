@@ -14,11 +14,11 @@ public import AsmExternal.Subset
 `emit` prints a Kraken program as a GNU assembler source file defining the symbol `S`. It prints
 exactly the instruction forms of the integer profile `int-v1` (§6.2), and only for programs that
 `IntProfile.admits`; anything else is an error. `@[asm_extern]` prints its certified literal with
-it (since PR 1b); the object check is not yet run on the result (PR 1e).
+it, and the `asm_extern.o` facet assembles the result and runs the object check on it.
 
-The emitter is not meant to be trusted: the object check (`AsmExternal.ObjCheck`, also standalone
-in this PR) decodes an assembled object and compares it with the program, so an emitter fault is
-detected rather than linked, once the two are wired into the build. Its output layout is:
+The emitter is not meant to be trusted: the object check (`AsmExternal.ObjCheck`) decodes the
+assembled object and compares it with the certified literal, so an emitter fault is detected
+rather than linked. Its output layout is:
 
 ```
 # asm_extern emitter 1: `decl` in module `Mod`. Generated; do not edit.

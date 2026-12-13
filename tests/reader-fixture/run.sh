@@ -1,0 +1,392 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+# Released under Apache 2.0 license as described in the file LICENSE.
+#
+# Build fixtures of docs/soundness.md §13 for the reader, the facet and the configuration checks.
+# Each case is a library of this package; its `asm_extern.o` facet must succeed, or fail with the
+# expected message. Some cases change files left in `.lake` by an earlier build (the threat model of
+# docs/soundness.md §1.1 includes such state), and are restored afterwards. Run from this directory,
+# after `lake build` in the repository root.
+set -euo pipefail
+cd "$(dirname "$0")"
+work=$(mktemp -d)
+ir=.lake/build/ir/Cases
+lib=.lake/build/lib/lean/Cases
+# Files that cases change, saved here and restored on exit (also on failure or interruption).
+saved=(Needs/f.s NoNeeds/g.s Cases/EmitterFault.lean)
+restore() {
+  for f in "${saved[@]}"; do
+    [ -e "$work/saved/$f" ] && cp "$work/saved/$f" "$f"
+  done
+  for f in "$lib/Ok.olean" "$lib/Ok.olean.private" "$ir/Ok.c" "$ir/Ok.c.hash"; do
+    [ -e "$work/saved/$f" ] && cp "$work/saved/$f" "$f"
+  done
+  rm -rf "$work"
+}
+trap restore EXIT
+save() { mkdir -p "$work/saved/$(dirname "$1")"; cp "$1" "$work/saved/$1"; }
+for f in "${saved[@]}"; do save "$f"; done
+fail=0
+
+# expect_ok NAME TARGET...
+expect_ok() {
+  local name=$1; shift
+  if lake build "$@" > "$work/$name.log" 2>&1; then
+    echo "ok: $name builds"
+  else
+    echo "FAIL: $name does not build:"; cat "$work/$name.log"; fail=1
+  fi
+}
+
+# expect_fail NAME MESSAGE TARGET... (the message must appear verbatim in the build output)
+expect_fail() {
+  local name=$1 msg=$2; shift 2
+  if lake build "$@" > "$work/$name.log" 2>&1; then
+    echo "FAIL: $name builds, but must fail with: $msg"; fail=1
+  elif grep -qF -- "$msg" "$work/$name.log"; then
+    echo "ok: $name fails: $msg"
+  else
+    echo "FAIL: $name fails, but without the message: $msg"; cat "$work/$name.log"; fail=1
+  fi
+}
+
+# check NAME CONDITION-COMMAND...
+check() {
+  local name=$1; shift
+  if "$@"; then echo "ok: $name"; else echo "FAIL: $name"; fail=1; fi
+}
+
+# Whether the log NAME shows module M being elaborated (rather than replayed from the cache).
+elaborated() { grep -qE "Built $2( |\$)" "$work/$1.log"; }
+
+notf() { ! "$@"; }
+facet() { echo "+Cases.$1:asm_extern.o"; }
+hash_of() { printf %s "$(lean --run lake_hash.lean "$1")"; }
+
+# --- Accepted ------------------------------------------------------------------------------------
+# `-R`: start from the default configuration (no `-K` option left by an earlier run).
+expect_ok Ok -R "$(facet Ok)"
+expect_ok AllowedFlags "$(facet AllowedFlags)"
+
+# --- Correspondence (§8.3) ----------------------------------------------------------------------
+expect_fail JointFault \
+  'asm_extern: the certificate type of `Cases.JointFault.f` does not match its manifest (directive 2)' \
+  "$(facet JointFault)"
+expect_fail WrongPrototype \
+  'asm_extern: `Cases.WrongPrototype.f` is defined as `AsmExternalTests.Inc.inc_prototype`, but its manifest records the prototype `AsmExternalTests.Inc.prog`' \
+  "$(facet WrongPrototype)"
+expect_fail DropCertificate \
+  'asm_extern: `Cases.DropCertificate.f` is registered as `asm_extern_Cases_DropCertificate_f`, which uses the reserved prefix `asm_extern_`, but has no certificate' \
+  "$(facet DropCertificate)"
+expect_fail ReservedPrefix \
+  'asm_extern: `Cases.ReservedPrefix.x` is registered as `asm_extern_x`, which uses the reserved prefix `asm_extern_`, but has no certificate' \
+  "$(facet ReservedPrefix)"
+expect_fail NonCanonical \
+  'asm_extern: `Cases.NonCanonical.x` has the extern entry `" asm_extern_x"`, which is not a canonical C identifier' \
+  "$(facet NonCanonical)"
+expect_fail ExportPrefix \
+  'asm_extern: `Cases.ExportPrefix.y` is exported as `asm_extern_y`, which uses the reserved prefix `asm_extern_`' \
+  "$(facet ExportPrefix)"
+expect_fail InlinePrefix \
+  'asm_extern: `Cases.InlinePrefix.x` has an inline extern entry that mentions the reserved prefix `asm_extern_`' \
+  "$(facet InlinePrefix)"
+expect_fail InlineDigraph \
+  'asm_extern: `Cases.InlineDigraph.trick` has an inline extern entry that contains `%:`, which is not allowed' \
+  "$(facet InlineDigraph)"
+expect_fail InlineHash \
+  'asm_extern: `Cases.InlineHash.trick` has an inline extern entry that contains `#` other than an argument placeholder `#N`, which is not allowed' \
+  "$(facet InlineHash)"
+expect_fail InlineTrigraph \
+  'asm_extern: `Cases.InlineTrigraph.trick` has an inline extern entry that contains `??=`, which is not allowed' \
+  "$(facet InlineTrigraph)"
+expect_fail InlineSplice \
+  'asm_extern: `Cases.InlineSplice.trick` has an inline extern entry that contains a backslash, which is not allowed' \
+  "$(facet InlineSplice)"
+expect_fail InlineNewline \
+  'asm_extern: `Cases.InlineNewline.trick` has an inline extern entry that contains a newline, which is not allowed' \
+  "$(facet InlineNewline)"
+expect_fail InlinePragma \
+  'asm_extern: `Cases.InlinePragma.trick` has an inline extern entry that contains `_Pragma`, which is not allowed' \
+  "$(facet InlinePragma)"
+expect_fail InlineAsm \
+  'asm_extern: `Cases.InlineAsm.trick` has an inline extern entry that contains `asm`, which is not allowed' \
+  "$(facet InlineAsm)"
+# Modules imported from a library without the facet are checked as the library's own are.
+expect_fail ClosureExtern \
+  'asm_extern: `Sibling.BadExtern.badF` is registered as `asm_extern_Cases_Ok_f`, which uses the reserved prefix `asm_extern_`, but has no certificate' \
+  "$(facet ClosureExtern)"
+expect_fail ClosureInline \
+  'asm_extern: `Sibling.BadInline.trick` has an inline extern entry that contains `%:`, which is not allowed' \
+  "$(facet ClosureInline)"
+expect_fail DropManifest \
+  'asm_extern: `Cases.DropManifest.f` has a certificate `Cases.DropManifest.f._asm_verified` but no manifest' \
+  "$(facet DropManifest)"
+expect_fail DropExtern \
+  'asm_extern: `Cases.DropExtern.f` has a certificate but no extern registration with the prefix `asm_extern_`' \
+  "$(facet DropExtern)"
+expect_fail ManifestOnly \
+  'asm_extern: `Cases.ManifestOnly.f` has a manifest `Cases.ManifestOnly.f._asm_manifest` but no certificate' \
+  "$(facet ManifestOnly)"
+expect_fail ManifestDecl \
+  'asm_extern: the manifest `Cases.ManifestDecl.f._asm_manifest` records the declaration `Cases.ManifestDecl.f.other`' \
+  "$(facet ManifestDecl)"
+expect_fail ManifestModule \
+  'asm_extern: the manifest of `Cases.ManifestModule.f` records the module `Other.Module`, but it is in `Cases.ManifestModule`' \
+  "$(facet ManifestModule)"
+expect_fail ManifestCertificate \
+  'asm_extern: the manifest of `Cases.ManifestCertificate.f` records the certificate `Cases.ManifestCertificate.f._asm_other`' \
+  "$(facet ManifestCertificate)"
+expect_fail ManifestSymbol \
+  'asm_extern: the manifest of `Cases.ManifestSymbol.f` records the symbol `asm_extern_Cases_ManifestSymbol_f_other`, but `Cases.ManifestSymbol.f` maps to `asm_extern_Cases_ManifestSymbol_f`' \
+  "$(facet ManifestSymbol)"
+expect_fail ExternBackend \
+  'asm_extern: `Cases.ExternBackend.f` must have exactly one extern entry, `standard all asm_extern_Cases_ExternBackend_f`' \
+  "$(facet ExternBackend)"
+expect_fail NonTheorem \
+  'asm_extern: the certificate `Cases.NonTheorem.f._asm_verified` is not a theorem' \
+  "$(facet NonTheorem)"
+expect_fail ForbiddenAxiom \
+  'asm_extern: the certificate `Cases.ForbiddenAxiom.f._asm_verified` depends on the axiom `Cases.ForbiddenAxiom.cheat`' \
+  "$(facet ForbiddenAxiom)"
+expect_fail DropInputs \
+  'asm_extern: the manifest of `Cases.DropInputs.f` records the `include_asm` inputs [], but its spec reads [d.s]' \
+  "$(facet DropInputs)"
+
+# --- Signatures (§10) and the object check (§9.2), in the build ---------------------------------
+expect_fail PerturbSignature \
+  'asm_extern: the manifest of `Cases.PerturbSignature.f` records the parameters as (borrowed), but the binders of `Cases.PerturbSignature.f` declare (owned)' \
+  "$(facet PerturbSignature)"
+expect_fail Lowering \
+  'asm_extern: the final signature of `Cases.Lowering.f` is `(UInt64, owned) → UInt64`, but the manifest expects `(UInt64, borrowed) → UInt64`' \
+  "$(facet Lowering)"
+expect_fail FinalParam \
+  'asm_extern: the final signature of `Cases.FinalParam.f` is `(UInt32, owned) → UInt64`, but the manifest expects `(UInt64, owned) → UInt64`' \
+  "$(facet FinalParam)"
+expect_fail FinalResult \
+  'asm_extern: the final signature of `Cases.FinalResult.f` is `(UInt64, owned) → UInt32`, but the manifest expects `(UInt64, owned) → UInt64`' \
+  "$(facet FinalResult)"
+expect_fail PerturbPrototype \
+  'asm_extern: the manifest of `Cases.PerturbPrototype.f` records the C prototype `uint32_t asm_extern_Cases_PerturbPrototype_f(uint64_t);`, but its final signature gives `uint64_t asm_extern_Cases_PerturbPrototype_f(uint64_t);`' \
+  "$(facet PerturbPrototype)"
+# The emitter fault, starting from a warm build of the same module without the fault: the
+# elaboration is a cache hit before the edit, and the edit changes only the recorded source (not the
+# inventory's routines, nor the C file). The facet still assembles and checks the new source.
+sed -i 's/emitterFault true/emitterFault false/' Cases/EmitterFault.lean
+expect_ok EmitterFault-clean "$(facet EmitterFault)"
+expect_ok EmitterFault-warm "$(facet EmitterFault)"
+check "EmitterFault-warm: no module was elaborated" notf elaborated EmitterFault-warm Cases.EmitterFault
+routines() { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["routines"]))' "$1"; }
+routines .lake/build/asm_extern/lib/EmitterFault/inventory.json > "$work/inv-clean"
+cp "$ir/EmitterFault.c" "$work/c-clean"
+cp "$work/saved/Cases/EmitterFault.lean" Cases/EmitterFault.lean
+expect_fail EmitterFault \
+  'asm_extern: object check failed for `asm_extern_Cases_EmitterFault_f`: instruction 2 decodes as `addq $2, %rax`, but the literal has `addq $1, %rax`' \
+  "$(facet EmitterFault)"
+check "EmitterFault: the C file is unchanged" cmp -s "$ir/EmitterFault.c" "$work/c-clean"
+# The reader's inventory of the faulty build (it is written before the object check fails).
+check "EmitterFault: the inventory's routines are unchanged" \
+  cmp -s <(routines .lake/build/asm_extern/lib/EmitterFault/inventory.json) "$work/inv-clean"
+# Nothing is written as evidence for an object that failed the check.
+check "EmitterFault: no evidence for the faulty object" \
+  bash -c '! ls .lake/build/asm_extern/Cases.EmitterFault/*.evidence.json > /dev/null 2>&1'
+
+# --- State left by earlier builds (§1.1) --------------------------------------------------------
+okdir=.lake/build/asm_extern/Cases.Ok
+okrec=.lake/build/asm_extern/lib/Ok/modules/Cases.Ok.json
+expect_ok Ok-warm "$(facet Ok)"
+good_bytes=$(grep '"bytes"' "$okdir/asm_extern_Cases_Ok_f.evidence.json")
+cp "$okdir/asm_extern.o" "$work/Ok.agg"
+# Substituted records, with a consistently changed source and literal (`addq $2`): the reader runs
+# again and writes the audited records, so the routine is still `addq $1`.
+sed -i 's/{"int64":"1"}/{"int64":"2"}/; s/addq\\u0009\$1/addq\\u0009$2/' "$okrec"
+expect_ok Ok-substituted-records "$(facet Ok)"
+check "substituted records are not used" \
+  test "$(grep '"bytes"' "$okdir/asm_extern_Cases_Ok_f.evidence.json")" = "$good_bytes"
+# A substituted aggregate and evidence: the facet checks and links again.
+cp .lake/build/asm_extern/Cases.AllowedFlags/asm_extern.o "$okdir/asm_extern.o"
+echo '{}' > "$okdir/asm_extern_Cases_Ok_f.evidence.json"
+expect_ok Ok-substituted-aggregate "$(facet Ok)"
+check "a substituted aggregate is replaced" cmp -s "$okdir/asm_extern.o" "$work/Ok.agg"
+check "the member record has the aggregate's digest" \
+  grep -qF "\"sha256\": \"$(sha256sum "$okdir/asm_extern.o" | cut -d' ' -f1)\"" "$okdir/members.json"
+# A substituted `.olean` part (its Lake hash left as it was).
+save "$lib/Ok.olean"
+printf 'x' >> "$lib/Ok.olean"
+expect_fail Ok-substituted-olean 'asm_extern: module `Cases.Ok`: the part `.olean`' "$(facet Ok)"
+grep -qF 'differs from its build result' "$work/Ok-substituted-olean.log" ||
+  { echo "FAIL: Ok-substituted-olean: unexpected message"; fail=1; }
+cp "$work/saved/$lib/Ok.olean" "$lib/Ok.olean"
+# A substituted C file: with its Lake hash left as it was, and then with the hash updated too, so
+# that Lake uses it (the prototype line changed, removed, and duplicated).
+save "$ir/Ok.c"; save "$ir/Ok.c.hash"
+proto='uint64_t asm_extern_Cases_Ok_f(uint64_t);'
+sed -i "s/^$proto\$/uint32_t asm_extern_Cases_Ok_f(uint64_t);/" "$ir/Ok.c"
+expect_fail Ok-substituted-c 'asm_extern: the C file of `Cases.Ok`' "$(facet Ok)"
+grep -qF 'differs from its build result' "$work/Ok-substituted-c.log" ||
+  { echo "FAIL: Ok-substituted-c: unexpected message"; fail=1; }
+hash_of "$ir/Ok.c" > "$ir/Ok.c.hash"
+expect_fail C-prototype-changed \
+  "asm_extern: the C prototype of \`asm_extern_Cases_Ok_f\` in Ok.c is \`uint32_t asm_extern_Cases_Ok_f(uint64_t);\`, but its final signature gives \`$proto\`" \
+  "$(facet Ok)"
+sed "/^$proto\$/d" "$work/saved/$ir/Ok.c" > "$ir/Ok.c"
+hash_of "$ir/Ok.c" > "$ir/Ok.c.hash"
+expect_fail C-prototype-missing 'asm_extern: Ok.c declares no C prototype for `asm_extern_Cases_Ok_f`' \
+  "$(facet Ok)"
+sed "s/^$proto\$/&\n&/" "$work/saved/$ir/Ok.c" > "$ir/Ok.c"
+hash_of "$ir/Ok.c" > "$ir/Ok.c.hash"
+expect_fail C-prototype-twice 'asm_extern: Ok.c declares `asm_extern_Cases_Ok_f` more than once' \
+  "$(facet Ok)"
+cp "$work/saved/$ir/Ok.c" "$ir/Ok.c"; cp "$work/saved/$ir/Ok.c.hash" "$ir/Ok.c.hash"
+expect_ok Ok-restored "$(facet Ok)"
+
+# --- The reader: exact parts (§8.2) -------------------------------------------------------------
+# The reader is run directly on the facet's request, changed.
+reader=../../.lake/build/bin/asm_extern_read
+request=.lake/build/asm_extern/lib/Ok/request.json
+# expect_reader_fail NAME MESSAGE REQUEST
+expect_reader_fail() {
+  if "$reader" "$3" "$work/out" > "$work/$1.log" 2>&1; then
+    echo "FAIL: $1: the reader accepted the request"; fail=1
+  elif grep -qF -- "$2" "$work/$1.log"; then
+    echo "ok: $1: $(head -n 1 "$work/$1.log")"
+  else
+    echo "FAIL: $1: unexpected message:"; cat "$work/$1.log"; fail=1
+  fi
+}
+# A build result that lost the `.olean.private` part of a `module` fails closed, naming the module
+# and the part.
+save "$lib/Ok.olean.private"
+rm "$lib/Ok.olean.private"
+expect_reader_fail missing-part 'asm_extern: module `Cases.Ok`: the part `.olean.private`' "$request"
+cp "$work/saved/$lib/Ok.olean.private" "$lib/Ok.olean.private"
+# The wrong set of parts for the module's format.
+python3 - "$request" "$work/parts.json" <<'EOF'
+import json, sys
+r = json.load(open(sys.argv[1]))
+for m in r["modules"]:
+    if m["module"] == ["Cases", "Ok"]:
+        m["parts"] = [p for p in m["parts"] if p["kind"] != "olean.server"]
+json.dump(r, open(sys.argv[2], "w"))
+EOF
+expect_reader_fail wrong-parts \
+  "asm_extern: module \`Cases.Ok\`: expected the parts [olean, olean.server, olean.private] of a \`module\`" \
+  "$work/parts.json"
+# A dependency left out of the request is not found elsewhere (the reader does not use
+# `LEAN_PATH`), even when `LEAN_PATH` has it.
+python3 - "$request" "$work/nodep.json" <<'EOF'
+import json, sys
+r = json.load(open(sys.argv[1]))
+r["modules"] = [m for m in r["modules"] if m["module"] != ["AsmExternalTests", "Inc"]]
+json.dump(r, open(sys.argv[2], "w"))
+EOF
+LEAN_PATH="$(cd ../.. && pwd)/.lake/build/lib/lean" \
+  expect_reader_fail missing-dependency \
+  "asm_extern: the library's modules cannot be imported from exactly the parts in the request" \
+  "$work/nodep.json"
+
+# --- The supported configuration (§3.4) ---------------------------------------------------------
+expect_fail Llvm 'asm_extern: the LLVM backend is not supported (C backend only)' "$(facet Llvm)"
+# Each unsupported library option is set only under `-K cfg=<Library>` (the check covers every
+# library of the package).
+expect_fail WeakArgs 'asm_extern: `weakLeancArgs` must be empty (library `WeakArgs` has `-fno-builtin`)' \
+  -R -K cfg=WeakArgs "$(facet WeakArgs)"
+expect_fail DefineFlag 'asm_extern: C compiler option `-Dasm_extern_foo=other` is not allowed' \
+  -R -K cfg=DefineFlag "$(facet DefineFlag)"
+expect_fail WrapLink 'asm_extern: `moreLinkArgs` must be empty (library `WrapLink` has `-Wl,--wrap=asm_extern_foo`)' \
+  -R -K cfg=WrapLink "$(facet WrapLink)"
+expect_fail WeakLink 'asm_extern: `weakLinkArgs` must be empty (library `WeakLink` has `-Wl,-z,now`)' \
+  -R -K cfg=WeakLink "$(facet WeakLink)"
+expect_fail ProbeM32 \
+  'asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of library `ProbeM32`' \
+  -R -K cfg=ProbeM32 "$(facet ProbeM32)"
+# A sibling library without the facet, with a macro that renames `Cases.Ok`'s routine in its own
+# callers: the check of library `Ok` covers it.
+expect_fail SiblingFlag \
+  'asm_extern: C compiler option `-Dasm_extern_Cases_Ok_f=evil_f` is not allowed (library `Sibling` has it in `moreLeancArgs`' \
+  -R -K cfg=Sibling "$(facet Ok)"
+expect_fail PackageFlag \
+  'asm_extern: C compiler option `-DPKG_FLAG=1` is not allowed (package `asm_external_reader_fixture` has it in `moreLeancArgs`' \
+  -R -K pkgFlag=1 "$(facet Ok)"
+expect_fail ExecutableFlag \
+  'asm_extern: `weakLeancArgs` must be empty (executable `needs_demo` has `-mabi=ms`)' \
+  -R -K exeFlag=1 "$(facet Ok)"
+expect_fail Bootstrap \
+  'asm_extern: package `asm_external_reader_fixture` sets `bootstrap := true`, so Lake compiles its C against the headers in' \
+  -R -K bootstrap=1 "$(facet Ok)"
+expect_ok Ok-reconfigured -R "$(facet Ok)"
+# A cross-target C compiler: the toolchain's own clang, targeting AArch64.
+clang="$(lean --print-prefix)/bin/clang"
+printf '#!/bin/sh\nexec "%s" --target=aarch64-unknown-linux-gnu "$@"\n' "$clang" > "$work/aarch64-cc"
+chmod +x "$work/aarch64-cc"
+LEAN_CC="$work/aarch64-cc" expect_fail CrossTarget \
+  'asm_extern: target `aarch64-unknown-linux-gnu` is not supported (x86-64 Linux LP64 SysV, C backend only)' \
+  "$(facet Ok)"
+# Any `LEAN_CC`, even one for the right target; and options passed through the environment.
+LEAN_CC="$clang" expect_fail LeanCc 'asm_extern: the environment variables `LEAN_CC` must be unset' \
+  "$(facet Ok)"
+CCC_OVERRIDE_OPTIONS='+-Dasm_extern_Cases_Ok_f=other' expect_fail CccOverride \
+  'asm_extern: the environment variables `CCC_OVERRIDE_OPTIONS` must be unset' "$(facet Ok)"
+# Other tools than GNU `as` and LLVM 15, on a warm build.
+mkdir -p "$work/bin"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "Other assembler 1.0"; exit 0; }\nexec %s "$@"\n' \
+  "$(command -v as)" > "$work/bin/as"
+chmod +x "$work/bin/as"
+PATH="$work/bin:$PATH" expect_fail OtherAs \
+  'is not supported: it reports `Other assembler 1.0`, but the build requires GNU as' "$(facet Ok)"
+rm "$work/bin/as"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "LLVM version 14.0.6"; exit 0; }\nexec %s "$@"\n' \
+  "$(command -v llvm-objdump)" > "$work/bin/llvm-objdump"
+chmod +x "$work/bin/llvm-objdump"
+PATH="$work/bin:$PATH" expect_fail OtherLlvm \
+  "is not supported: it reports \`LLVM version 14.0.6\`, but the build requires LLVM 15's \`llvm-objdump\`" \
+  "$(facet Ok)"
+rm "$work/bin/llvm-objdump"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "LLD 15.0.7 (compatible with GNU linkers)"; exit 0; }\nexec %s "$@"\n' \
+  "$(command -v ld)" > "$work/bin/ld"
+chmod +x "$work/bin/ld"
+PATH="$work/bin:$PATH" expect_fail OtherLd \
+  'is not supported: it reports `LLD 15.0.7 (compatible with GNU linkers)`, but the build requires GNU ld' \
+  "$(facet Ok)"
+rm "$work/bin/ld"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "LLVM version 16.0.6"; exit 0; }\nexec %s "$@"\n' \
+  "$(command -v llvm-readobj)" > "$work/bin/llvm-readobj"
+chmod +x "$work/bin/llvm-readobj"
+PATH="$work/bin:$PATH" expect_fail OtherReadobj \
+  "is not supported: it reports \`LLVM version 16.0.6\`, but the build requires LLVM 15's \`llvm-readobj\`" \
+  "$(facet Ok)"
+rm "$work/bin/llvm-readobj"
+
+# --- include_asm inputs (§11): fixtures 9a and 9b -----------------------------------------------
+evidence=.lake/build/asm_extern/Needs.F/asm_extern_Needs_f.evidence.json
+lake build needs_demo > "$work/9a-1.log" 2>&1 || { cat "$work/9a-1.log"; exit 1; }
+before=$(lake exe needs_demo 2>/dev/null)
+bytes1=$(grep '"bytes"' "$evidence")
+cp Needs/f.v2 Needs/f.s
+lake build needs_demo > "$work/9a-2.log" 2>&1 || { cat "$work/9a-2.log"; exit 1; }
+after=$(lake exe needs_demo 2>/dev/null)
+bytes2=$(grep '"bytes"' "$evidence")
+if ! elaborated 9a-2 Needs.F; then
+  echo "FAIL: 9a: editing f.s did not re-elaborate Needs.F"; cat "$work/9a-2.log"; fail=1
+elif [ "$bytes1" = "$bytes2" ]; then
+  echo "FAIL: 9a: the object bytes did not change"; fail=1
+elif [ "$before" != "$after" ]; then
+  echo "FAIL: 9a: the output changed:"; echo "$before"; echo "$after"; fail=1
+else
+  echo "ok: 9a: Needs.F re-elaborated, object bytes changed ($bytes1 -> $bytes2), same output"
+fi
+cp "$work/saved/Needs/f.s" Needs/f.s
+
+# 9b: primed until the module's elaboration is a cache hit; the edit is then not seen by Lake, and
+# the facet's guard rejects the stale record.
+expect_ok 9b-first "+NoNeeds.G:asm_extern.o"
+expect_ok 9b-warm "+NoNeeds.G:asm_extern.o"
+check "9b-warm: NoNeeds.G was not elaborated" notf elaborated 9b-warm NoNeeds.G
+cp NoNeeds/g.v2 NoNeeds/g.s
+expect_fail 9b 'asm_extern: `g.s` changed since `NoNeeds.G` was elaborated (sha256 ' "+NoNeeds.G:asm_extern.o"
+check "9b: NoNeeds.G was not elaborated" notf elaborated 9b NoNeeds.G
+grep -qF "Add the directory to the library's \`needs\` (see the manual)." "$work/9b.log" ||
+  { echo "FAIL: 9b: no advice"; fail=1; }
+cp "$work/saved/NoNeeds/g.s" NoNeeds/g.s
+expect_ok 9b-restored "+NoNeeds.G:asm_extern.o"
+
+exit $fail
