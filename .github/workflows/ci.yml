@@ -106,6 +106,14 @@ jobs:
           fi
           lake exe downstream
           lake run asm_extern_replay
+          # The downstream package defines executables named like the checkers; the facets must
+          # use `asm_external`'s own, so these are never built.
+          for exe in asm_extern_read asm_extern_objcheck; do
+            if [ -e ".lake/build/bin/$exe" ]; then
+              echo "::error::the downstream executable $exe was built (used as a checker)"
+              exit 1
+            fi
+          done
 
       # The reader, facet, signature and configuration fixtures of docs/soundness.md §13: each
       # case is a library whose `asm_extern.o` facet must build, or fail with a given message.

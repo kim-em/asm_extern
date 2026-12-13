@@ -28,23 +28,34 @@ lean_exe asm_extern_read where
 ## The `asm_extern.read` library facet and the `asm_extern.o` module facet
 
 `@[asm_extern]` stores, for each routine, a certificate `foo._asm_verified` and a manifest
-`foo._asm_manifest` in the module (`docs/soundness.md` §8). For a library, `asm_extern.read`:
-1. checks the supported configuration (§3.4), before reading anything: the C backend; the C
-   compiler (the toolchain's, `LEAN_CC` unset) targets `x86_64-*-linux-gnu`, and a probe compiled
-   with the library's flags is LP64 x86-64 Linux; `moreLeancArgs` within an exact allowlist;
-   `weakLeancArgs`, `moreLinkArgs` and `weakLinkArgs` empty, on the package, the library and the
-   package's executables;
-2. runs the reader `asm_extern_read` on the exact `.olean` parts of every module of the library
-   (selected by each module's format, from one build result, with their digests). The reader
-   checks the correspondence of registrations, certificates and manifests, the certificates'
-   types and axioms, the prototypes and the final signatures, and writes the inventory and, per
-   module, the routine records with their expected-object records (the certified literals).
+`foo._asm_manifest` in the module (`docs/soundness.md` §8). Both facets run on every build: they
+cache no check result, so nothing left in `.lake` by an earlier build (or restored from an
+artifact cache) is trusted. For a library, `asm_extern.read`:
+1. checks the supported configuration (§3.4): no compiler-affecting environment variable
+   (`LEAN_CC`, `CCC_OVERRIDE_OPTIONS`, …); the C backend; the toolchain's C compiler targets
+   `x86_64-*-linux-gnu`, and a probe compiled with the library's flags is LP64 x86-64 Linux;
+   `moreLeancArgs` within an exact allowlist; `weakLeancArgs`, `moreLinkArgs` and `weakLinkArgs`
+   empty, on the package, the library and the package's executables; GNU `as` and `ld`, and
+   LLVM 15's `llvm-objdump` and `llvm-readobj`;
+2. runs the reader `asm_extern_read` of the `asm_external` package (not any executable of that
+   name elsewhere in the workspace) on the exact `.olean` parts of every module of the library
+   and of every module they import outside the toolchain, selected by each module's format from
+   one build result and checked against Lake's hashes. The reader checks the correspondence of
+   registrations, certificates and manifests, the certificates' types and axioms, the
+   prototypes, the inputs and the final signatures, and writes the inventory (with the
+   configuration and the digest of each module's records) and, per module, the routine records
+   with their expected-object records (the certified literals).
 
-For a module, `asm_extern.o` then, for each routine: checks that its `include_asm` inputs have not
-changed (in the trace, so also on a cache hit); writes `S.s` from the recorded source and assembles
-it with GNU `as` (no preprocessor); runs the object check `asm_extern_objcheck` on the certified
-literal, which writes the evidence; and checks the C prototype in the module's C file (§10,
-part 3). It links the objects with `ld -r` and records which member carries each `.text.S`.
+For a module, `asm_extern.o` then reads the inventory and the module's records once, requires
+the records' digest to be the one in the inventory and their fields to be consistent, checks that
+the `include_asm` inputs have not changed, and, for each routine: writes `S.s` from the recorded
+source and assembles it with GNU `as` (no preprocessor); runs the object check
+`asm_extern_objcheck` on the certified literal, which writes the evidence; checks the C
+prototype in the module's C file (§10, part 3) against the one the reader derived from the final
+signature. It links the objects with `ld -r`, after checking that each still has the digest of the
+bytes that were checked, and runs the aggregate check, which writes the member record (the
+aggregate's digest, and which member carries each `.text.S`). Its trace is the aggregate's digest,
+the records' digest and the configuration.
 
 To use it from another package, declare the facet's type and add it to the library's native facets:
 ```
@@ -63,6 +74,13 @@ supported.
 def leancAllowlist : Array String :=
   #["-O0", "-O1", "-O2", "-O3", "-Os", "-g", "-g0", "-fomit-frame-pointer",
     "-fno-omit-frame-pointer"]
+
+/-- Environment variables that change what the C compiler or the linker does without appearing
+in Lake's argument lists. The build fails if any is set. -/
+def compilerEnvVars : Array String :=
+  #["LEAN_CC", "CCC_OVERRIDE_OPTIONS", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
+    "LIBRARY_PATH", "LEAN_AR"]
 
 /-- The configuration probe: compiled with the library's C flags, it fails unless the target is
 LP64 x86-64 Linux. -/
@@ -86,27 +104,75 @@ def runOut (cmd : String) (args : Array String) : JobM String := do
 def sha256File (f : FilePath) : JobM String := do
   return ((← runOut "sha256sum" #[f.toString]).splitOn " ").headD ""
 
+/-- SHA-256 of bytes already read, by `sha256sum` on its standard input. -/
+def sha256Bytes (b : ByteArray) : JobM String := do
+  let child ← IO.Process.spawn { cmd := "sha256sum", stdin := .piped, stdout := .piped }
+  let (stdin, child) ← child.takeStdin
+  stdin.write b
+  stdin.flush
+  let _ := stdin
+  let out ← IO.asTask child.stdout.readToEnd
+  let code ← child.wait
+  let out ← IO.ofExcept out.get
+  unless code == 0 do error "asm_extern: sha256sum failed"
+  return (out.splitOn " ").headD ""
+
+/-- The `asm_external` package, which provides the facets and their executables. -/
+def asmPackage : FetchM Package := do
+  let some pkg ← findPackageByName? `asm_external
+    | error "asm_extern: the package `asm_external` is not in the workspace"
+  return pkg
+
+/-- The executable `name` of the `asm_external` package. A target of the same name in another
+package is never used. -/
+def asmExe (name : Lean.Name) : FetchM LeanExe := do
+  let pkg ← asmPackage
+  let some exe := pkg.findLeanExe? name
+    | error s!"asm_extern: the package `asm_external` has no executable `{name}`"
+  return exe
+
 /-- The supported configuration of `docs/soundness.md` §3.4, for `lib`. Returns a description of
-the configuration and of the tools, for the trace. -/
+the configuration and of the tools, for the traces. -/
 def checkConfig (lib : LeanLib) : JobM String := do
   let pkg := lib.pkg
   if lib.backend matches .llvm then
     error "asm_extern: the LLVM backend is not supported (C backend only)"
   let lean ← getLeanInstall
-  -- The target of the C compiler that builds the module's C (`LEAN_CC` if set).
+  -- The target of the C compiler that builds the module's C.
   let machine := (← runOut lean.cc.toString #["-dumpmachine"]).trimAscii.toString
   unless machine.startsWith "x86_64-" && machine.endsWith "-linux-gnu" do
     error s!"asm_extern: target `{machine}` is not supported (x86-64 Linux LP64 SysV, C backend only)"
-  if (← IO.getEnv "LEAN_CC").isSome || lean.customCc then
-    error s!"asm_extern: `LEAN_CC` must be unset (the C compiler must be the toolchain's own; \
-      it is `{lean.cc}`)"
+  -- The probe, compiled as Lake compiles the module's C (plus `-DLEAN_EXPORTING` for exports).
+  let dir := pkg.buildDir / "asm_extern" / "lib" / lib.name.toString
+  IO.FS.createDirAll dir
+  let probe := dir / "probe.c"
+  IO.FS.writeFile probe probeSource
+  let args := #["-c", "-o", (dir / "probe.o").toString, probe.toString, "-I",
+    lean.includeDir.toString] ++ lean.ccFlags ++ lib.weakLeancArgs ++ lib.leancArgs
+  let out ← IO.Process.output { cmd := lean.cc.toString, args } |>.toBaseIO
+  match out with
+  | .ok o =>
+    unless o.exitCode == 0 do
+      error s!"asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of \
+        library `{lib.name}`:\n{o.stderr}"
+  | .error e => error s!"asm_extern: could not run `{lean.cc}`: {e}"
+  -- Then the environment, and the compiler: the target and the probe are checked first, so that
+  -- each has a fixture of its own.
+  let set ← compilerEnvVars.filterM fun v => return (← IO.getEnv v).isSome
+  unless set.isEmpty do
+    error s!"asm_extern: the environment variables {", ".intercalate (set.toList.map (s!"`{·}`"))} \
+      must be unset (they change the C compiler's or the linker's behaviour outside Lake's \
+      arguments; checked: {" ".intercalate compilerEnvVars.toList})"
+  if lean.customCc then
+    error s!"asm_extern: the C compiler must be the toolchain's own, but it is `{lean.cc}`"
   let sources : Array (String × Lean.Name × Array String × Array String × Array String × Array String) :=
     #[("package", pkg.baseName, pkg.moreLeancArgs, pkg.weakLeancArgs, pkg.moreLinkArgs,
         pkg.weakLinkArgs),
       ("library", lib.name, lib.config.moreLeancArgs, lib.config.weakLeancArgs,
         lib.config.moreLinkArgs, lib.config.weakLinkArgs)] ++
     pkg.leanExes.map fun exe =>
-      ("executable", exe.name, #[], #[], exe.config.moreLinkArgs, exe.config.weakLinkArgs)
+      ("executable", exe.name, exe.config.moreLeancArgs, exe.config.weakLeancArgs,
+        exe.config.moreLinkArgs, exe.config.weakLinkArgs)
   for (kind, name, more, weak, link, weakLink) in sources do
     for a in more do
       unless leancAllowlist.contains a do
@@ -121,81 +187,100 @@ def checkConfig (lib : LeanLib) : JobM String := do
     unless weakLink.isEmpty do
       error s!"asm_extern: `weakLinkArgs` must be empty ({kind} `{name}` has \
         `{" ".intercalate weakLink.toList}`)"
-  -- `leancArgs` is then exactly Lake's default for the build type, plus allowlisted options.
-  -- The probe, compiled as Lake compiles the module's C (plus `-DLEAN_EXPORTING` for exports).
-  let dir := pkg.buildDir / "asm_extern" / "lib" / lib.name.toString
-  IO.FS.createDirAll dir
-  let probe := dir / "probe.c"
-  IO.FS.writeFile probe probeSource
-  let args := #["-c", "-o", (dir / "probe.o").toString, probe.toString, "-I",
-    lean.includeDir.toString] ++ lean.ccFlags ++ lib.weakLeancArgs ++ lib.leancArgs
-  let _ ← runOut lean.cc.toString args
-  -- The tools, by path and version.
+  -- The tools, by path and version: GNU `as` and `ld`, LLVM 15's `llvm-objdump` and
+  -- `llvm-readobj`.
   let mut tools := #[]
-  for t in ["as", "ld", "llvm-objdump", "llvm-readobj"] do
+  for (t, expect) in [("as", "GNU assembler"), ("ld", "GNU ld"),
+      ("llvm-objdump", "LLVM version 15."), ("llvm-readobj", "LLVM version 15.")] do
     let path := (← runOut "sh" #["-c", s!"command -v {t}"]).trimAscii.toString
-    let version := ((← runOut t #["--version"]).splitOn "\n").filter (· ≠ "") |>.take 2
-    tools := tools.push s!"{t}={path} ({" / ".intercalate version})"
+    let lines := ((← runOut t #["--version"]).splitOn "\n").filter (· ≠ "")
+    unless lines.take 2 |>.any (·.contains expect) do
+      error s!"asm_extern: `{t}` ({path}) is not supported: it reports \
+        `{lines.headD ""}`, but the build requires {if t.startsWith "llvm" then
+          s!"LLVM 15's `{t}`" else if t == "as" then "GNU as" else "GNU ld"}"
+    tools := tools.push s!"{t}={path} ({" / ".intercalate (lines.take 2)})"
   return s!"backend={lib.backend} cc={lean.cc} machine={machine} \
     leancArgs={lib.leancArgs} weakLeancArgs={lib.weakLeancArgs} tools={tools}"
 
 /-- The directory of the reader's output for `lib`. -/
 def readDir (lib : LeanLib) : FilePath := lib.pkg.buildDir / "asm_extern" / "lib" / lib.name.toString
 
+/-- The name, as the manifest encodes it: an array of components. -/
+def encodeName (n : Lean.Name) : Lean.Json :=
+  Lean.Json.arr <| n.componentsRev.reverse.toArray.map fun
+    | .str _ s => Lean.Json.str s
+    | .num _ k => Lean.Json.mkObj [("num", toString k)]
+    | .anonymous => Lean.Json.null
+
+/-- The parts of a module's build result that the reader imports, checked against Lake's hashes
+for that result. (The reader records their SHA-256 digests in the inventory.) -/
+def partsOf (m : Module) (a : ModuleOutputArtifacts) : JobM (Array Lean.Json) := do
+  let mut parts : Array (String × Artifact) := #[("olean", a.olean)]
+  if a.isModule then
+    let some s := a.oleanServer?
+      | error s!"asm_extern: module `{m.name}` is a `module`, but its build result has no \
+          `.olean.server` part"
+    let some p := a.oleanPrivate?
+      | error s!"asm_extern: module `{m.name}` is a `module`, but its build result has no \
+          `.olean.private` part"
+    parts := parts ++ #[("olean.server", s), ("olean.private", p)]
+  let mut ps := #[]
+  for (kind, art) in parts do
+    unless ← art.path.pathExists do
+      error s!"asm_extern: module `{m.name}`: the part `.{kind}` ({art.path}) is missing"
+    unless (← computeBinFileHash art.path) == art.hash do
+      error s!"asm_extern: module `{m.name}`: the part `.{kind}` ({art.path}) differs from \
+        its build result"
+    ps := ps.push <| Lean.Json.mkObj [("kind", kind), ("path", art.path.toString)]
+  return ps
+
 library_facet asm_extern.read (lib : LeanLib) : FilePath := do
-  let ws ← getWorkspace
-  let some reader := ws.findLeanExe? `asm_extern_read
-    | error "asm_extern: the `asm_extern_read` executable is not in the workspace"
-  let readerJob ← reader.exe.fetch
+  let readerJob ← (← asmExe `asm_extern_read).exe.fetch
   let mods ← (← lib.modules.fetch).await
-  let mut artJobs := #[]
+  -- The library's modules, and every workspace module they import (the toolchain's are found by
+  -- the reader in the toolchain's own directory).
+  let mut all : Array (Module × Bool) := #[]
+  let mut seen : Lean.NameSet := {}
   for m in mods do
-    artJobs := artJobs.push <| (← m.elabArts.fetch).map (sync := true) (m, ·)
+    unless seen.contains m.name do
+      seen := seen.insert m.name
+      all := all.push (m, true)
+  for m in mods do
+    for d in (← (← m.transImports.fetch).await) do
+      unless seen.contains d.name do
+        seen := seen.insert d.name
+        all := all.push (d, false)
+  let mut artJobs := #[]
+  for (m, audit) in all do
+    artJobs := artJobs.push <| (← m.elabArts.fetch).map (sync := true) (m, audit, ·)
   let dir := readDir lib
   let out := dir / "inventory.json"
+  let sysroot := (← getLeanInstall).sysroot
   let dep := readerJob.zipWith (·, ·) (Job.collectArray artJobs)
-  buildFileAfterDep out dep (extraDepTrace := do
-      let config ← checkConfig lib
-      return .ofHash (Hash.ofString config) s!"asm_extern configuration: {config}")
-    fun (exe, arts) => do
-      -- The exact parts of each module's build result, by its format (§8.2).
-      let mut modules := #[]
-      for (m, a) in arts do
-        let mut parts : Array (String × Artifact) := #[("olean", a.olean)]
-        if a.isModule then
-          let some s := a.oleanServer?
-            | error s!"asm_extern: module `{m.name}` is a `module`, but its build result has no \
-                `.olean.server` part"
-          let some p := a.oleanPrivate?
-            | error s!"asm_extern: module `{m.name}` is a `module`, but its build result has no \
-                `.olean.private` part"
-          parts := parts ++ #[("olean.server", s), ("olean.private", p)]
-        let mut ps := #[]
-        for (kind, art) in parts do
-          unless ← art.path.pathExists do
-            error s!"asm_extern: module `{m.name}`: the part `.{kind}` ({art.path}) is missing"
-          unless (← computeBinFileHash art.path) == art.hash do
-            error s!"asm_extern: module `{m.name}`: the part `.{kind}` ({art.path}) differs from \
-              its build result"
-          ps := ps.push <| Lean.Json.mkObj [("kind", kind), ("path", art.path.toString),
-            ("sha256", ← sha256File art.path)]
-        let name := Lean.Json.arr <| m.name.componentsRev.reverse.toArray.map fun
-          | .str _ s => Lean.Json.str s
-          | .num _ k => Lean.Json.mkObj [("num", toString k)]
-          | .anonymous => Lean.Json.null
-        modules := modules.push <| Lean.Json.mkObj [("module", name),
-          ("isModule", a.isModule), ("parts", Lean.Json.arr ps)]
-      let req := Lean.Json.mkObj [("schema", "asm_extern.read-request"),
-        ("library", lib.name.toString), ("modules", Lean.Json.arr modules)]
-      IO.FS.createDirAll dir
-      if ← (dir / "modules").pathExists then IO.FS.removeDirAll (dir / "modules")
-      IO.FS.writeFile (dir / "request.json") (req.pretty ++ "\n")
-      proc { cmd := exe.toString, args := #[(dir / "request.json").toString, dir.toString],
-             env := ← getAugmentedEnv } (quiet := true)
+  -- No up-to-date check: the configuration is checked, and the reader run, on every build.
+  dep.mapM fun (exe, arts) => do
+    let config ← checkConfig lib
+    let mut modules := #[]
+    for (m, audit, a) in arts do
+      modules := modules.push <| Lean.Json.mkObj [("module", encodeName m.name),
+        ("isModule", a.isModule), ("audit", audit), ("parts", Lean.Json.arr (← partsOf m a))]
+    let req := Lean.Json.mkObj [("schema", "asm_extern.read-request"), ("version", (2 : Nat)),
+      ("library", lib.name.toString), ("sysroot", sysroot.toString), ("configuration", config),
+      ("modules", Lean.Json.arr modules)]
+    IO.FS.createDirAll dir
+    for f in [dir / "modules", out] do
+      if ← f.isDir then IO.FS.removeDirAll f else if ← f.pathExists then IO.FS.removeFile f
+    IO.FS.writeFile (dir / "request.json") (req.pretty ++ "\n")
+    proc { cmd := exe.toString, args := #[(dir / "request.json").toString, dir.toString] }
+      (quiet := true)
+    setTrace (.ofHash (Hash.ofString (← IO.FS.readFile out)) s!"asm_extern inventory of {lib.name}")
+    return out
 
 /-- A routine's record, as the reader writes it. -/
 structure RoutineRecord where
+  decl : Lean.Name
   symbol : String
+  certificate : Lean.Name
   expected : Lean.Json
   source : String
   cPrototype : String
@@ -208,27 +293,58 @@ def decodeName (j : Lean.Json) : Except String Lean.Name := do
     | .str s => pure (.str acc s)
     | _ => pure (.num acc (← (← c.getObjValAs? String "num").toNat?.elim (.error "bad name") pure))
 
-/-- The routine records of `mod`, from the reader's output. -/
-def readRecords (mod : Module) : JobM (Array String × Array RoutineRecord) := do
-  let file := readDir mod.lib / "modules" / s!"{mod.name}.json"
-  unless ← file.pathExists do
-    error s!"asm_extern: the reader wrote no records for `{mod.name}` ({file} is missing)"
-  let text ← IO.FS.readFile file
+/-- A module's records, decoded from the bytes `bytes` (read once) and checked against the
+inventory `inv`: the digest the inventory lists for the module, the schema and version, the module,
+and for each routine its certificate and symbol, which must be the inventory's. -/
+def checkRecords (mod : Module) (inv : Lean.Json) (bytes : ByteArray) :
+    JobM (String × Array String × Array RoutineRecord) := do
+  let digest ← sha256Bytes bytes
+  let some text := String.fromUTF8? bytes
+    | error s!"asm_extern: the records of `{mod.name}` are not UTF-8"
   let parse : Except String (Array String × Array RoutineRecord) := do
+    -- The inventory's entry for this module.
+    unless (← inv.getObjValAs? String "schema") == "asm_extern.inventory" &&
+        (← inv.getObjValAs? Nat "version") == 2 do throw "the inventory is not version 2"
+    let entries ← (← inv.getObjVal? "records").getArr?
+    let mine ← entries.filterM fun e => return (← decodeName (← e.getObjVal? "module")) == mod.name
+    let #[entry] := mine | throw "the inventory does not list the module exactly once"
+    unless (← entry.getObjValAs? String "sha256") == digest do
+      throw s!"their SHA-256 is {digest}, but the inventory lists {← entry.getObjValAs? String "sha256"}"
     let j ← Lean.Json.parse text
+    unless (← j.getObjValAs? String "schema") == "asm_extern.module-records" &&
+        (← j.getObjValAs? Nat "version") == 1 do throw "they are not module records, version 1"
+    unless (← decodeName (← j.getObjVal? "module")) == mod.name do throw "they are another module's"
     let flags ← j.getObjValAs? (Array String) "asFlags"
     let rs ← (← j.getObjVal? "routines").getArr?
     let rs ← rs.mapM fun r => do
       let inputs ← (← (← r.getObjVal? "inputs").getArr?).mapM fun i => do
         return (← decodeName (← i.getObjVal? "module"), ← i.getObjValAs? String "path",
           ← i.getObjValAs? String "sha256")
-      return ({ symbol := ← r.getObjValAs? String "symbol", expected := ← r.getObjVal? "expected",
+      let decl ← decodeName (← r.getObjVal? "decl")
+      let symbol ← r.getObjValAs? String "symbol"
+      let certificate ← decodeName (← r.getObjVal? "certificate")
+      let expected ← r.getObjVal? "expected"
+      unless certificate == decl ++ `_asm_verified do throw s!"`{decl}` has another certificate"
+      unless symbol == decl.mangle "asm_extern_" do throw s!"`{decl}` has another symbol"
+      unless (← expected.getObjValAs? String "symbol") == symbol do
+        throw s!"the expected object of `{decl}` is for another symbol"
+      return ({ decl, symbol, certificate, expected, inputs,
                 source := ← r.getObjValAs? String "source",
-                cPrototype := ← r.getObjValAs? String "cPrototype", inputs } : RoutineRecord)
+                cPrototype := ← r.getObjValAs? String "cPrototype" } : RoutineRecord)
+    -- Exactly the inventory's routines for this module.
+    let invRs ← (← (← inv.getObjVal? "routines").getArr?).filterM fun e =>
+      return (← decodeName (← e.getObjVal? "module")) == mod.name
+    let key (d : Lean.Name) (s : String) (c : Lean.Name) := s!"{d} {s} {c}"
+    let invKeys ← invRs.mapM fun e => do
+      return key (← decodeName (← e.getObjVal? "decl")) (← e.getObjValAs? String "symbol")
+        (← decodeName (← e.getObjVal? "certificate"))
+    unless invKeys == rs.map (fun r => key r.decl r.symbol r.certificate) do
+      throw "their routines are not the inventory's"
     return (flags, rs)
   match parse with
-  | .ok r => return r
-  | .error e => error s!"asm_extern: cannot read the records of `{mod.name}` ({file}): {e}"
+  | .ok (flags, rs) => return (digest, flags, rs)
+  | .error e => error s!"asm_extern: the records of `{mod.name}` do not match the reader's \
+      inventory: {e}"
 
 /-- Whether `line` declares the C function `sym` (a top-level `T S(…);` line). -/
 def declaresSym (sym line : String) : Bool :=
@@ -241,23 +357,24 @@ def declaresSym (sym line : String) : Bool :=
 
 module_facet asm_extern.o (mod : Module) : FilePath := do
   let ws ← getWorkspace
-  let some objcheck := ws.findLeanExe? `asm_extern_objcheck
-    | error "asm_extern: the `asm_extern_objcheck` executable is not in the workspace"
   let readJob ← (mod.lib.facet `asm_extern.read).fetch
-  let checkJob ← objcheck.exe.fetch
-  let cJob ← mod.c.fetch
+  let checkJob ← (← asmExe `asm_extern_objcheck).exe.fetch
+  let artsJob ← mod.elabArts.fetch
   let dir := mod.pkg.buildDir / "asm_extern" / mod.name.toString
   let oFile := dir / "asm_extern.o"
-  let dep := readJob.zipWith (·, ·) (checkJob.zipWith (·, ·) cJob)
-  -- The `include_asm` guard (§11), computed before Lake decides whether `oFile` is up to date, so
-  -- it also runs on a cache hit. It also traces the module's records and notes whether the facet's
-  -- other outputs are present.
-  let guard : JobM BuildTrace := do
-    let (_, recs) ← readRecords mod
-    -- The module's records themselves: the reader's output trace is only the inventory's hash,
-    -- and a change of source or flags alone does not change the inventory.
-    let mut digests := #[s!"records={← sha256File (readDir mod.lib / "modules" / s!"{mod.name}.json")}"]
-    let mut present := ← (dir / "members.json").pathExists
+  let dep := readJob.zipWith (·, ·) (checkJob.zipWith (·, ·) artsJob)
+  -- No up-to-date check: everything below runs on every build, from the reader's fresh output.
+  dep.mapM fun (invFile, checker, arts) => do
+    -- The inventory and this module's records, each read once.
+    let inv ← match Lean.Json.parse (← IO.FS.readFile invFile) with
+      | .ok j => pure j
+      | .error e => error s!"asm_extern: cannot read the inventory {invFile}: {e}"
+    let config := (inv.getObjValAs? String "configuration").toOption.getD ""
+    let recFile := readDir mod.lib / "modules" / s!"{mod.name}.json"
+    let recBytes ← try IO.FS.readBinFile recFile catch _ =>
+      error s!"asm_extern: the reader wrote no records for `{mod.name}` ({recFile} is missing)"
+    let (digest, flags, recs) ← checkRecords mod inv recBytes
+    -- The `include_asm` guard (§11).
     for r in recs do
       for (owner, path, recorded) in r.inputs do
         let some om := ws.findModule? owner
@@ -269,53 +386,69 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
           error s!"asm_extern: `{path}` changed since `{owner}` was elaborated (sha256 \
             {recorded} recorded, now {now}). Add the directory to the library's `needs` (see the \
             manual)."
-        digests := digests.push s!"{file}={now}"
-      present := present && (← (dir / s!"{r.symbol}.evidence.json").pathExists)
-    return .ofHash (Hash.ofString s!"{digests} {present}") s!"asm_extern inputs: {digests}"
-  buildFileAfterDep oFile dep (extraDepTrace := guard) fun (_, checker, cFile) => do
-    let (flags, recs) ← readRecords mod
+    -- The module's C file, from the same build result as the parts the reader checked.
+    let some cArt := arts.c?
+      | error s!"asm_extern: the build result of `{mod.name}` has no C file"
+    let cBytes ← IO.FS.readBinFile cArt.path
+    unless Hash.ofByteArray cBytes == cArt.hash do
+      error s!"asm_extern: the C file of `{mod.name}` ({cArt.path}) differs from its build result"
+    let some cText := String.fromUTF8? cBytes
+      | error s!"asm_extern: the C file of `{mod.name}` is not UTF-8"
+    let cName := cArt.path.fileName.getD ""
+    let cLines := cText.splitOn "\n"
     if ← dir.pathExists then IO.FS.removeDirAll dir
     IO.FS.createDirAll dir
     -- Assembled by `as` itself, from `.s` files: no C preprocessor runs on the source.
     let assemble (o s : FilePath) :=
       proc { cmd := "as", args := flags ++ #["-o", o.toString, s.toString] }
+    let aggregate (evidence : Array String) := do
+      proc { cmd := checker.toString,
+             args := #["--aggregate", (dir / "members.json").toString, oFile.toString] ++ evidence }
+        (quiet := true)
+      let aggHash ← sha256File oFile
+      setTrace (.ofHash (Hash.ofString s!"{aggHash} {digest} {config}")
+        s!"asm_extern object {aggHash}, records {digest}")
+      return oFile
     if recs.isEmpty then
       let sFile := dir / "empty.s"
       IO.FS.writeFile sFile ".section .note.GNU-stack,\"\",@progbits\n"
       assemble oFile sFile
-      IO.FS.writeFile (dir / "members.json") "[]\n"
-      return
-    let cLines := (← IO.FS.readFile cFile).splitOn "\n"
+      return ← aggregate #[]
     let mut objs := #[]
-    let mut members := #[]
+    let mut evidence := #[]
     for r in recs do
       let sym := r.symbol
       let sFile := dir / s!"{sym}.s"
       let o := dir / s!"{sym}.o"
       let expected := dir / s!"{sym}.expected.json"
-      let evidence := dir / s!"{sym}.evidence.json"
+      let ev := dir / s!"{sym}.evidence.json"
       IO.FS.writeFile sFile r.source
       IO.FS.writeFile expected (r.expected.pretty ++ "\n")
       assemble o sFile
       -- The object check (§9.2) against the certified literal; it writes the evidence.
       proc { cmd := checker.toString,
-             args := #["--evidence", evidence.toString, expected.toString, o.toString] }
+             args := #["--evidence", ev.toString, expected.toString, o.toString] }
         (quiet := true)
-      -- The C prototype (§10, part 3).
+      -- The evidence is of exactly the bytes about to be linked.
+      let checked := match Lean.Json.parse (← IO.FS.readFile ev) with
+        | .ok j => (j.getObjValAs? String "objectSha256").toOption
+        | .error _ => none
+      unless checked == some (← sha256File o) do
+        error s!"asm_extern: `{o}` is not the object that the object check accepted"
+      -- The C prototype (§10, part 3), as derived by the reader from the final signature.
       let decls := cLines.filter (declaresSym sym)
       match decls with
       | [line] =>
         unless line.trimAscii.toString == r.cPrototype do
-          error s!"asm_extern: the C prototype of `{sym}` in {cFile.fileName.getD ""} is \
-            `{line.trimAscii}`, but the manifest expects `{r.cPrototype}`"
-      | [] => error s!"asm_extern: {cFile.fileName.getD ""} declares no C prototype for `{sym}`"
-      | _ => error s!"asm_extern: {cFile.fileName.getD ""} declares `{sym}` more than once"
+          error s!"asm_extern: the C prototype of `{sym}` in {cName} is \
+            `{line.trimAscii}`, but its final signature gives `{r.cPrototype}`"
+      | [] => error s!"asm_extern: {cName} declares no C prototype for `{sym}`"
+      | _ => error s!"asm_extern: {cName} declares `{sym}` more than once"
       objs := objs.push o.toString
-      members := members.push <| Lean.Json.mkObj [("symbol", sym), ("section", s!".text.{sym}"),
-        ("member", o.fileName.getD ""), ("sha256", ← sha256File o)]
+      evidence := evidence.push ev.toString
     proc { cmd := "ld", args := #["-r", "-o", oFile.toString] ++ objs }
-    -- Which member of the aggregate carries each routine's section (§8.3).
-    IO.FS.writeFile (dir / "members.json") ((Lean.Json.arr members).pretty ++ "\n")
+    -- The aggregate holds exactly the checked routines; this writes the member record.
+    aggregate evidence
 
 /-! ## Logical replay
 
@@ -338,8 +471,10 @@ lean_exe asm_extern_replay_exe where
 package) against the pinned modules, one process per module. -/
 script asm_extern_replay (args) do
   let ws ← getWorkspace
-  let some exe := ws.findLeanExe? `asm_extern_replay_exe
-    | error "asm_extern_replay: the `asm_extern_replay` executable is not in the workspace"
+  let some pkg := ws.findPackageByName? `asm_external
+    | error "asm_extern_replay: the package `asm_external` is not in the workspace"
+  let some exe := pkg.findLeanExe? `asm_extern_replay_exe
+    | error "asm_extern_replay: the package `asm_external` has no `asm_extern_replay` executable"
   let mods ← if args.isEmpty then do
       -- Every module of the root package that has been built (other than `AsmExternal` itself).
       let dir := ws.root.leanLibDir

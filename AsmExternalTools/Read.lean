@@ -7,6 +7,9 @@ import AsmExternal.Manifest
 import AsmExternal.Freeze
 import AsmExternal.ObjCheck.Json
 import Lean.Compiler.ExternAttr
+import Lean.Compiler.ExportAttr
+import Lean.Compiler.BorrowedAnnotation
+import AsmExternal.Include
 import Lean.Compiler.NameMangling
 import Lean.Compiler.LCNF.PhaseExt
 import Lean.Util.Path
@@ -18,17 +21,23 @@ import Lean.Util.Path
 asm_extern_read <request.json> <out-dir>
 ```
 
-The `asm_extern.read` library facet runs this once per library, as a separate process. The request
-names the library's modules, and for each module the exact `.olean` parts of one build result
-(selected by the module's format: `.olean` alone for a legacy file, `.olean`, `.olean.server` and
-`.olean.private` for a `module`) with their SHA-256 digests. The reader:
+The `asm_extern.read` library facet runs this once per library, on every build, as a separate
+process. The request names the toolchain's sysroot, and every module the library's modules import,
+transitively, that is not part of the toolchain: the library's own modules (to be audited) and their
+dependencies. For each, it gives the exact `.olean` parts of one build result (selected by the
+module's format: `.olean` alone for a legacy file, `.olean`, `.olean.server` and `.olean.private`
+for a `module`) with their SHA-256 digests. The reader:
 
-1. checks that each part exists and has its digest, then imports the modules from exactly those
-   parts (`importModules` with explicit artifacts, at the private level), with typed access to every
-   constant, private ones included. No `unsafeCast` and no environment-extension entry is involved;
-2. for each module, computes the declarations `E` with an extern registration that mentions the
+1. checks that each part exists and has its digest, then imports the library's modules from
+   exactly those parts (`importModules` with explicit artifacts, at the private level), with the
+   search path set to the toolchain's own `lib/lean` only: `LEAN_PATH` is not used, so a
+   dependency that is not in the request fails the import rather than resolving elsewhere. No
+   `unsafeCast` and no environment-extension entry is involved;
+2. for each audited module, computes the declarations `E` with an extern registration under the
    reserved prefix `asm_extern_`, `C` with a certificate `X._asm_verified` and `M` with a manifest
-   `X._asm_manifest`, and requires `E = C = M`;
+   `X._asm_manifest`, and requires `E = C = M`. Every `standard` extern entry must be a canonical
+   C identifier (Lean writes it into the C file verbatim), an `inline` entry may not mention the
+   prefix, and neither may an `@[export]` name;
 3. for each routine `X`:
    - parses the manifest (strictly), and checks that its `decl`, `module`, `symbol`
      (`X.mangle "asm_extern_"`) and `certificate` are `X`'s;
@@ -38,17 +47,20 @@ names the library's modules, and for each module the exact `.olean` parts of one
    - walks the certificate's dependency closure in the imported environment (no precomputed
      summaries) and requires that its only axioms are `propext`, `Classical.choice` and
      `Quot.sound`;
+   - requires the manifest's `spec` to be used by the certificate's proof, and its `inputs` to be
+     exactly the `include_asm` records of the spec (`inputsIn`);
    - requires `X` to be a definition whose value is, up to eta, the manifest's `prototype`, with
-     exactly one extern entry, `standard all S`;
+     exactly one extern entry, `standard all S`, and the manifest's borrow bits to be those of
+     `X`'s binders (`@&`);
    - compares the compiler's final signature (`getImpureSignature?`) with the manifest's (§10,
-     part 2);
+     part 2), and derives the C prototype from it and the symbol, which must equal the manifest's;
 4. requires symbols to be unique across the library;
 5. writes, per module, the routine records for the facet: the **expected-object record** (the
    symbol, the entry and the **certified literal**, decoded with `unreifyProgram` from the
-   certificate's type), the source to assemble, the expected C prototype and the `include_asm`
-   inputs; and the library's **inventory** (symbols, owning modules, certificate names and type
-   hashes). These are derived from certificates only. Nothing is written for a library that fails
-   a check.
+   certificate's type), the source to assemble, the derived C prototype and the `include_asm`
+   inputs; and the library's **inventory**: the configuration it was given, the SHA-256 of each
+   module's records, and per routine the symbol, owning module, certificate name and type hash.
+   These are derived from certificates only. Nothing is written for a library that fails a check.
 -/
 
 open Lean AsmExternal
@@ -76,39 +88,54 @@ def sha256 (files : Array System.FilePath) : IO (Array String) := do
 structure Part where
   kind : String
   path : System.FilePath
-  sha256 : String
 
 structure ModuleReq where
   name : Name
   isModule : Bool
+  /-- A module of the library (audited), rather than one of its dependencies. -/
+  audit : Bool
   parts : Array Part
 
 structure Request where
   library : String
+  sysroot : System.FilePath
+  configuration : String
   modules : Array ModuleReq
 
+def requestVersion : Nat := 2
+
 def Request.fromJson (j : Json) : Except String Request := do
-  let f ← Manifest.fields "the request" j ["schema", "library", "modules"]
+  let f ← Manifest.fields "the request" j
+    ["schema", "version", "library", "sysroot", "configuration", "modules"]
   unless (← Manifest.str "schema" (f "schema")) == "asm_extern.read-request" do
     throw "not a reader request"
+  unless (← Manifest.natField "version" (f "version")) == requestVersion do
+    throw s!"the request is not version {requestVersion}"
   let mods ← (← Manifest.arrField "modules" (f "modules")).mapM fun m => do
-    let g ← Manifest.fields "a module" m ["module", "isModule", "parts"]
+    let g ← Manifest.fields "a module" m ["module", "isModule", "audit", "parts"]
     let parts ← (← Manifest.arrField "parts" (g "parts")).mapM fun p => do
-      let h ← Manifest.fields "a part" p ["kind", "path", "sha256"]
-      return ({ kind := ← Manifest.str "kind" (h "kind"), path := ← Manifest.str "path" (h "path"),
-                sha256 := ← Manifest.str "sha256" (h "sha256") } : Part)
+      let h ← Manifest.fields "a part" p ["kind", "path"]
+      return ({ kind := ← Manifest.str "kind" (h "kind"),
+                path := ← Manifest.str "path" (h "path") } : Part)
     return ({ name := ← Manifest.decName (g "module"),
-              isModule := ← Manifest.boolField "isModule" (g "isModule"), parts } : ModuleReq)
-  return { library := ← Manifest.str "library" (f "library"), modules := mods }
+              isModule := ← Manifest.boolField "isModule" (g "isModule"),
+              audit := ← Manifest.boolField "audit" (g "audit"), parts } : ModuleReq)
+  return { library := ← Manifest.str "library" (f "library"),
+           sysroot := ← Manifest.str "sysroot" (f "sysroot"),
+           configuration := ← Manifest.str "configuration" (f "configuration"), modules := mods }
 
 /-- The parts a module of the given format must have, in the order `importModules` expects. -/
 def expectedKinds (isModule : Bool) : List String :=
   if isModule then ["olean", "olean.server", "olean.private"] else ["olean"]
 
-/-- Check the parts of each module against its format and digests, before anything is imported. -/
-def checkParts (req : Request) : ExceptT String IO (NameMap ImportArtifacts) := do
+/-- Check the parts of each module against its format, before anything is imported, and compute
+their SHA-256 digests (recorded in the inventory). -/
+def checkParts (req : Request) :
+    ExceptT String IO (NameMap ImportArtifacts × Array (Name × String × String)) := do
   let mut arts : NameMap ImportArtifacts := {}
+  let mut files : Array (Name × Part) := #[]
   for m in req.modules do
+    if arts.contains m.name then fail s!"module `{m.name}` is listed twice in the request"
     let kinds := m.parts.toList.map (·.kind)
     unless kinds == expectedKinds m.isModule do
       fail s!"module `{m.name}`: expected the parts {expectedKinds m.isModule} of a \
@@ -117,13 +144,10 @@ def checkParts (req : Request) : ExceptT String IO (NameMap ImportArtifacts) := 
     for p in m.parts do
       unless ← p.path.pathExists do
         fail s!"module `{m.name}`: the part `.{p.kind}` ({p.path}) is missing"
-    let digests ← sha256 (m.parts.map (·.path))
-    for (p, d) in m.parts.zip digests do
-      unless p.sha256 == d do
-        fail s!"module `{m.name}`: the part `.{p.kind}` ({p.path}) has SHA-256 {d}, but the \
-          build result recorded {p.sha256}"
+      files := files.push (m.name, p)
     arts := arts.insert m.name (.ofArrays #[m.parts.map (·.path)])
-  return arts
+  let digests ← sha256 (files.map (·.2.path))
+  return (arts, (files.zip digests).map fun ((m, p), d) => (m, p.path.toString, d))
 
 /-- The constants a constant depends on: those of its type and value, and the members of its
 inductive family. -/
@@ -153,11 +177,24 @@ def closureAxioms (env : Environment) (clean : NameHashSet) (root : Name) :
     todo := deps ci ++ todo
   return (axioms.qsort (·.toString < ·.toString), seen)
 
-/-- Whether an extern entry mentions the reserved prefix. -/
-def mentionsPrefix : ExternEntry → Bool
-  | .standard _ s => s.startsWith prefix_
-  | .inline _ p => (p.splitOn prefix_).length > 1
-  | .adhoc _ | .opaque => false
+/-- Whether `s` is a canonical C identifier: `[A-Za-z_][A-Za-z0-9_]*`. Lean's C backend writes a
+`standard` extern entry into the C file verbatim, so anything else (leading space, a comment, a
+macro call) could name a symbol other than the one it appears to. -/
+def isCIdent (s : String) : Bool :=
+  match s.toList with
+  | c :: cs => (c.isAlpha || c == '_') && cs.all (fun c => c.isAlphanum || c == '_')
+  | [] => false
+
+/-- Whether `s` contains the reserved prefix. -/
+def containsPrefix (s : String) : Bool := (s.splitOn prefix_).length > 1
+
+/-- The C type of a final-signature type. -/
+def impureCType? : Expr → Option String
+  | .const ``UInt8 [] => some "uint8_t"
+  | .const ``UInt16 [] => some "uint16_t"
+  | .const ``UInt32 [] => some "uint32_t"
+  | .const ``UInt64 [] => some "uint64_t"
+  | _ => none
 
 /-- The first directive at which two programs differ. -/
 def firstDifference (a b : Program) : Nat := Id.run do
@@ -176,6 +213,7 @@ structure Routine where
   typeHash : UInt64
   expected : ObjCheck.Json.Expected
   manifest : Manifest.Manifest
+  cPrototype : String
 
 /-- The impure signature of `decl`, as recorded by the compiler. -/
 def impureSignature (env : Environment) (decl : Name) :
@@ -241,6 +279,17 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
     unless standardAxioms.contains a do
       fail s!"the certificate `{cname}` depends on the axiom `{a}`"
   clean.modify fun c => closure.fold (·.insert ·) c
+  -- The spec, and the `include_asm` inputs recorded in its statement and the definitions it uses.
+  unless cert.value.getUsedConstants.contains m.spec do
+    fail s!"the certificate `{cname}` does not use the spec `{m.spec}` that its manifest records"
+  let some specInfo := env.find? m.spec | fail s!"the spec `{m.spec}` of `{x}` is not imported"
+  let inputs ← match inputsIn env #[specInfo.type] with
+    | .ok i => pure i
+    | .error e => fail s!"the spec of `{x}`: {e}"
+  unless inputs == m.inputs do
+    let paths (is : Array Manifest.Input) := ", ".intercalate (is.toList.map (·.path))
+    fail s!"the manifest of `{x}` records the `include_asm` inputs [{paths m.inputs}], but its spec \
+      reads [{paths inputs}]"
   -- The prototype, and the extern registration.
   let some (.defnInfo d) := env.find? x | fail s!"`{x}` is not a definition"
   match d.value.eta with
@@ -252,6 +301,20 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   | some { entries := [.standard `all s] } =>
     unless s == sym do fail s!"`{x}` is registered as `{s}`, but its manifest records `{sym}`"
   | _ => fail s!"`{x}` must have exactly one extern entry, `standard all {sym}`"
+  -- The borrow bits the manifest records are those of `X`'s binders.
+  let declared := Id.run do
+    let mut bs := #[]
+    let mut t := d.type
+    while true do
+      match t.consumeMData with
+      | .forallE _ a b _ => bs := bs.push (isMarkedBorrowed a); t := b
+      | _ => break
+    return bs
+  unless declared == m.signature.params.map (·.borrow) do
+    let how (bs : Array Bool) := ", ".intercalate
+      (bs.toList.map fun b => if b then "borrowed" else "owned")
+    fail s!"the manifest of `{x}` records the parameters as ({how (m.signature.params.map (·.borrow))}), \
+      but the binders of `{x}` declare ({how declared})"
   -- The final signature (§10, part 2).
   let some fs ← impureSignature env x
     | fail s!"`{x}` has no final signature (it was not compiled)"
@@ -262,9 +325,17 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   unless ok do
     fail s!"the final signature of `{x}` is `{impureText fs}`, but the manifest expects \
       `{m.signature.text (impure := true)}`"
+  -- The C prototype that Lean's C backend writes for this signature (`EmitC`), derived here.
+  let some res := impureCType? fs.type | fail s!"`{x}` has an unsupported final result type"
+  let some ps := fs.params.mapM (impureCType? ·.type.consumeMData)
+    | fail s!"`{x}` has an unsupported final parameter type"
+  let cPrototype := s!"{res} {sym}({", ".intercalate ps.toList});"
+  unless cPrototype == m.cPrototype do
+    fail s!"the manifest of `{x}` records the C prototype `{m.cPrototype}`, but its final \
+      signature gives `{cPrototype}`"
   return { module := mod, decl := x, symbol := sym, certificate := cname,
            typeHash := cert.type.hash, expected := { symbol := sym, entry := m.entry, program },
-           manifest := m }
+           manifest := m, cPrototype }
 
 /-- The routines of module `mod`, after the set-equality check. -/
 def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :
@@ -277,9 +348,21 @@ def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :
   let mut syms : NameMap String := {}
   for n in data.constNames do
     if let some ext := getExternAttrData? env n then
-      if ext.entries.any mentionsPrefix then
-        e := e.insert n
-        if let some s := getExternNameFor env `c n then syms := syms.insert n s
+      for entry in ext.entries do
+        match entry with
+        | .standard _ s =>
+          unless isCIdent s do
+            fail s!"`{n}` has the extern entry `\"{s}\"`, which is not a canonical C identifier"
+          if s.startsWith prefix_ then
+            e := e.insert n
+            syms := syms.insert n s
+        | .inline _ p =>
+          if containsPrefix p then
+            fail s!"`{n}` has an inline extern entry that mentions the reserved prefix `{prefix_}`"
+        | .adhoc _ | .opaque => pure ()
+    if let some ex := getExportNameFor? env n then
+      if containsPrefix ex.toString then
+        fail s!"`{n}` is exported as `{ex}`, which uses the reserved prefix `{prefix_}`"
     if let .str p s := n then
       if s == "_asm_verified" then c := c.insert p
       if s == "_asm_manifest" then ms := ms.insert p
@@ -300,23 +383,38 @@ def Routine.toJson (r : Routine) : Except String Json := do
   return .mkObj [("decl", Manifest.encName r.decl), ("symbol", r.symbol),
     ("certificate", Manifest.encName r.certificate), ("typeHash", toString r.typeHash),
     ("expected", ← r.expected.toJson), ("source", r.manifest.source),
-    ("cPrototype", r.manifest.cPrototype),
+    ("cPrototype", r.cPrototype),
     ("inputs", .arr (r.manifest.inputs.map Manifest.Input.toJson))]
 
 def run (reqFile : System.FilePath) (out : System.FilePath) : ExceptT String IO Unit := do
   let req ← match Json.parse (← IO.FS.readFile reqFile) >>= Request.fromJson with
     | .ok r => pure r
     | .error e => fail s!"cannot read the request {reqFile}: {e}"
-  let arts ← checkParts req
+  let (arts, digests) ← checkParts req
   let t0 ← IO.monoMsNow
-  initSearchPath (← findSysroot)
-  let env ← importModules (req.modules.map ({ module := ·.name })) {} (loadExts := false)
-    (arts := arts)
+  -- Only the toolchain's own modules are found through the search path; every other module comes
+  -- from the parts in the request.
+  searchPathRef.set [req.sysroot / "lib" / "lean"]
+  let audited := req.modules.filter (·.audit)
+  let env ← match ← (importModules (audited.map ({ module := ·.name })) {} (loadExts := false)
+      (arts := arts)).toBaseIO with
+    | .ok env => pure env
+    | .error e =>
+      fail s!"the library's modules cannot be imported from exactly the parts in the request \
+        (every imported module outside the toolchain must be listed): {e}"
+  let sysLib ← IO.FS.realPath (req.sysroot / "lib" / "lean")
+  for m in env.header.moduleNames do
+    unless arts.contains m do
+      -- A module that is not in the request must be the toolchain's.
+      let f ← IO.FS.realPath (← findOLean m)
+      unless f.toString.startsWith (sysLib.toString ++ "/") do
+        fail s!"module `{m}` is imported from {f}, which is neither in the request nor the \
+          toolchain's"
   let t1 ← IO.monoMsNow
   let mut perModule : Array (Name × Array Routine) := #[]
   let mut symbols : Std.HashMap String Name := {}
   let clean ← IO.mkRef {}
-  for m in req.modules do
+  for m in audited do
     let rs ← checkModule env clean m.name
     for r in rs do
       if let some other := symbols[r.symbol]? then
@@ -326,6 +424,7 @@ def run (reqFile : System.FilePath) (out : System.FilePath) : ExceptT String IO 
   let t2 ← IO.monoMsNow
   IO.FS.createDirAll (out / "modules")
   let mut inventory := #[]
+  let mut records := #[]
   for (mod, rs) in perModule do
     let routines ← match rs.mapM Routine.toJson with
       | .ok j => pure j
@@ -333,17 +432,25 @@ def run (reqFile : System.FilePath) (out : System.FilePath) : ExceptT String IO 
     let record := Json.mkObj [("schema", "asm_extern.module-records"), ("version", (1 : Nat)),
       ("module", Manifest.encName mod), ("asFlags", toJson Emit.asFlags),
       ("routines", .arr routines)]
-    IO.FS.writeFile (out / "modules" / s!"{mod}.json") (record.compress ++ "\n")
+    let text := record.compress ++ "\n"
+    IO.FS.writeFile (out / "modules" / s!"{mod}.json") text
+    -- The facet uses a module's records only if their digest is the one listed here.
+    records := records.push <| Json.mkObj [("module", Manifest.encName mod),
+      ("sha256", Sha256.ofString text)]
     for r in rs do
       inventory := inventory.push <| Json.mkObj [("module", Manifest.encName mod),
         ("decl", Manifest.encName r.decl), ("symbol", r.symbol),
         ("certificate", Manifest.encName r.certificate), ("typeHash", toString r.typeHash)]
-  let inv := Json.mkObj [("schema", "asm_extern.inventory"), ("version", (1 : Nat)),
-    ("library", req.library), ("routines", .arr inventory)]
+  let inv := Json.mkObj [("schema", "asm_extern.inventory"), ("version", (2 : Nat)),
+    ("library", req.library), ("configuration", req.configuration),
+    ("records", .arr records), ("routines", .arr inventory),
+    ("imports", .arr (digests.map fun (m, f, d) =>
+      Json.mkObj [("module", Manifest.encName m), ("path", f), ("sha256", d)]))]
   IO.FS.writeFile (out / "inventory.json") (inv.pretty ++ "\n")
-  IO.FS.writeFile (out / "timing.json") <| (Json.mkObj [("modules", req.modules.size),
+  IO.FS.writeFile (out / "timing.json") <| (Json.mkObj [("modules", audited.size),
+    ("imported", req.modules.size),
     ("routines", symbols.size), ("importMs", t1 - t0), ("checkMs", t2 - t1)]).compress ++ "\n"
-  IO.println s!"asm_extern_read: {req.library}: {req.modules.size} module(s), {symbols.size} \
+  IO.println s!"asm_extern_read: {req.library}: {audited.size} module(s), {symbols.size} \
     routine(s); import {t1 - t0} ms, checks {t2 - t1} ms"
 
 end AsmExternal.Read

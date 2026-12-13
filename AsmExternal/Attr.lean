@@ -99,6 +99,18 @@ meta register_option asm_extern.testing.dropCertificate : Bool := {
   descr := "(testing) keep the extern registration, but add neither the certificate nor the manifest"
 }
 
+meta register_option asm_extern.testing.skipLoweringCheck : Bool := {
+  defValue := false
+  descr := "(testing) skip the early lowering check (`docs/soundness.md` §10, part 1)"
+}
+
+meta register_option asm_extern.testing.manifestFault : String := {
+  defValue := ""
+  descr := "(testing) record one wrong field, or add an incomplete or wrongly shaped triple: \
+    `decl`, `module`, `certificate`, `symbol`, `inputs`, `dropManifest`, `dropExtern`, \
+    `manifestOnly`, `externBackend`"
+}
+
 meta register_option asm_extern.testing.recordPrototype : String := {
   defValue := ""
   descr := "(testing) record this name, rather than the definition's value, as the prototype"
@@ -192,29 +204,6 @@ meta def checkLowering (decl : Name) (sym : String) (sig : Manifest.Signature)
         {how q.borrow}{why}, but its type marks it {how p.borrow}\
         {if p.borrow then " (`@&`)" else ""}"
 
-/-! ## Inputs -/
-
-/-- The `include_asm` inputs of the definitions that `prog` depends on (outside `Init`, `Std`,
-`Lean` and `Kraken`), in order of first occurrence. -/
-meta def inputsOf (prog : Expr) : MetaM (Array Manifest.Input) := do
-  let env ← getEnv
-  let mut byDecl : NameMap (Array Manifest.Input) := {}
-  for e in includeExt.getState env do
-    byDecl := byDecl.insert e.decl ((byDecl.getD e.decl #[]).push e.input)
-  let mut todo := prog.getUsedConstants
-  let mut seen : NameSet := {}
-  let mut out : Array Manifest.Input := #[]
-  while h : 0 < todo.size do
-    let n := todo[todo.size - 1]
-    todo := todo.pop
-    if seen.contains n || isTrusted env n then continue
-    seen := seen.insert n
-    for i in byDecl.getD n #[] do
-      unless out.contains i do out := out.push i
-    if let some (.defnInfo d) := env.find? n then
-      todo := todo ++ d.value.getUsedConstants
-  return out
-
 /-! ## Faults, for the testing options -/
 
 /-- Add one to the first immediate operand of an `add`/`sub`/`mov` (for fault fixtures). -/
@@ -298,7 +287,8 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     throwError "asm_extern: internal error: the decoded literal differs from the evaluated program"
   let sym := symbolFor decl
   -- Part 1 of the signature checks.
-  checkLowering decl sym sig names
+  unless asm_extern.testing.skipLoweringCheck.get opts do
+    checkLowering decl sym sig names
   -- Print with the emitter (`AsmExternal.Emit`): it admits the program again and names every
   -- label `.L<sym>_<k>`, so no label text of the program reaches the assembler.
   let fault (on : Bool) : MetaM Program := do
@@ -322,16 +312,27 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let protoRecorded := match asm_extern.testing.recordPrototype.get opts with
     | "" => proto
     | s => s.toName
+  -- The `include_asm` records of the spec's statement and of the definitions it uses.
+  let inputs ← match inputsIn (← getEnv) #[← instantiateMVars thm.type] with
+    | .ok i => pure i
+    | .error e => throwError "asm_extern: {e}"
+  let mfault := asm_extern.testing.manifestFault.get opts
   let manifest : Manifest.Manifest := {
-    module, decl, symbol := sym, stack := d, entry := entryStr, program := recorded,
+    module := if mfault == "module" then `Other.Module else module,
+    decl := if mfault == "decl" then decl ++ `other else decl,
+    symbol := if mfault == "symbol" then sym ++ "_other" else sym,
+    stack := d, entry := entryStr, program := recorded,
     signature := sigRecorded, cPrototype := cProto, prototype := protoRecorded, spec,
-    certificate := cert, inputs := ← inputsOf prog, source := src,
+    certificate := if mfault == "certificate" then decl ++ `_asm_other else cert,
+    inputs := if mfault == "inputs" then #[] else inputs, source := src,
     sourceSha256 := Sha256.ofString src }
   let text ← match manifest.render with
     | .ok t => pure t
     | .error e => throwError "asm_extern: cannot encode the manifest: {e}"
-  if asm_extern.testing.dropCertificate.get opts then
+  if asm_extern.testing.dropCertificate.get opts || mfault == "manifestOnly" then
     setEnv envBefore
+  if mfault == "dropManifest" || asm_extern.testing.dropCertificate.get opts then
+    pure ()
   else
     let manifestName := decl ++ `_asm_manifest
     addCheckedDecl (.defnDecl {
@@ -340,7 +341,9 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
       m!"the manifest of `{decl}`" m!"internal error"
     modifyEnv (addNoncomputable · manifestName)
     modifyEnv (manifestExt.addEntry · manifestName)
-  let externData : ExternAttrData := { entries := [.standard `all sym] }
+  if mfault == "dropExtern" || mfault == "manifestOnly" then return
+  let externData : ExternAttrData :=
+    { entries := [.standard (if mfault == "externBackend" then `c else `all) sym] }
   match externAttr.setParam (← getEnv) decl externData with
   | .ok env => setEnv env
   | .error msg => throwError "asm_extern: {msg}"
