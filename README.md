@@ -7,8 +7,10 @@ computes the Lean definition, and compiled code calls the assembly.
 
 **What `lake build` checks today is a theorem in Kraken's model about a literal program, and that
 the object file built for each routine encodes exactly that literal (object-checked), against the
-threat model of [`docs/soundness.md`](docs/soundness.md) §1.1. A separate command,
-`lake run asm_extern_replay`, replays the proofs. Nothing yet checks the linked executable**, so
+threat model of [`docs/soundness.md`](docs/soundness.md) §1.1: arbitrary Lean source, mistaken
+lakefile settings and stale build state, but not hand-written files in `.lake` or lakefile code
+written to subvert the checks. A separate command, `lake run asm_extern_replay`, replays the
+proofs. Nothing yet checks the linked executable**, so
 the guarantee does not yet extend to what a call in the final image runs (see [Status](#status)).
 
 ```lean
@@ -42,10 +44,18 @@ in Kraken's model about a literal program; an object check, on every build, of e
 object file against the literal of a certificate that the reader audited, built in the supported
 configuration; and, when you run it, a logical replay of the proofs. Nothing yet checks the linked
 image. The object check assumes, as the whole design does, the threat model of
-`docs/soundness.md` §1.1: arbitrary Lean and lakefile code and arbitrary state left in `.lake` are
-in scope, but a process that changes files while a build runs is not, and the `.olean` files Lake
-reports are taken to be the output of kernel-checked elaboration (the provenance row of the
-trusted base, which replay reduces).
+`docs/soundness.md` §1.1. In scope: arbitrary Lean source in the root and downstream packages
+(lakefiles excluded); lakefile settings made by mistake that leave the supported configuration
+(the configuration checks catch unsupported configurations, not malicious ones); and stale or
+partial state left by genuine earlier builds, including Lake's artifact-cache restores of them.
+Out of scope: files in `.lake` written by anything other than Lake and the facets (a substituted
+checker executable, a hand-written C file or `.olean` with a matching Lake hash); lakefile code
+written to subvert the checks (a package alias that rebinds `asm_external`, a replaced facet); and
+files modified while a build runs. The defence against tampered build state is a clean build from
+source in a fresh checkout followed by `lake run asm_extern_replay`, which also re-type-checks
+each certificate's closure against the modules it pins. The `.olean` files Lake reports are taken
+to be the output of kernel-checked elaboration (the provenance row of the trusted base, which
+replay reduces).
 
 - **The statement is bounded and non-vacuous in the model.** The stack budget is part of
   `Implements` (`Implements (stack := d) prog entry f`, with `d ≤ 128`, the red zone), and
@@ -83,8 +93,8 @@ trusted base, which replay reduces).
   what is linked (PR 1f).
 - **Object-checked.** `@[asm_extern]` stores a manifest `foo._asm_manifest` (JSON: symbol,
   literal, signature, C prototype, prototype, emitted source, `include_asm` inputs) next to the
-  certificate. Both facets below run on every build and cache no check result, so nothing an
-  earlier build left in `.lake` is trusted. For each library, the `asm_extern.read` facet first
+  certificate. Both facets below run on every build and cache no check result, so no record an
+  earlier build left in `.lake` is reused as evidence. For each library, the `asm_extern.read` facet first
   checks the supported configuration (below), then runs `asm_extern_read` (this package's, not a
   same-named target elsewhere) on the exact `.olean` parts of every module of the library and of
   every module they import outside the toolchain, each checked against Lake's hash for that build,
@@ -204,6 +214,7 @@ backend (not `backend := .llvm`); the toolchain's C compiler targeting `x86_64-*
 probe compiled under the library's flags confirming LP64 x86-64 Linux; none of `LEAN_CC`,
 `CCC_OVERRIDE_OPTIONS`, `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`,
 `OBJCPLUS_INCLUDE_PATH`, `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `LIBRARY_PATH` or `LEAN_AR` set;
+the package not `bootstrap := true` (which makes Lake compile its C against other headers);
 `moreLeancArgs` drawn only from `-O0 -O1 -O2 -O3 -Os -g -g0 -fomit-frame-pointer
 -fno-omit-frame-pointer`; and `weakLeancArgs`, `moreLinkArgs` and `weakLinkArgs` empty, on the
 package, the library and each of the package's executables. The tools on `PATH` must be GNU `as`

@@ -26,11 +26,11 @@ process. The request names the toolchain's sysroot, and every module the library
 transitively, that is not part of the toolchain: the library's own modules (to be audited) and their
 dependencies. For each, it gives the exact `.olean` parts of one build result (selected by the
 module's format: `.olean` alone for a legacy file, `.olean`, `.olean.server` and `.olean.private`
-for a `module`) with their SHA-256 digests. The reader:
+for a `module`). The request carries no digests. The reader:
 
-1. checks that each part exists and has its digest, then imports the library's modules from
-   exactly those parts (`importModules` with explicit artifacts, at the private level), with the
-   search path set to the toolchain's own `lib/lean` only: `LEAN_PATH` is not used, so a
+1. checks that each part exists and computes its SHA-256 digest (recorded in the inventory), then
+   imports the library's modules from exactly those parts (`importModules` with explicit
+   artifacts, at the private level), with the search path set to the toolchain's own `lib/lean` only: `LEAN_PATH` is not used, so a
    dependency that is not in the request fails the import rather than resolving elsewhere. No
    `unsafeCast` and no environment-extension entry is involved;
 2. for each audited module, computes the declarations `E` with an extern registration under the

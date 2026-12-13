@@ -81,39 +81,61 @@ under IBT, the interpreter, and Lake's LLVM backend.
 
 ### 1.1 Threat model
 
-The checks are designed against these adversaries, and no others.
+The checks are designed against these mistakes and adversaries, and no others.
 
 **In scope.**
-- Arbitrary Lean source and arbitrary lakefile content, in the root package and in every
-  downstream package. In particular a downstream package may define targets with the same names
-  as this package's executables, set any configuration option Lake offers, and write declarations,
-  extern registrations and environment-extension entries by hand.
-- Any cache or sidecar state left behind by earlier builds: stale, partial or substituted files in
-  `.lake` (build outputs, `.hash` and `.trace` files, the facets' own records), and artifacts
-  restored from an artifact cache.
+- Arbitrary Lean source in the root package and in every downstream package, lakefiles excluded.
+  Source may write declarations, extern registrations and environment-extension entries by hand
+  (fixture 8b's final-signature cases replace the compiler's own entry).
+- Lakefile settings made by mistake that leave the supported configuration (§3.4): C and link
+  flags, the backend, `bootstrap`, a target named like one of this package's executables. The
+  configuration checks are for these: they catch an unsupported configuration, not a malicious
+  one.
+- Stale or partial build state left by genuine earlier builds, of any version of the source,
+  including Lake's restores of such builds from its artifact cache.
 
-**Out of scope.** A process that modifies files *while* a build runs, including code a lakefile
-runs concurrently with the facets. Such a process could replace the final binary after every check
-anyway. The checks therefore read each input once where that is cheap (a module's records, the
-C file, each object), but they do not defend against a file being swapped between two reads.
+**Out of scope.**
+- Files in `.lake` written by anything other than Lake and this package's facets. Such a writer can
+  replace the final binary anyway. In particular: a substituted `asm_extern_read` or
+  `asm_extern_objcheck` executable; a hand-written C file whose matching Lake hash was written too
+  (for example one that keeps the expected prototype line in an inactive preprocessor branch); and
+  `.olean` parts of different generations whose Lake hashes each match. (Genuine Lake builds
+  rebuild a module's dependents, so the last cannot arise from them. The replay-checked level
+  (§5.5) is the defence: replay re-type-checks each certificate's closure against the modules it
+  pins.)
+- Lakefile code written to subvert the checks: for example aliasing a package to rebind
+  `asm_external`, replacing or shadowing the facets in the workspace's facet registry, or running
+  code at configure time that rewrites build files. A lakefile is arbitrary Lean code run at
+  configure time, and could equally replace the final binary.
+- A process that modifies files *while* a build runs, including code a lakefile runs concurrently
+  with the facets.
+
+**Backstop.** Against tampered build state, the defence is a clean build from source in a fresh
+checkout, followed by `lake run asm_extern_replay`. Nothing in this design detects tampering with
+`.lake` in general.
+
+**Defence in depth.** Several checks also catch some out-of-scope tampering, and are kept as defence
+in depth without a claim that they do so in general: the digest and identity fields that bind each
+module's records to the inventory, the object checker's snapshot of the bytes it checks, the
+facet's re-hash of each member before `ld -r`, and the check of each `.olean` part and C file
+against the hash Lake recorded for its build result. Fixtures exist for those that an in-scope
+cause can reach; the rest are not isolated by a fixture.
 
 What this means for the implementation (PR 1e):
 - No check result is cached. The `asm_extern.read` and `asm_extern.o` facets run their checks on
   every build: the configuration, the reader, the assembly, the object check and the aggregate
-  check. Nothing a previous build left in `.lake` is used as evidence, so a stale or substituted
-  record, evidence file, member record or aggregate is simply regenerated. (Caching a check result
-  soundly would require a record that the adversary cannot rewrite, and `.lake` is exactly what
-  the adversary controls.)
+  check. Nothing a previous build left in `.lake` is used as evidence, so a stale or partial
+  record, evidence file, member record or aggregate is simply regenerated.
 - Lean's own build products (`.olean` parts, the C file) are used as Lake reports them, after
-  checking each against the hash Lake recorded for that build result. If both a file and its
-  recorded hash are substituted, Lake itself uses the substituted file: the reader's audit then
-  applies to what it reads (§8.3), and the provenance of `.olean` files is a trusted-base row
-  (§14), which replay (§5.5) reduces. A consistent substitution of the C file is caught by the
-  C prototype check (§10, part 3) where it affects the routine's declaration; the rest of the
-  caller's C is the image check's (PR 1f: recompilation of caller objects).
+  checking each against the hash Lake recorded for that build result. The reader's audit applies to
+  what it reads (§8.3), and the provenance of `.olean` files is a trusted-base row (§14), which
+  replay (§5.5) reduces. The C prototype check (§10, part 3) compares the line that Lean's C
+  backend writes for the routine; the rest of the caller's C is the image check's (PR 1f:
+  recompilation of caller objects).
 - The checkers are this package's executables, found in this package (not by workspace-wide
-  name), and the environment variables that change the C compiler's behaviour outside Lake's
-  arguments are rejected (§3.4).
+  name, which would pick a same-named target of the root package by mistake), and the environment
+  variables and Lake options that change the C compiler's behaviour or include path outside the
+  checked arguments are rejected (§3.4).
 
 ---
 
@@ -419,6 +441,12 @@ package and, in the image check, for every package that contributes an object to
   `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`,
   `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `LIBRARY_PATH` and `LEAN_AR` may be set; the error lists
   those that are, and the whole list.
+- **The include path.** *As implemented (PR 1e):* the module's package must not set
+  `bootstrap := true`. Lake compiles a bootstrap package's C with `-I` naming the headers in the
+  package's own build directory (`Build/Module.lean:1484-1488`, `Build/Common.lean:889`) rather
+  than the toolchain's, which the probe uses. No other Lake option changes that include path: the
+  toolchain's include directory comes from the Lean installation, `-I` is not in the
+  `moreLeancArgs` allowlist, and `weakLeancArgs` must be empty.
 - **The tools.** *As implemented:* `as` and `ld` on `PATH` must report GNU `as` and GNU `ld`, and
   `llvm-objdump` and `llvm-readobj` LLVM 15. Their paths and versions are part of the
   configuration recorded in the inventory and the object job's trace.
@@ -443,7 +471,7 @@ package and, in the image check, for every package that contributes an object to
 after the library's modules are elaborated and before the reader runs; nothing is assembled before
 it passes. Its order is: the backend; the target (`-dumpmachine` of the C compiler Lake would use,
 `LEAN_CC` included); the probe, with the library's `leancArgs` and `weakLeancArgs`; the
-environment; the toolchain's own compiler (`customCc` false); the allowlists, for the package, the
+environment; the toolchain's own compiler (`customCc` false); `bootstrap` unset; the allowlists, for the package, the
 library and each executable of the package (each with its `moreLeancArgs`, `weakLeancArgs`,
 `moreLinkArgs` and `weakLinkArgs`); the tools. The target and probe come first so that each has a
 fixture of its own (a cross-compiler through `LEAN_CC`; `-m32`). The executables of other packages
@@ -1711,6 +1739,13 @@ effect on the callee's lowering.
    routines produces an empty object with only `.note.GNU-stack` (and, after §9.5, the SHSTK
    note).
 5. Record the inventory, expected-object records, evidence and member records as outputs.
+   *As implemented (PR 1e):* these records are sidecar files in the facets' directories, not Lake
+   outputs. Lake receives only the path each facet returns (the inventory for `asm_extern.read`,
+   the aggregate for `asm_extern.o`) and the trace set with it. The facets regenerate every
+   sidecar on each build (the reader writes the inventory and the module records; the object
+   facet the evidence, the member record and the aggregate) and validate each one they read back
+   (a module's records against their digest and identity in the inventory, each member against
+   the digest in its evidence).
 
 **Trace.** The facet's trace includes:
 - the hashes of every `.olean` part read, and of the module's C file;
@@ -1730,7 +1765,9 @@ matter only to Lake's consumers of the facets (the link of an executable): the r
 is the inventory's content, and the object facet's is the aggregate's SHA-256, the records'
 SHA-256 and the configuration (with the tool paths and versions). The checker executables are
 those of the `asm_external` package (`Package.findLeanExe?`), not the first target of that name
-in the workspace, which would be the root package's.
+in the workspace, which would be the root package's. That guards against a mistake (a root target
+named like a checker, fixture in `tests/downstream`); a substituted checker binary in `.lake`, an
+alias that rebinds `asm_external`, or a replaced facet is out of scope (§1.1).
 
 **`include_asm`.**
 - It no longer calls `stripDirectives`. It parses the file with an explicit directive table
@@ -1886,13 +1923,18 @@ reach a warm build in which the module is not elaborated again. Beyond the rows 
 fixture has an isolated negative for each set relation (`DropManifest`, `DropExtern`,
 `ManifestOnly`), each manifest field (`ManifestDecl`, `ManifestModule`, `ManifestCertificate`,
 `ManifestSymbol`), the extern entry's shape (`ExternBackend`), a non-theorem certificate
-(`NonTheorem`), a non-canonical entry (`NonCanonical`), an exported name (`ExportPrefix`), omitted
-inputs (`DropInputs`), declared borrow bits (`PerturbSignature`), the final signature (`Lowering`,
-8b), the derived C prototype (`PerturbPrototype`, 8c, now caught by the reader), the C file's
+(`NonTheorem`), a non-canonical entry (`NonCanonical`), an exported name (`ExportPrefix`), an
+inline entry (`InlinePrefix`), omitted inputs (`DropInputs`), declared borrow bits
+(`PerturbSignature`), the final signature's borrow bits (`Lowering`, 8b), parameter type
+(`FinalParam`) and result type (`FinalResult`), the last two by replacing the compiler's final
+signature from source, the derived C prototype (`PerturbPrototype`, 8c, now caught by the reader), the C file's
 prototype line changed, missing and duplicated (a substituted C file with its Lake hash updated),
 substituted records, aggregate, evidence, `.olean` part and C file, a wrong set of parts, a
 missing dependency, `weakLinkArgs`, the probe (`-m32`), package- and executable-level options,
-`CCC_OVERRIDE_OPTIONS`, and non-GNU `as` and non-15 LLVM tools on a warm build. Wording that
+`CCC_OVERRIDE_OPTIONS`, `bootstrap := true` (`Bootstrap`), and a non-GNU `as` and `ld` and
+non-15 `llvm-objdump` and `llvm-readobj` on a warm build. The substitution rows model stale or
+partial state; under §1.1 hand-written files in `.lake` are out of scope, and those checks are
+defence in depth. Wording that
 differs from the tables: the reserved-prefix message, shared by the drop-certificate row, is "`X`
 is registered as `S`, which uses the reserved prefix `asm_extern_`, but has no certificate"; the
 object check says "the literal has" (PR 1d's wording), and the emitter fault adds 1 to the first
