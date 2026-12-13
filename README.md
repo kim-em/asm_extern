@@ -31,13 +31,20 @@ Pre-release. This is a port of a working prototype to Lean `v4.37.0-rc2`; the so
 proof automation and documentation described in [PLAN.md](PLAN.md) are still to come. Progress is
 tracked in [STATUS.md](STATUS.md), and branch dependencies in [DEPENDENCIES.md](DEPENDENCIES.md).
 
-The guarantee above is weaker today than the one PLAN.md describes. Known limitations, which
-milestone 1 closes:
+The guarantee above is weaker today than the one PLAN.md describes. The specification statement
+itself is bounded and non-vacuous in Kraken's model: the stack budget is part of `Implements`
+(`Implements (stack := d) prog entry f`, with `d ≤ 128`, the red zone), and
+`AsmExternal.Implements.exists_run` shows that, given a well-formed layout of the program, a proof
+of `Implements` yields an actual run of the model from a state satisfying the call precondition to
+the postcondition. This is a statement about the model only: the linked code is still produced as
+described below, so it adds no claim about the native code. Known limitations, which milestone 1
+closes:
 - **Non-standard axioms only warn.** A spec may depend on axioms beyond `propext`,
   `Classical.choice` and `Quot.sound` (including those created by native evaluation); the attribute
   reports them as a warning, not an error.
-- **The stack budget is existential.** `Implements` says "for some `d` bytes of stack below `rsp`",
-  with no upper bound, so nothing yet ties `d` to the red zone or rules out a vacuous precondition.
+- **No well-formed layout is constructed yet.** `Implements` quantifies over every well-formed
+  layout of the program. A program with no such layout (for example, one that defines a label
+  twice) satisfies `Implements` vacuously, and the attribute does not yet reject it.
 - **The emitted assembly comes from compiled evaluation of the printer.** The attribute evaluates
   Kraken's `toATT` on the program with compiled code, and links what it prints. Nothing yet checks,
   in the kernel or by decoding the object file, that the linked bytes are the proved program.
@@ -57,7 +64,7 @@ arguments (at most six) and results.
 | GNU `as` and `ld` | assemble and link the printed source |
 | The `@[asm_extern]` attribute and the `asm_extern.o` facet | each could wrongly accept |
 | Lean's C ABI for `UInt8`–`UInt64` and `Bool` | maps arguments and results to registers |
-| The caller provides the `d` bytes of stack the proof reserves | the call precondition assumes it |
+| A real call meets Kraken's `SysV.Call`, including that the `d ≤ 128` bytes below `rsp` (the red zone) are usable by the callee | the call precondition assumes it |
 
 ## Using it from another package
 

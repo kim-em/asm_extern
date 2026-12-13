@@ -5,5 +5,7 @@ Authors: Kim Morrison
 -/
 module
 public import AsmExternal.Spec
+public import AsmExternal.Layout
+public import AsmExternal.NonVacuity
 public import AsmExternal.Attr
 public import AsmExternal.Include

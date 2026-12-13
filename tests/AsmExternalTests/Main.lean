@@ -8,6 +8,7 @@ import AsmExternalTests.Inc
 import AsmExternalTests.IsZero
 import AsmExternalTests.Max
 import AsmExternalTests.Errors
+import AsmExternalTests.Stack
 
 /-! # Runs the linked assembly and checks its results
 
@@ -40,6 +41,8 @@ def main : IO UInt32 := do
   check "isZero 0" (IsZero.isZero 0) true
   check "isZero 5" (IsZero.isZero 5) false
   check "isZero 0x80000000" (IsZero.isZero 0x80000000) false
+  check "inc64 41" (Stack.inc64 41) 42
+  check "inc128 0xFFFFFFFFFFFFFFFF" (Stack.inc128 0xFFFFFFFFFFFFFFFF) 0
   let n ← failures.get
   if n == 0 then
     IO.println "all checks passed"

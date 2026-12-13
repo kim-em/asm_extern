@@ -22,7 +22,7 @@ def umax_prototype (a b : UInt64) : UInt64 := if a < b then b else a
 def prog : Program := include_asm "Max.S"
 
 theorem umax_spec : Implements prog "umax" umax_prototype := by
-  refine Implements.intro 0 (by decide) fun R ra => ?_
+  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   sym => kstep; tactic =>
