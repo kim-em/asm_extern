@@ -12,8 +12,9 @@ public import Kraken.X64.SysV
 
 `Implements` quantifies over `[WellFormedLayout prog]`. If no such layout exists (for example
 because a label is defined twice), the quantifier is empty and the statement is vacuous. This file
-builds a layout from three facts that the kernel can decide in linear time on a literal program:
-it has no data directives, it has fewer than `2^64` directives, and its labels are distinct.
+builds a layout from three facts that the kernel can decide on a literal program: it has no data
+directives, it has fewer than `2^64` directives, and its labels are distinct. The first two are
+linear in the number of directives. The third is quadratic in the number of labels.
 
 The start address and the instruction sizes do not matter for non-vacuity, since `Implements`
 quantifies over all of them, so `unitLayout` places the program at `0` with every instruction one
@@ -67,8 +68,10 @@ theorem size_unitLayout_le (p : Program) (h : ∀ d ∈ p, Directive.isData d = 
   · rename_i heq; rw [Option.some.inj heq] at hd; simp [Directive.isData] at hd
   · exact Nat.zero_le _
 
-/-- A well-formed layout for `p`, from three facts that `decide` checks in linear time on a
-literal program. (Deciding `Program.size p < 2^64` directly is quadratic in the length.) -/
+/-- A well-formed layout for `p`, from three facts that `decide` checks on a literal program: the
+first two in time linear in the number of directives, the third (`Nodup`) in time quadratic in
+the number of labels. (Deciding `Program.size p < 2^64` directly is quadratic in the number of
+directives, through the indexing in `Layout.size`.) -/
 @[instance_reducible] def mkLayout (p : Program)
     (hdata : (p.all fun d => !Directive.isData d) = true) (hlen : p.length < 2 ^ 64)
     (hlabels : (Kraken.Program.labels p).Nodup) : WellFormedLayout p :=

@@ -21,7 +21,11 @@ The statement quantifies over every layout of `prog` (so it holds wherever the a
 linker place the code), every return address, and every frame `R` of memory the caller owns. Since
 `R` is arbitrary, the procedure may touch only its return slot and its stack reservation: it is a
 pure function of its argument registers. `AsmExternal.NonVacuity` shows that the precondition is
-satisfiable for every budget `d ≤ 128`, so a proof of `Implements` is about at least one execution.
+satisfiable for every budget `d ≤ 128`. So, for a program that has a well-formed layout (for
+example one built by `AsmExternal.mkLayout`), a proof of `Implements` is about at least one
+execution (`Implements.exists_run`). A program with no well-formed layout, such as one that
+defines a label twice, still satisfies `Implements` vacuously; the attribute does not reject such
+programs yet.
 
 The argument and result types are `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` and `USize`, all of
 which Lean passes unboxed in general-purpose registers. Arguments narrower than 64 bits only

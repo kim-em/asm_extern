@@ -141,12 +141,14 @@ error: asm_extern: the stack budget in `AsmExternalTests.Stack.big_spec` is 200 
 
 /-! ## Non-vacuity
 
-Each accepted example yields an actual run of the model, through the layout `mkLayout` builds from
+Each accepted example in this file and `Inc` yields an actual run of the model, through the layout `mkLayout` builds from
 three facts checked by `decide`. -/
 
 example (ra : Int64) := Implements.exists_run Inc.inc_spec (mkLayout _ (by decide) (by decide)
   (by decide)) ra
 example (ra : Int64) := Implements.exists_run inc_spec64 (mkLayout _ (by decide) (by decide)
+  (by decide)) ra
+example (ra : Int64) := Implements.exists_run inc_spec128 (mkLayout _ (by decide) (by decide)
   (by decide)) ra
 
 end AsmExternalTests.Stack
