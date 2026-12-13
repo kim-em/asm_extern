@@ -64,8 +64,10 @@ cannot show what the process does later. Any code that runs in the image can cha
 example a C constructor that calls `mprotect` and rewrites the routine, reached through plain
 `@[extern "mprotect"]` FFI or C linked into the image. What *is* closed is the route by which a
 Lean source file could add such C to a caller without it being visible as C: an inline extern
-pattern must be a single C expression (§8.3), so it cannot add file-scope code, and the image
-check reads every link input's symbol tables (§9.3). Run-time integrity of the image's code is a
+pattern must pass a token and parenthesis filter (§8.3; not a C parser), so it cannot add
+file-scope code or name a routine in pieces, and the image check reads every link input's symbol
+tables (§9.3). An expression the filter allows can still call a function with side effects, which
+is the case of FFI above. Run-time integrity of the image's code is a
 row of the trusted base (§14).
 
 The guarantee is about transfers to `S`. It does **not** claim that every source-level call of
@@ -518,7 +520,9 @@ byte-identical to the object linked; recompilation was observed to be determinis
 of the output path. Since `weakLeancArgs` is untraced, `lake build` does not rebuild an object
 built under another value; the error says to remove the object and build again, and the
 incompatible→clean fixture does exactly that (§13). The checked image is written to
-`.lake/build/asm_extern/image/<kind>/<package>/<name>/`, not to Lake's `bin` or `lib` directory.
+`.lake/build/asm_extern/image/<kind>/<package>/<name>/elf/`, not to Lake's `bin` or `lib`
+directory; its records are in the directory above, so that no target file name (an `exeName` of
+`image.json` or `replay.json`) can collide with them.
 
 In the review, the same four-argument C prototype compiled with GCC under SysV and under
 `-mabi=ms` put its first argument in `edi` and `ecx` respectively, so this is not hypothetical. The cross-target fixture
@@ -823,13 +827,26 @@ manifest reader (§8.2) uses the same `unreifyProgram` on the certificate's type
      retained and discarded, to be exactly the inventory's, replays every module with a routine
      against that inventory (so with its certificates and its `.olean` digests, step 2), and
      writes `replay.json`: the target, the ELF digest, the digests of the image record, the
-     inventory and every per-module record, and the status `replay-checked`. The image record must
+     inventory and every per-module record, the toolchain, and the status `replay-checked`. The image record must
      be that target's (its kind, package and name, §9.3), not another's at a colliding path. The
      pinned `Kraken` is the package that `asm_external`'s own dependency edge resolves to (Lake
      resolves a dependency to any workspace package of that name, so a root package named
      `Kraken` would otherwise be taken); it must not be the root package, and must be a git
      checkout of its own at the revision `asm_external`'s `lake-manifest.json` pins, with no
-     change to a tracked file. This is checked before anything is built (`tests/samekraken`). Without `--image`, each module is
+     change to a tracked file. This is checked before anything is built (`tests/samekraken` for a
+     root package named `Kraken`, `tests/krakenpin` for another revision and a changed file).
+     *Artifacts.* Each module is imported from exactly the `.olean` files of the reader request
+     beside the inventory (`--parts`), which are those of Lake's build results, not re-resolved
+     through `LEAN_PATH`; the pinned modules come from the toolchain and the base directories.
+     (Limitation: a pinned module that Lake restores from its artifact cache to a path other than
+     its package's build directory is not the base's file, and the replay rejects it; no
+     cache-backed fixture is run.) *The toolchain.* The image record holds the toolchain's commit
+     and sysroot; the replay requires the workspace's toolchain to be that one, and every
+     per-module record to have been written with it. The toolchain's own `.olean` parts are
+     bound by this identity, not by per-file digests (the inventory lists the digests of the parts
+     outside the toolchain only). *Publication.* The per-module records are written to staged
+     files and published together, with a new `replay.json`, only when every module passes; a
+     failed run leaves the earlier records and `replay.json` unchanged. Without `--image`, each module is
      replayed against the inventory of its library, produced afresh by the `asm_extern.read`
      facet.
 
@@ -1385,7 +1402,11 @@ For each module, the reader computes three sets of declarations, and requires th
   `standard` extern entry of the module (any backend) must be a canonical C identifier
   (`[A-Za-z_][A-Za-z0-9_]*`), since Lean writes it into the C file verbatim and `" asm_extern_x"`
   would otherwise name `asm_extern_x` without starting with the prefix; an `inline` entry may not
-  mention the prefix; and no `@[export]` name may use it;
+  mention the prefix; and no `@[export]` name may use it. *As implemented (PR 1f):* every stored
+  export name must also be a single canonical C identifier (an atomic name `[A-Za-z_][A-Za-z0-9_]*`).
+  `@[export]` checks this when it parses its argument, but the C emitter writes the stored name
+  verbatim (`EmitC.lean`, `toCName`), and an entry added to the attribute's state by hand need
+  not be one (`ExportRaw`, §13);
   *As implemented (PR 1e), inline patterns.* Lean pastes an `inline` pattern into the caller's C
   with each `#N` replaced by an argument (`ExternAttr.lean:88-97`), so a pattern can otherwise
   reach the preprocessor and rename the routine for every later reference in that C file (for
@@ -1394,8 +1415,9 @@ For each module, the reader computes three sets of declarations, and requires th
   `#` other than an argument placeholder `#N`; the digraph `%:`; the trigraph `??=`; a backslash;
   a newline or carriage return; `_Pragma` or `__pragma`; `asm` (which also covers `__asm`,
   `__asm__` and the reserved prefix in every spelling); and the reserved prefix itself.
-  *As implemented (PR 1f), the expression grammar.* A pattern must also stay a single C
-  expression, in a conservative grammar: no `{`, `}` or `;` (which could close the caller's
+  *As implemented (PR 1f), the expression filter.* A pattern must also pass a token and
+  parenthesis filter meant to keep it a single C expression. It is a filter on substrings, not a
+  C parser, and an expression it allows can still call functions with side effects: no `{`, `}` or `;` (which could close the caller's
   function and open file-scope C), no `"` or `'` (string and character literals, which could
   spell the reserved prefix in pieces, `"as" "m_extern_…"`, and so name a routine through
   `__attribute__((weakref(…)))` or an `asm` label), no `__attribute__`, `__declspec`,
@@ -1750,7 +1772,11 @@ record, is of those bytes. Deviations from the text above, all conservative:
 - **Target identity.** The image of a target is written to
   `.lake/build/asm_extern/image/<kind>/<package>/<name>/` (`<kind>` `exe` or `shared`, each
   component escaped), so `Foo:shared` and an executable `Foo_shared` do not share a directory,
-  and the record holds the target's kind, package and name, which the replay checks (§5.5).
+  and the record holds the target's kind, package and name, which the replay checks (§5.5). The
+  image itself is in the `elf/` subdirectory, so an executable named `image.json` or
+  `replay.json` does not collide with a record. A shared library whose library has `moreLinkLibs`
+  or whose package has extern libraries is rejected, as for executables. Before a check runs,
+  the target's directory is removed, so a check that fails leaves no record.
 
 ### 9.4 Binding, and what is diagnosed
 
@@ -2119,7 +2145,7 @@ fixture has an isolated negative for each set relation (`DropManifest`, `DropExt
 (`NonTheorem`), a non-canonical entry (`NonCanonical`), an exported name (`ExportPrefix`), an
 inline entry (`InlinePrefix`), forbidden inline patterns (`InlineDigraph`, the red team's
 digraph and `_Pragma("redefine_extname …")` pattern, and `InlineHash`, `InlineTrigraph`,
-`InlineSplice`, `InlineNewline`, `InlinePragma`, `InlineAsm`; and, for the expression grammar of PR 1f, the red team's `weakref` pattern `InlineStatement`, `InlineSemicolon`, `InlineString`, `InlineAttribute` and `InlineParen`), an imported module of a library
+`InlineSplice`, `InlineNewline`, `InlinePragma`, `InlineAsm`; and, for the expression grammar of PR 1f, the red team's `weakref` pattern `InlineStatement`, `InlineSemicolon`, `InlineString`, `InlineAttribute` and `InlineParen`), an export entry added by hand whose name is not an identifier (`ExportRaw`), an imported module of a library
 without the facet with a reserved extern symbol of another signature (`ClosureExtern`) or a
 forbidden inline pattern (`ClosureInline`), omitted inputs (`DropInputs`), declared borrow bits
 (`PerturbSignature`), the final signature's borrow bits (`Lowering`, 8b), parameter type
@@ -2193,6 +2219,8 @@ check"):
 | | *(build, PR 1f)* two packages, each with a library `Caller`, one with a disallowed option | `asm_extern: C compiler option `-DSAMELIB_OPTION=1` is not allowed …` (with libraries identified by name alone, it was not checked) |
 | | *(build, PR 1f)* `Routines:shared` and an executable `Routines_shared`, both image-checked; the executable's record put in the library's directory | separate directories and records; the replay rejects: `it is the record of another target` |
 | replay | *(build, PR 1f)* `--image`: the scan inventory changed after the image check; an image record whose routine set is not the inventory's; a transitive `.olean` (`Kraken/Attribute.olean`) with another digest; the positive case, every digest of `replay.json` recomputed | `the inventory … no longer has the digest the image record lists` / `the routines of the image record are not those of its inventory` / `… is not the file the reader read` / all digests match |
+| | *(build, PR 1f)* executables with `exeName` `image.json` and `replay.json`; a shared library with `moreLinkLibs`; an image record of another toolchain; a replay that fails after one that passed | the image in `elf/`, the records intact / `` `Linked:shared` links `moreLinkLibs` or extern libraries `` / `it was checked with another toolchain` / the earlier records and `replay.json` unchanged |
+| | *(build, PR 1f)* the pinned Kraken at another revision, or with a tracked file changed (`tests/krakenpin`) | `the dependency `Kraken` (…) is at X, but `asm_external` pins Y` / `… has changes to tracked files` |
 | | *(build, PR 1f)* a root package named `Kraken` (`tests/samekraken`) | `the dependency `Kraken` of `asm_external` resolves to the root package …`, before anything is built |
 | binding | *(build)* the provider/consumer fixtures of §9.4 | as described there |
 | CET | *(build)* default, `-z shstk` and `-z ibt` links | the output properties as §9.5 says; IBT-marked image reported. *(As implemented: LLD's `-z force-ibt` for `-z ibt`; the `-z shstk` link is a standalone checker fixture, since the supported invocation rejects the flag, §9.5)* |
