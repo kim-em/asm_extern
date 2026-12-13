@@ -1,0 +1,71 @@
+{
+ "version": 1,
+ "symbol": "asm_extern_t",
+ "schema": "asm_extern.expected-object",
+ "program": [
+  [
+   "Kraken.Directive.label",
+   {
+    "str": "e"
+   }
+  ],
+  [
+   "Kraken.Directive.instr",
+   [
+    "Instr.regular",
+    [
+     "Width.W64"
+    ],
+    [
+     "Width.W64"
+    ],
+    [
+     "Operation.jmp",
+     [
+      "Width.W64"
+     ],
+     [
+      "RelRegOrMem.rel",
+      [
+       "ConstExpr.sub",
+       [
+        "ConstExpr.label",
+        {
+         "str": "l1"
+        }
+       ],
+       [
+        "ConstExpr.after_current_instruction"
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  [
+   "Kraken.Directive.label",
+   {
+    "str": "l1"
+   }
+  ],
+  [
+   "Kraken.Directive.instr",
+   [
+    "Instr.regular",
+    [
+     "Width.W64"
+    ],
+    [
+     "Width.W64"
+    ],
+    [
+     "Operation.ret",
+     [
+      "Width.W64"
+     ]
+    ]
+   ]
+  ]
+ ],
+ "entry": "e"
+}

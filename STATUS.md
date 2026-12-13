@@ -5,7 +5,7 @@ See [PLAN.md](PLAN.md) for the full description and acceptance criteria of each 
 | # | Milestone | Status |
 |---|---|---|
 | 0 | Bootstrap | in review |
-| 1 | Soundness closure | design note merged ([docs/soundness.md](docs/soundness.md)); PR 1a (bounded, non-vacuous `Implements`) merged; PR 1c (access rule and first-return theorem, in the model: `AsmExternal.Access`) in review, with a provisional copy of 1b's subset check (`AsmExternal/Subset.lean`); its per-row ISA citation table is unverified, and checking it against the Intel SDM and AMD APM is open (milestone 2's audit, `docs/soundness.md` §15); 1b, 1d–1f: see their PRs |
+| 1 | Soundness closure | design note merged ([docs/soundness.md](docs/soundness.md)); PR 1a (bounded, non-vacuous `Implements`) merged; PR 1c (access rule and first-return theorem, in the model: `AsmExternal.Access`) merged, with a provisional copy of 1b's subset check (`AsmExternal/Subset.lean`); its per-row ISA citation table is unverified, and checking it against the Intel SDM and AMD APM is open (milestone 2's audit, `docs/soundness.md` §15); PR 1d (emitter `AsmExternal.Emit` and a standalone object checker `AsmExternal.ObjCheck`, tested on unit inputs; not yet wired into `@[asm_extern]`, which is 1e) in review; 1b, 1e, 1f: see their PRs |
 | 2 | Adversarial ABI tests | not started |
 | 3 | `asm_vcgen` | not started |
 | 4 | Example 2, release 0.1 | not started |
