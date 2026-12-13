@@ -245,7 +245,7 @@ the prototype's name. The emitted source is derived from that entry:
 6. **The lowered signature.** The expected lowered signature (parameter and result types, scalar
    widths, borrow annotations) is recorded. The build fails if the compiler's final lowered
    declaration differs, including under `compiler.ignoreBorrowAnnotation`.
-7. `d` is a literal parameter of the statement, at most 128, and reported by `#asm_extern_info`.
+7. `d` is a literal parameter of the statement, at most 128, and recorded in the manifest (and shown by `#asm_extern_info`, milestone 9).
 
 The emitter writes `.text`, then the symbol as the entry label itself, with `.globl`, `.type` and
 `.size`. Every other label becomes a generated `.L` local label, so a label named `memcpy` cannot
@@ -713,14 +713,14 @@ Each milestone lists its acceptance criteria.
 |---|---|---|
 | 0 | **Bootstrap.** Licence, NOTICE, headers, CI; port the prototype to v4.37.0-rc2 and Kraken#359; `DEPENDENCIES.md` and the `TRACKING:` breadcrumbs | CI green from a clean checkout; existing examples and tests pass; the downstream fixture runs in CI with assertions |
 | 1 | **Soundness closure.** Fixed `d ≤ 128` and the satisfiability lemma; constructed layouts; the freeze and kernel equality; the subset check and audited emitter; the object check and linked-image check; hard axiom errors; arity and lowered-signature checks; the manifest; facet hardening and `include_asm` tracking | the milestone-1 regressions pass |
-| 2 | **Adversarial ABI tests.** Difftest generator with the mismatched fixture, dirty upper bits and canaries; ABI `static_assert`s; audit script; `#asm_extern_info`; error-message pass; the weekly dependency-tracking job | difftest and image check run in CI on every example |
+| 2 | **Adversarial ABI tests.** Difftest generator with the mismatched fixture, dirty upper bits and canaries; ABI `static_assert`s; audit script; error-message pass; the weekly dependency-tracking job | difftest and image check run in CI on every example |
 | 3 | **`asm_vcgen`** for leaf procedures; example 1 in final form | `double`, `isZero`, `umax` proved `by asm_vcgen` (+ one closer) |
 | 4 | **Example 2.** SipHash spike, then the example. **Release 0.1** (integer profile) | `by asm_vcgen <;> grind` (or the documented closer) on unedited compiler output; build time recorded; tagged |
 | 5 | **Float ABI.** xmm classification, `Float32`/`Float`, NaN rules, MXCSR profile, constants after the code, the per-step access rule, the instruction capability matrix | `fabs`- and `fmin`-style examples proved; the raw-NaN harness passes; the SSE and X86Float branches are pushed at public, immutable commits and build from an empty cache downstream |
 | 6 | **Float reals (Mathlib).** `toReal`, `isNormal`, `toNearestFloat32`, general rounding facts; the `Float32.Model`↔X86Float bridge | the `mathlib/` package builds; the bridge is proved for each operation it lists, and the list is published |
 | 7 | **Example 3.** Setup files, frozen checker, benchmark protocol, agent runs, the manual chapter | the runs happen as described, with a fixed time budget; whatever the outcome, solutions or failures and all transcripts are published and the chapter's second half is written |
 | 8 | **Lean objects.** Read-only permission model and access rule, `leanByteArray`/`leanString`/`leanFloatArray`, borrowed ABI, `fnv1a` | `fnv1a` proved with a loop invariant; the milestone-8 regressions pass; each admitted type has a runtime-to-model fixture (for each allocator and the compacted form) before it is accepted by the attribute |
-| 9 | **Ergonomics.** `asm_extern def`; `#eval` via the upstream Kraken fix; `USize` specs under `System.Platform.numBits = 64 → Implements …`, with the premise discharged by the runtime ABI check, so width-dependent `USize` arithmetic can be proved (`docs/soundness.md` §2.4, §15) | the examples are rewritten in the command form where it reads better |
+| 9 | **Ergonomics.** `asm_extern def`; `#asm_extern_info`, a pretty-printer for a declaration's manifest and build level; `#eval` via the upstream Kraken fix; `USize` specs under `System.Platform.numBits = 64 → Implements …`, with the premise discharged by the runtime ABI check, so width-dependent `USize` arithmetic can be proved (`docs/soundness.md` §2.4, §15) | the examples are rewritten in the command form where it reads better |
 | 10 | **Release 1.0.** Manual complete, Pages live, README | a newcomer can follow the manual from `lake new` to a verified extern |
 
 Release 0.1 and the integer profile do not depend on the float or challenge milestones. Each

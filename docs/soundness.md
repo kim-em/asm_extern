@@ -1164,7 +1164,7 @@ registers. Kraken has no instructions for any of them (`ldmxcsr`, `fninit`, `emm
 `int-v1` rejects every `AvxOperation`.
 
 **ISA baseline.** Every admitted instruction is in x86-64-v1 (the AMD64 baseline: CMOV, CX8,
-FPU, FXSR, MMX, OSFXSR, SCE, SSE, SSE2). `#asm_extern_info` reports the profile. The table above
+FPU, FXSR, MMX, OSFXSR, SCE, SSE, SSE2). The manifest records the profile (shown by `#asm_extern_info` from milestone 9). The table above
 is the published capability matrix for `int-v1`.
 
 **Edge-case tests.** The difftest corpus for the admitted shift, rotate and double-shift rows
@@ -1397,7 +1397,7 @@ context, like the other generated declarations of PR 1b, so in a `module` they a
 declarations alike (the downstream fixture has both). For a private `foo`, both names are
 private (`_private.<Module>.0.foo._asm_manifest`) and exist only in the module's `.olean.private`
 part [observed]. The environment extension `AsmExternal.manifestExt` keeps the names, for in-Lean
-tools (`#asm_extern_info`, the difftest generator).
+tools (the difftest generator; `#asm_extern_info` from milestone 9).
 
 **The reader process.** `asm_extern_read <request.json> <out-dir>` is an executable of this
 package. The facet runs it once per library, as a separate, short-lived process, on every build. It imports the modules with
