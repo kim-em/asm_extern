@@ -682,6 +682,11 @@ Current entries:
   - No new axioms; the trusted-base table is updated if touched.
   - `STATUS.md` is updated.
   - PRs are squash-merged with descriptive titles.
+- **Design gates.** Milestones 1, 5 and 8 change the trusted base. Each starts with a design note
+  in `docs/` that gives the actual Lean statements (for milestone 1: `Implements` with its stack
+  budget and the satisfiability lemma, the manifest format, the freeze and its reification
+  grammar, the subset, and the access rule). Codex `gpt-6.2-astra` reviews the note adversarially
+  against the Kraken and Lean sources, and implementation starts once its findings are resolved.
 - **Size.** PRs stay small enough for a careful review. Large milestones become PR chains.
 - **Upstream etiquette.** Changes Kraken needs (file-relative `include_x64`, SSE scalar, WP vcgen
   consumers) go to Kraken as their own small PRs. They are never vendored silently.
