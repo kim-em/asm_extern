@@ -30,7 +30,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .lake/packages
-          key: lake-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'tests/downstream/lean-toolchain', 'tests/downstream/lake-manifest.json', 'tests/replay-fixture/lake-manifest.json', 'tests/reader-fixture/lake-manifest.json') }}
+          key: lake-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'tests/downstream/lean-toolchain', 'tests/downstream/lake-manifest.json', 'tests/replay-fixture/lake-manifest.json', 'tests/reader-fixture/lake-manifest.json', 'tests/image-fixture/lake-manifest.json') }}
 
       # The object check (`asm_extern_objcheck`, docs/soundness.md §9.2) reads the disassembly syntax
       # of LLVM 15 (`AsmExternal.ObjCheck.llvmMajor`) and refuses any other version, so CI pins
@@ -78,6 +78,15 @@ jobs:
       - name: Replay certificates
         run: lake run asm_extern_replay
 
+      # The image check (docs/soundness.md §9.3) of the test executable, the replay bound to it, and
+      # the checked copy run.
+      - name: Image check and replay of the test executable
+        run: |
+          lake run asm_extern_imagecheck asm_extern_demo
+          lake run asm_extern_replay --image asm_extern_demo
+          grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_external/asm_extern_demo/replay.json
+          .lake/build/asm_extern/image/exe/asm_external/asm_extern_demo/elf/asm_extern_demo
+
       # The pinned modules are loaded from explicit locations: a copy of `AsmExternal` earlier in
       # `LEAN_PATH` must be rejected, not used as the base.
       - name: Replay rejects a shadowed pinned module
@@ -88,6 +97,7 @@ jobs:
           kraken="$(lake env printenv LEAN_PATH | tr ':' '\n' | grep -m1 '/Kraken/')"
           if lake env sh -c "LEAN_PATH=$shadow:\$LEAN_PATH .lake/build/bin/asm_extern_replay \
               --sysroot $(lean --print-prefix) --base $kraken --base $PWD/.lake/build/lib/lean \
+              --inventory $PWD/.lake/build/asm_extern/lib/AsmExternalTests/inventory.json \
               AsmExternalTests.Inc" > shadow.log 2>&1; then
             cat shadow.log
             echo "::error::replay accepted a shadowed copy of a pinned module"
@@ -106,9 +116,16 @@ jobs:
           fi
           lake exe downstream
           lake run asm_extern_replay
-          # The downstream package defines executables named like the checkers; the facets must
-          # use `asm_external`'s own, so these are never built.
-          for exe in asm_extern_read asm_extern_objcheck; do
+          # The end-to-end fixture (docs/soundness.md §13): routines of two packages, from the
+          # attribute through the image check and the replay bound to the image, and the checked
+          # image run.
+          lake run asm_extern_imagecheck downstream
+          lake run asm_extern_replay --image downstream
+          grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_external_downstream/downstream/replay.json
+          .lake/build/asm_extern/image/exe/asm_external_downstream/downstream/elf/downstream
+          # The downstream package defines executables named like the checkers; the facets and
+          # scripts must use `asm_external`'s own, so these are never built.
+          for exe in asm_extern_read asm_extern_objcheck asm_extern_imagecheck asm_extern_replay; do
             if [ -e ".lake/build/bin/$exe" ]; then
               echo "::error::the downstream executable $exe was built (used as a checker)"
               exit 1
@@ -121,10 +138,27 @@ jobs:
         working-directory: tests/samename
         run: ./run.sh
 
+      # A root package that is itself named `Kraken` is not taken as the pinned Kraken of the
+      # replay.
+      - name: Root package named Kraken
+        working-directory: tests/samekraken
+        run: ./run.sh
+
+      # The pinned Kraken at another revision, or with a tracked file changed, is refused.
+      - name: Kraken at another revision or changed
+        working-directory: tests/krakenpin
+        run: ./run.sh
+
       # The reader, facet, signature and configuration fixtures of docs/soundness.md §13: each
       # case is a library whose `asm_extern.o` facet must build, or fail with a given message.
       - name: Reader, facet and configuration fixtures
         working-directory: tests/reader-fixture
+        run: ./run.sh
+
+      # The image-check, binding, CET and override fixtures of docs/soundness.md §13 (§9.3–9.5,
+      # §12 check 6).
+      - name: Image check fixtures
+        working-directory: tests/image-fixture
         run: ./run.sh
 
       # A spec added with kernel checking skipped is accepted by the attribute, and replay must
