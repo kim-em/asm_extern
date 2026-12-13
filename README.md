@@ -397,6 +397,10 @@ lake run asm_extern_imagecheck asm_extern_demo && lake run asm_extern_replay --i
 cd tests/downstream && lake build && lake exe downstream && lake run asm_extern_replay
 cd tests/reader-fixture && ./run.sh   # the reader, facet and configuration fixtures
 cd tests/image-fixture && ./run.sh    # the image check, binding, CET and override fixtures
+scripts/audit.sh            # sorry, native evaluation, axioms, extern (after both builds above)
+tests/audit/run.sh          # the audit rejects each of its negative fixtures
+tests/abi/run.sh            # lean.h static assertions, and each one negated must fail
+tests/tracking/run.sh       # offline tests of the dependency-tracking job (scripts/tracking.py)
 ```
 
 ## Licence

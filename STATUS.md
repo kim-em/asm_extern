@@ -6,7 +6,7 @@ See [PLAN.md](PLAN.md) for the full description and acceptance criteria of each 
 |---|---|---|
 | 0 | Bootstrap | in review |
 | 1 | Soundness closure | complete. Design note [docs/soundness.md](docs/soundness.md); PRs 1a (bounded, non-vacuous `Implements`), 1b (freeze, subset, certificate, logical replay), 1c (access rule and first-return theorem, in the model), 1d (emitter and object checker), 1e (reader, correspondence, signature and configuration checks: **object-checked**) 1f (image check with the checked link, binding, the SHSTK note, replay bound to the image, override hygiene: **image-checked** and **replay-checked**) and 1g (`USize` arguments and results, with the `size_t` probe and the `numBits` checks) merged. All under the threat model of `docs/soundness.md` §1.1 (arbitrary Lean source, mistaken lakefile settings and stale build state; not hand-written `.lake` files or subverting lakefile code, for which the backstop is a clean build plus the image check and `lake run asm_extern_replay --image`). The per-row ISA citation table was verified against the Intel SDM and AMD APM in PR 2c (milestone 2) |
-| 2 | Adversarial ABI tests | not started |
+| 2 | Adversarial ABI tests | in progress. PR 2a: the audit script (`scripts/audit.sh`, with `asm_extern_audit` and negative fixtures in `tests/audit/`), the weekly dependency-tracking job (`.github/workflows/tracking.yml`, `scripts/tracking.py`, dry run on every PR) and the lean.h static assertions (`tests/abi/`) |
 | 3 | `asm_vcgen` | not started |
 | 4 | Example 2, release 0.1 | example 2 (SipHash-1-3, [`examples/SipHash`](examples/SipHash/README.md)) in review; release 0.1 not started |
 | 5 | Float ABI | not started |
