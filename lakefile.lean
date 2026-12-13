@@ -619,6 +619,11 @@ def runParallel (n : Nat) (cmds : Array (String × Array String)) :
       | .error e => error s!"asm_extern: could not run the C compiler: {e}"
   return out
 
+/-- The identity of the toolchain: its commit and its sysroot. The image record holds it, and the
+replay of the image requires the same toolchain (whose `.olean` parts both read). -/
+def toolchainJson (lean : LeanInstall) : Lean.Json :=
+  Lean.Json.mkObj [("githash", lean.githash), ("sysroot", lean.sysroot.toString)]
+
 /-- The image check of `t` (see above): returns the path of the image record. -/
 def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
   withRegisterJob s!"{t.name}:asm_extern_imagecheck" do
@@ -635,6 +640,13 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
       pure (linked, info.map (sync := true) fun i => (i.objs, i.libs, i.args),
         exe.file.fileName.getD exe.name.toString, false, exe.sharedLean, exe.exeOnlyLinkArgs)
     | .shared lib =>
+      -- `LeanLib.recBuildShared` also links `moreLinkLibs` and the package's extern libraries;
+      -- they are not supported, as for executables. (It links the shared libraries of the
+      -- libraries the modules import too; the checked link does not, so calls into them are
+      -- calls across components, which the image check rejects for routines.)
+      unless lib.moreLinkLibs.isEmpty && lib.pkg.externLibs.isEmpty do
+        error s!"imagecheck: `{lib.name}:shared` links `moreLinkLibs` or extern libraries, \
+          which are not supported"
       let mods ← (← lib.modules.fetch).await
       let mut objJobs := #[]
       for m in mods do
@@ -776,7 +788,10 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
       | .error _ => #[]
     -- 6. The checked link: Lake's command for the target (`buildLeanExeSync`,
     -- `buildLeanSharedLibSync`), with the linker's diagnostics added.
-    let out := dir / outName
+    -- The image goes in a directory of its own, so that no executable or library name (an
+    -- `exeName` of `image.json`, say) can collide with the records beside it.
+    IO.FS.createDirAll (dir / "elf")
+    let out := dir / "elf" / outName
     let libs ← if shared then pure #[] else mkLinkOrder libs
     let mut lakeArgs := objs.map (·.toString)
     for l in libs do
@@ -816,6 +831,7 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
     -- 7. The ELF checks.
     let request := Lean.Json.mkObj [("schema", "asm_extern.imagecheck-request"),
       ("version", (1 : Nat)), ("name", outName), ("target", t.identityJson),
+      ("toolchain", toolchainJson lean),
       ("image", out.toString),
       ("map", (dir / "link.map").toString), ("linkerOutput", (dir / "link.out").toString),
       ("scan", scan.toString), ("libraryInventories", Lean.toJson libInvs),
@@ -918,6 +934,11 @@ def imageReplayPlan (ws : Workspace) (t : String) :
         (← rt.getObjValAs? String "name") == name do
       throw s!"it is the record of another target ({rt.compress}), not of the {kind} `{name}` of \
         package `{pkg}`"
+    -- The same toolchain as the image check's.
+    let tc ← rec_.getObjVal? "toolchain"
+    unless tc == toolchainJson ws.lakeEnv.lean do
+      throw s!"it was checked with another toolchain ({tc.compress}) than this workspace's \
+        ({(toolchainJson ws.lakeEnv.lean).compress})"
     let link ← rec_.getObjVal? "link"
     let rs := (← (← rec_.getObjVal? "routines").getArr?) ++
       (← (← rec_.getObjVal? "discarded").getArr?)
@@ -947,11 +968,18 @@ def imageReplayPlan (ws : Workspace) (t : String) :
   let finish (records : Array (Lean.Name × FilePath)) : IO FilePath := do
     let mut ms := #[]
     for (m, f) in records do
+      -- Each module was replayed with the image check's toolchain.
+      let r ← parse f
+      let tc := (r.getObjVal? "toolchain").toOption.getD .null
+      unless (tc.getObjValAs? String "githash").toOption == some ws.lakeEnv.lean.githash &&
+          (tc.getObjValAs? String "sysroot").toOption == some ws.lakeEnv.lean.sysroot.toString do
+        fail s!"the replay record {f} is of another toolchain ({tc.compress})"
       ms := ms.push <| Lean.Json.mkObj [("module", encodeName m), ("record", f.toString),
         ("sha256", ← sha256Of f)]
     let out := dir / "replay.json"
     let j := Lean.Json.mkObj [("schema", "asm_extern.image-replay"), ("version", (1 : Nat)),
-      ("name", t), ("target", tgt.identityJson), ("image", image), ("sha256", imageSha),
+      ("name", t), ("target", tgt.identityJson), ("toolchain", toolchainJson ws.lakeEnv.lean),
+      ("image", image), ("sha256", imageSha),
       ("imageRecord", Lean.Json.mkObj [("path", recFile.toString), ("sha256", recSha)]),
       ("inventory", Lean.Json.mkObj [("path", invFile.toString), ("sha256", invSha)]),
       ("modules", Lean.Json.arr ms), ("status", "replay-checked")]
@@ -1062,16 +1090,32 @@ script asm_extern_replay (args) do
   let sysroot := ws.lakeEnv.lean.sysroot
   let env ← getAugmentedEnv
   let mut failed := #[]
+  -- Each record is written to a staged file first, and all are published together only when
+  -- every module has passed, so that a failed run leaves the earlier records (and the
+  -- `replay.json` that lists their digests) as they were.
+  let staged (record : FilePath) : FilePath := record.toString ++ ".staged"
   for (m, inv, record) in jobs do
+    if ← (staged record).pathExists then IO.FS.removeFile (staged record)
+    -- The target's `.olean` parts: exactly those of the reader request beside the inventory,
+    -- which are Lake's build results (not re-resolved through `LEAN_PATH`).
+    let parts := inv.parent.getD "." / "request.json"
+    let partsArgs := if ← parts.pathExists then #["--parts", parts.toString] else #[]
     let args := #["--sysroot", sysroot.toString] ++ base ++
-      #["--inventory", inv.toString, "--record", record.toString, m.toString]
+      #["--inventory", inv.toString] ++ partsArgs ++
+      #["--record", (staged record).toString, m.toString]
     let out ← IO.Process.output { cmd := exeFile.toString, args, env }
     IO.print out.stdout
     IO.eprint out.stderr
     unless out.exitCode == 0 do failed := failed.push m
   unless failed.isEmpty do
-    IO.eprintln s!"asm_extern_replay: replay failed for {failed.toList}"
+    IO.eprintln s!"asm_extern_replay: replay failed for {failed.toList}; no record was changed"
+    for (_, _, record) in jobs do
+      if ← (staged record).pathExists then IO.FS.removeFile (staged record)
     return 1
+  for (_, dir, _, _) in finishers do
+    if ← (dir / "replay.json").pathExists then IO.FS.removeFile (dir / "replay.json")
+  for (_, _, record) in jobs do
+    IO.FS.rename (staged record) record
   for (t, dir, mods, finish) in finishers do
     let out ← finish (mods.map fun m => (m, dir / "replay" / s!"{m}.json"))
     IO.println s!"asm_extern_replay: `{t}` is replay-checked: {mods.size} module(s) with routines \

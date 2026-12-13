@@ -87,6 +87,10 @@ expect_fail NonCanonical \
 expect_fail ExportPrefix \
   'asm_extern: `Cases.ExportPrefix.y` is exported as `asm_extern_y`, which uses the reserved prefix `asm_extern_`' \
   "$(facet ExportPrefix)"
+# An export entry added by hand, whose stored name is not an identifier.
+expect_fail ExportRaw \
+  'asm_extern: `Cases.ExportRaw.z` has the export name `«lean_z /*»`, which is not a single canonical C identifier' \
+  "$(facet ExportRaw)"
 expect_fail InlinePrefix \
   'asm_extern: `Cases.InlinePrefix.x` has an inline extern entry that mentions the reserved prefix `asm_extern_`' \
   "$(facet InlinePrefix)"

@@ -39,7 +39,7 @@ here=$(pwd -P)
 
 lake build app Routines Caller staleapp Routines_shared
 lake run asm_extern_imagecheck app Routines:shared Routines_shared staleapp
-./$app/app
+./$app/elf/app
 
 # `request NAME IMAGE [KEY=VALUE...]`: the checked request of `app`, for another image, with the
 # fields KEY replaced by the JSON values VALUE. Writes `$work/NAME.json`.
@@ -107,59 +107,59 @@ grep -q '"status": "image-checked"' "$app/image.json" || { echo "FAIL: app's rec
 
 # §9.3, constructed images: copies of the checked image with one change, checked with the map
 # and linker output of the checked link.
-python3 -I elfpatch.py flip "$app/app" "$work/flip" "$sym"
+python3 -I elfpatch.py flip "$app/elf/app" "$work/flip" "$sym"
 request flip "$work/flip"
 reject flip "bytes of \`$sym\` differ from the checked object at offset 0"
-python3 -I elfpatch.py reloc-to "$app/app" "$work/reloc-to" "$sym"
+python3 -I elfpatch.py reloc-to "$app/elf/app" "$work/reloc-to" "$sym"
 request reloc-to "$work/reloc-to"
 reject reloc-to "the loader writes [S − 4, S + 4) with \`S\` = "
-python3 -I elfpatch.py reloc-ty "$app/app" "$work/copy-reloc" 5
+python3 -I elfpatch.py reloc-ty "$app/elf/app" "$work/copy-reloc" 5
 request copy-reloc "$work/copy-reloc"
 reject copy-reloc "relocation type R_X86_64_COPY is not supported"
-python3 -I elfpatch.py zero-load "$app/app" "$work/zero-load" "$sym"
+python3 -I elfpatch.py zero-load "$app/elf/app" "$work/zero-load" "$sym"
 request zero-load "$work/zero-load"
 reject zero-load "\`$sym\` is mapped by more than one segment"
-python3 -I elfpatch.py writable "$app/app" "$work/writable" "$sym"
+python3 -I elfpatch.py writable "$app/elf/app" "$work/writable" "$sym"
 request writable "$work/writable"
 reject writable "\`$sym\` is in a segment that is not executable, or is writable"
-python3 -I elfpatch.py sym-size "$app/app" "$work/sym-size" "$sym"
+python3 -I elfpatch.py sym-size "$app/elf/app" "$work/sym-size" "$sym"
 request sym-size "$work/sym-size"
 reject sym-size "the size of \`$sym\` in \`sym-size\` is"
-python3 -I elfpatch.py sym-addr "$app/app" "$work/sym-addr" "$sym"
+python3 -I elfpatch.py sym-addr "$app/elf/app" "$work/sym-addr" "$sym"
 request sym-addr "$work/sym-addr"
 reject sym-addr "but the map placed its section at"
-python3 -I elfpatch.py sym-type "$app/app" "$work/sym-type" "$sym"
+python3 -I elfpatch.py sym-type "$app/elf/app" "$work/sym-type" "$sym"
 request sym-type "$work/sym-type"
 reject sym-type "\`$sym\` is not STT_FUNC in \`sym-type\`"
-python3 -I elfpatch.py sym-bind "$app/app" "$work/sym-bind" "$sym"
+python3 -I elfpatch.py sym-bind "$app/elf/app" "$work/sym-bind" "$sym"
 request sym-bind "$work/sym-bind"
 reject sym-bind "\`$sym\` is not bound locally in \`sym-bind\`"
-python3 -I elfpatch.py dyn-tag "$app/app" "$work/textrel" 22
+python3 -I elfpatch.py dyn-tag "$app/elf/app" "$work/textrel" 22
 request textrel "$work/textrel"
 reject textrel "DT_TEXTREL is not supported"
-python3 -I elfpatch.py dyn-tag "$app/app" "$work/rel" 17
+python3 -I elfpatch.py dyn-tag "$app/elf/app" "$work/rel" 17
 request rel "$work/rel"
 reject rel "DT_REL relocations are not supported"
-python3 -I elfpatch.py dyn-set "$app/app" "$work/df-textrel" 30=4
+python3 -I elfpatch.py dyn-set "$app/elf/app" "$work/df-textrel" 30=4
 request df-textrel "$work/df-textrel"
 reject df-textrel "DT_TEXTREL is not supported"
-python3 -I elfpatch.py dyn-set "$app/app" "$work/pltrel" 20=17
+python3 -I elfpatch.py dyn-set "$app/elf/app" "$work/pltrel" 20=17
 request pltrel "$work/pltrel"
 reject pltrel "DT_PLTREL is not DT_RELA"
-python3 -I elfpatch.py dyn-set "$app/app" "$work/relaent" 9=16
+python3 -I elfpatch.py dyn-set "$app/elf/app" "$work/relaent" 9=16
 request relaent "$work/relaent"
 reject relaent "DT_RELAENT is not 24"
-python3 -I elfpatch.py short-file "$app/app" "$work/short-file" "$sym"
+python3 -I elfpatch.py short-file "$app/elf/app" "$work/short-file" "$sym"
 request short-file "$work/short-file"
 reject short-file "\`$sym\` is not inside the file-backed part of exactly one PT_LOAD segment"
-python3 -I elfpatch.py dyn-def "$app/app" "$work/dyn-def" "$sym"
+python3 -I elfpatch.py dyn-def "$app/elf/app" "$work/dyn-def" "$sym"
 request dyn-def "$work/dyn-def"
 reject dyn-def "\`.dynsym\` of \`dyn-def\` has an entry for \`$sym\`"
-python3 -I elfpatch.py dyn-undef "$app/app" "$work/dyn-undef" "$sym"
+python3 -I elfpatch.py dyn-undef "$app/elf/app" "$work/dyn-undef" "$sym"
 request dyn-undef "$work/dyn-undef"
 reject dyn-undef "\`dyn-undef\` references \`$sym\` from another component; calls across"
 # A second strong definition, which the linker refuses (below), checked at the checker too.
-python3 -I elfpatch.py sym-dup "$app/app" "$work/sym-dup" "$sym"
+python3 -I elfpatch.py sym-dup "$app/elf/app" "$work/sym-dup" "$sym"
 request sym-dup "$work/sym-dup"
 reject sym-dup "\`.symtab\` of \`sym-dup\` has 2 definitions of \`$sym\`, not one"
 
@@ -175,7 +175,7 @@ edit_request agg-digest "r['aggregates'][0]['sha256'] = '0' * 64"
 reject agg-digest "has changed since it was linked"
 # A link map that neither places nor removes a routine of a linked aggregate.
 grep -v "(.text.$sym)" "$app/link.map" > "$work/nomap.map"
-request nomap "$app/app" "map=\"$work/nomap.map\""
+request nomap "$app/elf/app" "map=\"$work/nomap.map\""
 reject nomap "the link map neither places nor removes \`.text.$sym\`"
 # A reader record changed after the reader wrote it.
 cp -r "$app/scan" "$work/scan"
@@ -192,7 +192,7 @@ json.dump(r, open(sys.argv[1], 'w'))" "$1"
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 agg_dir=.lake/build/asm_extern/Routines.Inc
 lib_inv=.lake/build/asm_extern/lib/Routines/inventory.json
-request binding "$app/app"
+request binding "$app/elf/app"
 # The binding's inventory is not one of the image's library inventories.
 cp "$lib_inv" "$work/routines-inventory.json"
 edit_request inv-other \
@@ -285,7 +285,7 @@ edit_request c-noproto "[c.update(c=work + '/Use-noproto.c') for c in r['callers
 reject c-noproto "uses \`$sym\` without its prototype"
 # A linker trace without the routine's definition.
 grep -v "definition of $sym\$" "$app/link.out" > "$work/nodef.out"
-request nodef "$app/app" "linkerOutput=\"$work/nodef.out\""
+request nodef "$app/elf/app" "linkerOutput=\"$work/nodef.out\""
 reject nodef "the linker's symbol trace has 0 definitions of \`$sym\`, not one"
 
 # §9.3, relinked images.
@@ -364,8 +364,8 @@ reject ibt "IBT-marked image"
 # §9.4 binding. The shared library's routine is hidden: a consumer executable with its own
 # definition of the symbol does not interpose on the library's internal call.
 so=$img/shared/asm_external_image_fixture/Routines
-cc $cflags -o "$work/consumer" consumers/consumer.c -L "$so" -lasm__external__image__fixture_Routines \
-  -Wl,-rpath,"$PWD/$so" -Wl,--allow-shlib-undefined
+cc $cflags -o "$work/consumer" consumers/consumer.c -L "$so/elf" -lasm__external__image__fixture_Routines \
+  -Wl,-rpath,"$PWD/$so/elf" -Wl,--allow-shlib-undefined
 "$work/consumer"
 echo "ok: consumer (the library's call runs the checked routine)"
 # The consumer, and components that reach the library's routine by name, are not image-checked:
@@ -393,6 +393,8 @@ r = json.load(open(sys.argv[1]))
 sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
 assert r["status"] == "replay-checked"
 assert r["target"] == {"kind": "exe", "package": "asm_external_image_fixture", "name": "app"}
+img = json.load(open(r["imageRecord"]["path"]))
+assert img["toolchain"] == r["toolchain"] and r["toolchain"]["githash"], r["toolchain"]
 assert sha(r["image"]) == r["sha256"]
 for k in ("imageRecord", "inventory"):
     assert sha(r[k]["path"]) == r[k]["sha256"], k
@@ -417,11 +419,11 @@ replay_rejects() {
   fi
 }
 # A checked image changed after the image check.
-cp "$app/app" "$work/app.saved"
-printf '\0' >> "$app/app"
+cp "$app/elf/app" "$work/app.saved"
+printf '\0' >> "$app/elf/app"
 replay_rejects replay-image "no longer has the digest its image record lists" \
   lake run asm_extern_replay --image app
-cp "$work/app.saved" "$app/app"
+cp "$work/app.saved" "$app/elf/app"
 # The replay executable, on an inventory changed by hand.
 inv=$app/scan/inventory.json
 replay=(lake env ../../.lake/build/bin/asm_extern_replay --sysroot "$(lean --print-prefix)"
@@ -468,6 +470,19 @@ edit_json "$app/image.json" "r['link']['scanInventorySha256'] = '$(sha "$inv")'"
 replay_rejects replay-transitive "Kraken/Attribute.olean is not the file the reader read" \
   lake run asm_extern_replay --image app
 restore
+# The failed replay changed no record: the replay record's digests still hold, and nothing staged
+# is left.
+if python3 -I - "$app/replay.json" <<'PY'
+import hashlib, json, sys
+r = json.load(open(sys.argv[1]))
+for m in r["modules"]:
+    assert hashlib.sha256(open(m["record"], "rb").read()).hexdigest() == m["sha256"], m
+PY
+then
+  if ls "$app/replay/"*.staged > /dev/null 2>&1; then
+    echo "FAIL: replay-staged: staged records left"; fail=1
+  else echo "ok: replay-staged"; fi
+else echo "FAIL: replay-staged: a failed replay changed a record"; fail=1; fi
 
 # §5.5, §9.3 target identity: the shared library `Routines:shared` and the executable
 # `Routines_shared` have separate records, each naming its target, and a replay refuses the
@@ -492,6 +507,36 @@ save "$shared/image.json"
 cp "$named/image.json" "$shared/image.json"
 replay_rejects replay-other-target "it is the record of another target" \
   lake run asm_extern_replay --image Routines:shared
+restore
+
+# §9.3 image directory: executables named `image.json` and `replay.json` (their `exeName`). The
+# image is in `elf/`, so neither the image record nor the replay record overwrites it.
+lake build recname replayname > /dev/null
+lake run asm_extern_imagecheck recname replayname > /dev/null
+lake run asm_extern_replay --image recname replayname > /dev/null
+if python3 -I - "$img/exe/asm_external_image_fixture" <<'PY'
+import hashlib, json, sys
+for target, file in (("recname", "image.json"), ("replayname", "replay.json")):
+    d = sys.argv[1] + "/" + target
+    img = json.load(open(d + "/image.json"))
+    rep = json.load(open(d + "/replay.json"))
+    assert img["status"] == "image-checked" and rep["status"] == "replay-checked", target
+    elf = open(d + "/elf/" + file, "rb").read()
+    assert elf[:4] == b"\x7fELF", target
+    assert img["image"].endswith("/" + target + "/elf/" + file), img["image"]
+    assert hashlib.sha256(elf).hexdigest() == img["sha256"] == rep["sha256"], target
+PY
+then echo "ok: exeName image.json, replay.json"; else echo "FAIL: exeName image.json, replay.json"; fail=1; fi
+
+# §9.3 link inputs of a shared library: `moreLinkLibs` is rejected, as for an executable.
+replay_rejects linked-shared "\`Linked:shared\` links \`moreLinkLibs\` or extern libraries, which are not supported" \
+  lake run asm_extern_imagecheck Linked:shared
+
+# §5.5: the replay requires the image check's toolchain.
+save "$app/image.json"
+edit_json "$app/image.json" "r['toolchain']['githash'] = '0' * 40"
+replay_rejects replay-toolchain "it was checked with another toolchain" \
+  lake run asm_extern_replay --image app
 restore
 
 # §9.3 link inputs: an aggregate left in `.lake` by an earlier build, linked through
@@ -535,7 +580,7 @@ fi
 rm -f "$use" "$work/incompatible"
 lake build app > /dev/null
 lake run asm_extern_imagecheck app > /dev/null
-./$app/app > /dev/null
+./$app/elf/app > /dev/null
 echo "ok: clean"
 
 exit $fail

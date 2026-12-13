@@ -401,6 +401,13 @@ def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :
               {", ".intercalate (inlineForbidden.toList.map (·.2))}, unbalanced parentheses)"
         | .adhoc _ | .opaque => pure ()
     if let some ex := getExportNameFor? env n then
+      -- The C emitter writes a stored export name into the C file verbatim, and an entry added
+      -- by hand (not through `@[export]`, whose parser checks it) need not be an identifier.
+      let simple := match ex with
+        | .str .anonymous s => isCIdent s
+        | _ => false
+      unless simple do
+        fail s!"`{n}` has the export name `{ex}`, which is not a single canonical C identifier"
       if containsPrefix ex.toString then
         fail s!"`{n}` is exported as `{ex}`, which uses the reserved prefix `{prefix_}`"
     if let .str p s := n then

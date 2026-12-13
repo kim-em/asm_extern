@@ -76,3 +76,23 @@ lean_exe samelibapp where
 /-- Calls the routine through `Caller` and checks the results. -/
 lean_exe app where
   root := `App
+
+/-- Executables whose file names are those of the records beside a checked image: the image is
+in a directory of its own, so neither record overwrites it, nor it a record. -/
+lean_exe recname where
+  root := `RecName
+  exeName := "image.json"
+
+lean_exe replayname where
+  root := `ReplayName
+  exeName := "replay.json"
+
+/-- A shared library that links `moreLinkLibs`, which the image check does not support. -/
+target noLib pkg : Dynlib :=
+  return Job.pure { path := pkg.buildDir / "libnothing.so", name := "nothing" }
+
+lean_lib Linked where
+  roots := #[`Linked]
+  moreLinkLibs := #[noLib]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]

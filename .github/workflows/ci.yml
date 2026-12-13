@@ -85,7 +85,7 @@ jobs:
           lake run asm_extern_imagecheck asm_extern_demo
           lake run asm_extern_replay --image asm_extern_demo
           grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_external/asm_extern_demo/replay.json
-          .lake/build/asm_extern/image/exe/asm_external/asm_extern_demo/asm_extern_demo
+          .lake/build/asm_extern/image/exe/asm_external/asm_extern_demo/elf/asm_extern_demo
 
       # The pinned modules are loaded from explicit locations: a copy of `AsmExternal` earlier in
       # `LEAN_PATH` must be rejected, not used as the base.
@@ -122,7 +122,7 @@ jobs:
           lake run asm_extern_imagecheck downstream
           lake run asm_extern_replay --image downstream
           grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_external_downstream/downstream/replay.json
-          .lake/build/asm_extern/image/exe/asm_external_downstream/downstream/downstream
+          .lake/build/asm_extern/image/exe/asm_external_downstream/downstream/elf/downstream
           # The downstream package defines executables named like the checkers; the facets and
           # scripts must use `asm_external`'s own, so these are never built.
           for exe in asm_extern_read asm_extern_objcheck asm_extern_imagecheck asm_extern_replay; do
@@ -142,6 +142,11 @@ jobs:
       # replay.
       - name: Root package named Kraken
         working-directory: tests/samekraken
+        run: ./run.sh
+
+      # The pinned Kraken at another revision, or with a tracked file changed, is refused.
+      - name: Kraken at another revision or changed
+        working-directory: tests/krakenpin
         run: ./run.sh
 
       # The reader, facet, signature and configuration fixtures of docs/soundness.md §13: each

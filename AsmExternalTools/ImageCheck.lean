@@ -421,6 +421,7 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let link := (req.getObjVal? "link").toOption.getD .null
   let out := Json.mkObj [("schema", "asm_extern.image"), ("version", (1 : Nat)),
     ("name", name), ("target", (req.getObjVal? "target").toOption.getD .null),
+    ("toolchain", (req.getObjVal? "toolchain").toOption.getD .null),
     ("image", imageFile), ("sha256", ← sha256Bytes image),
     ("kind", report.kind), ("shstk", report.shstk), ("status", "image-checked"),
     ("routines", .arr (report.retained.map placedJson)),

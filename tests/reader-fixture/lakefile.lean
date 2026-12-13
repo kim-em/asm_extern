@@ -318,3 +318,8 @@ lean_lib InlineParen where
   roots := #[`Cases.InlineParen]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib ExportRaw where
+  roots := #[`Cases.ExportRaw]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
