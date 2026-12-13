@@ -16,31 +16,32 @@ tag := "intro"
 file := "introduction"
 %%%
 
-Lean's `@[extern "sym"]` attribute swaps a definition's compiled code for a foreign symbol.
-It is how Lean calls C, and it is a promise nobody checks: the kernel reasons about the Lean
-definition, the program runs the foreign code, and if the two disagree, your theorems are about a
-program you are not running.
+Lean's `@[extern "sym"]` attribute replaces a definition's compiled code with a call to a foreign
+symbol.
+This is how Lean calls C.
+The kernel reasons about the Lean definition while the compiled program runs the foreign code, and
+Lean does not check that the two agree.
+If they differ, theorems about the definition say nothing about the program that runs.
 
-`asm_external` gives you a checked version of that promise.
-You write a function in x86-64 assembly, you prove, against the x86-64 semantics of
-[Kraken](https://github.com/AeneasVerif/kraken), that the assembly computes a Lean definition, and
-`@[asm_extern]` makes compiled code call the assembly.
-If the proof does not check, the declaration is refused.
+`asm_external` adds that check.
+You write a function in x86-64 assembly and prove, against the x86-64 semantics of
+[Kraken](https://github.com/AeneasVerif/kraken), that the assembly computes a Lean definition.
+`@[asm_extern]` then makes compiled code call the assembly.
+If the proof does not check, the attribute refuses the declaration.
 
 # Why you might want it
 
  * You have a hot inner function and want the exact instructions you wrote, or the exact ones a C
-   compiler printed, without giving up the right to prove things about it.
- * You want a foreign function whose correctness is a theorem rather than a hope.
- * You are curious what it takes to connect a machine-code proof to a real Lean binary, end to
-   end.
+   compiler printed, and want to prove things about it.
+ * You want a foreign function with a proof that it computes its Lean definition.
+ * You want to see how a proof about machine code connects to a compiled Lean binary.
 
-Lean's kernel, `simp`, `decide` and every proof keep seeing the plain Lean definition.
-Only code generation changes, and only once a theorem connects the two.
+Lean's kernel, `simp`, `decide` and all proofs still see the Lean definition.
+Only code generation changes, and only after a theorem connects the assembly to the definition.
 
-# A taste
+# A first example
 
-Here is the smallest example, a function that doubles a `UInt64`:
+The smallest example is a function that doubles a `UInt64`:
 
 ```
 def double_prototype (x : UInt64) : UInt64 := x + x
@@ -56,7 +57,7 @@ theorem double_spec : Implements prog "double" double_prototype := by
 @[asm_extern double_spec] def double := double_prototype
 ```
 
-Four declarations:
+The example has four declarations:
 
  1. the _prototype_, an ordinary Lean function that says what `double` means;
  2. the _program_, two instructions of AT&T-syntax assembly, parsed by Kraken into a Lean value;

@@ -1,9 +1,9 @@
 # asm_external: verified assembly behind Lean's `@[extern]`
 
-Lean's `@[extern "sym"]` replaces a definition's compiled code with a foreign symbol, and nothing
-checks that the two agree. `asm_external` provides a checked replacement: write the function in
-x86-64 assembly, prove with [Kraken](https://github.com/AeneasVerif/kraken) that the assembly
-computes the Lean definition, and compiled code calls the assembly.
+Lean's `@[extern "sym"]` replaces a definition's compiled code with a call to a foreign symbol,
+and Lean does not check that the two agree. With `asm_external`, you write the function in x86-64
+assembly and prove with [Kraken](https://github.com/AeneasVerif/kraken) that the assembly computes
+the Lean definition; compiled code then calls the assembly.
 
 **For an executable or shared library that passes `lake run asm_extern_imagecheck`, a native
 call to a routine runs bytes that a kernel-checked theorem, in Kraken's model, proves compute the
@@ -56,12 +56,13 @@ x86-64 semantics, that those instructions compute `double_prototype` under the S
 convention. The proof runs the program symbolically (`kstep`), discharges the calling convention
 (return address, stack, direction flag, callee-saved registers) and then the result.
 
-**A real one: [SipHash-1-3](examples/SipHash/README.md)** (walked through in
-[the manual](https://kim-em.github.io/asm_external/examples/#siphash)). The same recipe, on the 86
-instructions clang writes for the keyed hash Rust's hash maps use, read unedited from clang's `.s`
-file. The prototype is the algorithm from the paper; the proof is 21 lines that run the program and
-call `grind`, and checks in about 7 seconds. Clang reorders, fuses a rotate and an xor into
-`shrd`, and drops an update that cancels; the proof does not care. The demo then runs the verified
+**A larger example: [SipHash-1-3](examples/SipHash/README.md)** (walked through in
+[the manual](https://kim-em.github.io/asm_external/examples/#siphash)). It applies the same method
+to the 86 instructions clang writes for the keyed hash that Rust's hash maps use, read unedited
+from clang's `.s` file. The prototype is the algorithm from the paper; the proof is 21 lines that
+run the program and call `grind`, and checks in about 7 seconds. Clang reorders operations, fuses
+a rotate and an xor into `shrd`, and drops an update that cancels; the proof does not depend on
+these details. The demo then runs the verified
 assembly next to Lean's own compiled code:
 
 ```
@@ -91,7 +92,7 @@ build it with `cd manual && lake build && lake exe manual`, which writes the HTM
 
 ## Status
 
-Pre-release. This is a port of a working prototype to Lean `v4.37.0-rc2`. The soundness hardening
+`asm_external` is pre-release. It is a port of a working prototype to Lean `v4.37.0-rc2`. The soundness hardening
 of milestone 1 is done; the adversarial ABI tests, proof automation and documentation described in
 [PLAN.md](PLAN.md) are still to come. Progress is
 tracked in [STATUS.md](STATUS.md), and branch dependencies in [DEPENDENCIES.md](DEPENDENCIES.md).
@@ -221,7 +222,7 @@ Known limitations:
   `docs/soundness.md` §6.2); that the manuals describe the hardware, and that Kraken matches them
   on the admitted rows, stays in the trusted base. `btc` is outside the profile: the APM leaves ZF
   undefined after it, but Kraken keeps ZF.
-- **Which Lean calls reach the routine is the compiler's business.** The guarantee is about
+- **The compiler decides which Lean calls reach the routine.** The guarantee is about
   transfers to the routine's symbol. A `@[csimp]` lemma or `@[implemented_by]` added in a later
   module can redirect source-level calls; the attribute's override check is hygiene only.
 - `include_asm` files are tracked per library, not per module (see the manual below).
@@ -312,8 +313,8 @@ check the executable, replay its certificates, and run the checked copy.
   reader recorded; the toolchain's bound by its identity), against the pinned modules. Its
   records are published together only when every module passes. Its record, `replay.json`
   beside `image.json`, holds the image's ELF digest, the toolchain and the digests of the image
-  record, the inventory and every per-module replay record. This removes one
-  trust: that no `.olean` in a certificate's closure skipped kernel checking (`docs/soundness.md`
+  record, the inventory and every per-module replay record. This removes the
+  assumption that no `.olean` in a certificate's closure skipped kernel checking (`docs/soundness.md`
   §5.5).
 
 For tampered build state (outside §1.1), the defence is to do all three from a clean checkout.

@@ -50,8 +50,8 @@ rewrite closes.
 namespace Manual.Examples.Max
 ```
 
-This one takes two arguments and has no branch: it copies `a` into `rax`, compares, and
-conditionally moves `b` over it.
+This routine takes two arguments and has no branch.
+It copies `a` into `rax`, compares it with `b`, and conditionally moves `b` into `rax`.
 
 ```lean
 def umax_prototype (a b : UInt64) : UInt64 := if a < b then b else a
@@ -69,8 +69,8 @@ In the repository the assembly lives in a file,
 `include_asm "Max.S"`; here it is inline, with the same instructions.
 
 The frame bookkeeping is the same as for `double`.
-The functional goal is more interesting: after `cmpq`, the carry flag records whether `a - b`
-borrowed, that is whether `a < b` as unsigned numbers, and `cmovb` moves `b` exactly then.
+In the functional goal, after `cmpq` the carry flag records whether `a - b` borrowed, which is
+whether `a < b` as unsigned numbers, and `cmovb` moves `b` exactly in that case.
 The proof splits on that comparison and lets `bv_omega` settle the flag in each case:
 
 ```lean
@@ -123,8 +123,7 @@ is_zero:
 
 `testl %edi, %edi` sets the zero flag from the low 32 bits only, and `sete %al` writes that flag
 to the low byte of `rax`, leaving the rest of `rax` alone.
-That is exactly what the spec asks for: `Implements` never constrains the upper bits of a narrow
-result.
+This meets the spec, because `Implements` does not constrain the upper bits of a narrow result.
 The proof needs one small lemma about writing the low byte of a register:
 
 ```lean
@@ -137,7 +136,7 @@ theorem setWidth_replaceLow (r : BitVec 64) (b : BitVec 8) :
   omega
 ```
 
-and then the familiar shape, with a functional goal about the low bits:
+The proof of the spec has the same shape as before, with a functional goal about the low bits:
 
 ```lean
 theorem isZero_spec : Implements prog "is_zero" isZero_prototype := by
@@ -176,11 +175,11 @@ namespace Manual.Examples.SipHash
 ```
 
 The first three examples are written by hand.
-This one is not: it is the assembly a C compiler wrote, verified as it came out.
+This one is the unedited assembly output of a C compiler.
 
-[SipHash](https://www.aumasson.jp/siphash/siphash.pdf) is a keyed hash by Aumasson and Bernstein:
-a pseudorandom function from short messages to 64 bits, so that someone who does not know the key
-cannot cook up collisions, which is what a hash table needs to resist flooding.
+[SipHash](https://www.aumasson.jp/siphash/siphash.pdf) is a keyed hash by Aumasson and Bernstein.
+It is a pseudorandom function from short messages to 64-bit values, so someone who does not know the
+key cannot construct collisions, which lets a hash table resist flooding.
 SipHash-1-3, with one round per message block and three to finish, is the variant Rust's standard
 library uses for its hash maps.
 The example's files are in
@@ -255,10 +254,10 @@ clang -O2 -fno-asynchronous-unwind-tables -fno-addrsig -fno-ident -S siphash13.c
 
 The three `-fno-*` flags only remove directives (unwind tables, `.addrsig` and the compiler's
 build string); the instructions are the same as with plain `-O2`.
-Nothing in the file is edited, and CI reruns
+The file is not edited, and CI reruns
 [`regenerate.sh`](https://github.com/kim-em/asm_external/blob/main/examples/SipHash/regenerate.sh)
 with clang 15 and checks that the output is the committed file, byte for byte.
-Here is how the function starts:
+The function begins:
 
 ```
 	.globl	siphash13                       # -- Begin function siphash13
@@ -272,7 +271,7 @@ siphash13:                              # @siphash13
 	xorq	%rsi, %rax
 ```
 
-and goes on for 86 instructions: `movabsq`, `movq`, `addq`, `xorq`, `rolq`, one `shrdq` and the
+It continues for 86 instructions in all: `movabsq`, `movq`, `addq`, `xorq`, `rolq`, one `shrdq` and the
 `retq`.
 The whole file is
 [`siphash13.s`](https://github.com/kim-em/asm_external/blob/main/examples/SipHash/siphash13.s).
@@ -293,7 +292,7 @@ from before the xor, and drops an update in the last round whose two copies canc
 
 ## The proof
 
-The proof does not need to know any of that.
+The proof does not depend on these details.
 It uses two small lemmas, both in
 [`SipHash.lean`](https://github.com/kim-em/asm_external/blob/main/examples/SipHash/SipHash.lean):
 `toBitVec_rotl` says that `rotl` is `BitVec.rotateLeft`, which is how Kraken specifies `rolq`, and
@@ -327,7 +326,7 @@ theorem shrd_rotl16 (x : BitVec 64) :
       show 48 + i - 64 = i - 16 by omega, BitVec.getLsbD_eq_getElem, show i - 16 < 64 by omega]
 ```
 
-Here is the whole proof:
+The complete proof is:
 
 ```lean
 -- The unfolded prototype is one deep term: `simp` needs more recursion depth than the default.
@@ -357,7 +356,7 @@ theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
     grind -lia -linarith
 ```
 
-Step by step:
+The proof has these steps:
 
  1. The first three lines are those of `double` ({ref "specs"}[Writing specs and proofs]): fix the
     stack budget at 0, unfold the call specification, and introduce the entry state.
@@ -368,14 +367,14 @@ Step by step:
  4. In the functional goal, the arguments become the values in `rdi`, `rsi` and `rdx`, and the two
     `simp` calls unfold the prototype into `BitVec` additions, xors and rotates, using the two
     lemmas for `rotl` and for the `shrdq`.
- 5. Now each side is a 64-bit expression, clang's in one order and the paper's in another, with
-    one update that cancels.
+ 5. Both sides are now 64-bit expressions that differ in the order of operations and in one update
+    that cancels.
     `grind`, with its commutative-ring and associative-commutative reasoning (and its linear
     arithmetic switched off, since nothing here needs it), proves them equal.
 
 ## The binding
 
-As always, one line:
+As in the other examples, the binding is one line:
 
 ```lean -keep
 @[asm_extern siphash13_spec] def siphash13 := siphash13_prototype

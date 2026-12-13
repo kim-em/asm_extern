@@ -1,7 +1,7 @@
 # SipHash-1-3: 86 instructions of compiler output, verified
 
-[SipHash](https://www.aumasson.jp/siphash/siphash.pdf) is the keyed hash behind the hash tables of
-Rust, Python and many others. This example takes the assembly clang writes for SipHash-1-3, proves
+[SipHash](https://www.aumasson.jp/siphash/siphash.pdf) is a keyed hash used by the hash tables of
+Rust, Python and other languages. This example takes the assembly clang writes for SipHash-1-3, proves
 in Lean that it computes the algorithm, and makes it the compiled implementation of a Lean
 function.
 
@@ -55,14 +55,14 @@ clang -O2 -fno-asynchronous-unwind-tables -fno-addrsig -fno-ident -S siphash13.c
 
 The three `-fno-*` flags only remove directives: `.cfi_*` (unwind tables), `.addrsig` (which
 `include_asm` rejects, as it rejects every directive it does not know) and `.ident` (the compiler's
-build string). The instructions are the same as with plain `-O2`. The file is not edited: tabs,
-comments, `.globl`, `.type`, `.size` and the trailing `.Lfunc_end0` label are all read as clang
-wrote them.
+build string). The instructions are the same as with plain `-O2`. The file is not edited. Tabs,
+comments, `.globl`, `.type`, `.size` and the trailing `.Lfunc_end0` label are read as clang wrote
+them.
 
 Clang does not translate the C line by line. It interleaves the four state words of consecutive
 rounds, turns one rotate-after-xor into a `shrdq` that reads the word from before the xor, and
-drops an update in the last round whose two copies cancel in the output. The proof does not need
-to know any of this:
+drops an update in the last round whose two copies cancel in the output. The proof does not
+depend on these details. It has four steps:
 
 1. `sym => kstep` runs the program in Kraken's x86-64 semantics, producing the final register file as a
    term in the arguments;

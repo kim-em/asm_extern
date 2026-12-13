@@ -13,12 +13,13 @@ tag := "trust"
 file := "trust"
 %%%
 
-A verified routine is only as good as the chain from the theorem to the bytes the CPU runs.
-This chapter describes that chain: what each build step checks, what the guarantee says, which
+The guarantee for a verified routine depends on each step from the theorem to the bytes the CPU
+runs.
+This chapter describes those steps: what each build step checks, what the guarantee says, which
 mistakes and adversaries it is designed against, and which components you trust.
-The full story, with every check spelled out, is the design note
-[`docs/soundness.md`](https://github.com/kim-em/asm_external/blob/main/docs/soundness.md); the
-section numbers below refer to it.
+The design note
+[`docs/soundness.md`](https://github.com/kim-em/asm_external/blob/main/docs/soundness.md) describes
+every check in full; the section numbers below refer to it.
 
 # The three build levels
 
@@ -30,7 +31,7 @@ There are three levels of assurance, each including the one before.
 lake build
 ```
 
-What happens:
+It does the following:
 
  * The attribute checks the proof, freezes the program into a literal that the kernel confirms
    is the proved program, checks that it is in the supported subset, and stores a certificate
@@ -43,10 +44,10 @@ What happens:
    `as`, decodes the object file with LLVM's disassembler, and compares it, instruction by
    instruction, with the literal. A misprinted or misassembled routine fails the build.
 
-Nothing is cached: every build re-runs these checks, so no record left over from an earlier
-build counts as evidence.
-What this does not cover is the final executable: `lake build` and `lake exe` use Lake's own link,
-which is not checked.
+Nothing is cached.
+Every build re-runs these checks, so no record left over from an earlier build counts as evidence.
+These checks do not cover the final executable.
+`lake build` and `lake exe` use Lake's own link, which is not checked.
 
 ## Image-checked: `lake run asm_extern_imagecheck`
 
@@ -63,7 +64,7 @@ every reference to the routine to come from checked callers in the same image.
 
 The checked image is written to
 `.lake/build/asm_extern/image/exe/<package>/<name>/elf/<name>`, next to its record `image.json`.
-That copy, not Lake's, is the one to ship.
+Ship that copy instead of Lake's.
 This is the level at which the guarantee below holds.
 
 ## Replay-checked: `lake run asm_extern_replay --image`
@@ -75,15 +76,15 @@ lake run asm_extern_replay --image my_exe
 This re-runs Lean's kernel on everything each certificate of that image depends on, in a fresh
 process per module, against the pinned base modules (`Init`, `Std`, `Lean`, `Kraken` and
 `AsmExternal`), and checks the axioms again (§5.5).
-It removes one assumption: that every `.olean` file in the build was produced with kernel
-checking on.
+It removes the assumption that every `.olean` file in the build was produced with kernel checking
+on.
 Its record, `replay.json`, sits next to `image.json`.
 
 For the strongest assurance, do all three in a fresh checkout, from a clean build.
 
 # The guarantee
 
-For an image that passed the image check, in plain words:
+Informally, for an image that passed the image check:
 
 :::paragraph
 _When native code in the same executable or shared library calls the routine's symbol in the
@@ -100,7 +101,7 @@ The guarantee also assumes that no other code in the process rewrites the routin
 time.
 The exact statement is §1 of the design note.
 
-Two things it deliberately does not say:
+The guarantee is limited in two ways:
 
  * It is about calls to the routine's _symbol_. Which Lean calls of `foo` compile to such a call is
    up to Lean's compiler, exactly as for any compiled Lean code: a `@[csimp]` lemma or
@@ -134,7 +135,7 @@ followed by the image check and `lake run asm_extern_replay --image`.
 
 # What you trust
 
-Every assurance argument stops somewhere. Here is where this one stops (§14):
+The guarantee rests on the following trusted components and assumptions (§14):
 
 :::table +header
 *
@@ -194,6 +195,6 @@ Every assurance argument stops somewhere. Here is where this one stops (§14):
     usable by the callee.
 :::
 
-Notice what is _not_ in the table: the assembly printer (a misprinted object fails the object
-check), the subset check (the kernel evaluates it), and the proof automation (the kernel checks
-the proofs).
+The table does not include the assembly printer (a misprinted object fails the object check),
+the subset check (the kernel evaluates it), or the proof automation (the kernel checks the
+proofs).
