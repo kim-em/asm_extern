@@ -143,16 +143,19 @@ def runTool (cmd : String) (args : Array String) : IO (Except String String) := 
     return .error s!"asm_extern: `{cmd} {" ".intercalate args.toList}` failed:\n{out.stderr}"
   return .ok out.stdout
 
-/-- The first line of `llvm-<tool> --version` that names the version, if it is LLVM `llvmMajor`. -/
+/-- The version that `llvm-<tool> --version` reports (`LLVM version 15.0.7`, or
+`Ubuntu LLVM version 15.0.7` from Ubuntu's packages), if it is LLVM `llvmMajor`. -/
 def llvmVersion (tool : String) : IO (Except String String) := do
   match ← runTool tool #["--version"] with
   | .error m => return .error m
   | .ok out =>
-    let some line := (out.splitOn "\n").find? (·.trimAscii.startsWith "LLVM version ") |
+    let some line := (out.splitOn "\n").find? (·.contains "LLVM version ") |
       return .error s!"asm_extern: `{tool} --version` does not report an LLVM version"
-    let v := line.trimAscii.toString
-    if v.startsWith s!"LLVM version {llvmMajor}." then return .ok v
-    return .error s!"asm_extern: `{tool}` is {v}, but the object check requires LLVM {llvmMajor} \
+    let [_, v] := line.splitOn "LLVM version " |
+      return .error s!"asm_extern: cannot read the LLVM version `{line.trimAscii}` of `{tool}`"
+    let v := v.trimAscii.toString
+    if v.startsWith s!"{llvmMajor}." then return .ok v
+    return .error s!"asm_extern: `{tool}` is LLVM {v}, but the object check requires LLVM {llvmMajor} \
       (put LLVM {llvmMajor}'s `bin` directory first on `PATH`)"
 
 def objdumpArgs (sym : String) (obj : System.FilePath) : Array String :=

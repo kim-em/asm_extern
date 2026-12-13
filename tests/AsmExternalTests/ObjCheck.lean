@@ -349,7 +349,7 @@ public def run : IO Nat := do
   let c : Ctx := { dir, failures := ← IO.mkRef 0, count := ← IO.mkRef 0 }
   for tool in ["as", "llvm-objdump", "llvm-readobj"] do
     match ← runTool tool #["--version"] with
-    | .ok v => IO.println s!"objcheck tests: {tool}: {((v.splitOn "\n").find? (·.contains "version")).getD v}"
+    | .ok v => IO.println s!"objcheck tests: {tool}: {(v.splitOn "\n").find? (fun l => l.contains "LLVM version" || l.startsWith "GNU assembler") |>.getD v |>.trimAscii}"
     | .error m => report c s!"{tool} --version" false m
   runCases c
   jsonCases c
