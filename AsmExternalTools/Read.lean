@@ -135,20 +135,23 @@ def deps (ci : ConstantInfo) : List Name :=
   | .recInfo r => r.all ++ used
   | _ => used
 
-/-- The axioms in the dependency closure of `root`, walked in `env` itself. -/
-def closureAxioms (env : Environment) (root : Name) : Except String (Array Name) := do
+/-- The axioms in the dependency closure of `root`, walked in `env` itself, and the closure.
+Constants in `clean` are skipped: they are the closures of certificates already found to depend on
+the standard axioms only, so their own closures are in `clean` too, and contain no other axiom. -/
+def closureAxioms (env : Environment) (clean : NameHashSet) (root : Name) :
+    Except String (Array Name × NameHashSet) := do
   let mut todo := [root]
   let mut seen : NameHashSet := {}
   let mut axioms := #[]
   while !todo.isEmpty do
     let n := todo.head!
     todo := todo.tail!
-    if seen.contains n then continue
+    if seen.contains n || clean.contains n then continue
     seen := seen.insert n
     let some ci := env.find? n | throw s!"unknown constant `{n}` in the closure of `{root}`"
     if ci matches .axiomInfo _ then axioms := axioms.push n
     todo := deps ci ++ todo
-  return axioms.qsort (·.toString < ·.toString)
+  return (axioms.qsort (·.toString < ·.toString), seen)
 
 /-- Whether an extern entry mentions the reserved prefix. -/
 def mentionsPrefix : ExternEntry → Bool
@@ -188,7 +191,8 @@ def impureText (s : Compiler.LCNF.Signature .impure) : String :=
   s!"{" × ".intercalate ps} → {s.type}"
 
 /-- Check one routine `X` of module `mod`. -/
-def checkRoutine (env : Environment) (mod : Name) (x : Name) : ExceptT String IO Routine := do
+def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (x : Name) :
+    ExceptT String IO Routine := do
   let mname := x ++ `_asm_manifest
   let cname := x ++ `_asm_verified
   -- The manifest.
@@ -230,12 +234,13 @@ def checkRoutine (env : Environment) (mod : Name) (x : Name) : ExceptT String IO
     | .ok p => pure p
     | .error e => fail s!"cannot decode the literal of `{cname}`: {e}"
   -- The proof policy, on this exact theorem.
-  let axioms ← match closureAxioms env cname with
+  let (axioms, closure) ← match closureAxioms env (← clean.get) cname with
     | .ok a => pure a
     | .error e => fail e
   for a in axioms do
     unless standardAxioms.contains a do
       fail s!"the certificate `{cname}` depends on the axiom `{a}`"
+  clean.modify fun c => closure.fold (·.insert ·) c
   -- The prototype, and the extern registration.
   let some (.defnInfo d) := env.find? x | fail s!"`{x}` is not a definition"
   match d.value.eta with
@@ -262,7 +267,8 @@ def checkRoutine (env : Environment) (mod : Name) (x : Name) : ExceptT String IO
            manifest := m }
 
 /-- The routines of module `mod`, after the set-equality check. -/
-def checkModule (env : Environment) (mod : Name) : ExceptT String IO (Array Routine) := do
+def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :
+    ExceptT String IO (Array Routine) := do
   let some idx := env.getModuleIdx? mod | fail s!"module `{mod}` was not imported"
   let some data := env.header.moduleData[idx.toNat]? | fail s!"module `{mod}` has no data"
   let mut e : NameSet := {}
@@ -288,7 +294,7 @@ def checkModule (env : Environment) (mod : Name) : ExceptT String IO (Array Rout
       fail s!"`{x}` has a certificate but no extern registration with the prefix `{prefix_}`"
   for x in sorted ms do
     unless c.contains x do fail s!"`{x}` has a manifest `{x}._asm_manifest` but no certificate"
-  (sorted c).mapM (checkRoutine env mod)
+  (sorted c).mapM (checkRoutine env clean mod)
 
 def Routine.toJson (r : Routine) : Except String Json := do
   return .mkObj [("decl", Manifest.encName r.decl), ("symbol", r.symbol),
@@ -309,8 +315,9 @@ def run (reqFile : System.FilePath) (out : System.FilePath) : ExceptT String IO 
   let t1 ← IO.monoMsNow
   let mut perModule : Array (Name × Array Routine) := #[]
   let mut symbols : Std.HashMap String Name := {}
+  let clean ← IO.mkRef {}
   for m in req.modules do
-    let rs ← checkModule env m.name
+    let rs ← checkModule env clean m.name
     for r in rs do
       if let some other := symbols[r.symbol]? then
         fail s!"the symbol `{r.symbol}` is defined by both `{other}` and `{r.decl}`"
