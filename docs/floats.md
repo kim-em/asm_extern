@@ -1,0 +1,457 @@
+<!-- Copyright (c) 2026 Lean FRO, LLC. Released under Apache 2.0 license as described in the file LICENSE. -->
+
+# Milestone 5 design note: the float ABI (`float-v1`)
+
+Status: design gate for milestone 5 (PLAN.md, *Process → Design gates*). It extends
+`docs/soundness.md` (cited as S§n) and changes nothing there for the integer profile: `int-v1`
+routines, their statement, certificate and checks are untouched. Scope: **`Float32` only**.
+`Float` (binary64) is designed for (§3.3) but not implemented. Snippets marked **[elaborated]**
+were type-checked against Lean `v4.37.0-rc2` and the pinned Kraken (`kim-em/kraken`
+`combined/asm-external-m5` @ `232d7afc9`: AeneasVerif/kraken#359, #360, #361 and the SSE scalar
+branch, with hardwarefloat at `6e4f0bc`). Unmarked snippets are specifications that PR 5b implements.
+
+## 1. What changes
+
+| Area | Integer profile (S) | Float profile `float-v1` |
+|---|---|---|
+| Statement | `Implements` | `ImplementsFloat` (§2): xmm arguments and result, constants in the frame |
+| Types | `UInt8`…`UInt64`, `Bool`, `USize` | those, plus `Float32` (C `float`) |
+| Argument counters | 6 INTEGER | 6 INTEGER and 8 SSE, independent (§2.2) |
+| Result | `rax` | `rax`, or the low 32 bits of `xmm0` for `Float32` |
+| NaNs | — | any encoding in, exactly `0x7fc00000` out (§3) |
+| Entry assumption | B1–B13 | plus B14 (MXCSR in the default mode) and B15 (no alignment checking) (§4) |
+| Instructions | `int-v1` (S§6.2) | `int-v1` plus SSE/SSE2 scalar rows (§5) |
+| Memory | only the `ret` slot | plus reads of the routine's own constants, placed after the code (§6) |
+| Certificate | `Certified` | `CertifiedFloat` (§8), profile recorded as `float-v1` |
+
+The profile is chosen by the statement: a spec of type `Implements …` is an `int-v1` routine, one
+of type `ImplementsFloat …` a `float-v1` routine. A signature with a `Float32` requires
+`ImplementsFloat`; an integer-only signature may use either.
+
+## 2. The statement [elaborated]
+
+### 2.1 The `SysVScalar` analogue for xmm
+
+```lean
+/-- A Lean type passed in the low `width` bits of an xmm register. `decode` gives the value every
+pattern denotes (total, so an argument premise is never empty); `encode` gives the one pattern a
+result must have. -/
+class SysVSSE (α : Type) where
+  width : Nat
+  decode : BitVec width → α
+  encode : α → BitVec width
+
+instance instSysVSSEFloat32 : SysVSSE Float32 :=
+  ⟨32, fun b => Float32.ofBits (UInt32.ofBitVec b), fun x => x.toBits.toBitVec⟩
+
+/-- The xmm register `v` (its low 128 bits) holds an argument denoting `x`. -/
+def HoldsIn {α} [SysVSSE α] (v : BitVec 128) (x : α) : Prop :=
+  SysVSSE.decode (v.setWidth (SysVSSE.width α)) = x
+
+/-- The xmm register `v` holds exactly the encoding of the result `x`. -/
+def HoldsOut {α} [SysVSSE α] (v : BitVec 128) (x : α) : Prop :=
+  v.setWidth (SysVSSE.width α) = SysVSSE.encode x
+```
+
+Only the low `width` bits are read, so nothing is assumed about bits 32–127 of an argument
+register, nor about bits 128 and up (the psABI passes `float` in the low 32 bits and leaves the
+rest unspecified; B7′ in §4). Kraken's `MachineData.zmms` holds 512-bit registers; the statement
+reads their low 128 bits (`xmmOf`).
+
+### 2.2 Counters, result and the statement
+
+```lean
+structure ArgRegs where
+  gpr : List UInt64           -- rdi, rsi, rdx, rcx, r8, r9, not yet consumed
+  xmm : List (BitVec 128)     -- xmm0 … xmm7, not yet consumed
+
+def xmmOf (t : MachineData) (r : RegMm) : BitVec 128 := (t.zmms.get512 r).setWidth 128
+def entryArgs (t : MachineData) : ArgRegs :=
+  ⟨argRegs t, [.mm0, .mm1, .mm2, .mm3, .mm4, .mm5, .mm6, .mm7].map (xmmOf t)⟩
+
+class SysVFnF (α : Type) where
+  Spec : α → ArgRegs → MachineData → Prop
+
+instance (priority := low) instSysVFnFRetInt [SysVScalar α] : SysVFnF α :=
+  ⟨fun v _ s => Holds s.regs.rax v⟩
+instance (priority := low) instSysVFnFRetSSE [SysVSSE α] : SysVFnF α :=
+  ⟨fun v _ s => HoldsOut (xmmOf s .mm0) v⟩
+instance instSysVFnFArgInt [SysVScalar α] [SysVFnF β] : SysVFnF (α → β) :=
+  ⟨fun f a s => match a.gpr with
+    | [] => False
+    | r :: rs => ∀ x : α, Holds r x → SysVFnF.Spec (f x) { a with gpr := rs } s⟩
+instance instSysVFnFArgSSE [SysVSSE α] [SysVFnF β] : SysVFnF (α → β) :=
+  ⟨fun f a s => match a.xmm with
+    | [] => False
+    | v :: vs => ∀ x : α, HoldsIn v x → SysVFnF.Spec (f x) { a with xmm := vs } s⟩
+```
+
+Each argument consumes the head of its own class's list, so `f : Float32 → UInt64 → Float32 → …`
+reads `xmm0`, `rdi`, `xmm1`: the psABI's independent INTEGER and SSE counters. A seventh INTEGER
+or ninth SSE argument meets `[]` and makes the spec `False`; the attribute rejects such signatures
+first (§7). As in S§12 check 5, the attribute does not trust instance search: it builds this
+canonical instance from the declaration's type and requires the spec's instance to be defeq.
+
+```lean
+/-- The routine's read-only data at its laid-out address (§6). -/
+def Consts (p : Program) [WellFormedLayout p] : Mem 64 → Prop :=
+  fun m => m = (dataBytes p).At (p.toExecutable.addrOf (dataIdx p)).toBitVec
+
+def ImplementsFloatWith [SysVFnF α] (d : Nat) (prog : Program) (entry : Kraken.Label) (f : α) :
+    Prop :=
+  ∃ h : entry ∈ Kraken.Program.labels prog,
+    ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64),
+      CallSpec prog entry ra
+        (fun t => SysV.Call d (Consts prog ⋆ R) ra t)
+        (fun t s => SysV.Ret d (Consts prog ⋆ R) ra t s ∧ SysVFnF.Spec f (entryArgs t) s) h
+
+def ImplementsFloat [SysVFnF α] (prog : Program) (entry : Kraken.Label) (f : α)
+    (stack : Nat := 0) : Prop :=
+  stack ≤ maxStack ∧ ImplementsFloatWith stack prog entry f
+```
+
+`dataBytes p` is the concatenation of the program's `byteArray` contents and `dataIdx p` the index
+of its first data directive. Kraken's `SysV.Call`/`Ret` are reused with frame `Consts prog ⋆ R`:
+the constants are owned by the call like the caller's frame, and must be unchanged on return
+(they are; §6 admits no store). Everything else is S§2: every layout, every `R`, every `ra`,
+`Eventually` (total correctness, demonic `undefined`), the first-return boundary (S§2.2, here
+§8), the budget `stack ≤ 128` (unused by `float-v1`, which has no stores; kept for uniformity).
+As in S§2, the bare `CallSpec` constrains the final state only; that every step reads only the
+constants and the return slot is the certificate's first-return theorem (§6.3, §8).
+
+The proof shape is the integer one: `ImplementsFloat.intro`, `sym => kstep`, then the frame
+goals and the functional goal.
+
+## 3. NaNs
+
+### 3.1 The rule, against `Float32.Model`
+
+In `v4.37.0-rc2`, `Float32` is a structure over `Float32.Model`, whose `toBits : UInt32` carries
+`valid : Format.binary32.Valid toBits.toBitVec`: a NaN pattern must be exactly
+`UnpackedFloat.packedNaN .binary32` (`Init/Data/Float/Model/Format/Valid.lean`). That pattern is
+`packComponents .positive (-1#8) (1#23 <<< 22)`, i.e. `0x7fc00000`; `Float32.ofBits`
+canonicalizes every NaN to it (`Model/Float32.lean`, `ofBits := pack (unpack …)`), and
+`Float32.toBits` returns the model's bits. So, by construction:
+
+- **In.** `decode b = Float32.ofBits b`: every NaN encoding, signalling or quiet, any sign or
+  payload, denotes Lean's one NaN. The routine must be correct for all of them.
+- **Out.** `encode x = x.toBits`, which is exactly `0x7fc00000` for a NaN; every other value is
+  bit-exact, including the sign of zero.
+
+[elaborated] `Float32.nan.toBits = 0x7fc00000 := by decide` (and `Float.nan.toBits =
+0x7ff8000000000000 := by decide`).
+
+The lemmas a proof uses (PR 5b, `AsmExternal/ABI/Float32Bits.lean`, all proved without native
+evaluation):
+
+```lean
+def isNaNBits (b : BitVec 32) : Bool := 0x7f800000#32 < (b &&& 0x7fffffff#32)
+def canon (b : BitVec 32) : BitVec 32 := if isNaNBits b then 0x7fc00000#32 else b
+theorem toBits_ofBits (b : UInt32) : (Float32.ofBits b).toBits.toBitVec = canon b.toBitVec
+theorem ofBits_toBits (x : Float32) : Float32.ofBits x.toBits = x
+theorem canon_toBits (x : Float32) : canon x.toBits.toBitVec = x.toBits.toBitVec
+```
+
+So `HoldsIn v x ↔ x.toBits.toBitVec = canon (v.setWidth 32)`, and `HoldsOut` of a result implies
+`HoldsIn` of the same register (`ofBits_toBits`): the guarantee is about Lean values, and stronger
+than "any NaN" on output (PLAN.md, *NaNs*: `toBits` canonicalizes, other observers do not).
+
+### 3.2 Consequence for routines
+
+The proof obligation is the final bit pattern. The SSE default NaN (an invalid operation on
+non-NaN operands) is `0xffc00000`, not `0x7fc00000`; arithmetic on a NaN operand returns that
+operand quieted, so it propagates `0x7fc00000` only when that is the NaN it was given; and scalar
+`minss`/`maxss` return the second operand unchanged when either is NaN, even a signalling one
+(hardwarefloat's `X86Float.F32` rules, which the scalar rows call). Since an argument NaN may be
+any encoding, a routine whose result can be NaN typically has to canonicalize it explicitly, by a
+test (`ucomiss`, or integer tests on the bits) and a load of `0x7fc00000` from its constants
+(§6). The `fabs` and `fmin` fixtures do (§9). This is the cost of the "out" rule, and it is
+deliberate.
+
+### 3.3 `Float` (follow-up, not implemented)
+
+`instance : SysVSSE Float := ⟨64, fun b => Float.ofBits (UInt64.ofBitVec b), fun x =>
+x.toBits.toBitVec⟩`; canonical NaN `0x7ff8000000000000`; C `double`; the same counters. The
+admitted `sd` rows (§5) already exist for it. What is missing is the signature row, the
+`Float64Bits` lemmas and fixtures.
+
+## 4. MXCSR, x87 and preserved state
+
+Kraken's `MachineData` has no MXCSR, and its SSE semantics is hardwarefloat's default environment
+(round to nearest even, all exceptions masked, no FTZ, no DAZ; `X86Float.F32.add := (addWith
+.nearestEven a b).1`, flags discarded). The bridge to a real call (S§3.3) gains one fact and
+extends three:
+
+| # | Fact | Source |
+|---|---|---|
+| B7′ | A `float` argument is in the low 32 bits of the next SSE register `xmm0`–`xmm7`, nothing is assumed about the other bits, and the INTEGER and SSE counters are independent | psABI §3.2.3 (classification SSE; register assignment). Lean's C passes `Float32` as `float` (`EmitC`: `float32 => "float"`) |
+| B8′ | The caller expects `rbx, rbp, r12–r15`, `rsp`, DF, **the MXCSR control bits** and the x87 control word preserved. Every xmm/ymm/zmm register and the MXCSR status flags are caller-saved | psABI §3.2.1, *Register usage* figure ("mxcsr: SSE2 control and status word: partial" — control bits callee-saved, status bits not). No `float-v1` instruction writes MXCSR's control bits or touches x87/MMX state (§5) |
+| B9′ | A `float` result is read from the low 32 bits of `xmm0` | psABI §3.2.3 |
+| B14 | **At every call, MXCSR's control bits are the default**: RC = round to nearest even, all six exception masks set, FTZ = 0, DAZ = 0 (MXCSR & 0xffc0 = 0x1f80). Status flags are arbitrary | a per-call environmental assumption, like B1–B13: nothing at build time can establish the live thread's MXCSR. It is the psABI's initial state, control bits are callee-saved (B8′), and Lean's runtime and compiled code never change them. Within the supported configuration (S§3.4), `-ffast-math`/`-Ofast` (which link `crtfastmath.o`, setting FTZ/DAZ at start-up) are not in the `moreLeancArgs` allowlist and link flags must be empty, and the image check admits no foreign link inputs. User FFI that calls `fesetround` or `_mm_setcsr` is outside the guarantee, as FFI that patches code is (S§1) |
+| B15 | **Alignment checking is off**: `RFLAGS.AC = 0` (or `CR0.AM = 0`) at the call, so an unaligned constant load does not raise `#AC` | Linux starts processes with `AC` clear and Lean's runtime never sets it. Needed because a constant need not be naturally aligned in the physical layout (§6.1), and Kraken's scalar load checks only the span and the contents. Checking natural alignment instead is a §15 backlog item |
+
+Status flags set by ordinary arithmetic are not part of the guarantee, exactly as with Lean's own
+`Float32` code. `Ret` says nothing about xmm registers or arithmetic flags, which are
+caller-saved; of the flags it requires only `df = false`. The B6
+fact extends to reads: the routine's section, including its constants, is mapped readable and
+unchanged during the call (§6.3).
+
+## 5. The subset `float-v1` (ISA baseline x86-64-v1)
+
+`FloatProfile.admits p entry` is a Boolean function checked by the kernel, as S§6. It admits:
+
+- every `int-v1` row of S§6.2, unchanged (still register-only, no stores);
+- the SSE/SSE2 scalar rows below, on `xmm0`–`xmm15` only (`AvxReg.xmm r` with `r ∈ mm0…mm15`;
+  `xmm16`–`31` need EVEX), always as `Instr.avx .W64 .W128 op` (64-bit addressing, operation
+  width `W128`);
+- `byteArray` directives after the last instruction (§6);
+- the same shape rules: the entry label first, the last *instruction* `ret`, closed, unique
+  printable labels, no jump to a label after the last instruction.
+
+| Kraken constructor | Verdict | Operands |
+|---|---|---|
+| `movss`, `movsd` | admitted | xmm ← xmm; xmm ← constant (§6). No store form |
+| `movaps`, `movapd` | admitted | xmm ← xmm only (the memory forms check 16-byte alignment) |
+| `movq` (xmm, xmm) | admitted | xmm ← xmm (zeroes bits 64–127) |
+| `movIn n` (`movd`/`movq` to xmm) | admitted | `n ∈ {W32, W64}`; GPR source, or a constant (§6) |
+| `movOut n` (`movd`/`movq` from xmm) | admitted | `n ∈ {W32, W64}`; GPR destination other than `rsp`/`esp`. No store form |
+| `addss`, `subss`, `mulss`, `divss`, `sqrtss`, `minss`, `maxss` and the `sd` forms | admitted | xmm ← xmm or constant |
+| `cvtss2sd`, `cvtsd2ss` | admitted | xmm ← xmm or constant (a constant span has the *source* width: 4 bytes for `cvtss2sd`, 8 for `cvtsd2ss`) |
+| `ucomiss`, `comiss`, `ucomisd`, `comisd` | admitted | xmm, xmm or constant. Write ZF, PF, CF; clear OF, SF, AF |
+| `cvtsi2ss n`, `cvtsi2sd n` | admitted | `n ∈ {W32, W64}`, GPR source |
+| `cvttss2si n`, `cvttsd2si n` | admitted | `n ∈ {W32, W64}`, xmm or constant source, GPR destination other than `rsp`/`esp` |
+| every other `AvxOperation` | rejected | packed arithmetic, VEX/EVEX forms (`vmov*`, `vzeroupper`, …), SHA: outside the profile or outside x86-64-v1 |
+
+Not in the pinned Kraken, so not expressible: SSE bitwise (`andps`, `xorps`, …: Kraken's
+`x64-sse-bitwise` branch, not pinned), rounding (`roundss`, SSE4.1), `ldmxcsr`/`stmxcsr`, any
+x87 or MMX instruction. So, syntactically, no admitted instruction writes MXCSR's control bits
+or touches x87/MMX state. Arithmetic rows (`divss`, `sqrtss`, the conversions, …) do set MXCSR's
+status flags, which are caller-saved (B8′) and not part of the guarantee (§4). All rows are SSE
+or SSE2, in x86-64-v1.
+
+**Semantics as Kraken states them** (`Kraken/X64/Semantics.lean`, SSE branch): legacy SSE writes
+keep bits 128 and up (`setAvxLegacyReg`); scalar operations replace the low 32 or 64 bits and keep
+the rest of the low 128 (`sseScalar`), except `movss`/`movsd` from memory and `movIn` from either
+a register or memory, which zero bits `n`–127, and `movq` xmm,xmm, which zeroes bits 64–127. Each admitted row gets a citation to the
+Intel SDM and AMD APM in the implementation PR, unverified at first, as `int-v1`'s were (S§6.2);
+their verification is a §15 backlog item.
+
+**Edge cases fixed by the encoding, not by the profile.** `cvtsi2ss` keeps bits 32–127 of its
+destination (a false dependency, not a semantic issue). `minss`/`maxss` return the second operand
+when either is NaN or both are zero; the semantics models this exactly (`X86Float.F32.min`), so a
+proof has to handle it.
+
+## 6. Constants after the code
+
+### 6.1 Shape
+
+An admitted program is `entry: …instructions and labels… ret` followed by a tail of labels and
+`byteArray` directives only, and no `word` directive anywhere. So the data is one contiguous
+block starting right after the last instruction, which is what `Consts` describes (`dataIdx` is
+the first data directive; labels between data directives occupy no bytes). Kraken treats
+reaching a non-empty data directive as `unimplemented` (`False` in `Effects.All`), and the shape
+rules keep control from reaching it (no jump to a tail label; the last instruction is `ret`).
+
+### 6.2 The one memory operand
+
+A memory operand is admitted only in a source position of the rows marked "constant" in §5, and
+only in the RIP-relative form Kraken's parser gives `L(%rip)`:
+
+```lean
+AddrExpr.mk (some .rip) none (.sub (.label L) .after_current_instruction)
+```
+
+whose address is `p.upper + (L − p.upper) = L` (`AddrExpr.interp`, `ConstExpr.interp!`). `L`
+must be a label of the tail, and the access span `[L, L + n)` (`n` the operand's byte width, 4 or
+8) must lie inside the data block: `offset(L) + n ≤ (dataBytes p).length`, where `offset(L)` is
+the number of data bytes before `L` in the tail. No index, no other displacement, no label in the
+code, no label outside the program (closedness, S§4, still applies). No memory operand is a
+destination, so there are no stores, and `rsp` is still written only by `ret`.
+
+### 6.3 The access rule (extends S§7)
+
+S§7 forbids every data request before the first `ret`. `float-v1` allows reads within the
+constants:
+
+```lean
+/-- `Safe` (S§7) with reads allowed in `ok` spans; writes and `nonmem_*` are still forbidden. -/
+def SafeR (ok : Std.Rco Kraken.AddressBound → Prop) (P : MachineState → Prop) : Effects → Prop
+  | .done st => P st
+  | .require_read_access sp k => ok sp ∧ SafeR ok P (k ())
+  | .require_write_access _ _ | .nonmem_load .. | .nonmem_store .. => False
+  | .require_exec_access _ k => SafeR ok P (k ())
+  | .undefined k => ∀ v, SafeR ok P (k v)
+  | .unimplemented _ | .gp_unaligned .. | .divide_error | .unaligned_sp _ => True
+```
+
+with `ok sp` = every address of `sp` is a constant byte (so a span that `require_access` splits
+at 2^64 is covered piecewise). Per row, `StepOK` becomes `StepOKR`, under the invariant of S§7
+(`rsp` and `dmem` are their entry values) plus: `dmem` contains `Consts prog`. A constant load then
+issues one read of `[L, L + n)`, inside the block, which `Mem.loadInt` satisfies from the
+precondition (no `nonmem_load`), and keeps `rsp` and `dmem`. The `int-v1` rows' lemmas are reused
+unchanged (`Safe` implies `SafeR`). The first-return theorem (S§7, `firstReturn`) is restated
+over `SafeR` and proved by the same induction (§8), with one change to the successor relation:
+S§7's `Next` allows a successor at every label in `usedLabels`, and Kraken's `usedLabels` of an
+SSE row includes its constant's label, which leads to data, not to an instruction. The float
+relation keeps every reference for closedness but takes jump successors only from the
+control-transfer labels (`jcc`, `jrcxz`, `jmp`), and gives the SSE rows fall-through only.
+
+### 6.4 The emitter, the object check and the image check (extend S§9)
+
+- **Emitter.** After the code, each tail label `.LS_k:` and each `byteArray` as `.byte b₁, …`
+  (decimal), in order, before `.LS_end:`. A constant operand is printed `.LS_k(%rip)`. Still one
+  section `.text.S`, so the data is inside `[S, S + size)`, and `.size` covers it.
+- **Object check.** `as` resolves `.LS_k(%rip)` in the same section with no relocation [observed:
+  `movss .Lf_1(%rip), %xmm1` → `f3 0f 10 0d 36 00 00 00`, `llvm-readobj -r` empty]; the
+  "no relocations" rule stands. Decoding: `llvm-objdump` decodes the whole section, data
+  included, as instructions; the check takes exactly the first `m` decoded instructions (`m` =
+  the literal's instruction count), requires them to end at the code length `c`, and requires the
+  section's bytes `[c, size)` (from `llvm-readobj --section-data`, not from the decoder) to equal
+  `dataBytes` byte for byte. The physical layout gives the tail labels their addresses. A
+  RIP-relative operand is compared by target: LLVM prints `disp(%rip)` with `disp` relative to the
+  next instruction; the canonical form is the absolute section offset `next + disp`, which must be
+  the layout address of `L`. (This is the S§9.2 representation, extended by one operand kind.)
+  **Encodings.** S§9.2's prefix rule (`checkEncoding`) admits `66` only for a 16-bit integer
+  operation and no `f2`/`f3`. Each SSE row gets its own rule: exactly its mandatory prefix (`f3`
+  for `ss` rows, `cvtsi2ss`, `cvttss2si` and `movq` xmm ← xmm/m64; `f2` for the `sd` rows; `66`
+  for `movapd`, `movd`/`movq` with a GPR, `ucomisd`, `comisd`; none for `movaps`, `ucomiss`,
+  `comiss`), then at most one REX directly before the `0f` opcode, with `W` set exactly when a GPR
+  operand is 64 bits wide. Address-size and segment overrides stay rejected, and VEX/EVEX forms
+  decode as `v…` mnemonics, which the parser rejects. LLVM prints a lane comment
+  (`# xmm1 = mem[0],zero,zero,zero`) and, for a RIP-relative operand, a separate `# 0x… <S+0x…>`
+  line; the parser attaches both to their instruction, checks the target line against
+  `next + disp`, and counts instructions after that.
+- **Image check.** Unchanged in substance: the routine's bytes, now code and data, must equal the
+  evidence bytes, lie inside one `PT_LOAD` with `PF_X` and not `PF_W`, and no loader write may
+  overlap them. New: the segment must also have `PF_R`. The image check does not receive the
+  program, so this is required of every routine, of either profile (a text segment is `R E` in
+  every default link).
+- **Replay.** The replay accepts a certificate stating `CertifiedFloat` as well as `Certified`.
+  (The pinned Kraken imports hardwarefloat's `X86Float` modules, so the replay base includes the
+  pinned `x86float` build directory, checked like Kraken's; this is part of the dependency bump,
+  #20, since it affects integer replay too.)
+
+### 6.5 Writing constants
+
+Kraken's textual grammar parses `.short`/`.long`/`.quad` as the `word` directive, which the profile
+rejects, and `include_asm` rejects `.byte`. In `float-v1` constants are written in Lean: the
+program is the `include_asm`/`asm` code followed by `[.label "LC", .byteArray ⟨#[0, 0, 192,
+127]⟩]` (the freeze reifies `byteArray`). Accepting `.byte` in `include_asm` is a §15 backlog
+item.
+
+## 7. Signature, reader and prototype
+
+| Lean type | C type | LCNF pure / impure type | Class | Canonical instance |
+|---|---|---|---|---|
+| `Float32` | `float` | `Float32` / `Float32` | SSE | `instSysVSSEFloat32` |
+
+- **Attribute (S§12).** Check 1 accepts `ImplementsFloat prog entry f stack` too, and selects the
+  profile from it. Check 5 counts INTEGER (≤ 6) and SSE (≤ 8) parameters separately, arity ≥ 1,
+  and builds the canonical `SysVFnF` instance (`instSysVFnFArgSSE`/`…ArgInt`/`…RetSSE`/
+  `…RetInt` with the `SysVScalar`/`SysVSSE` instances of the table). A `Float32` with `Implements`
+  is an error naming `ImplementsFloat`. Checks 8–9 use `FloatProfile.admits` and the float
+  layout (§8).
+- **Manifest (S§8.1).** `profile: "float-v1"`; the data is part of `program` (the `byteArray`
+  directives, leaves `{"u8": "n"}`, the reification grammar's `BA`, S§5.2); `constants` stays
+  `[]` (the field is redundant and is dropped in the next schema version); `version` stays 1, as
+  the meaning of no existing field changes, and a reader that does not know `float-v1` rejects
+  the profile.
+- **Reader (S§8.3).** Rebuilds `@CertifiedFloat α inst lit elit (.const X []) n` for
+  `float-v1` and compares it with the certificate's type; the rest of the correspondence, the
+  axiom walk and the prototype checks are unchanged. Final signatures map `Float32 ↦ Float32`.
+- **Prototype (S§10 parts 2–3, S§9.3).** `float` in the C text, e.g.
+  `float asm_extern_M_fmin(float, float);`, compared verbatim in the module's C file and every
+  caller's.
+
+## 8. Certificate, layout and non-vacuity
+
+```lean
+structure CertifiedFloat [SysVFnF α] (lit : Program) (entry : Kraken.Label) (f : α)
+    (stack : Nat) : Prop where
+  implements : ImplementsFloat lit entry f stack
+  subset : FloatProfile.admits lit entry = true
+  layout : floatLayoutOk lit = true
+```
+
+`floatLayoutOk lit` is S§4's `layoutOk` with byte data allowed: no `word` directive (Kraken
+lays one out at its declared size, which `dataBytes` does not count, so without this clause a
+program `[.label "f", .word (2^64) _]` would satisfy `ImplementsFloat` vacuously, having no
+`WellFormedLayout`), `length + |dataBytes| < 2^32`, and unique labels. From it, the attribute's `mkFloatLayout` builds a `WellFormedLayout` whose start is
+chosen so that the data block begins at `2^32` (unit-size instructions): S§4's
+`size_unitLayout_le` becomes `size ≤ length + |dataBytes|`.
+
+**Non-vacuity** (S§3.2):
+
+```lean
+theorem ImplementsFloat.exists_run [SysVFnF α] {prog entry} {f : α} {d}
+    (h : ImplementsFloat prog entry f d) (hl : floatLayoutOk prog = true) (ra : Int64) :
+    ∃ (_ : WellFormedLayout prog) (hm : entry ∈ Kraken.Program.labels prog) (t : MachineData),
+      SysV.Call d (Consts prog ⋆ emp) ra t ∧
+      Eventually (step1 prog.toExecutable)
+        (fun st => st.pc = ra ∧ SysV.Ret d (Consts prog ⋆ emp) ra t st.data ∧
+          SysVFnF.Spec f (entryArgs t) st.data)
+        ⟨t, (prog.toExecutable.labels.label? entry).get (Kraken.label?_isSome_of_mem hm)⟩
+```
+
+Proof: in the layout of `mkFloatLayout`, take `rsp = 2^32 − 8` and put
+`zeros d ++ bytes(ra) ++ dataBytes` at `rsp − d` as one list. `Mem.At_append_sep` (twice) splits it
+into `Reserve d rsp ⋆ RetCell ra rsp ⋆ Consts prog`, exactly as S§3.1 splits the first two. An
+SSE argument premise is never empty, since `decode` is total; an integer one can be (no `Bool`
+satisfies `Holds 2 x`), as in S§3.2, and the witness state chooses valid integer registers.
+`CertifiedFloat.exists_run` and `CertifiedFloat.firstReturn` (the S§7 first-return theorem over
+`SafeR`, with `ra` outside `[S, S + size)`, data included) are the certificate's corollaries.
+
+## 9. Fixtures, and what milestone 5 adds to S§13
+
+Accepted, proved, object- and image-checked, replayed (`tests/AsmExternalTests/Float*.lean`):
+
+| Fixture | Program | Proof uses |
+|---|---|---|
+| `fabs : Float32 → Float32 := Float32.abs` | `movd %xmm0,%eax; andl $0x7fffffff,%eax; cmpl $0x7f800000,%eax; jbe .Ldone; movl $0x7fc00000,%eax; .Ldone: movd %eax,%xmm0; ret` | `toBits_abs` |
+| `fmin : Float32 → Float32 → Float32 := Float32.minimum` | integer NaN tests, an order key per operand, `cmova`; a NaN result is `movss .LC(%rip), %xmm0` from a constant `0x7fc00000` | `toBits_minimum` |
+| `fminOne : Float32 → Float32 := (Float32.minimum · (Float32.ofBits 0x3f800000))` | `movss .LC1(%rip), %xmm1`, then as `fmin` | the same, and a constant load into an SSE register |
+
+Raw NaNs: a C harness (`tests/floats/rawnan.c`), linked with the module's object-checked
+aggregate, copies signalling and quiet NaNs of both signs and several payloads into the argument
+registers (as `float`s built from bits), and checks that the returned bits are exactly
+`0x7fc00000` for every NaN result and bit-exact otherwise. The Lean runtime cannot do this test:
+compiled `Float32.ofBits` already replaces every NaN by a quiet NaN, and compiled `toBits`
+returns `0x7fc00000` for any NaN, so the image-checked test executable checks values only
+(results against the prototypes, on ordinary values and on NaN).
+
+Rejections (`#guard_msgs` in `tests/AsmExternalTests/FloatSubset.lean`, and the object-check
+unit cases in `tests/AsmExternalTests/ObjCheck.lean`):
+
+| Check | Fixture |
+|---|---|
+| store | `movss %xmm0, .LC(%rip)`; `movd %xmm0, (%rdi)` |
+| load outside the constants | `movss (%rdi), %xmm0`; `.LC(%rip)` with `.LC` a code label; a 4-byte load at the last 2 data bytes |
+| constants not after the code | a `byteArray` before the last instruction; a jump to a tail label |
+| other vector instructions | `addps`, `vmovdqu`; `xmm16` |
+| signature | 7 integer arguments (`Errors.lean`). `Float32` with `Implements` and a ninth `Float32` argument are refused by the attribute too, but a spec of either kind cannot be proved with the canonical instances (there is no `SysVScalar Float32`, and a ninth SSE argument makes `Spec` `False`), so they have no fixture |
+| object check | a constant byte changed in the source; constants one byte short or long; a RIP target at the wrong constant; extra REX.W, `66`, `3e` or `67` prefixes on SSE rows; the alternative `66 0f d6` `movq` encoding. Accepted: SSE rows with and without constants (LLVM's lane comments) |
+| image check | covered by the existing checks: the compared byte range is the whole routine, constants included, so a constant byte patched after linking fails like a code byte. No float-specific fixture |
+
+## 10. Trusted-base changes (S§14)
+
+| Row | After milestone 5 |
+|---|---|
+| MXCSR in the default mode | **an explicit per-call assumption** (B14), with B8′ for preservation; syntactically no MXCSR or x87/MMX instruction in `float-v1` |
+| No alignment checking | **an explicit per-call assumption** (B15) |
+| A real call meets `SysV.Call` | B1–B15 with B7′, B8′, B9′; for constants, B6 extended to reads |
+| The assembler, linker and loader place code and constants as laid out | constants in `.text.S` after the code; object check compares the data bytes; image check covers them and requires `PF_R` |
+| Kraken's x86-64 semantics | now including the SSE scalar rows and hardwarefloat's binary32/binary64 specification (fuzzed against hardware in hardwarefloat; our differential tests) |
+| LLVM's decoder and the ISA documentation agree with hardware | the `float-v1` rows' citations (§5) |
+
+## 11. Backlog
+
+Hardening ideas that milestone 5 does not chase are recorded in S§15 (*Milestone-5 backlog*).
+
+## 12. Splitting the implementation
+
+- **5a.** This note.
+- **5b.** Everything above: `ABI/Float.lean`, `ABI/Float32Bits.lean`, `FloatProfile`
+  (subset, access rows, first return), `CertifiedFloat` and the layout, the attribute and freeze
+  changes, the emitter, object check, reader, image check and replay, the fixtures of §9, the README
+  trusted-base table, STATUS. The dependency bump (Kraken at `combined/asm-external-m5`) is its
+  own PR (#20).
