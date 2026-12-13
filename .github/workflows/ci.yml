@@ -74,7 +74,7 @@ jobs:
         run: tests/objcheck/adversary.sh
 
       # One process per test module: each certificate's closure is re-checked by the kernel
-      # against the pinned modules (Init, Std, Lean, Kraken, AsmExternal).
+      # against the pinned modules (Init, Std, Lean, X86Float, Kraken, AsmExternal).
       - name: Replay certificates
         run: lake run asm_extern_replay
 
@@ -122,8 +122,10 @@ jobs:
           mkdir -p "$shadow"
           cp -r .lake/build/lib/lean/AsmExternal .lake/build/lib/lean/AsmExternal.olean* "$shadow"
           kraken="$(lake env printenv LEAN_PATH | tr ':' '\n' | grep -m1 '/Kraken/')"
+          x86float="$(lake env printenv LEAN_PATH | tr ':' '\n' | grep -m1 '/x86float/')"
           if lake env sh -c "LEAN_PATH=$shadow:\$LEAN_PATH .lake/build/bin/asm_extern_replay \
-              --sysroot $(lean --print-prefix) --base $kraken --base $PWD/.lake/build/lib/lean \
+              --sysroot $(lean --print-prefix) --base $x86float --base $kraken \
+              --base $PWD/.lake/build/lib/lean \
               --inventory $PWD/.lake/build/asm_extern/lib/AsmExternalTests/inventory.json \
               AsmExternalTests.Inc" > shadow.log 2>&1; then
             cat shadow.log
