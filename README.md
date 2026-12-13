@@ -21,6 +21,11 @@ of this is against the threat model of §1.1: arbitrary Lean source, mistaken la
 stale build state, but not hand-written files in `.lake` or lakefile code written to subvert the
 checks (see [Status](#status) and [the three build levels](#the-three-build-levels)).
 
+## Demo
+
+The smallest example, [`tests/AsmExternalTests/Double.lean`](tests/AsmExternalTests/Double.lean),
+in full:
+
 ```lean
 def double_prototype (x : UInt64) : UInt64 := x + x
 
@@ -29,8 +34,18 @@ double:
   leaq (%rdi,%rdi), %rax
   ret⸩
 
-theorem double_spec : AsmExternal.Implements prog "double" double_prototype := by
-  ...
+theorem double_spec : Implements prog "double" double_prototype := by
+  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
+  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
+  rintro t ⟨-, hdf, hmem⟩
+  sym => kstep; tactic =>
+  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
+  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
+  · simp (config := { zetaDelta := true })
+  · exact Owned.intro hmem (Int.toBytes_length _ _)
+  · simp (config := { zetaDelta := true }) [argRegs, double_prototype, ← UInt64.toBitVec_inj]
+    intro x hx
+    rw [hx]
 
 @[asm_extern double_spec] def double := double_prototype
 ```
@@ -38,8 +53,35 @@ theorem double_spec : AsmExternal.Implements prog "double" double_prototype := b
 The kernel and every proof see `double = double_prototype`. The compiled program calls the two
 instructions above. `@[asm_extern]` refuses to do this unless `double_spec` proves, against Kraken's
 x86-64 semantics, that those instructions compute `double_prototype` under the System V calling
-convention. The full example, with its proof, is
-[`tests/AsmExternalTests/Double.lean`](tests/AsmExternalTests/Double.lean).
+convention. The proof runs the program symbolically (`kstep`), discharges the calling convention
+(return address, stack, direction flag, callee-saved registers) and then the result.
+
+**A real one: [SipHash-1-3](examples/SipHash/README.md).** The same recipe, on the 86
+instructions clang writes for the keyed hash Rust's hash maps use, read unedited from clang's `.s`
+file. The prototype is the algorithm from the paper; the proof is 21 lines that run the program and
+call `grind`, and checks in about 7 seconds. Clang reorders, fuses a rotate and an xor into
+`shrd`, and drops an update that cancels; the proof does not care. The demo then runs the verified
+assembly next to Lean's own compiled code:
+
+```
+ok   assembly and Lean agree on 1000000 random inputs (0 mismatches)
+time per call (10000000 calls): assembly 11.5 ns, Lean 32.6 ns
+```
+
+### How to run
+
+On x86-64 Linux, with [elan](https://github.com/leanprover/elan), GNU binutils, and LLVM 15's
+`llvm-objdump` and `llvm-readobj` first on `PATH` (Ubuntu 24.04: `sudo apt install llvm-15` and
+`export PATH=/usr/lib/llvm-15/bin:$PATH`):
+
+```
+git clone https://github.com/kim-em/asm_external && cd asm_external
+lake build                                       # every proof, subset check and object check
+lake exe siphash_demo                            # SipHash: test vectors, comparison, timing
+lake run asm_extern_imagecheck siphash_demo      # check the linked executable's bytes
+lake run asm_extern_replay --image siphash_demo  # re-check the certificate in the kernel
+lake test                                        # the test suite, `double` included
+```
 
 **The manual**, a guide from a first routine to what is checked and trusted, is at
 <https://kim-em.github.io/asm_external/>. Its source is the Verso document in [`manual/`](manual);
