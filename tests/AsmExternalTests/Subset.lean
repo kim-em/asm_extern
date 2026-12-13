@@ -61,6 +61,23 @@ theorem clang_spec : Implements clangProg "f" id_prototype := by id_proof
 
 @[asm_extern clang_spec] def clangIdent := id_prototype
 
+/-- Labels named like macros that the C preprocessor predefines (`linux`, `unix`). The emitter
+prints every label as `.L<sym>_<k>`, and the facet runs `as` without a preprocessor, so neither
+name can turn into a number. `Main` runs it. -/
+def cppProg : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  jmp unix
+linux:
+  ret
+unix:
+  jmp linux
+  ret⸩
+
+theorem cpp_spec : Implements cppProg "f" id_prototype := by id_proof
+
+@[asm_extern cpp_spec] def cppIdent := id_prototype
+
 /-- Fixture 5: a program computed by structural recursion (`n` padding `nop`s after the `ret`). -/
 def pad : Nat → Program
   | 0 => [.instr (.regular .W64 .W64 .ret)]

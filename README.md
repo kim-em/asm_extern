@@ -74,12 +74,11 @@ the native code against that literal.
   have the attribute's canonical shape, or that they match what is linked (PRs 1e and 1f).
 
 Known limitations, which the rest of milestone 1 closes:
-- **No object-checked status.** The linked code is still produced by the milestone-0 pipeline: the
-  attribute decodes the literal from the certificate's type, prints it with Kraken's `toATT`
-  (compiled code), and the facet assembles the text with GNU `as`. Nothing yet decodes the object
-  file and compares it with the literal. (A standalone emitter and object checker exist,
-  `AsmExternal.Emit` and `AsmExternal.ObjCheck`, but the build does not use them yet; that is
-  PR 1e.)
+- **No object-checked status.** The attribute decodes the literal from the certificate's type and
+  prints it with the emitter `AsmExternal.Emit` (compiled code; every label becomes a generated
+  `.L` name), and the facet assembles the text with GNU `as` (no C preprocessor). Nothing yet
+  decodes the object file and compares it with the literal: the object checker
+  `AsmExternal.ObjCheck` exists, but the build does not run it yet (PR 1e).
 - **The access rule's per-row citations are unverified.** The first-return theorem is proved in
   Kraken's model, but the table that ties each admitted instruction row to the Intel SDM and AMD
   APM has not been checked against them (`docs/soundness.md` §15).
@@ -103,7 +102,7 @@ arguments (at most six) and results.
 | Kraken's x86-64 semantics | the spec is stated in it |
 | Provenance of `.olean` files | every contributing `.olean` was produced with kernel checking on. For modules checked by `lake run asm_extern_replay`, this is reduced to the pinned modules (`Init`, `Std`, `Lean`, `Kraken`, `AsmExternal`) |
 | The elaborating process while the program is evaluated | the freeze runs the program's compiled code once; a wrong value is rejected by the kernel, but a corrupted process could store an unchecked declaration (which replay re-checks) |
-| `Kraken.X64.toATT`, the compiled code of Init, Std, Lean and Kraken that runs it, and `AsmExternal.unreifyProgram` | decode the certified literal and print the assembly that is linked |
+| `AsmExternal.Emit.emit`, the compiled code of Init, Std, Lean and Kraken that runs it, and `AsmExternal.unreifyProgram` | decode the certified literal and print the assembly that is linked |
 | GNU `as` and `ld` | assemble and link the printed source |
 | The `@[asm_extern]` attribute, the `asm_extern.o` facet and `asm_extern_replay` | each could wrongly accept. (The subset check is not in this row: the kernel evaluates it on the literal) |
 | Lean's compiler, including its call-site substitutions | which Lean calls of `foo` compile to a call of the assembly |

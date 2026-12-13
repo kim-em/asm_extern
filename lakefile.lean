@@ -58,19 +58,22 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
   buildFileAfterDep oFile (← mod.olean.fetch) fun olean => do
     let entries ← readAsmEntries olean
     IO.FS.createDirAll dir
+    -- Assembled by `as` itself, from `.s` files: no C preprocessor runs on the source.
+    let assemble (o s : FilePath) (flags : Array String := #[]) :=
+      proc { cmd := "as", args := flags ++ #["-o", o.toString, s.toString] }
     if entries.isEmpty then
-      let sFile := dir / "empty.S"
+      let sFile := dir / "empty.s"
       IO.FS.writeFile sFile ".section .note.GNU-stack,\"\",@progbits\n"
-      compileO oFile sFile
+      assemble oFile sFile
     else
       unless System.Platform.target.startsWith "x86_64" && System.Platform.target.contains "linux" do
         error s!"asm_extern: {mod.name} has x86-64 assembly, but the target is {System.Platform.target}"
       let mut objs := #[]
       for (sym, src) in entries do
-        let sFile := dir / s!"{sym}.S"
+        let sFile := dir / s!"{sym}.s"
         IO.FS.writeFile sFile src
         let o := dir / s!"{sym}.o"
-        compileO o sFile
+        assemble o sFile #["--64"]
         objs := objs.push o.toString
       proc { cmd := "ld", args := #["-r", "-o", oFile.toString] ++ objs }
 
@@ -154,4 +157,3 @@ script asm_extern_replay (args) do
 @[default_target] lean_exe asm_extern_demo where
   srcDir := "tests"
   root := `AsmExternalTests.Main
-

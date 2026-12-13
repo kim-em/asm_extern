@@ -52,6 +52,7 @@ def main : IO UInt32 := do
   failures.modify (· + objFailures)
   check "ident 0x8000000000000001" (Subset.ident 0x8000000000000001) 0x8000000000000001
   check "clangIdent 7" (Subset.clangIdent 7) 7
+  check "cppIdent 0x0123456789ABCDEF" (Subset.cppIdent 0x0123456789ABCDEF) 0x0123456789ABCDEF
   check "computedIdent 0xFFFFFFFFFFFFFFFF" (Subset.computedIdent 0xFFFFFFFFFFFFFFFF)
     0xFFFFFFFFFFFFFFFF
   let n ← failures.get

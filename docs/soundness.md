@@ -674,7 +674,8 @@ manifest reader (§8.2) uses the same `unreifyProgram` on the certificate's type
      the package's `lake-manifest.json`.
   2. It imports the target module separately and collects the dependency closure of each
      certificate named in the inventory it is given (constants used by types and values, plus each
-     inductive's constructors and recursors).
+     inductive's constructors and recursors). *As of PR 1b there is no inventory input yet (PR 1e):
+     replay takes every theorem of the module named `…._asm_verified`.*
   3. For each closure constant that is already in the base environment, it requires the stored
      declaration to be *identical* to the base one (a conflicting declaration under a pinned name
      is an error). Every other closure constant is replayed into the base environment with
@@ -684,7 +685,9 @@ manifest reader (§8.2) uses the same `unreifyProgram` on the certificate's type
      in the base environment.
   5. It writes a replay record: the inventory's certificate names, the hash of each certificate's
      type, and the hashes of every `.olean` part it imported, transitively, including the pinned
-     modules'. Replay-checked status (§1) belongs to an image only when the image check (PR 1f)
+     modules'. *As of PR 1b, the toolchain's own `.olean` parts (those under its `lib/lean`) are
+     identified by the toolchain's version and commit rather than hashed; hashing them too is
+     future work (PRs 1e/1f).* Replay-checked status (§1) belongs to an image only when the image check (PR 1f)
      finds a record whose inventory is exactly that image's, whose `.olean` hashes are exactly
      those of the build that produced the image's facet objects, and it then records the final
      ELF's digest with the record.

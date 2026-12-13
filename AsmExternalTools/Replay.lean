@@ -24,8 +24,9 @@ re-checks, in the kernel, the theorems named `…._asm_verified` defined in `MOD
    `lake-manifest.json`). `LEAN_PATH` plays no part in this.
 2. It imports `MODULE` separately (all parts, private ones included), through `LEAN_PATH`, and
    requires every module of the base that `MODULE` imports, transitively, to resolve to the same
-   `.olean` file (after resolving symbolic links) as in the base. So the target cannot bring its
-   own copy of a pinned module.
+   `.olean` parts (the main file and its `.server` and `.private` parts, as Lean finds them, each
+   with symbolic links resolved) as in the base. So the target cannot bring its own copy of a
+   pinned module.
 3. It collects the dependency closure of each such theorem: the constants used by types and
    values, plus each inductive's constructors and recursors. A closure constant that is in the
    base environment must be *identical* to the base one. Every other closure constant is replayed
@@ -83,7 +84,9 @@ def closure (find? : Name → Option ConstantInfo) (roots : List Name) :
     todo := deps ci ++ todo
   return seen
 
-/-- The `.olean` parts of the module whose main file is `olean`, those that exist. -/
+/-- The `.olean` parts of the module whose main file Lean opens at `olean` (as found in the search
+path): `olean`, and the `.server` and `.private` parts that exist beside it, which is where Lean
+looks for them. Each path is canonicalized separately (symbolic links resolved). -/
 def oleanParts (olean : System.FilePath) : IO (Array System.FilePath) := do
   let mut parts := #[]
   for p in [olean, olean.addExtension "server", olean.addExtension "private"] do
@@ -123,11 +126,11 @@ def parseArgs : List String → Options → Except String Options
 def usage : String :=
   "usage: asm_extern_replay --sysroot DIR --base DIR... [--record FILE] MODULE"
 
-/-- The canonical `.olean` file of every module of `env`, as found in the current search path. -/
-def oleanFiles (env : Environment) : IO (Std.HashMap Name System.FilePath) := do
+/-- The canonical `.olean` parts of every module of `env`, as found in the current search path. -/
+def oleanFiles (env : Environment) : IO (Std.HashMap Name (Array System.FilePath)) := do
   let mut files := {}
   for m in env.header.moduleNames do
-    files := files.insert m (← IO.FS.realPath (← findOLean m))
+    files := files.insert m (← oleanParts (← findOLean m))
   return files
 
 unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
@@ -147,7 +150,7 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
   let mut mismatched := 0
   for m in target.header.moduleNames do
     if let some b := baseFiles[m]? then
-      let t := targetFiles[m]?.getD ""
+      let t := targetFiles[m]?.getD #[]
       unless t == b do
         IO.eprintln s!"asm_extern_replay: {mod} imports `{m}` from {t}, but the pinned module is \
           {b}"
@@ -213,7 +216,7 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
     let mut oleans := #[]
     let mut toolchainModules := 0
     for (m, f) in mods do
-      let parts ← oleanParts f
+      let parts := f
       if parts.all (isWithin libDir ·) then
         toolchainModules := toolchainModules + 1
         continue

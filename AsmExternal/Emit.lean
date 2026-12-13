@@ -13,8 +13,8 @@ public import AsmExternal.Subset
 
 `emit` prints a Kraken program as a GNU assembler source file defining the symbol `S`. It prints
 exactly the instruction forms of the integer profile `int-v1` (§6.2), and only for programs that
-`IntProfile.admits`; anything else is an error. It is meant to replace `Kraken.X64.toATT` for
-`@[asm_extern]`, but is not yet wired into the attribute or the facet (PR 1e).
+`IntProfile.admits`; anything else is an error. `@[asm_extern]` prints its certified literal with
+it (since PR 1b); the object check is not yet run on the result (PR 1e).
 
 The emitter is not meant to be trusted: the object check (`AsmExternal.ObjCheck`, also standalone
 in this PR) decodes an assembled object and compares it with the program, so an emitter fault is
