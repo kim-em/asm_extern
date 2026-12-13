@@ -9,3 +9,5 @@ public import AsmExternal.Layout
 public import AsmExternal.NonVacuity
 public import AsmExternal.Attr
 public import AsmExternal.Include
+public import AsmExternal.Subset
+public import AsmExternal.Access

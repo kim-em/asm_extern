@@ -860,6 +860,11 @@ the Kraken lines that model it. A row whose architectural result is unresolved f
 operands is narrowed until it is resolved. The kernel proves the chosen `admits` predicate. Its
 correspondence to hardware, and to LLVM's decoder, stays in the trusted base (§14).
 
+*Status after PR 1c:* the citation table is in `AsmExternal/Access/Rows.lean`, but it is
+**unverified**: it was written without consulting the manuals, and must be checked against the
+Intel SDM and AMD APM, with edition-specific references, before it is relied on. The same holds
+for its reading of Q16. That check is an open obligation (§15).
+
 | Constructor | Verdict | Restrictions / reason |
 |---|---|---|
 | `mov` | admitted | reg←reg, reg←imm (W64: full 64-bit, emitted as `movabsq` when outside imm32) |
@@ -1782,8 +1787,9 @@ must discharge it (§17). None is left to "later".
 | hand-written reifier and decoder (§5.2) | write them, with the `unreify ∘ reify = id` test; the full freeze, with the `entry` conjunct, against this repository's `AsmExternal` | 1b |
 | replay (§5.5) | base environment of pinned modules, conflict check, closure axiom walk, replay record, multi-module CI fixture with one subprocess per module | 1b (logical replay); binding the record to an image's inventory: 1f |
 | access rule (§7) | `div`/`idiv`, `shld`/`shrd`, `btc`; the full-width immediate `mov`; lifting through `eventually_of_interp`; the dispatcher; the stuttering lemma; the induction to the first `ret`; the external-`ra` boundary (§2.2) | 1c |
-| per-row ISA citations and the edge-case corpus (§6.2) | write them | 1c (citations); the difftest corpus, with milestone 4's difftest |
-| Q16: 32-bit zero-count shifts | if a citation settles the destination write in Kraken's favour, return `%cl` counts at 32 bits; otherwise they stay out | 1c |
+| per-row ISA citations and the edge-case corpus (§6.2) | write them | 1c (citations, written but unverified); the difftest corpus, with milestone 4's difftest |
+| verifying the per-row ISA citations (§6.2) | check every row of the table in `Rows.lean`, and the Q16 reading, against the Intel SDM and AMD APM, recording edition-specific references; fix or narrow any row that disagrees | milestone 2's audit |
+| Q16: 32-bit zero-count shifts | if a citation settles the destination write in Kraken's favour, return `%cl` counts at 32 bits; otherwise they stay out | 1c (unverified reading: not settled, so they stay out); re-checked by the citation verification above |
 | Q17: `xchg` | stays out of milestone 1; returning it needs a Kraken operand-order lemma | a later profile revision |
 | Q13: `as` acceptance vs. `immFits` | measure GNU `as` on every admitted immediate range; tighten only where it refuses | 1d |
 | comparison-representation congruence lemmas for the other immediate positions (§9.2) | prove them, or compare those positions exactly | 1d |

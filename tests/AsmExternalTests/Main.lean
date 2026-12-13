@@ -9,6 +9,7 @@ import AsmExternalTests.IsZero
 import AsmExternalTests.Max
 import AsmExternalTests.Errors
 import AsmExternalTests.Stack
+import AsmExternalTests.Access
 
 /-! # Runs the linked assembly and checks its results
 
