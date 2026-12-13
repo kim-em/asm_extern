@@ -132,7 +132,9 @@ def readAggregate (j : Json) : ExceptT String IO Aggregate := do
   let (mod, path, linked) ← lift "the request" do
     return (← nameStr (← j.getObjVal? "module"), ← j.getObjValAs? String "path",
       ← j.getObjValAs? String "sha256")
-  let now ← sha256Bytes (← IO.FS.readBinFile path)
+  let bytes ← try IO.FS.readBinFile path catch e =>
+    throw s!"imagecheck: cannot read the aggregate {path}: {e}"
+  let now ← sha256Bytes bytes
   unless now == linked do
     throw s!"imagecheck: the aggregate `{path}` has changed since it was linked"
   let dir := (System.FilePath.mk path).parent.getD "."
@@ -191,10 +193,12 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let image ← try IO.FS.readBinFile imageFile catch e =>
     throw s!"imagecheck: cannot read the image {imageFile}: {e}"
   let map? ← match ← opt "map" with
-    | some f => pure (some (← IO.FS.readFile f))
+    | some f => pure (some (← try IO.FS.readFile f catch e =>
+        throw s!"imagecheck: cannot read the link map {f}: {e}"))
     | none => pure none
   let linkerOutput ← match ← opt "linkerOutput" with
-    | some f => IO.FS.readFile f
+    | some f => try IO.FS.readFile f catch e =>
+        throw s!"imagecheck: cannot read the linker output {f}: {e}"
     | none => pure ""
   let routines ← match ← opt "scan" with
     | some d => scanRoutines (System.FilePath.mk d)
@@ -221,7 +225,9 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
     let (mod, object, cFile) ← lift "the request" do
       return (← nameStr (← c.getObjVal? "module"), ← c.getObjValAs? String "object",
         (← c.getObjValAs? String "c" : String))
-    return ({ module := mod, object, cFile, cText := ← IO.FS.readFile cFile } : Caller)
+    let cText ← try IO.FS.readFile cFile catch e =>
+      throw s!"imagecheck: cannot read the C file {cFile}: {e}"
+    return ({ module := mod, object, cFile, cText } : Caller)
   let report ← match check { name, image, map?, linkerOutput, routines, aggregates, callers } with
     | .ok r => pure r
     | .error e => throw e

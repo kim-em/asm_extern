@@ -208,7 +208,8 @@ def checkConfig (lib : LeanLib) : JobM String := do
   -- The options of the library, then of its package (the package itself, every library and every
   -- executable), then of the root package if that is another one. A sibling library's flags reach
   -- objects linked with the routine (a `-D` can rename the symbol in its callers), so they are
-  -- checked too. The other packages of the workspace are the image check's (PR 1f).
+  -- checked too. The image check runs this for the library of every module linked into an image,
+  -- so every package that contributes to an image is checked.
   let ofLib (l : LeanLib) := ("library", l.name, l.config.moreLeancArgs, l.config.weakLeancArgs,
     l.config.moreLinkArgs, l.config.weakLinkArgs)
   let ofPkg (p : Package) :=
@@ -664,8 +665,8 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
         | error s!"asm_extern: the build result of `{m.name}` has no C file"
       unless (← computeBinFileHash c.path) == c.hash do
         error s!"asm_extern: the C file of `{m.name}` ({c.path}) differs from its build result"
-      let re := dir / "recompiled" / (o.fileName.getD "o")
-      let re := re.withFileName s!"{m.name}.{o.fileName.getD "o"}"
+      let ext := ((o.fileName.getD "").splitOn ".").drop 1 |> ".".intercalate
+      let re := dir / "recompiled" / s!"{m.name}.{ext}"
       -- `Lake.Internal.buildLeanO`: `-I` the toolchain's include directory, its C flags, the
       -- (checked, empty) `weakLeancArgs`, and the module's `leancArgs`.
       let traceArgs := m.leancArgs ++ (if isExport then #["-DLEAN_EXPORTING"] else #[])
@@ -679,9 +680,9 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
         error s!"asm_extern: the checked recompilation of {cFile} failed:\n{out.stderr}"
       unless (← IO.FS.readBinFile o) == (← IO.FS.readBinFile re) do
         error s!"imagecheck: caller object `{o.fileName.getD o.toString}` does not match its \
-          checked recompilation (from {cFile}, with `{" ".intercalate (cmds.find? (·.2.contains re.toString) |>.map (·.2) |>.getD #[]).toList}`): \
-          it was built with other options, or restored from elsewhere; remove it and run \
-          `lake build` again"
+          checked recompilation (from `{cFile}`, with the checked arguments; the recompiled \
+          object is {re}): it was built with other options, or restored from elsewhere. Remove \
+          it and run `lake build` again"
     -- The aggregates, by their member records.
     let mut aggJson := #[]
     let mut libInvs : Array String := #[]
