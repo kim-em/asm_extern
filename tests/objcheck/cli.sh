@@ -23,7 +23,7 @@ if "$check" "$here/double.json" "$work/double_fault.o" 2> "$work/err"; then
   echo "FAIL: the faulty object was accepted"
   exit 1
 fi
-expected='asm_extern: object check failed for `asm_extern_double`: instruction 2 decodes as `addq $-4, %rax`, but the certificate has `addq $-5, %rax`'
+expected='asm_extern: object check failed for `asm_extern_double`: instruction 2 decodes as `addq $-4, %rax`, but the literal has `addq $-5, %rax`'
 if [ "$(cat "$work/err")" != "$expected" ]; then
   echo "FAIL: unexpected message:"
   cat "$work/err"

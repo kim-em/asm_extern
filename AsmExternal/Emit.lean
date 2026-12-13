@@ -6,17 +6,19 @@ Authors: Kim Morrison
 module
 
 public import Kraken.X64.Syntax
+public import AsmExternal.Subset
 
 /-!
 # The emitter (`docs/soundness.md` §9.1)
 
-`emit` prints a Kraken program as a GNU assembler source file defining the symbol `S`. It replaces
-`Kraken.X64.toATT` for `@[asm_extern]`, and prints exactly the instruction forms of the integer
-profile `int-v1` (§6.2). Anything else is an error.
+`emit` prints a Kraken program as a GNU assembler source file defining the symbol `S`. It prints
+exactly the instruction forms of the integer profile `int-v1` (§6.2), and only for programs that
+`IntProfile.admits`; anything else is an error. It is meant to replace `Kraken.X64.toATT` for
+`@[asm_extern]`, but is not yet wired into the attribute or the facet (PR 1e).
 
-The emitter is not trusted: the object check (`AsmExternal.ObjCheck`) decodes the assembled object
-and compares it with the program, so an emitter bug makes the build fail rather than link a
-different routine. Its output layout is:
+The emitter is not meant to be trusted: the object check (`AsmExternal.ObjCheck`, also standalone
+in this PR) decodes an assembled object and compares it with the program, so an emitter fault is
+detected rather than linked, once the two are wired into the build. Its output layout is:
 
 ```
 # asm_extern emitter 1: `decl` in module `Mod`. Generated; do not edit.
@@ -365,13 +367,39 @@ def labelNumbers (p : Program) : Except String (List (Label × Nat)) := do
       acc := acc ++ [(l, acc.length)]
   return acc
 
-/-- Emit the source for `p` as the routine `sym`. The entry label must be `p`'s first directive.
-`decl` and `module` only appear in the header comment. -/
+/-- Whole-program admission: `IntProfile.admits p entry` (§6.1), with a reason for the first
+clause that fails. The reasons come from `admitInstr` and the checks below; the gate is
+`IntProfile.admits` itself, so a disagreement between the two is an error, never an acceptance. -/
+def admitProgram (p : Program) (entry : Label) : Except String Unit := do
+  unless p.head? == some (.label entry) do
+    throw s!"the entry label `{entry}` must be the first directive of the program"
+  for (d, idx) in p.zipIdx do
+    match d with
+    | .instr i =>
+      (admitInstr i).mapError (s!"directive {idx}: " ++ ·)
+      unless IntProfile.instr i do
+        throw s!"directive {idx}: internal error: `IntProfile.instr` rejects an instruction the emitter admits"
+    | .byteArray _ | .word _ _ =>
+      throw s!"directive {idx}: data directives are not supported in the integer profile"
+    | .label _ => pure ()
+  let _ ← labelNumbers p
+  for l in Program.usedLabels p do
+    unless l ∈ Kraken.Program.labels p do
+      throw s!"the program refers to label `{l}`, which it does not define"
+  unless ((p.reverse.dropWhile IntProfile.isLabel).head?.map IntProfile.isRet).getD false do
+    throw "the program must end in `ret`"
+  for l in IntProfile.trailingLabels p do
+    if l ∈ Program.usedLabels p then
+      throw s!"label `{l}` follows the last instruction, so jumping to it falls off the end of the routine"
+  unless IntProfile.admits p entry do
+    throw "internal error: `IntProfile.admits` rejects a program the emitter admits"
+
+/-- Emit the source for `p` as the routine `sym`. `p` must be admitted (`admitProgram`, which is
+`IntProfile.admits p entry`). `decl` and `module` only appear in the header comment. -/
 def emit (sym : String) (decl module : String) (p : Program) (entry : Label) :
     Except String String := do
   unless validSymbol sym do throw s!"`{sym}` is not a valid symbol name"
-  unless p.head? == some (.label entry) do
-    throw s!"the entry label `{entry}` must be the first directive of the program"
+  admitProgram p entry
   let nums ← labelNumbers p
   let lname (l : Label) : Except String String :=
     match nums.lookup l with

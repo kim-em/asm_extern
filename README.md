@@ -47,7 +47,9 @@ closes:
   twice) satisfies `Implements` vacuously, and the attribute does not yet reject it.
 - **The emitted assembly comes from compiled evaluation of the printer.** The attribute evaluates
   Kraken's `toATT` on the program with compiled code, and links what it prints. Nothing yet checks,
-  in the kernel or by decoding the object file, that the linked bytes are the proved program.
+  in the kernel or by decoding the object file, that the linked bytes are the proved program. (A
+  standalone emitter and object checker exist, `AsmExternal.Emit` and `AsmExternal.ObjCheck`, but
+  the build does not use them yet; that is PR 1e.)
 - The facet reads the attribute's entries by casting them out of the `.olean`, and `include_asm`
   files are not tracked by Lake.
 

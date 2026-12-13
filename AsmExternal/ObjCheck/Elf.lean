@@ -15,10 +15,15 @@ public import Lean.Data.Json
 for the object of routine `S`, and checks:
 
 1. ELF64, little-endian, `EM_X86_64`, `ET_REL`;
-2. the sections are exactly the null section at index 0, `.text.S` (`SHT_PROGBITS`, flags exactly
-   `SHF_ALLOC | SHF_EXECINSTR`, alignment 16), `.note.GNU-stack` (empty, no flags), `.symtab`,
-   `.strtab`, `.shstrtab`, and empty `.text`, `.data` and `.bss`, each once. In particular there is
-   no relocation section, no `.eh_frame` and no `.note.gnu.property`;
+2. the sections are exactly these, each once, each with exactly its role (type, flags, link,
+   info, entry size): the null section at index 0; `.text.S` (`SHT_PROGBITS`, flags exactly
+   `SHF_ALLOC | SHF_EXECINSTR`, alignment 16); empty `.text` (`SHT_PROGBITS`, `AX`), `.data`
+   (`SHT_PROGBITS`, `WA`) and `.bss` (`SHT_NOBITS`, `WA`), which `as` always creates;
+   `.note.GNU-stack` (empty, no flags); `.symtab` (`SHT_SYMTAB`, no flags, linked to `.strtab`, two
+   24-byte entries, one local); `.strtab` and `.shstrtab` (`SHT_STRTAB`, no flags), with
+   `.shstrtab` the header's section-name table. The header's section count matches, and there are
+   no program headers. In particular there is no relocation section, no `.eh_frame` and no
+   `.note.gnu.property`;
 3. besides the null symbol, the only symbol is `S`: `STB_GLOBAL`, `STT_FUNC`, `STV_HIDDEN`, in
    `.text.S`, value 0, size equal to the section's;
 4. there are no relocations: an ELF object keeps relocations only in `SHT_REL`/`SHT_RELA` sections,
@@ -62,6 +67,9 @@ structure ElfSection where
   flags : Nat
   size : Nat
   align : Nat
+  link : Nat
+  info : Nat
+  entsize : Nat
   data : Array UInt8
 
 private def readSection (j : Json) : Except String ElfSection := do
@@ -75,7 +83,8 @@ private def readSection (j : Json) : Except String ElfSection := do
       | .error _ => throw "llvm-readobj: section bytes are not numbers"
   return { index := ← nat s ["Index"], name := ← str s ["Name", "Value"], type,
            flags := ← nat s ["Flags", "RawFlags"], size := ← nat s ["Size"],
-           align := ← nat s ["AddressAlignment"], data }
+           align := ← nat s ["AddressAlignment"], link := ← nat s ["Link"],
+           info := ← nat s ["Info"], entsize := ← nat s ["EntrySize"], data }
 
 private def need (b : Bool) (msg : String) : Except String Unit :=
   if b then pure () else throw msg
@@ -117,14 +126,39 @@ def checkElf (sym : String) (readobj : Json) : Except String ByteArray := do
   let get (n : String) : Except String ElfSection := match secs.find? (·.name == n) with
     | some s => pure s
     | none => throw s!"the object has no section `{n}`"
+  -- Every section has exactly its role: type, flags, link, info and entry size (and, for the
+  -- empty ones, size 0). `(type, flags, link, info, entsize)`; `SHT_PROGBITS = 1`,
+  -- `SHT_SYMTAB = 2`, `SHT_STRTAB = 3`, `SHT_NOBITS = 8`; `SHF_WRITE | SHF_ALLOC = 3`,
+  -- `SHF_ALLOC | SHF_EXECINSTR = 6`.
   let t ← get text
-  need (t.type == 1) s!"`{text}` is not SHT_PROGBITS"
-  need (t.flags == 6) s!"the flags of `{text}` are not exactly SHF_ALLOC | SHF_EXECINSTR"
+  let strtab ← get ".strtab"
+  let shstrtab ← get ".shstrtab"
+  let symtab ← get ".symtab"
+  let role (s : ElfSection) (type flags link info entsize : Nat) : Except String Unit :=
+    need (s.type == type && s.flags == flags && s.link == link && s.info == info &&
+      s.entsize == entsize)
+      s!"section `{s.name}` does not have the expected type, flags, link, info and entry size"
+  role null 0 0 0 0 0
+  need (null.size == 0 && null.align == 0) "section 0 is not the null section"
+  role t 1 6 0 0 0
+  role (← get ".text") 1 6 0 0 0
+  role (← get ".data") 1 3 0 0 0
+  role (← get ".bss") 8 3 0 0 0
+  role (← get ".note.GNU-stack") 1 0 0 0 0
+  -- `.symtab` links to `.strtab`; `info` is the index of the first global symbol (after the null
+  -- symbol); each entry is 24 bytes, and there are two.
+  role symtab 2 0 strtab.index 1 24
+  need (symtab.size == 48) "`.symtab` must hold exactly two symbols"
+  role strtab 3 0 0 0 0
+  role shstrtab 3 0 0 0 0
+  need ((← str f ["ElfHeader", "StringTableSectionIndex"]) == toString shstrtab.index)
+    "the section-name string table is not `.shstrtab`"
+  need ((← str f ["ElfHeader", "SectionHeaderCount"]) == toString secs.size)
+    "the section-header count does not match the sections listed"
+  need ((← nat f ["ElfHeader", "ProgramHeaderCount"]) == 0) "the object has program headers"
   need (t.align == 16) s!"the alignment of `{text}` is {t.align}, not 16"
   need (t.data.size == t.size) s!"llvm-readobj returned {t.data.size} bytes of `{text}`, not {t.size}"
-  let note ← get ".note.GNU-stack"
-  need (note.size == 0 && note.flags == 0) "`.note.GNU-stack` must be empty, with no flags"
-  for n in [".text", ".data", ".bss"] do
+  for n in [".text", ".data", ".bss", ".note.GNU-stack"] do
     need ((← get n).size == 0) s!"section `{n}` must be empty"
   -- 3. Symbols.
   let syms ← arr f ["Symbols"]

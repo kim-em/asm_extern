@@ -16,7 +16,9 @@ public import AsmExternal.ObjCheck.Objdump
 # The object check (`docs/soundness.md` §9.2)
 
 `checkObject e obj` decides whether the relocatable object `obj` is exactly the routine `e.symbol`
-whose code is the literal program `e.program`. It runs `llvm-readobj` and `llvm-objdump` (LLVM 15,
+whose code is the literal program `e.program`. The literal must be an admitted program
+(`IntProfile.admits`, §6.1: entry label first, final `ret`, no reference to a trailing label,
+closed, unique labels, every instruction in `int-v1`); this is checked first. It runs `llvm-readobj` and `llvm-objdump` (LLVM 15,
 the LLVM MC disassembler, independent of GNU `as`), and requires:
 
 1–4. the ELF conditions of `checkElf` (one section `.text.S`, one hidden function symbol `S`
@@ -26,10 +28,13 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
   physical layout (Kraken's `Layout` for the literal, with the section's start and the decoded size
   of each instruction) is a `WellFormedLayout` whose addresses are the decoded offsets and whose
   entry label is at offset 0; and that each decoded instruction, in the comparison representation
-  `NInstr`, equals the literal's instruction with its labels resolved in that layout.
+  `NInstr`, equals the literal's instruction with its labels resolved in that layout, and that its
+  prefixes, read from the raw bytes, are exactly the ones its form needs (`checkEncoding`: no
+  address-size override, so every `lea` has 64-bit addressing, and `nop` is the byte `90`).
 
-The checker's input is the literal. In 1d nothing yet ties it to a certificate; the reader (PR 1e)
-will supply it from the certificate's type.
+This is a standalone check on unit inputs: its input is a literal supplied by the caller, and
+nothing yet ties that literal to a certificate. The reader (PR 1e) will supply it from the
+certificate's type, and run the check in the build.
 -/
 
 open Lean Kraken
@@ -65,10 +70,13 @@ def fail {α} (sym msg : String) : Except String α :=
 
 /-- The pure part of the check: the ELF conditions on `readobj`, and the comparison of the listing
 `objdump` with the literal. -/
-def checkCore (e : Expected) (readobj : Json) (objdump : String) : Except String Summary := do
+def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String) : Except String Summary := do
   let sym := e.symbol
+  -- The literal must be an admitted program (§6.1, `IntProfile.admits`).
+  if let .error m := Emit.admitProgram e.program e.entry then
+    fail sym s!"the literal is not an admitted integer-profile program: {m}"
   let data ← (checkElf sym readobj).mapError (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
-  let decoded ← match parseListing sym objdump with
+  let decoded ← match parseListing sym file objdump with
     | .ok d => pure d
     | .error m => fail sym m
   -- The decoded instructions tile the section, and their bytes are its bytes.
@@ -81,17 +89,11 @@ def checkCore (e : Expected) (readobj : Json) (objdump : String) : Except String
   unless off == data.size do
     fail sym s!"the disassembly covers {off} bytes, but the section has {data.size}"
   unless bytes == data.data do fail sym "the disassembled bytes differ from the section's contents"
-  -- The literal: no data directives, the entry label first.
   let p := e.program
-  for d in p do
-    if let .byteArray _ := d then fail sym "data directives are not supported in the integer profile"
-    if let .word .. := d then fail sym "data directives are not supported in the integer profile"
-  unless p.head? == some (.label e.entry) do
-    fail sym s!"the entry label `{e.entry}` must be the first directive of the program"
   -- Instruction `k` of the literal is decoded instruction `k`.
   let instrIdx := (p.zipIdx.filterMap fun (d, i) => if let .instr _ := d then some i else none)
   unless instrIdx.length == decoded.size do
-    fail sym s!"the object has {decoded.size} instructions, but the certificate has {instrIdx.length}"
+    fail sym s!"the object has {decoded.size} instructions, but the literal has {instrIdx.length}"
   let mut sizes : Array Nat := Array.replicate p.length 1
   for (i, d) in instrIdx.zip decoded.toList do
     sizes := sizes.set! i d.bytes.length
@@ -120,17 +122,19 @@ def checkCore (e : Expected) (readobj : Json) (objdump : String) : Except String
     let jText := display ((Emit.instrText id j).toOption.getD (reprStr j))
     let expected ← match canonInstr addr j with
       | .ok n => pure n
-      | .error m => fail sym s!"instruction {k + 1} of the certificate (`{jText}`) is not supported: {m}"
+      | .error m => fail sym s!"instruction {k + 1} of the literal (`{jText}`) is not supported: {m}"
     let actual ← match parseInsn sym d.text with
       | .ok n => pure n
       | .error m => fail sym s!"instruction {k + 1} decodes as `{display d.text}`: {m}"
+    if let .error m := checkEncoding actual d.bytes then
+      fail sym s!"instruction {k + 1} (`{display d.text}`) is not accepted: {m}"
     match actual with
     | .jcc _ t | .jrcxz t | .jmp t =>
       unless boundaries.contains t do
         fail sym s!"instruction {k + 1} (`{display d.text}`) jumps to offset {t}, which is not an instruction boundary"
     | _ => pure ()
     unless actual == expected do
-      fail sym s!"instruction {k + 1} decodes as `{display d.text}`, but the certificate has `{jText}`"
+      fail sym s!"instruction {k + 1} decodes as `{display d.text}`, but the literal has `{jText}`"
   return { instructions := decoded.size, size := data.size, bytes := data }
 
 /-! ## Running the tools -/
@@ -178,7 +182,7 @@ def checkObject (e : Expected) (obj : System.FilePath) : IO (Except String Summa
   let objdump ← match ← runTool "llvm-objdump" (objdumpArgs e.symbol obj) with
     | .ok s => pure s
     | .error m => return .error m
-  return checkCore e readobj objdump
+  return checkCore e obj.toString readobj objdump
 
 /-- Assemble `src` into `obj` with GNU `as` and the emitter's flags (§9.1). -/
 def assemble (src obj : System.FilePath) : IO (Except String Unit) := do

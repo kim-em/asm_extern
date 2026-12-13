@@ -56,7 +56,7 @@ def entryNotFirst : Program := ⸨prog| nop; f: ret⸩
 def dupRet : Program := ⸨prog| f: ret; g:⸩
 def dupLabel : Program := ⸨prog| f: ret; f:⸩
 
-/-- Forward and backward branches, a long (rel32) jump, and a jump to a trailing label. -/
+/-- Forward and backward branches and a long (rel32) jump, with an unreferenced trailing label. -/
 def branches : Program :=
   ⸨prog| f: testq %rdi, %rdi; jz l1; jmp l2; l1: decq %rdi; jnz f; jmp far⸩ ++
   (List.replicate 200 (.instr (.regular .W64 .W64 (.nop 1)))) ++
@@ -150,7 +150,7 @@ def decode (c : Ctx) (name body : String) : IO (Except String (List (String × S
   if let .error m ← assemble s o then return .error m
   match ← runTool "llvm-objdump" (objdumpArgs sym o) with
   | .error m => return .error m
-  | .ok out => return (parseListing sym out).map fun ds => ds.toList.map fun d =>
+  | .ok out => return (parseListing sym o.toString out).map fun ds => ds.toList.map fun d =>
       (" ".intercalate (d.bytes.map fun b =>
         let h := String.ofList (Nat.toDigits 16 b.toNat)
         if h.length == 1 then "0" ++ h else h), d.text)
@@ -200,10 +200,27 @@ def boundaryPrograms : List (String × Program) := Id.run do
       (.btc (.reg (.low .rax w)) (.imm (.int64 (Int64.ofInt v)))))
     out := out ++ [(s!"q13_imul{suffix w}", [.label "f", imul (immLo w), imul (immHi w), retI]),
       (s!"q13_btc{suffix w}", [.label "f", btc 0, btc 255, retI])]
-  for w in [Width.W8, .W16, .W32, .W64] do
-    let sh (v : Int) : Directive := .instr (.regular .W64 w
-      (.shl (.reg (.low .rax w)) (.imm8 (.int64 (Int64.ofInt v)))))
-    out := out ++ [(s!"q13_shl{suffix w}", [.label "f", sh 1, sh 255, retI])]
+  -- The same immediates with a non-accumulator destination (no short accumulator encoding).
+  for (n, mk) in ops do
+    for (w, _) in widthRegs do
+      let i (v : Int) : Directive :=
+        .instr (.regular .W64 w (mk (.reg (.low .r9 w)) (.imm (.int64 (Int64.ofInt v)))))
+      out := out ++ [(s!"q13_{n}{suffix w}_r9", [.label "f", i (immLo w), i (immHi w), retI])]
+  let shs : List (String × (∀ {w : Width}, Dst w → ShiftCountExpr → Operation w)) :=
+    [("shl", .shl), ("shr", .shr), ("sar", .sar), ("rol", .rol), ("ror", .ror), ("rcl", .rcl),
+     ("rcr", .rcr)]
+  for (n, mk) in shs do
+    for w in [Width.W8, .W16, .W32, .W64] do
+      let sh (v : Int) : Directive :=
+        .instr (.regular .W64 w (mk (.reg (.low .rdx w)) (.imm8 (.int64 (Int64.ofInt v)))))
+      out := out ++ [(s!"q13_{n}{suffix w}", [.label "f", sh 1, sh 255, retI])]
+  for w in [Width.W16, .W32, .W64] do
+    let d (left : Bool) (v : Int) : Directive :=
+      let c := ShiftCountExpr.imm8 (.int64 (Int64.ofInt v))
+      .instr (.regular .W64 w (if left then .shld (.reg (.low .rax w)) (.low .rsi w) c
+        else .shrd (.reg (.low .rax w)) (.low .rsi w) c))
+    out := out ++ [(s!"q13_shld{suffix w}", [.label "f", d true 1, d true 255, retI]),
+      (s!"q13_shrd{suffix w}", [.label "f", d false 1, d false 255, retI])]
   return out
 
 def runCases (c : Ctx) : IO Unit := do
@@ -233,6 +250,19 @@ def runCases (c : Ctx) : IO Unit := do
         pinAs c s!"{op}{suffix w} ${immHi w + 1}, {r}" false
   for op in ["add", "adc", "sub", "sbb", "and", "or", "xor", "cmp", "test"] do
     pinAs c s!"{op}q $-2147483649, %rax" false
+  for op in ["mov", "add", "adc", "sub", "sbb", "and", "or", "xor", "cmp", "test"] do
+    pinAs c s!"{op}b $256, %r9b" false
+    pinAs c s!"{op}w $65536, %r9w" false
+    pinAs c s!"{op}l $4294967296, %r9d" false
+  for op in ["add", "adc", "sub", "sbb", "and", "or", "xor", "cmp", "test"] do
+    pinAs c s!"{op}q $2147483648, %r9" false
+  for op in ["shl", "shr", "sar", "rol", "ror", "rcl", "rcr"] do
+    pinAs c s!"{op}q $255, %rdx" true
+    pinAs c s!"{op}q $256, %rdx" false
+  for op in ["shld", "shrd"] do
+    pinAs c s!"{op}q $255, %rsi, %rax" true
+    pinAs c s!"{op}q $256, %rsi, %rax" false
+  pinAs c "btcw $256, %ax" false
   pinAs c "imulw $65535, %si, %ax" true
   pinAs c "imull $4294967295, %esi, %eax" true
   pinAs c "imulq $-2147483648, %rsi, %rax" true
@@ -273,7 +303,7 @@ def runCases (c : Ctx) : IO Unit := do
 
   -- Rejected objects: emitter faults the certificate does not share.
   caseEmit c "emitter_fault" double
-    (.reject "instruction 2 decodes as `addq $-4, %rax`, but the certificate has `addq $-5, %rax`")
+    (.reject "instruction 2 decodes as `addq $-4, %rax`, but the literal has `addq $-5, %rax`")
     (edit := replace "$-5" "$-4")
   caseEmit c "wrong_register" addRsi (.reject "instruction 1 decodes as `addq %rdi, %rax`")
     (edit := replace "%rsi" "%rdi")
@@ -284,10 +314,10 @@ def runCases (c : Ctx) : IO Unit := do
   caseEmit c "wrong_target" branches (.reject "instruction 2 decodes as `je")
     (lit := branchesWrong)
   caseSource c "shift_count" "\tshlq\t%rax\n\tret\n" shlq2
-    (.reject "instruction 1 decodes as `shlq %rax`, but the certificate has `shlq $2, %rax`")
+    (.reject "instruction 1 decodes as `shlq %rax`, but the literal has `shlq $2, %rax`")
   caseSource c "extra_instruction" "\tnop\n\tnop\n\tnop\n\tret\n" extraNop
-    (.reject "the object has 4 instructions, but the certificate has 3")
-  caseEmit c "trailing_byte" nopRet (.reject "the object has 3 instructions, but the certificate has 2")
+    (.reject "the object has 4 instructions, but the literal has 3")
+  caseEmit c "trailing_byte" nopRet (.reject "the object has 3 instructions, but the literal has 2")
     (edit := replace "\tret\n" "\tret\n\t.byte\t0x90\n")
   -- `xchg`: not emitted, not in a literal, and not accepted in an object.
   caseEmitRejects c "xchg_emit" xchgProg "`xchg` is outside the integer profile"
@@ -298,15 +328,15 @@ def runCases (c : Ctx) : IO Unit := do
   -- Alignment: not emitted, not in a literal, and padding in an object is extra instructions.
   caseEmitRejects c "align_emit" alignProg "alignment directives are not allowed inside a routine"
   caseSource c "align_literal" "\taddq\t$1, %rax\n\t.p2align\t4\n\tret\n" alignProg
-    (.reject "the object has 4 instructions, but the certificate has 3")
+    (.reject "alignment directives are not allowed inside a routine")
   caseSource c "align_object" "\taddq\t$1, %rax\n\t.p2align\t4\n\tret\n"
-    ⸨prog| f: addq $1, %rax; ret⸩ (.reject "the object has 4 instructions, but the certificate has 2")
+    ⸨prog| f: addq $1, %rax; ret⸩ (.reject "the object has 4 instructions, but the literal has 2")
   -- ELF structure.
   caseEmit c "relocation" ⸨prog| f: jmp l; l: ret⸩ (.reject "unexpected section `.rela.text.asm_extern_relocation`")
     (edit := replace "jmp\t.Lasm_extern_relocation_1" "jmp\tmemcpy")
   caseEmit c "not_hidden" nopRet (.reject "is not STV_HIDDEN")
     (edit := replace "\t.hidden\tasm_extern_not_hidden\n" "")
-  caseEmit c "extra_symbol" nopRet (.reject "exactly one symbol")
+  caseEmit c "extra_symbol" nopRet (.reject "`.symtab` must hold exactly two symbols")
     (edit := replace "\tret\n" "\t.globl\tother\nother:\n\tret\n")
   caseEmit c "extra_section" nopRet (.reject "unexpected section `.data.x`")
     (edit := replace "\t.section\t.note.GNU-stack" "\t.section\t.data.x,\"aw\"\n\t.byte\t1\n\t.section\t.note.GNU-stack")
@@ -314,14 +344,66 @@ def runCases (c : Ctx) : IO Unit := do
     (flags := #["--64", "-mx86-used-note=yes", "--fatal-warnings"])
   caseEmit c "alignment_8" nopRet (.reject "is 8, not 16")
     (edit := replace ".p2align\t4" ".p2align\t3")
-  caseEmit c "section_flags" nopRet (.reject "not exactly SHF_ALLOC | SHF_EXECINSTR")
+  caseEmit c "section_flags" nopRet (.reject "section `.text.asm_extern_section_flags` does not have the expected type, flags")
     (edit := replace "\"ax\",@progbits" "\"axR\",@progbits")
   caseEmit c "symbol_size" nopRet (.reject "is not the size of")
     (edit := replace ", .Lasm_extern_symbol_size_end-asm_extern_symbol_size" ", 1")
   caseEmit c "other_symbol" nopRet (.reject "unexpected section `.text.asm_extern_other`")
     (lit := nopRet) (edit := replace "asm_extern_other_symbol" "asm_extern_other")
+  -- Prefixes that LLVM's printer drops or that change the instruction (`checkEncoding`).
+  caseSource c "prefix_66_nop" "\t.byte\t0x66, 0x90\n\tret\n" nopRet
+    (.reject "`nop` must be encoded as the single byte 90")
+  caseSource c "prefix_2e_nop" "\t.byte\t0x2e, 0x90\n\tret\n" nopRet
+    (.reject "`nop` must be encoded as the single byte 90")
+  caseSource c "rex_nop" "\t.byte\t0x48, 0x90\n\tret\n" nopRet
+    (.reject "`nop` must be encoded as the single byte 90")
+  caseSource c "prefix_ds_add" "\t.byte\t0x3e, 0x48, 0x01, 0xf0\n\tret\n" addRsi
+    (.reject "unexpected legacy prefixes")
+  caseSource c "prefix_66_rexw_add" "\t.byte\t0x66, 0x48, 0x01, 0xf0\n\tret\n" addRsi
+    (.reject "unexpected legacy prefixes")
+  caseSource c "prefix_lock_add" "\t.byte\t0xf0, 0x48, 0x01, 0xf0\n\tret\n" addRsi
+    (.reject "the object has 3 instructions, but the literal has 2")
+  caseSource c "prefix_repne_add" "\t.byte\t0xf2, 0x48, 0x01, 0xf0\n\tret\n" addRsi
+    (.reject "decodes as `repne")
+  caseSource c "rex_then_rex" "\t.byte\t0x40, 0x48, 0x01, 0xf0\n\tret\n" addRsi
+    (.reject "the object has 3 instructions, but the literal has 2")
+  caseSource c "addr32_lea_abs" "\t.byte\t0x67, 0x48, 0x8d, 0x04, 0x25, 0xf8, 0xff, 0xff, 0xff\n\tret\n"
+    ⸨prog| f: leaq -8, %rax; ret⸩ (.reject "instruction 1")
+  caseSource c "addr32_lea_base" "\t.byte\t0x67, 0x48, 0x8d, 0x47, 0x08\n\tret\n"
+    ⸨prog| f: leaq 8(%rdi), %rax; ret⸩ (.reject "instruction 1 decodes as `leaq 8(%edi), %rax`")
+  -- `66 0f 85 rel16`: LLVM decodes a 16-bit displacement, which is where the layout puts `l`.
+  caseSource c "prefix_66_jne" "\t.byte\t0x66, 0x0f, 0x85, 0x00, 0x00\n\tret\n"
+    ⸨prog| f: jne l; l: ret⸩ (.reject "this instruction takes no prefixes")
+  caseSource c "rexw_jmp" "\t.byte\t0x48, 0xeb, 0x00\n\tret\n"
+    ⸨prog| f: jmp l; l: ret⸩ (.reject "this instruction takes no prefixes")
+  caseSource c "prefix_66_jmp" "\t.byte\t0x66, 0xeb, 0x00\n\tret\n"
+    ⸨prog| f: jmp l; l: ret⸩ (.reject "this instruction takes no prefixes")
+  caseSource c "rep_ret" "\tnop\n\t.byte\t0xf3, 0xc3\n" nopRet (.reject "instruction 2")
+  caseSource c "retw" "\tnop\n\t.byte\t0x66, 0xc3\n" nopRet (.reject "instruction 2 decodes as `retw`")
+  -- Immediate extension: the 64-bit `movq` form sign-extends its imm32, `movabsq` does not.
+  caseSource c "movq_sext_vs_movabs" "\tmovq\t$-1, %rax\n\tret\n"
+    ⸨prog| f: movabsq $4294967295, %rax; ret⸩
+    (.reject "instruction 1 decodes as `movq $-1, %rax`, but the literal has `movabsq $4294967295, %rax`")
+  caseSource c "movl_vs_movabs" "\tmovl\t$-1, %eax\n\tret\n"
+    ⸨prog| f: movabsq $4294967295, %rax; ret⸩ (.reject "instruction 1 decodes as `movl $4294967295, %eax`")
+  -- A negative sign-extended imm8 (`83 /0 ib`): its effective bits are the extended value.
+  caseEmit c "imm8_sext" ⸨prog| f: addl $-1, %ecx; addw $-128, %cx; addq $-1, %r9; ret⸩ .accept
+  pin c "imm8_sext" "\taddl\t$-1, %ecx\n\taddw\t$-1, %cx\n"
+    [("83 c1 ff", "addl\t$-1, %ecx"), ("66 83 c1 ff", "addw\t$-1, %cx")]
+  caseSource c "imm8_sext_vs_255" "\taddl\t$-1, %ecx\n\tret\n" ⸨prog| f: addl $255, %ecx; ret⸩
+    (.reject "instruction 1 decodes as `addl $-1, %ecx`, but the literal has `addl $255, %ecx`")
+  -- Section roles: an allowed name with the wrong flags (an executable-stack note) is rejected.
+  caseEmit c "exec_stack_note" nopRet
+    (.reject "section `.note.GNU-stack` does not have the expected type, flags")
+    (edit := replace "\t.section\t.note.GNU-stack,\"\"" "\t.section\t.note.GNU-stack,\"x\"")
+  -- Whole-program admission (§6.1).
+  caseEmitRejects c "trailing_jump_emit" ⸨prog| f: jz e; ret; e:⸩ "label `e` follows the last instruction"
+  caseSource c "trailing_jump" "\tjz\t.Lx\n\tret\n.Lx:\n" ⸨prog| f: jz e; ret; e:⸩
+    (.reject "label `e` follows the last instruction")
+  caseEmitRejects c "no_final_ret" ⸨prog| f: nop⸩ "the program must end in `ret`"
+  caseSource c "no_final_ret_literal" "\tnop\n" ⸨prog| f: nop⸩ (.reject "the program must end in `ret`")
   -- The literal: layout, closedness, entry, and the admitted forms.
-  caseEmit c "duplicate_label" dupRet (.reject "no well-formed layout") (lit := dupLabel)
+  caseEmit c "duplicate_label" dupRet (.reject "label `f` is defined more than once") (lit := dupLabel)
   caseEmitRejects c "duplicate_label_emit" dupLabel "label `f` is defined more than once"
   caseEmit c "undefined_label" ⸨prog| f: jmp l; l: ret⸩ (.reject "refers to label `nowhere`")
     (lit := undefinedLabel)
@@ -332,6 +414,46 @@ def runCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "rsp_write" rspWrite "`rsp` may not be written"
   caseSource c "shl_cl_32_literal" "\tshll\t%cl, %eax\n\tret\n" shlCl32
     (.reject "a possibly-zero shift count is not supported at 32 bits")
+
+/-- The listing grammar, on crafted text. -/
+def listingCases (c : Ctx) : IO Unit := do
+  let hdr := "x.o:\tfile format elf64-x86-64\n\nDisassembly of section .text.S:\n\n0000000000000000 <S>:\n"
+  let ok (name out : String) (expect : Bool) :=
+    report c s!"listing {name}" ((parseListing "S" "x.o" out).isOk == expect)
+      (match parseListing "S" "x.o" out with | .ok _ => "accepted" | .error m => m)
+  ok "good" (hdr ++ "       0: c3                           \tretq\n") true
+  ok "header twice" (hdr ++ "x.o:\tfile format elf64-x86-64\n       0: c3   \tretq\n") false
+  ok "header late" ("Disassembly of section .text.S:\nx.o:\tfile format elf64-x86-64\n0000000000000000 <S>:\n       0: c3   \tretq\n") false
+  ok "other file" ("y.o:\tfile format elf64-x86-64\nDisassembly of section .text.S:\n0000000000000000 <S>:\n       0: c3   \tretq\n") false
+  ok "empty imm comment" (hdr ++ "       0: b8 01 00 00 00   \tmovl\t$1, %eax # imm = 0x\n") false
+  ok "imm comment" (hdr ++ "       0: b8 01 00 00 00   \tmovl\t$1, %eax # imm = 0x1\n") true
+  ok "relocation row" (hdr ++ "       0: e8 00 00 00 00   \tcallq\t0x5 <S+0x5>\n\t\t0000000000000001:  R_X86_64_PLT32\tf-0x4\n") false
+  let tgt (name text : String) (expect : Option Nat) :=
+    report c s!"target {name}" (parseTarget? "S" text == expect) s!"got {parseTarget? "S" text}"
+  tgt "start" "0x0 <S>" (some 0)
+  tgt "offset" "0x20 <S+0x20>" (some 32)
+  tgt "other symbol" "0x20 <S_other+0x20>" none
+  tgt "wrong offset" "0x20 <S+0x99>" none
+  tgt "start with offset" "0x0 <S+0x0>" none
+  tgt "leading zero" "0x020 <S+0x20>" none
+
+/-- `Emit.admitInstr` agrees with `IntProfile.instr` (the subset check of §6.1) on every
+instruction of the test programs, admitted or not. -/
+def admissionCases (c : Ctx) : IO Unit := do
+  let progs : List Program := [allForms, branches, xchgProg, alignProg, shlCl32, memLoad,
+    rspWrite, ⸨prog| f: addb $300, %al; shlq $64, %rax; movb %ah, %al; popcntq %rdi, %rax;
+      shll $0, %eax; leaw 1(%rax), %ax; imulw %cx; pushq %rax; bsfq %rax, %rcx; ret⸩] ++
+    boundaryPrograms.map (·.2)
+  let mut n := 0
+  let mut bad := []
+  for p in progs do
+    for d in p do
+      if let .instr i := d then
+        n := n + 1
+        unless (Emit.admitInstr i).isOk == IntProfile.instr i do bad := bad ++ [reprStr i]
+  report c s!"admitInstr agrees with IntProfile.instr ({n} instructions)" bad.isEmpty s!"{bad}"
+  for (name, p) in [("all_forms", allForms), ("branches", branches)] ++ boundaryPrograms do
+    report c s!"admits {name}" (IntProfile.admits p (entryOf p)) "IntProfile.admits rejects it"
 
 /-- The expected-object record round-trips through JSON. -/
 def jsonCases (c : Ctx) : IO Unit := do
@@ -352,6 +474,8 @@ public def run : IO Nat := do
     | .ok v => IO.println s!"objcheck tests: {tool}: {(v.splitOn "\n").find? (fun l => l.contains "LLVM version" || l.startsWith "GNU assembler") |>.getD v |>.trimAscii}"
     | .error m => report c s!"{tool} --version" false m
   runCases c
+  listingCases c
+  admissionCases c
   jsonCases c
   IO.FS.removeDirAll dir
   IO.println s!"objcheck tests: {← c.count.get} cases"

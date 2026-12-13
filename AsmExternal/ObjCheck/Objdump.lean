@@ -80,33 +80,29 @@ def parseLine (line : String) : Except String Decoded := do
   let text ← match text.splitOn " # " with
     | [t] => pure t
     | [t, c] =>
-      if c.startsWith "imm = 0x" && ((c.drop 8).toString.all fun c => c.isDigit || ('A' ≤ c && c ≤ 'F'))
+      let v := (c.drop 8).toString
+      if c.startsWith "imm = 0x" && !v.isEmpty && v.all (fun c => c.isDigit || ('A' ≤ c && c ≤ 'F'))
       then pure t.trimAsciiEnd.toString
       else throw bad
     | _ => throw bad
   if text.contains '#' then throw bad
   return { offset, bytes, text }
 
-/-- Read the whole `llvm-objdump` listing of section `.text.S` for symbol `S`. -/
-def parseListing (sym : String) (out : String) : Except String (Array Decoded) := do
-  let mut seenSection := false
-  let mut seenSymbol := false
-  let mut acc := #[]
-  for line in out.splitOn "\n" do
-    if line.trimAscii.isEmpty then continue
-    if line.endsWith ":\tfile format elf64-x86-64" then continue
-    if line == s!"Disassembly of section .text.{sym}:" then
-      if seenSection then throw "the disassembly lists the routine's section twice"
-      seenSection := true
-      continue
-    if line == s!"0000000000000000 <{sym}>:" then
-      if seenSymbol || !seenSection then throw s!"unexpected symbol line `{line}`"
-      seenSymbol := true
-      continue
-    unless seenSymbol do throw s!"unexpected line in the disassembly: `{line}`"
-    acc := acc.push (← parseLine line)
-  unless seenSymbol do throw s!"the disassembly has no symbol `{sym}` in section `.text.{sym}`"
-  return acc
+/-- Read the whole `llvm-objdump` listing of section `.text.S` of the object `file`, for symbol
+`S`. The non-empty lines must be exactly: the file header, the section header, the symbol header,
+then one line per instruction. -/
+def parseListing (sym file : String) (out : String) : Except String (Array Decoded) := do
+  let lines := (out.splitOn "\n").filter (!·.trimAscii.isEmpty)
+  match lines with
+  | header :: secLine :: symbol :: insns =>
+    unless header == s!"{file}:\tfile format elf64-x86-64" do
+      throw s!"unexpected first line of the disassembly: `{header}`"
+    unless secLine == s!"Disassembly of section .text.{sym}:" do
+      throw s!"unexpected section line in the disassembly: `{secLine}`"
+    unless symbol == s!"0000000000000000 <{sym}>:" do
+      throw s!"unexpected symbol line in the disassembly: `{symbol}`"
+    return (← insns.mapM parseLine).toArray
+  | _ => throw s!"the disassembly has no symbol `{sym}` in section `.text.{sym}`"
 
 /-! ## Instructions -/
 
@@ -186,22 +182,33 @@ def parseAddr? (s : String) : Option NAddr := do
     | _ => none
   | _ => none
 
-/-- A branch target, `0x<hex> <S…>`. -/
+/-- Lowercase hexadecimal, as LLVM prints addresses. -/
+def hexText (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
+
+/-- A branch target, `0x<hex> <S>` or `0x<hex> <S+0x<hex>>`, with the annotation naming `S` and the
+same offset. -/
 def parseTarget? (sym : String) (s : String) : Option Nat := do
   let [addr, label] := s.splitOn " " | none
-  guard (addr.startsWith "0x")
-  guard (label.startsWith s!"<{sym}" && label.endsWith ">")
-  parseHex? (addr.drop 2).toString
+  let t ← parseHex? ((addr.dropPrefix? "0x").map (·.toString) |>.getD "")
+  guard (addr == s!"0x{hexText t}")
+  guard (label == if t == 0 then s!"<{sym}>" else s!"<{sym}+0x{hexText t}>")
+  pure t
 
 def parseOpnd? (s : String) : Option Opnd :=
   if s.startsWith "%" then .reg <$> parseReg? s
   else if s.startsWith "$" then .imm <$> parseDec? (s.drop 1).toString
   else .addr <$> parseAddr? s
 
-/-- The effective bits of a printed immediate, which must be a signed or unsigned `w`-bit value. -/
-def immBits (w : Width) (v : Int) : Except String Nat := do
-  unless -(2 ^ (w.bits - 1) : Int) ≤ v && v < 2 ^ w.bits do
-    throw s!"immediate {v} is out of range for {w.bits} bits"
+/-- The effective bits of a printed immediate at width `w`. The value must be a signed or unsigned
+`w`-bit value, except at 64 bits (other than `movabsq`), where every immediate is a sign-extended
+32-bit one, and LLVM prints the extended value: there it must be a signed 32-bit value. -/
+def immBits (w : Width) (v : Int) (full : Bool := false) : Except String Nat := do
+  if w == .W64 && !full then
+    unless -(2 ^ 31 : Int) ≤ v && v < 2 ^ 31 do
+      throw s!"immediate {v} is not a sign-extended 32-bit value"
+  else
+    unless -(2 ^ (w.bits - 1) : Int) ≤ v && v < 2 ^ w.bits do
+      throw s!"immediate {v} is out of range for {w.bits} bits"
   return effBits w v
 
 /-- Read one instruction's text (mnemonic, a tab, then the operands separated by `, `). -/
@@ -233,7 +240,7 @@ def parseInsn (sym : String) (text : String) : Except String NInstr := do
     return .setcc cc d
   if mnem == "movabsq" then
     let [.imm v, .reg d] := ops | throw badMsg
-    return .mov .W64 d (.imm (← immBits .W64 v))
+    return .mov .W64 d (.imm (← immBits .W64 v (full := true)))
   let some last := mnem.back? | throw badMsg
   let some w := suffixWidth? last | throw badMsg
   let base := (mnem.dropEnd 1).toString
@@ -285,5 +292,59 @@ def parseInsn (sym : String) (text : String) : Except String NInstr := do
     let [.addr a, .reg d] := ops | throw badMsg
     return .lea w d a
   throw badMsg
+
+/-! ## Prefixes
+
+LLVM's AT&T printer does not show every prefix: it prints `66 90` and `2e 90` as `nop`,
+`3e 48 01 c0` as `addq %rax, %rax`, and `66 0f 85 xx xx` as `jne` with a 16-bit displacement.
+The comparison representation would lose them, so `checkEncoding` reads the prefixes off the raw
+bytes and requires exactly those the form needs: an operand-size prefix `66` for (and only for) a
+16-bit operation, and at most one REX prefix, directly before the opcode, whose `W` bit is set
+exactly for a 64-bit operation. Every other legacy prefix (`67` address size, `f0`, `f2`, `f3`,
+segment overrides) is rejected, so every `lea` has 64-bit address size. Branches, `cld`, `nop` and
+`ret` take no prefix, and `nop`, `ret` and `cld` must be the single bytes `90`, `c3` and `fc`. -/
+
+/-- The operation width of a normalised instruction; `none` for the widthless forms. For
+`movsx`/`movzx` it is the destination width. -/
+def NInstr.width? : NInstr → Option Width
+  | .mov w .. | .movx _ w .. | .cmovcc _ w .. | .lea w .. | .bin _ w .. | .un _ w ..
+  | .imul2 w .. | .imul3 w .. | .sh _ w .. | .dsh _ w .. | .bswap w .. => some w
+  | .setcc .. => some .W8
+  | .cld | .nop | .ret | .jcc .. | .jrcxz .. | .jmp .. => none
+
+def isLegacyPrefix (b : UInt8) : Bool :=
+  [0x66, 0x67, 0xf0, 0xf2, 0xf3, 0x2e, 0x36, 0x3e, 0x26, 0x64, 0x65].contains b
+
+def isRex (b : UInt8) : Bool := 0x40 ≤ b && b ≤ 0x4f
+
+/-- Check the prefixes of a decoded instruction against its form (see above). -/
+def checkEncoding (n : NInstr) (bytes : List UInt8) : Except String Unit := do
+  let single (b : UInt8) (m : String) : Except String Unit :=
+    unless bytes == [b] do throw s!"`{m}` must be encoded as the single byte {hexText b.toNat}"
+  match n with
+  | .nop => single 0x90 "nop"
+  | .ret => single 0xc3 "ret"
+  | .cld => single 0xfc "cld"
+  | _ => pure ()
+  let pfx := bytes.takeWhile isLegacyPrefix
+  let rest := bytes.dropWhile isLegacyPrefix
+  let (rex, rest) := match rest with
+    | b :: r => if isRex b then (some b, r) else (none, rest)
+    | [] => (none, [])
+  match rest with
+  | b :: _ => if isLegacyPrefix b || isRex b then throw "a prefix follows the REX prefix"
+  | [] => throw "the instruction has no opcode"
+  match n.width? with
+  | none =>
+    unless pfx.isEmpty && rex.isNone do throw "this instruction takes no prefixes"
+  | some w =>
+    unless pfx == (if w == .W16 then [0x66] else []) do
+      throw s!"unexpected legacy prefixes {pfx.map (hexText ·.toNat)} for a {w.bits}-bit operation"
+    match rex with
+    | some r =>
+      unless ((r &&& 8) != 0) == (w == .W64) do
+        throw "the REX.W bit does not match the operation width"
+    | none =>
+      if w == .W64 then throw "a 64-bit operation without REX.W"
 
 end AsmExternal.ObjCheck
