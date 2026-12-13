@@ -345,6 +345,9 @@ def runCases (c : Ctx) : IO Unit := do
   caseEmit c "alignment_8" nopRet (.reject "is 8, not 16")
     (edit := replace ".p2align\t4" ".p2align\t3")
   caseEmit c "section_flags" nopRet (.reject "section `.text.asm_extern_section_flags` does not have the expected type, flags")
+    (edit := replace "\"ax\",@progbits" "\"axl\",@progbits")
+  -- `R` (SHF_GNU_RETAIN) makes `as` mark the file ELFOSABI_GNU, which the header check refuses.
+  caseEmit c "osabi_gnu" nopRet (.reject "the ELF identification is not ELF64, little-endian")
     (edit := replace "\"ax\",@progbits" "\"axR\",@progbits")
   caseEmit c "symbol_size" nopRet (.reject "is not the size of")
     (edit := replace ", .Lasm_extern_symbol_size_end-asm_extern_symbol_size" ", 1")
@@ -378,6 +381,26 @@ def runCases (c : Ctx) : IO Unit := do
     ⸨prog| f: jmp l; l: ret⸩ (.reject "this instruction takes no prefixes")
   caseSource c "prefix_66_jmp" "\t.byte\t0x66, 0xeb, 0x00\n\tret\n"
     ⸨prog| f: jmp l; l: ret⸩ (.reject "this instruction takes no prefixes")
+  -- From adversarial testing: `f2`/`f3` on `0f` opcodes, `66` on 8-bit and widthless forms,
+  -- and a legacy prefix after REX (which makes the CPU ignore the REX).
+  caseSource c "f3_cmove" "\t.byte\t0xf3, 0x0f, 0x44, 0xc7\n\tret\n" ⸨prog| f: cmovel %edi, %eax; ret⸩
+    (.reject "instruction 1")
+  caseSource c "f2_bswap" "\t.byte\t0xf2, 0x0f, 0xc8\n\tret\n" ⸨prog| f: bswapl %eax; ret⸩
+    (.reject "instruction 1")
+  caseSource c "f3_sete" "\t.byte\t0xf3, 0x0f, 0x94, 0xc0\n\tret\n" ⸨prog| f: sete %al; ret⸩
+    (.reject "instruction 1")
+  caseSource c "f3_imul" "\t.byte\t0xf3, 0x48, 0x0f, 0xaf, 0xc7\n\tret\n"
+    ⸨prog| f: imulq %rdi, %rax; ret⸩ (.reject "instruction 1")
+  caseSource c "f2_je_rel32" "\t.byte\t0xf2, 0x0f, 0x84, 0, 0, 0, 0\n\tret\n"
+    ⸨prog| f: je l; l: ret⸩ (.reject "instruction 1")
+  caseSource c "66_addb" "\t.byte\t0x66, 0x40, 0x00, 0xf8\n\tret\n" ⸨prog| f: addb %dil, %al; ret⸩
+    (.reject "instruction 1 (`addb %dil, %al`) is not accepted: unexpected legacy prefixes")
+  caseSource c "66_sete" "\t.byte\t0x66, 0x0f, 0x94, 0xc0\n\tret\n" ⸨prog| f: sete %al; ret⸩
+    (.reject "unexpected legacy prefixes")
+  caseSource c "66_cld" "\t.byte\t0x66, 0xfc\n\tret\n" ⸨prog| f: cld; ret⸩
+    (.reject "instruction 1")
+  caseSource c "rex_then_cs" "\t.byte\t0x48, 0x2e, 0x01, 0xf8\n\tret\n" ⸨prog| f: addq %rdi, %rax; ret⸩
+    (.reject "the object has 3 instructions, but the literal has 2")
   caseSource c "rep_ret" "\tnop\n\t.byte\t0xf3, 0xc3\n" nopRet (.reject "instruction 2")
   caseSource c "retw" "\tnop\n\t.byte\t0x66, 0xc3\n" nopRet (.reject "instruction 2 decodes as `retw`")
   -- Immediate extension: the 64-bit `movq` form sign-extends its imm32, `movabsq` does not.
@@ -397,6 +420,24 @@ def runCases (c : Ctx) : IO Unit := do
     (.reject "section `.note.GNU-stack` does not have the expected type, flags")
     (edit := replace "\t.section\t.note.GNU-stack,\"\"" "\t.section\t.note.GNU-stack,\"x\"")
   -- Whole-program admission (§6.1).
+  -- Injection: a label, symbol or header text carrying a line break and an instruction.
+  let inj : Kraken.Label := "x\n\tmovq\t$1, %rax\n#"
+  let injProg : Program := [.label "f", .instr (.regular .W64 .W64 (.jcc .z inj)),
+    .label inj, .instr (.regular .W64 .W64 .ret)]
+  caseEmitRejects c "label_injection" injProg "is not of the form"
+  caseSource c "label_injection_literal" "\tjz\t.Lx\n.Lx:\n\tmovq\t$1, %rax\n\tret\n" injProg
+    (.reject "is not of the form")
+  caseEmitRejects c "entry_injection" [.label "f\n\tnop", .instr (.regular .W64 .W64 .ret)]
+    "is not of the form"
+  caseEmitRejects c "label_quote" [.label "f", .instr (.regular .W64 .W64 (.jmp
+    (.rel (.sub (.label "a\"b") .after_current_instruction)))), .label "a\"b", .instr (.regular .W64 .W64 .ret)]
+    "is not of the form"
+  report c "symbol_injection" (emit "f\n\tnop" "d" "M" nopRet "f").toOption.isNone "accepted"
+  -- The header comment stays one line: the next line is the section directive.
+  let hdrOk : Bool := match emit "asm_extern_h" "a\n\tmovq\t$1, %rax" "M\r\n\tnop" nopRet "f" with
+    | .ok s => ((s.splitOn "\n").drop 1).head? == some "\t.section\t.text.asm_extern_h,\"ax\",@progbits"
+    | .error _ => false
+  report c "header_injection" hdrOk "the header comment let a line break through"
   caseEmitRejects c "trailing_jump_emit" ⸨prog| f: jz e; ret; e:⸩ "label `e` follows the last instruction"
   caseSource c "trailing_jump" "\tjz\t.Lx\n\tret\n.Lx:\n" ⸨prog| f: jz e; ret; e:⸩
     (.reject "label `e` follows the last instruction")

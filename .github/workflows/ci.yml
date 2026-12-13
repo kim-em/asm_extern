@@ -66,6 +66,9 @@ jobs:
       - name: Object checker executable
         run: tests/objcheck/cli.sh
 
+      - name: Object checker adversarial regressions
+        run: tests/objcheck/adversary.sh
+
       - name: Build and run the downstream fixture
         working-directory: tests/downstream
         run: |

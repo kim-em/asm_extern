@@ -75,7 +75,7 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
   -- The literal must be an admitted program (§6.1, `IntProfile.admits`).
   if let .error m := Emit.admitProgram e.program e.entry then
     fail sym s!"the literal is not an admitted integer-profile program: {m}"
-  let data ← (checkElf sym readobj).mapError (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
+  let data ← (checkElf sym file readobj).mapError (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
   let decoded ← match parseListing sym file objdump with
     | .ok d => pure d
     | .error m => fail sym m
@@ -173,6 +173,10 @@ def readobjArgs (obj : System.FilePath) : Array String :=
 def checkObject (e : Expected) (obj : System.FilePath) : IO (Except String Summary) := do
   for tool in ["llvm-objdump", "llvm-readobj"] do
     if let .error m ← llvmVersion tool then return .error m
+  let raw ← try IO.FS.readBinFile obj catch err =>
+    return .error s!"asm_extern: cannot read `{obj}`: {err}"
+  if let .error m := checkHeaderBytes raw then
+    return .error s!"asm_extern: object check failed for `{e.symbol}`: {m}"
   let readobj ← match ← runTool "llvm-readobj" (readobjArgs obj) with
     | .ok s => pure s
     | .error m => return .error m

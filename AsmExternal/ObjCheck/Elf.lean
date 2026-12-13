@@ -96,14 +96,45 @@ private def symOther (s : Json) : Except String Nat := do
   | .ok n => pure n
   | .error _ => nat o ["RawFlags"]
 
-/-- Check conditions 1–4 for routine `sym`, and return the bytes of `.text.sym`. -/
-def checkElf (sym : String) (readobj : Json) : Except String ByteArray := do
+/-- The ELF header fields `as` produces for a relocatable x86-64 object, checked on the raw
+bytes of the file, independently of LLVM: the magic, ELFCLASS64, little-endian, EV_CURRENT,
+OS/ABI SystemV, ABI version 0 and zero padding; then `e_type` ET_REL, `e_machine` EM_X86_64,
+`e_version` 1, `e_entry` 0, `e_phoff` 0, `e_flags` 0, `e_ehsize` 64, `e_phentsize` 0,
+`e_phnum` 0 and `e_shentsize` 64. An archive, a bitcode file or any other container fails. -/
+def checkHeaderBytes (b : ByteArray) : Except String Unit := do
+  need (b.size ≥ 64) "the object is shorter than an ELF64 header"
+  let u8 (i : Nat) : Nat := (b.get! i).toNat
+  let le (i n : Nat) : Nat := (List.range n).foldr (fun k acc => acc * 256 + u8 (i + k)) 0
+  need ((List.range 4).map u8 == [0x7f, 0x45, 0x4c, 0x46]) "the object does not start with the ELF magic"
+  need ((List.range 12).map (fun k => u8 (4 + k)) == [2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    "the ELF identification is not ELF64, little-endian, version 1, SystemV, ABI 0, zero padding"
+  need (le 16 2 == 1) "the object is not ET_REL"
+  need (le 18 2 == 62) "the object is not EM_X86_64"
+  need (le 20 4 == 1 && le 24 8 == 0 && le 32 8 == 0 && le 48 4 == 0)
+    "the ELF header's version, entry, program header offset or flags are not those of `as`"
+  need (le 52 2 == 64 && le 54 2 == 0 && le 56 2 == 0 && le 58 2 == 64)
+    "the ELF header's sizes are not those of `as`"
+
+/-- Check conditions 1–4 for routine `sym` in the file `path`, and return the bytes of
+`.text.sym`. -/
+def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := do
   let files ← (readobj.getArr?).mapError fun _ => "llvm-readobj output is not an array"
   let #[file] := files | throw "llvm-readobj output does not describe exactly one file"
   let obj ← (file.getObj?).mapError fun _ => "llvm-readobj output is not an object"
-  let [(_, f)] := obj.toList | throw "llvm-readobj output does not describe exactly one file"
+  let [(key, f)] := obj.toList | throw "llvm-readobj output does not describe exactly one file"
+  -- An archive member would be reported under another key (`path(member)`).
+  need (key == path) s!"llvm-readobj describes `{key}`, not `{path}`"
+  need ((← str f ["FileSummary", "File"]) == path) s!"llvm-readobj describes a file other than `{path}`"
   -- 1. File.
   need ((← str f ["FileSummary", "Format"]) == "elf64-x86-64") "the object is not ELF64 x86-64"
+  need ((← nat f ["ElfHeader", "Ident", "OS/ABI", "RawValue"]) == 0) "the OS/ABI is not SystemV"
+  need ((← nat f ["ElfHeader", "Ident", "ABIVersion"]) == 0) "the ABI version is not 0"
+  need ((← nat f ["ElfHeader", "Ident", "FileVersion"]) == 1) "the ELF identification version is not 1"
+  need ((← arr f ["ElfHeader", "Ident", "Unused", "Bytes"]).all (·.getNat?.toOption == some 0))
+    "the ELF identification padding is not zero"
+  need ((← nat f ["ElfHeader", "Version"]) == 1) "the ELF version is not 1"
+  need ((← nat f ["ElfHeader", "Entry"]) == 0) "the entry point is not 0"
+  need ((← nat f ["ElfHeader", "Flags", "RawFlags"]) == 0) "the ELF flags are not 0"
   need ((← nat f ["ElfHeader", "Ident", "Class", "RawValue"]) == 2) "the object is not ELF64"
   need ((← nat f ["ElfHeader", "Ident", "DataEncoding", "RawValue"]) == 1)
     "the object is not little-endian"

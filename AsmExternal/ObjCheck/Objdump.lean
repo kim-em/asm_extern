@@ -321,6 +321,7 @@ def isRex (b : UInt8) : Bool := 0x40 ≤ b && b ≤ 0x4f
 def checkEncoding (n : NInstr) (bytes : List UInt8) : Except String Unit := do
   let single (b : UInt8) (m : String) : Except String Unit :=
     unless bytes == [b] do throw s!"`{m}` must be encoded as the single byte {hexText b.toNat}"
+  unless bytes.length ≤ 15 do throw "the instruction is longer than 15 bytes"
   match n with
   | .nop => single 0x90 "nop"
   | .ret => single 0xc3 "ret"

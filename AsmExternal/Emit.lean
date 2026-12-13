@@ -358,6 +358,16 @@ comment. -/
 def commentSafe (s : String) : String :=
   String.map (fun c => if c.toNat < 0x20 || c.toNat > 0x7e then '?' else c) s
 
+/-- The label grammar, `[A-Za-z_.][A-Za-z0-9_.]*` in ASCII. The emitter never prints a label
+string (it prints `.LS_k`), so this is defence in depth: no label can carry a line break, a
+quote or a separator into the source, the record or a message. -/
+def validLabel (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | c :: cs =>
+    let ok (c : Char) := c.isAlphanum || c == '_' || c == '.'
+    (c.isAlpha || c == '_' || c == '.') && cs.all ok
+
 /-- The labels of `p` in order of definition, or an error for a duplicate. -/
 def labelNumbers (p : Program) : Except String (List (Label × Nat)) := do
   let mut acc : List (Label × Nat) := []
@@ -371,6 +381,9 @@ def labelNumbers (p : Program) : Except String (List (Label × Nat)) := do
 clause that fails. The reasons come from `admitInstr` and the checks below; the gate is
 `IntProfile.admits` itself, so a disagreement between the two is an error, never an acceptance. -/
 def admitProgram (p : Program) (entry : Label) : Except String Unit := do
+  for l in Kraken.Program.labels p ++ Program.usedLabels p ++ [entry] do
+    unless validLabel l do
+      throw s!"label `{commentSafe l}` is not of the form [A-Za-z_.][A-Za-z0-9_.]*"
   unless p.head? == some (.label entry) do
     throw s!"the entry label `{entry}` must be the first directive of the program"
   for (d, idx) in p.zipIdx do
