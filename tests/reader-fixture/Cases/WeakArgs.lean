@@ -8,12 +8,12 @@ module
 public import AsmExternalTests.Inc
 import all AsmExternalTests.Inc
 
-/-! # A configuration fixture: see the library `WeakMabi` in `lakefile.lean` -/
+/-! # A configuration fixture: see the library `WeakArgs` in `lakefile.lean` -/
 
 public section
 
-namespace Cases.WeakMabi
+namespace Cases.WeakArgs
 
 @[asm_extern AsmExternalTests.Inc.inc_spec] def f := AsmExternalTests.Inc.inc_prototype
 
-end Cases.WeakMabi
+end Cases.WeakArgs

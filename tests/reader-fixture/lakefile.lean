@@ -14,6 +14,8 @@ outcome. No library here is a default target. -/
 package asm_external_reader_fixture where
   -- Share the parent package's dependency checkouts, so that Kraken is built only once.
   packagesDir := "../../.lake/packages"
+  -- `lake build -K pkgFlag=1`: a package-level C option, which every library's check must see.
+  moreLeancArgs := if (get_config? pkgFlag).isSome then #["-DPKG_FLAG=1"] else #[]
 
 require asm_external from ".." / ".."
 
@@ -70,6 +72,71 @@ lean_lib ForbiddenAxiom where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
+lean_lib ManifestDecl where
+  roots := #[`Cases.ManifestDecl]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib ManifestModule where
+  roots := #[`Cases.ManifestModule]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib ManifestCertificate where
+  roots := #[`Cases.ManifestCertificate]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib ManifestSymbol where
+  roots := #[`Cases.ManifestSymbol]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib DropManifest where
+  roots := #[`Cases.DropManifest]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib DropExtern where
+  roots := #[`Cases.DropExtern]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib ManifestOnly where
+  roots := #[`Cases.ManifestOnly]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib ExternBackend where
+  roots := #[`Cases.ExternBackend]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib NonTheorem where
+  roots := #[`Cases.NonTheorem]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib NonCanonical where
+  roots := #[`Cases.NonCanonical]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib ExportPrefix where
+  roots := #[`Cases.ExportPrefix]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib Lowering where
+  roots := #[`Cases.Lowering]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib DropInputs where
+  roots := #[`Cases.DropInputs]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
 /-! ## The supported configuration (§3.4) -/
 
 /-- The LLVM backend. -/
@@ -79,10 +146,11 @@ lean_lib Llvm where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
-/-- A calling-convention option, untraced. -/
-lean_lib WeakMabi where
-  roots := #[`Cases.WeakMabi]
-  weakLeancArgs := #["-mabi=ms"]
+/-- An untraced compiler option. (The toolchain's C compiler rejects calling-convention options
+such as `-mabi=ms` for this target by itself; any option here is an error.) -/
+lean_lib WeakArgs where
+  roots := #[`Cases.WeakArgs]
+  weakLeancArgs := #["-fno-builtin"]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
@@ -97,6 +165,20 @@ lean_lib DefineFlag where
 lean_lib WrapLink where
   roots := #[`Cases.WrapLink]
   moreLinkArgs := #["-Wl,--wrap=asm_extern_foo"]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-- A 32-bit target, caught by the configuration probe (before the allowlist). -/
+lean_lib ProbeM32 where
+  roots := #[`Cases.ProbeM32]
+  moreLeancArgs := #["-m32"]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-- An untraced link option. -/
+lean_lib WeakLink where
+  roots := #[`Cases.WeakLink]
+  weakLinkArgs := #["-Wl,-z,now"]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
@@ -129,3 +211,5 @@ lean_lib NoNeeds where
 /-- Runs the routine of fixture 9a. -/
 lean_exe needs_demo where
   root := `NeedsDemo
+  -- `lake build -K exeFlag=1`: an executable-level C option of the package.
+  weakLeancArgs := if (get_config? exeFlag).isSome then #["-mabi=ms"] else #[]
