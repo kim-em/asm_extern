@@ -293,3 +293,28 @@ lean_exe needs_demo where
   root := `NeedsDemo
   -- `lake build -K exeFlag=1`: an executable-level C option of the package.
   weakLeancArgs := if (get_config? exeFlag).isSome then #["-mabi=ms"] else #[]
+
+lean_lib InlineStatement where
+  roots := #[`Cases.InlineStatement]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InlineSemicolon where
+  roots := #[`Cases.InlineSemicolon]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InlineString where
+  roots := #[`Cases.InlineString]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InlineAttribute where
+  roots := #[`Cases.InlineAttribute]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InlineParen where
+  roots := #[`Cases.InlineParen]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]

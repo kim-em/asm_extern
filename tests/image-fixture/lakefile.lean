@@ -17,6 +17,9 @@ package asm_external_image_fixture where
 
 require asm_external from ".." / ".."
 
+/-- A dependency with a library named `Caller` too (see `SameLibApp.lean`). -/
+require samelib from "samelib"
+
 module_data asm_extern.o : FilePath
 
 /-- The routine, and an exported entry point for the C consumers of the shared library. -/
@@ -43,6 +46,32 @@ lean_lib Override where
 /-- Fixture 4e: compares the routine with its compiled prototype; must report a mismatch. -/
 lean_exe difftest where
   root := `Difftest
+
+/-- The aggregate of `Stale.Inc` as an earlier build left it. -/
+target staleAggregate pkg : FilePath :=
+  return Job.pure (pkg.buildDir / "asm_extern" / "Stale.Inc" / "asm_extern.o")
+
+/-- The leftover-aggregate fixture: under `-K leftover=1`, the library does not build its
+aggregate, and links the one left in `.lake` instead, through `moreLinkObjs`. -/
+lean_lib Stale where
+  globs := #[.submodules `Stale]
+  nativeFacets := fun shouldExport =>
+    if (get_config? leftover).isSome then
+      #[if shouldExport then Module.oExportFacet else Module.oFacet]
+    else
+      #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+  moreLinkObjs := if (get_config? leftover).isSome then #[staleAggregate] else #[]
+
+lean_exe staleapp where
+  root := `StaleApp
+
+/-- Named like the shared library `Routines:shared`, with `:` replaced by `_`. -/
+lean_exe Routines_shared where
+  root := `SharedName
+
+/-- Links two libraries named `Caller`, of two packages. -/
+lean_exe samelibapp where
+  root := `SameLibApp
 
 /-- Calls the routine through `Caller` and checks the results. -/
 lean_exe app where

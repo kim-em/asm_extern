@@ -13,6 +13,12 @@ copies a linked image with one change that the check must reject.
   elfpatch.py sym-type IN OUT SYM      make SYM STT_OBJECT in `.symtab`
   elfpatch.py sym-bind IN OUT SYM      make SYM STB_GLOBAL with default visibility in `.symtab`
   elfpatch.py dyn-tag  IN OUT TAG      change the DT_DEBUG entry of `.dynamic` to TAG
+  elfpatch.py dyn-set  IN OUT TAG=VAL  set the value of TAG in `.dynamic` (replacing DT_DEBUG if absent)
+  elfpatch.py sym-dup  IN OUT SYM      give another defined function of `.symtab` SYM's name
+  elfpatch.py short-file IN OUT SYM    end the file-backed part of SYM's PT_LOAD segment at SYM
+  elfpatch.py dyn-def  IN OUT SYM      rename a `.dynsym` entry that no relocation names to SYM,
+                                       defined at SYM's address
+  elfpatch.py dyn-undef IN OUT SYM     the same, left undefined
 """
 import struct
 import sys
@@ -81,6 +87,31 @@ def relative_entry(b):
     sys.exit("elfpatch: no R_X86_64_RELATIVE entry")
 
 
+def dyn_entry_without_reloc(b, length):
+    """A `.dynsym` entry that no dynamic relocation names, whose name can be overwritten with
+    LENGTH bytes and a terminator: its own name if long enough, else running over the strings
+    after it in `.dynstr` (which only changes other names into non-reserved ones)."""
+    secs = sections(b)
+    dynsym = next(s for s in secs if s["type"] == 11)
+    dynstr = secs[dynsym["link"]]
+    named = set()
+    for s in secs:
+        if s["type"] == 4 and s["link"] == secs.index(dynsym):
+            for i in range(s["size"] // 24):
+                named.add(u64(b, s["offset"] + 24 * i + 8) >> 32)
+    starts = [u32(b, dynsym["offset"] + 24 * i) for i in range(1, dynsym["size"] // 24)]
+    for i in range(1, dynsym["size"] // 24):
+        if i in named:
+            continue
+        o = dynsym["offset"] + 24 * i
+        if u32(b, o) == 0 or starts.count(u32(b, o)) > 1:
+            continue
+        n = dynstr["offset"] + u32(b, o)
+        if n + length + 1 <= dynstr["offset"] + dynstr["size"]:
+            return o, n
+    sys.exit("elfpatch: no suitable `.dynsym` entry")
+
+
 def main():
     cmd, src, dst, arg = sys.argv[1:5]
     b = bytearray(open(src, "rb").read())
@@ -121,6 +152,41 @@ def main():
         o = next(dyn["offset"] + 16 * i for i in range(dyn["size"] // 16)
                  if u64(b, dyn["offset"] + 16 * i) == 21)
         struct.pack_into("<Q", b, o, int(arg))
+    elif cmd == "dyn-set":
+        tag, val = (int(x) for x in arg.split("="))
+        dyn = next(s for s in sections(b) if s["type"] == 6)
+        entries = [dyn["offset"] + 16 * i for i in range(dyn["size"] // 16)]
+        o = next((e for e in entries if u64(b, e) == tag), None)
+        if o is None:
+            o = next(e for e in entries if u64(b, e) == 21)
+        struct.pack_into("<QQ", b, o, tag, val)
+    elif cmd == "sym-dup":
+        secs = sections(b)
+        symtab = next(s for s in secs if s["type"] == 2)
+        target = symbol_entry(b, arg)
+        for i in range(1, symtab["size"] // 24):
+            o = symtab["offset"] + 24 * i
+            if o != target and b[o + 4] & 0xF == 2 and u16(b, o + 6) != 0:
+                struct.pack_into("<I", b, o, u32(b, target))
+                break
+        else:
+            sys.exit("elfpatch: no other function")
+    elif cmd == "short-file":
+        s = symbol(b, arg)
+        o, p = next((o, p) for o, p in phdrs(b)
+                    if p["type"] == 1 and p["vaddr"] <= s < p["vaddr"] + p["filesz"])
+        struct.pack_into("<Q", b, o + 32, s - p["vaddr"])
+    elif cmd in ("dyn-def", "dyn-undef"):
+        name = arg.encode()
+        o, n = dyn_entry_without_reloc(b, len(name))
+        b[n:n + len(name) + 1] = name + b"\0"
+        if cmd == "dyn-def":
+            text = next(i for i, s in enumerate(sections(b)) if s["name"] == ".text")
+            b[o + 4] = (1 << 4) | 2
+            struct.pack_into("<H", b, o + 6, text)
+            struct.pack_into("<Q", b, o + 8, symbol(b, arg))
+        else:
+            struct.pack_into("<H", b, o + 6, 0)
     else:
         sys.exit(f"elfpatch: unknown command {cmd}")
     open(dst, "wb").write(b)

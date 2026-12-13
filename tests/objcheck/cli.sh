@@ -95,6 +95,11 @@ expect_agg_fail "unmarked member" 'the aggregate must have exactly one section `
 echo "ok: the empty object with the SHSTK note is accepted"
 expect_agg_fail "unmarked empty object" 'the aggregate must have exactly one section `.note.gnu.property`' \
   "$work/unmarked.o"
+# A note that is present but not exactly the SHSTK note (IBT and SHSTK) is rejected too.
+printf ".section .note.GNU-stack,\"\",@progbits\n$(printf "$note" | sed '9s/2$/3/')\n" > "$work/ibtnote.s"
+as --64 -mx86-used-note=no --fatal-warnings -o "$work/ibtnote.o" "$work/ibtnote.s"
+readelf -nW "$work/ibtnote.o" | grep -qF 'x86 feature: IBT, SHSTK'
+expect_agg_fail "wrong note" 'of the aggregate is not exactly the SHSTK property note' "$work/ibtnote.o"
 # Two marked routines aggregate into one note with the SHSTK property.
 sed 's/asm_extern_double/asm_extern_double2/g' "$here/double.s" > "$work/double2.s"
 as --64 -mx86-used-note=no --fatal-warnings -o "$work/double2.o" "$work/double2.s"

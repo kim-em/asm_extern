@@ -415,7 +415,9 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
   -- No up-to-date check: everything below runs on every build, from the reader's fresh output.
   dep.mapM fun (invFile, checker, arts) => do
     -- The inventory and this module's records, each read once.
-    let inv ← match Lean.Json.parse (← IO.FS.readFile invFile) with
+    let invBytes ← IO.FS.readBinFile invFile
+    let invSha ← sha256Bytes invBytes
+    let inv ← match Lean.Json.parse (String.fromUTF8? invBytes |>.getD "") with
       | .ok j => pure j
       | .error e => error s!"asm_extern: cannot read the inventory {invFile}: {e}"
     let config := (inv.getObjValAs? String "configuration").toOption.getD ""
@@ -450,11 +452,25 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
     -- Assembled by `as` itself, from `.s` files: no C preprocessor runs on the source.
     let assemble (o s : FilePath) :=
       proc { cmd := "as", args := flags ++ #["-o", o.toString, s.toString] }
-    let aggregate (evidence : Array String) := do
+    let aggregate (evidence : Array (String × String)) := do
       proc { cmd := checker.toString,
-             args := #["--aggregate", (dir / "members.json").toString, oFile.toString] ++ evidence }
+             args := #["--aggregate", (dir / "members.json").toString, oFile.toString] ++
+               evidence.map (·.2) }
         (quiet := true)
       let aggHash ← sha256File oFile
+      -- The binding (docs/soundness.md §9.3): which reader record and inventory this aggregate,
+      -- its member record and its evidence were checked against, in this run of the facet.
+      let evJson ← evidence.mapM fun (sym, ev) => do
+        return Lean.Json.mkObj [("symbol", sym), ("evidence", ev), ("sha256", ← sha256File ev)]
+      let binding := Lean.Json.mkObj [("schema", "asm_extern.aggregate-binding"),
+        ("version", (1 : Nat)), ("module", encodeName mod.name), ("aggregate", oFile.toString),
+        ("sha256", aggHash), ("records", Lean.Json.mkObj [("path", recFile.toString),
+          ("sha256", digest)]),
+        ("inventory", Lean.Json.mkObj [("path", invFile.toString), ("sha256", invSha)]),
+        ("members", Lean.Json.mkObj [("path", (dir / "members.json").toString),
+          ("sha256", ← sha256File (dir / "members.json"))]),
+        ("evidence", Lean.Json.arr evJson)]
+      IO.FS.writeFile (dir / "binding.json") (binding.pretty ++ "\n")
       setTrace (.ofHash (Hash.ofString s!"{aggHash} {digest} {config}")
         s!"asm_extern object {aggHash}, records {digest}")
       return oFile
@@ -496,7 +512,7 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
       | [] => error s!"asm_extern: {cName} declares no C prototype for `{sym}`"
       | _ => error s!"asm_extern: {cName} declares `{sym}` more than once"
       objs := objs.push o.toString
-      evidence := evidence.push ev.toString
+      evidence := evidence.push (sym, ev.toString)
     proc { cmd := "ld", args := #["-r", "-o", oFile.toString] ++ objs }
     -- The aggregate holds exactly the checked routines; this writes the member record.
     aggregate evidence
@@ -543,6 +559,28 @@ inductive ImageTarget where
 def ImageTarget.name : ImageTarget → String
   | .exe e => e.name.toString
   | .shared l => s!"{l.name}:shared"
+
+/-- The target's identity: its kind, its package and its name. -/
+def ImageTarget.identity : ImageTarget → String × String × String
+  | .exe e => ("exe", e.pkg.baseName.toString, e.name.toString)
+  | .shared l => ("shared", l.pkg.baseName.toString, l.name.toString)
+
+def ImageTarget.identityJson (t : ImageTarget) : Lean.Json :=
+  let (kind, pkg, name) := t.identity
+  Lean.Json.mkObj [("kind", kind), ("package", pkg), ("name", name)]
+
+/-- A path component for `s`: `/`, `%` and `\` are escaped (as `%` and the code point), and so
+are the components `.` and `..`, so that distinct strings give distinct components. -/
+def escapeComponent (s : String) : String :=
+  if s == "." || s == ".." then s.foldl (fun acc c => acc ++ s!"%{c.toNat}") ""
+  else s.foldl (fun acc c =>
+    if c == '/' || c == '%' || c == '\\' then acc ++ s!"%{c.toNat}" else acc.push c) ""
+
+/-- The image check's directory for `t`: `image/<kind>/<package>/<name>`, one per identity, so
+that, for example, `Foo:shared` and an executable named `Foo_shared` do not share it. -/
+def imageDir (ws : Workspace) (t : ImageTarget) : FilePath :=
+  let (kind, pkg, name) := t.identity
+  ws.root.buildDir / "asm_extern" / "image" / kind / escapeComponent pkg / escapeComponent name
 
 def resolveImageTarget (ws : Workspace) (t : String) : Except String ImageTarget :=
   match t.dropSuffix? ":shared" with
@@ -627,34 +665,59 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
   let mut irJobs := #[]
   for m in linked do
     irJobs := irJobs.push <| (← m.irArts.fetch).map (sync := true) (m, ·)
-  let dir := ws.root.buildDir / "asm_extern" / "image" / t.name.replace ":" "_"
+  -- The native objects of every linked module, from Lake's own facet jobs in this build (as
+  -- `recComputeModuleLinkInfo` and `LeanLib.recBuildShared` collect them): each link input must be
+  -- one of these, so a leftover aggregate or object supplied another way is not accepted.
+  let shouldExport := match t with
+    | .exe exe => exe.supportInterpreter
+    | .shared _ => true
+  let mut nativeJobs := #[]
+  for m in linked do
+    for f in m.nativeFacets shouldExport do
+      nativeJobs := nativeJobs.push <| (← f.fetch m).map (sync := true) (m, f.name, ·)
+  let dir := imageDir ws t
   let deps := checkerJob.zipWith (·, ·) <| readerJob.zipWith (·, ·) <| infoJob.zipWith (·, ·) <|
-    (Job.collectArray artJobs).zipWith (·, ·) (Job.collectArray irJobs)
-  deps.mapM fun (checker, reader, (objs, libs, args), arts, irs) => do
+    (Job.collectArray artJobs).zipWith (·, ·) <| (Job.collectArray irJobs).zipWith (·, ·)
+      (Job.collectArray nativeJobs)
+  deps.mapM fun (checker, reader, (objs, libs, args), arts, irs, natives) => do
     let lean ← getLeanInstall
     if ← dir.pathExists then IO.FS.removeDirAll dir
     IO.FS.createDirAll (dir / "recompiled")
-    -- 2. The configuration, for the library of every linked module.
-    let mut libsDone : Lean.NameSet := {}
+    -- 2. The configuration, for the library of every linked module (a library is identified by
+    -- its package's directory and its name: two packages may have libraries of the same name).
+    let mut libsDone : Array (FilePath × Lean.Name) := #[]
     for m in linked do
-      unless libsDone.contains m.lib.name do
-        libsDone := libsDone.insert m.lib.name
+      let key := (m.lib.pkg.dir, m.lib.name)
+      unless libsDone.contains key do
+        libsDone := libsDone.push key
         discard <| checkConfig m.lib
-    -- 3. The link inputs.
-    let byObject (o : FilePath) : Option (Module × Bool) :=
-      linked.findSome? fun m =>
-        if o == m.coExportFile then some (m, true)
-        else if o == m.coNoExportFile then some (m, false) else none
+    -- 3. The link inputs. Each object must be the result of a native facet of a linked module in
+    -- this build: its C object (recompiled below) or its `asm_extern.o` aggregate. Anything else
+    -- (`moreLinkObjs`, an object or archive of another facet or target, an extern library) could
+    -- contribute code that neither check covers, and is not supported.
+    let cExport : Array Lean.Name := #[Module.oFacet, Module.oExportFacet, Module.coFacet,
+      Module.coExportFacet]
+    let cNoExport : Array Lean.Name := #[Module.oNoExportFacet, Module.coNoExportFacet]
     let mut callers : Array (Module × FilePath × Bool) := #[]
     let mut aggregates : Array (Module × FilePath) := #[]
-    let mut others : Array FilePath := #[]
     for o in objs do
-      if let some m := linked.find? (aggregatePath · == o) then
+      let some (m, facet, _) := natives.find? (·.2.2 == o)
+        | error s!"imagecheck: the link input `{o}` is not a native object of a module linked into \
+            `{t.name}` (its C object or its `asm_extern.o` aggregate, from this build): link \
+            inputs from `moreLinkObjs`, other targets or other paths are not supported"
+      if facet == `module.asm_extern.o then
         aggregates := aggregates.push (m, o)
-      else if let some (m, isExport) := byObject o then
-        callers := callers.push (m, o, isExport)
+      else if cExport.contains facet then
+        callers := callers.push (m, o, true)
+      else if cNoExport.contains facet then
+        callers := callers.push (m, o, false)
       else
-        others := others.push o
+        error s!"imagecheck: `{o}` is linked as the native facet `{facet}` of `{m.name}`, which \
+          is not supported (only the C object facets and `asm_extern.o`)"
+    unless libs.isEmpty do
+      error s!"imagecheck: `{t.name}` links the libraries \
+        {libs.toList.map (·.name)} (extern libraries or precompiled modules), which are not \
+        supported"
     -- 4. Each caller object against its checked recompilation.
     let mut cmds := #[]
     let mut cFiles : Array (Module × FilePath × FilePath × FilePath) := #[]
@@ -749,11 +812,11 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
       ("inputs", Lean.Json.arr <| (inputs.zip hashes).map fun (f, h) =>
         Lean.Json.mkObj [("path", f), ("sha256", h)]),
       ("callers", Lean.Json.arr callerJson), ("aggregates", Lean.Json.arr aggJson),
-      ("others", Lean.toJson (others.map (·.toString))),
       ("scan", scan.toString), ("scanInventorySha256", ← sha256File (scan / "inventory.json"))]
     -- 7. The ELF checks.
     let request := Lean.Json.mkObj [("schema", "asm_extern.imagecheck-request"),
-      ("version", (1 : Nat)), ("name", outName), ("image", out.toString),
+      ("version", (1 : Nat)), ("name", outName), ("target", t.identityJson),
+      ("image", out.toString),
       ("map", (dir / "link.map").toString), ("linkerOutput", (dir / "link.out").toString),
       ("scan", scan.toString), ("libraryInventories", Lean.toJson libInvs),
       ("aggregates", Lean.Json.arr aggJson),
@@ -776,6 +839,10 @@ script asm_extern_imagecheck (args) do
     match resolveImageTarget ws a with
     | .error e => IO.eprintln e; failed := failed.push a
     | .ok t =>
+      -- A record left by an earlier check of this target is removed first, so that a check that
+      -- fails (at any step, including the build) leaves no image record or replay record behind.
+      let dir := imageDir ws t
+      if ← dir.pathExists then IO.FS.removeDirAll dir
       try
         let record ← runBuild (imageCheckJob t)
         IO.println s!"asm_extern_imagecheck: `{a}` is image-checked; the checked image and its \
@@ -821,9 +888,12 @@ def sha256Of (f : FilePath) : IO String := do
 /-- The image mode of `asm_extern_replay`, for the image of `t`: the modules to replay with the
 inventory, and a function writing the image's replay record from the per-module records. -/
 def imageReplayPlan (ws : Workspace) (t : String) :
-    IO (FilePath × Array Lean.Name × (Array (Lean.Name × FilePath) → IO FilePath)) := do
+    IO (FilePath × FilePath × Array Lean.Name × (Array (Lean.Name × FilePath) → IO FilePath)) := do
   let fail {α} (m : String) : IO α := throw <| IO.userError s!"asm_extern_replay: `{t}`: {m}"
-  let dir := ws.root.buildDir / "asm_extern" / "image" / t.replace ":" "_"
+  let tgt ← match resolveImageTarget ws t with
+    | .ok r => pure r
+    | .error e => fail e
+  let dir := imageDir ws tgt
   let recFile := dir / "image.json"
   unless ← recFile.pathExists do
     fail s!"no image record {recFile}; run `lake run asm_extern_imagecheck {t}` first"
@@ -841,6 +911,13 @@ def imageReplayPlan (ws : Workspace) (t : String) :
       (← rec_.getObjValAs? Nat "version") == 1 &&
       (← rec_.getObjValAs? String "status") == "image-checked" do
       throw "not an image-checked record, version 1"
+    -- The record is of this target, not of another whose name looks the same.
+    let rt ← rec_.getObjVal? "target"
+    let (kind, pkg, name) := tgt.identity
+    unless (← rt.getObjValAs? String "kind") == kind && (← rt.getObjValAs? String "package") == pkg &&
+        (← rt.getObjValAs? String "name") == name do
+      throw s!"it is the record of another target ({rt.compress}), not of the {kind} `{name}` of \
+        package `{pkg}`"
     let link ← rec_.getObjVal? "link"
     let rs := (← (← rec_.getObjVal? "routines").getArr?) ++
       (← (← rec_.getObjVal? "discarded").getArr?)
@@ -874,13 +951,53 @@ def imageReplayPlan (ws : Workspace) (t : String) :
         ("sha256", ← sha256Of f)]
     let out := dir / "replay.json"
     let j := Lean.Json.mkObj [("schema", "asm_extern.image-replay"), ("version", (1 : Nat)),
-      ("name", t), ("image", image), ("sha256", imageSha),
+      ("name", t), ("target", tgt.identityJson), ("image", image), ("sha256", imageSha),
       ("imageRecord", Lean.Json.mkObj [("path", recFile.toString), ("sha256", recSha)]),
       ("inventory", Lean.Json.mkObj [("path", invFile.toString), ("sha256", invSha)]),
       ("modules", Lean.Json.arr ms), ("status", "replay-checked")]
     IO.FS.writeFile out (j.pretty ++ "\n")
     return out
-  return (invFile, mods, finish)
+  return (dir, invFile, mods, finish)
+
+/-- The `Kraken` package that `asm_external` requires, found through its dependency edge (not by
+name in the workspace), and checked to be the pinned one: not the root package, a git checkout
+of its own at the revision that `asm_external`'s `lake-manifest.json` pins, with no change to a
+tracked file. (Lake resolves a dependency to any package of the workspace with its name,
+`Lake.Load.Resolve`, so a root package named `Kraken` would otherwise be taken as the base.) -/
+def pinnedKraken (ws : Workspace) (pkg : Package) : IO Package := do
+  let fail {α} (m : String) : IO α := throw <| IO.userError s!"asm_extern_replay: {m}"
+  let deps := pkg.depIdxs.filterMap (ws.packages[·]?)
+  let some kraken := deps.find? (·.baseName == `Kraken)
+    | fail "the package `asm_external` has no dependency `Kraken` in this workspace"
+  if (← IO.FS.realPath kraken.dir) == (← IO.FS.realPath ws.root.dir) then
+    fail s!"the dependency `Kraken` of `asm_external` resolves to the root package \
+      ({ws.root.dir}), not to the pinned Kraken"
+  let manifest ← match Lean.Json.parse (← IO.FS.readFile (pkg.dir / "lake-manifest.json")) with
+    | .ok j => pure j
+    | .error e => fail s!"cannot read the manifest of `asm_external`: {e}"
+  let pinned : Except String String := do
+    let ps ← (← manifest.getObjVal? "packages").getArr?
+    let some e := ps.find? (fun e => (e.getObjValAs? String "name").toOption == some "Kraken")
+      | throw "no entry for `Kraken`"
+    e.getObjValAs? String "rev"
+  let rev ← match pinned with
+    | .ok r => pure r
+    | .error e => fail s!"the manifest of `asm_external`: {e}"
+  let git (args : Array String) : IO String := do
+    let out ← IO.Process.output { cmd := "git", args := #["-C", kraken.dir.toString] ++ args }
+    unless out.exitCode == 0 do
+      fail s!"`git {" ".intercalate args.toList}` failed in {kraken.dir}: {out.stderr}"
+    return out.stdout.trimAscii.toString
+  let top ← git #["rev-parse", "--show-toplevel"]
+  unless (← IO.FS.realPath top) == (← IO.FS.realPath kraken.dir) do
+    fail s!"the dependency `Kraken` ({kraken.dir}) is not a git checkout of its own"
+  let head ← git #["rev-parse", "HEAD"]
+  unless head == rev do
+    fail s!"the dependency `Kraken` ({kraken.dir}) is at {head}, but `asm_external` pins {rev}"
+  let status ← git #["status", "--porcelain", "--untracked-files=no"]
+  unless status.isEmpty do
+    fail s!"the dependency `Kraken` ({kraken.dir}) has changes to tracked files:\n{status}"
+  return kraken
 
 /-- Replay the certificates of the given modules (default: every built module of the root
 package), or of the given image-checked images (`--image`), against the pinned modules, one
@@ -890,6 +1007,8 @@ script asm_extern_replay (args) do
   let pkg ← findAsmPackage ws
   let some exe := pkg.findLeanExe? `asm_extern_replay_exe
     | error "asm_extern_replay: the package `asm_external` has no `asm_extern_replay` executable"
+  -- The pinned Kraken, checked before anything is built.
+  let kraken ← pinnedKraken ws pkg
   let images := if args.head? == some "--image" then args.tail else []
   if args.head? == some "--image" && images.isEmpty then
     IO.eprintln "usage: lake run asm_extern_replay [MODULE…] | --image TARGET…"
@@ -919,11 +1038,10 @@ script asm_extern_replay (args) do
       libMods := libMods.push mod
   else
     for t in images do
-      let (inv, mods, finish) ← imageReplayPlan ws t
-      let base := ws.root.buildDir / "asm_extern" / "image" / t.replace ":" "_" / "replay"
+      let (dir, inv, mods, finish) ← imageReplayPlan ws t
       for m in mods do
-        jobs := jobs.push (m, inv, base / s!"{m}.json")
-      finishers := finishers.push (t, mods, finish)
+        jobs := jobs.push (m, inv, dir / "replay" / s!"{m}.json")
+      finishers := finishers.push (t, dir, mods, finish)
   let mut targets := #[]
   for m in jobs.map (·.1) ++ #[`Kraken, `AsmExternal] do
     let some mod := ws.findModule? m | error s!"asm_extern_replay: unknown module `{m}`"
@@ -939,8 +1057,6 @@ script asm_extern_replay (args) do
     jobs := jobs.push (m.name, inv, ws.root.buildDir / "asm_extern" / "replay" / s!"{m.name}.json")
   -- The pinned modules are loaded from these locations only, not through `LEAN_PATH`.
   let mut base := #[]
-  let some kraken := ws.findPackageByName? `Kraken
-    | error "asm_extern_replay: the package `Kraken` is not in the workspace"
   for p in [kraken, pkg] do
     base := base ++ #["--base", p.leanLibDir.toString]
   let sysroot := ws.lakeEnv.lean.sysroot
@@ -956,9 +1072,8 @@ script asm_extern_replay (args) do
   unless failed.isEmpty do
     IO.eprintln s!"asm_extern_replay: replay failed for {failed.toList}"
     return 1
-  for (t, mods, finish) in finishers do
-    let out ← finish (mods.map fun m =>
-      (m, ws.root.buildDir / "asm_extern" / "image" / t.replace ":" "_" / "replay" / s!"{m}.json"))
+  for (t, dir, mods, finish) in finishers do
+    let out ← finish (mods.map fun m => (m, dir / "replay" / s!"{m}.json"))
     IO.println s!"asm_extern_replay: `{t}` is replay-checked: {mods.size} module(s) with routines \
       replayed against the pinned modules, with the image's inventory; the record is {out}"
   IO.println s!"asm_extern_replay: {jobs.size} module(s) replayed"

@@ -71,6 +71,9 @@ structure Aggregate where
   module : String
   path : String
   members : Array Member
+  /-- The digest of the reader's records of `module` that the facet checked the aggregate's
+  objects against (its binding). -/
+  recordsSha256 : String
 
 /-- A caller object, checked against its recompilation, and the text of its C file. -/
 structure Caller where
@@ -88,6 +91,8 @@ structure Input where
   /-- The linker's output: `--print-gc-sections` and the symbol trace (`-y S` for each routine). -/
   linkerOutput : String := ""
   routines : Array Routine
+  /-- The digest of the reader's records of each module, from the reader run on the image. -/
+  recordDigests : Array (String × String) := #[]
   aggregates : Array Aggregate
   callers : Array Caller
 
@@ -327,6 +332,25 @@ def check (inp : Input) : Except String Report := do
         let some r := inp.routines.find? (·.symbol == mem.symbol)
           | fail s!"`{mem.symbol}` is not a routine of any module linked into `{name}`"
         discarded := discarded.push r
+  -- Every routine of every module linked into the image is accounted for: retained (placed by
+  -- the map) or discarded (reported removed from its aggregate by the linker), never absent.
+  for r in inp.routines do
+    unless retained.any (·.routine.symbol == r.symbol) || discarded.any (·.symbol == r.symbol) do
+      if inp.aggregates.any (·.module == r.module) then
+        fail s!"`{r.symbol}` of `{r.module}` is neither placed in `{name}` nor removed by the linker"
+      else
+        fail s!"`{r.symbol}` is a routine of `{r.module}`, which is linked into `{name}`, but the \
+          `asm_extern.o` aggregate of `{r.module}` is not (its library's native facets must \
+          include it)"
+  -- Each aggregate was checked against the reader's records that the image's reader run gives.
+  for agg in inp.aggregates do
+    let some (_, d) := inp.recordDigests.find? (·.1 == agg.module)
+      | fail s!"the reader run on `{name}` has no records of `{agg.module}`, whose aggregate is \
+          linked"
+    unless d == agg.recordsSha256 do
+      fail s!"the aggregate `{agg.path}` was checked against other records of `{agg.module}` \
+        (digest {agg.recordsSha256}) than the reader gives for the modules of `{name}` \
+        (digest {d}): it is not the current build's"
   -- The members of each aggregate are exactly its module's routines.
   for agg in inp.aggregates do
     let mine := (inp.routines.filter (·.module == agg.module)).map (·.symbol)
@@ -382,8 +406,12 @@ def check (inp : Input) : Except String Report := do
     let some agg := inp.aggregates.find? (·.module == r.module)
       | fail s!"`{sym}` of `{r.module}` is referenced, but no aggregate of `{r.module}` is linked"
     if kind == "reference" then
-      unless inp.callers.any (·.object == file) || file == agg.path do
-        fail s!"`{file}` references `{sym}`, but it is not a checked caller object"
+      if file != agg.path then
+        let some c := inp.callers.find? (·.object == file)
+          | fail s!"`{file}` references `{sym}`, but it is not a checked caller object"
+        -- The reference is one whose prototype the C file declares (checked below).
+        unless (cSymbols c.cText).contains sym do
+          fail s!"`{file}` references `{sym}`, but its C file `{c.cFile}` does not declare it"
     else
       unless kind == "definition" && file == agg.path do
         fail s!"`{sym}` comes from `{file}` ({kind}), not from the checked object `{agg.path}`"

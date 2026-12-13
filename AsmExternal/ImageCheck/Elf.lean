@@ -183,6 +183,29 @@ def symbolsWithPrefix (b : ByteArray) (secs : Array Shdr) (sec : Shdr) (pre : St
       out := out.push sym
   return out
 
+/-- The symbols whose names start with `pre`, in every symbol table (`SHT_SYMTAB` and
+`SHT_DYNSYM`) of an x86-64 ELF64 file of any type: a relocatable object (a link input or an
+archive member), an executable or a shared library. -/
+def fileSymbolsWithPrefix (b : ByteArray) (pre : String) : Except String (Array Sym) := do
+  unless b.size ≥ 64 do throw "the file is shorter than an ELF64 header"
+  unless (← u32 b 0) == 0x464c457f do throw "the file is not an ELF file"
+  unless (← u8 b 4) == 2 && (← u8 b 5) == 1 && (← u8 b 6) == 1 do
+    throw "the file is not a little-endian ELF64 file, version 1"
+  let type ← u16 b 16
+  unless type == 1 || type == 2 || type == 3 do throw s!"the file has the ELF type {type}"
+  unless (← u16 b 18) == 62 do throw "the file is not EM_X86_64"
+  let shnum ← u16 b 60
+  unless shnum == 0 || (← u16 b 58) == 64 do throw "the section header entry size is not 64"
+  if shnum == 0 && (← u64 b 40) != 0 then throw "extended section numbering is not supported"
+  let h : Header := { type, phoff := (← u64 b 32), phnum := (← u16 b 56), shoff := (← u64 b 40),
+                      shnum, shstrndx := (← u16 b 62) }
+  let secs ← shdrs b h
+  let mut out := #[]
+  for sec in secs do
+    if sec.type == SHT_SYMTAB || sec.type == SHT_DYNSYM then
+      out := out ++ (← symbolsWithPrefix b secs sec pre)
+  return out
+
 /-- The name of symbol `i` of the symbol table section `sec`. -/
 def symbolName (b : ByteArray) (secs : Array Shdr) (sec : Shdr) (i : Nat) : Except String String := do
   let some str := secs[sec.link]? | throw s!"`{sec.name}` links to no string table"

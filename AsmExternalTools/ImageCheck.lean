@@ -82,16 +82,19 @@ def nameStr (j : Json) : Except String String := return (← Manifest.decName j)
 
 /-- The routines of the scan: the inventory's, with the C prototype from each module's records,
 whose digest must be the one the inventory lists. -/
-def scanRoutines (dir : System.FilePath) : ExceptT String IO (Array Routine) := do
+def scanRoutines (dir : System.FilePath) :
+    ExceptT String IO (Array Routine × Array (String × String)) := do
   let inv ← readJson "the reader's inventory" (dir / "inventory.json")
   let records ← lift "the reader's inventory" do
     unless (← inv.getObjValAs? String "schema") == "asm_extern.inventory" &&
       (← inv.getObjValAs? Nat "version") == 2 do throw "not an inventory, version 2"
     (← inv.getObjVal? "records").getArr?
   let mut out := #[]
+  let mut digests := #[]
   for rec in records do
     let (mod, digest) ← lift "the reader's inventory" do
       return (← Manifest.decName (← rec.getObjVal? "module"), ← rec.getObjValAs? String "sha256")
+    digests := digests.push (mod.toString, digest)
     let file := dir / "modules" / s!"{mod}.json"
     let bytes ← try IO.FS.readBinFile file catch e => throw s!"imagecheck: cannot read {file}: {e}"
     unless Sha256.hexDigest bytes == digest do
@@ -115,7 +118,7 @@ def scanRoutines (dir : System.FilePath) : ExceptT String IO (Array Routine) := 
         ← r.getObjValAs? String "typeHash")
   unless invRs == out.map (fun r => (r.symbol, r.module, r.typeHash)) do
     throw "imagecheck: the reader's records are not its inventory's routines"
-  return out
+  return (out, digests)
 
 /-- The routines a library inventory lists for `mod`: `(symbol, certificate, typeHash)`. -/
 def inventoryRoutines (inv : Json) (mod : String) : Except String (Array (String × String × String)) := do
@@ -124,11 +127,9 @@ def inventoryRoutines (inv : Json) (mod : String) : Except String (Array (String
   rs.mapM fun r => do return (← r.getObjValAs? String "symbol",
     ← nameStr (← r.getObjVal? "certificate"), ← r.getObjValAs? String "typeHash")
 
-def inventoryModules (inv : Json) : Except String (Array String) := do
-  (← (← inv.getObjVal? "records").getArr?).mapM fun r => do nameStr (← r.getObjVal? "module")
-
-/-- A linked aggregate, with its member record and evidence. -/
-def readAggregate (j : Json) : ExceptT String IO Aggregate := do
+/-- A linked aggregate, with its member record and evidence, and the library inventory (path and
+digest) that its binding records. -/
+def readAggregate (j : Json) : ExceptT String IO (Aggregate × String × String) := do
   let (mod, path, linked) ← lift "the request" do
     return (← nameStr (← j.getObjVal? "module"), ← j.getObjValAs? String "path",
       ← j.getObjValAs? String "sha256")
@@ -138,7 +139,34 @@ def readAggregate (j : Json) : ExceptT String IO Aggregate := do
   unless now == linked do
     throw s!"imagecheck: the aggregate `{path}` has changed since it was linked"
   let dir := (System.FilePath.mk path).parent.getD "."
-  let rec_ ← readJson "the member record" (dir / "members.json")
+  -- The binding the facet wrote in the run that built this aggregate: the reader record and
+  -- inventory it was checked against, and the digests of its member record and evidence.
+  let binding ← readJson "the aggregate's binding" (dir / "binding.json")
+  let (bRecords, bInvPath, bInvSha, bMembers, bEvidence) ← lift s!"the binding of `{path}`" do
+    unless (← binding.getObjValAs? String "schema") == "asm_extern.aggregate-binding" &&
+      (← binding.getObjValAs? Nat "version") == 1 do throw "not an aggregate binding, version 1"
+    unless (← binding.getObjValAs? String "aggregate") == path do throw "it is another aggregate's"
+    unless (← nameStr (← binding.getObjVal? "module")) == mod do throw "it is another module's"
+    unless (← binding.getObjValAs? String "sha256") == linked do
+      throw s!"it records the digest {← binding.getObjValAs? String "sha256"}, but {linked} was \
+        linked"
+    let inv ← binding.getObjVal? "inventory"
+    let ev ← (← binding.getObjVal? "evidence").getArr?
+    return ((← (← binding.getObjVal? "records").getObjValAs? String "sha256" : String),
+      (← inv.getObjValAs? String "path" : String), (← inv.getObjValAs? String "sha256" : String),
+      (← (← binding.getObjVal? "members").getObjValAs? String "sha256" : String),
+      ← ev.mapM fun e => do
+        return ((← e.getObjValAs? String "symbol" : String), (← e.getObjValAs? String "evidence" : String),
+          (← e.getObjValAs? String "sha256" : String)))
+  let membersBytes ← try IO.FS.readBinFile (dir / "members.json") catch e =>
+    throw s!"imagecheck: cannot read the member record of `{path}`: {e}"
+  unless (← sha256Bytes membersBytes) == bMembers do
+    throw s!"imagecheck: the member record of `{path}` is not the one its binding records"
+  let some membersText := String.fromUTF8? membersBytes
+    | throw s!"imagecheck: the member record of `{path}` is not UTF-8"
+  let rec_ ← match Json.parse membersText with
+    | .ok j => pure j
+    | .error e => throw s!"imagecheck: the member record of `{path}` is not JSON: {e}"
   let entries ← lift s!"the member record of `{path}`" do
     unless (← rec_.getObjValAs? String "schema") == "asm_extern.members" &&
       (← rec_.getObjValAs? Nat "version") == 1 do throw "not a member record, version 1"
@@ -154,7 +182,15 @@ def readAggregate (j : Json) : ExceptT String IO Aggregate := do
       return (← m.getObjValAs? String "symbol", ← m.getObjValAs? String "member",
         ← m.getObjValAs? String "memberSha256", ← m.getObjValAs? Nat "size")
     let evFile := (System.FilePath.mk member).withExtension "evidence.json"
-    let ev ← readJson "the evidence" evFile
+    let some (_, _, evSha) := bEvidence.find? fun (s, f, _) => s == sym && f == evFile.toString
+      | throw s!"imagecheck: the binding of `{path}` has no evidence for `{sym}`"
+    let evBytes ← try IO.FS.readBinFile evFile catch e =>
+      throw s!"imagecheck: cannot read the evidence {evFile}: {e}"
+    unless (← sha256Bytes evBytes) == evSha do
+      throw s!"imagecheck: the evidence of `{sym}` is not the one the binding of `{path}` records"
+    let ev ← match Json.parse (String.fromUTF8? evBytes |>.getD "") with
+      | .ok j => pure j
+      | .error e => throw s!"imagecheck: the evidence {evFile} is not JSON: {e}"
     let bytes ← lift s!"the evidence of `{sym}`" do
       unless (← ev.getObjValAs? String "schema") == "asm_extern.evidence" &&
         (← ev.getObjValAs? Nat "version") == 1 do throw "not evidence, version 1"
@@ -166,7 +202,9 @@ def readAggregate (j : Json) : ExceptT String IO Aggregate := do
       unless bytes.size == size && (← ev.getObjValAs? Nat "size") == size do throw "bad size"
       return bytes
     members := members.push { symbol := sym, member, bytes }
-  return { module := mod, path, members }
+  unless bEvidence.size == members.size do
+    throw s!"imagecheck: the binding of `{path}` lists other evidence than its member record"
+  return ({ module := mod, path, members, recordsSha256 := bRecords }, bInvPath, bInvSha)
 
 def placedJson (p : Placed) : Json :=
   .mkObj [("symbol", p.routine.symbol), ("module", p.routine.module), ("decl", p.routine.decl),
@@ -177,6 +215,136 @@ def placedJson (p : Placed) : Json :=
 def routineJson (r : Routine) : Json :=
   .mkObj [("symbol", r.symbol), ("module", r.module), ("decl", r.decl),
     ("certificate", r.certificate), ("typeHash", r.typeHash)]
+
+/-- The linker's input trace (`--trace`): every input file, and every archive member as
+`archive(member)`, each once. Other lines (the garbage-collection report, the symbol trace) are
+skipped. -/
+def traceInputs (out : String) : IO (Array (String × Option String)) := do
+  let mut seen : Std.HashSet (String × Option String) := {}
+  let mut r := #[]
+  for line in out.splitOn "\n" do
+    if line.isEmpty || line.startsWith "removing unused section " || (line.splitOn ": ").length > 1 then
+      continue
+    let entry ← if line.endsWith ")" && !(← System.FilePath.pathExists line) then do
+        let parts := line.splitOn "("
+        let mem := parts.getLast!
+        pure ("(".intercalate parts.dropLast, some (String.ofList (mem.toList.dropLast)))
+      else pure (line, none)
+    unless seen.contains entry do
+      seen := seen.insert entry
+      r := r.push entry
+  return r
+
+/-- The ASCII text of bytes `[a, b)` of `bs`, without trailing spaces. -/
+def asciiField (bs : ByteArray) (a b : Nat) : String :=
+  String.ofList <| (((bs.extract a b).toList.map (Char.ofNat ·.toNat)).reverse.dropWhile (· == ' ')).reverse
+
+/-- The members of a GNU (or BSD) `ar` archive whose names are in `wanted`, as
+`(name, offset, size)`: every member of each such name, not only the first. -/
+def archiveMembers (b : ByteArray) (wanted : Std.HashSet String) :
+    Except String (Array (String × Nat × Nat)) := do
+  unless b.size ≥ 8 && b.extract 0 8 == "!<arch>\n".toUTF8 do
+    throw "it is not an `ar` archive (thin archives are not supported)"
+  let mut off := 8
+  let mut longNames := ByteArray.empty
+  let mut out := #[]
+  while off < b.size do
+    unless off + 60 ≤ b.size do throw s!"a member header at {off} is outside the file"
+    unless b.get! (off + 58) == 0x60 && b.get! (off + 59) == 0x0a do
+      throw s!"the member header at {off} is malformed"
+    let some size := (asciiField b (off + 48) (off + 58)).toNat?
+      | throw s!"the member header at {off} has no size"
+    let mut data := off + 60
+    unless data + size ≤ b.size do throw s!"the member at {off} is outside the file"
+    let next := data + size + size % 2
+    let raw := asciiField b off (off + 16)
+    let mut dataSize := size
+    let name? : Option String ←
+      if raw == "/" || raw == "/SYM64/" then pure none
+      else if raw == "//" then
+        longNames := b.extract data (data + size)
+        pure none
+      else if raw.startsWith "#1/" then do
+        let some n := (String.ofList (raw.toList.drop 3)).toNat? | throw s!"bad BSD name at {off}"
+        unless n ≤ size do throw s!"bad BSD name at {off}"
+        let nm := String.ofList <| ((b.extract data (data + n)).toList.map (Char.ofNat ·.toNat)).takeWhile (· != '\x00')
+        data := data + n
+        dataSize := size - n
+        pure (some nm)
+      else if raw.startsWith "/" then do
+        let some i := (String.ofList (raw.toList.drop 1)).toNat? | throw s!"bad long name at {off}"
+        unless i < longNames.size do throw s!"the long name of the member at {off} is outside `//`"
+        let cs := ((longNames.extract i longNames.size).toList.map (Char.ofNat ·.toNat)).takeWhile (· != '\n')
+        pure (some (String.ofList (if cs.getLast? == some '/' then cs.dropLast else cs)))
+      else
+        let cs := raw.toList
+        pure (some (String.ofList (if cs.getLast? == some '/' then cs.dropLast else cs)))
+    if let some nm := name? then
+      if wanted.contains nm then out := out.push (nm, data, dataSize)
+    off := next
+  return out
+
+/-- Every link input of the trace (files, and archive members) other than the checked aggregates
+and caller objects has no symbol with the reserved prefix in any symbol table, defined or
+undefined, at any binding; a checked caller object has only undefined, globally bound ones
+(references, not weak), each a routine that its C file names as an identifier (whose prototype
+`check` compares); a checked aggregate has only definitions of its own members. The symbol trace
+(`-y`) is not relied on for this: LLD does not report a weak definition that loses, or the
+references from it. -/
+def checkInputs (inputs : Array (String × Option String)) (aggregates : Array Aggregate)
+    (callers : Array Caller) : ExceptT String IO Unit := do
+  let syms (what : String) (b : ByteArray) : ExceptT String IO (Array Elf.Sym) :=
+    lift s!"the link input {what}" (Elf.fileSymbolsWithPrefix b symPrefix)
+  let bind (n : Nat) : String := match n with
+    | 0 => "local" | 1 => "global" | 2 => "weak" | _ => s!"binding {n}"
+  let mut archives : Std.HashMap String (Std.HashSet String) := {}
+  -- The trace must list the checked objects (so that it is the trace of this link).
+  for a in aggregates do
+    unless inputs.contains (a.path, none) do
+      throw s!"imagecheck: the linker's input trace does not list the aggregate {a.path}"
+  for c in callers do
+    unless inputs.contains (c.object, none) do
+      throw s!"imagecheck: the linker's input trace does not list the caller object {c.object}"
+  for (file, mem?) in inputs do
+    match mem? with
+    | some m => archives := archives.insert file ((archives.getD file {}).insert m)
+    | none =>
+      let b ← try IO.FS.readBinFile file catch e =>
+        throw s!"imagecheck: cannot read the link input {file}: {e}"
+      if b.size ≥ 8 && b.extract 0 8 == "!<arch>\n".toUTF8 then continue  -- only its members count
+      let ss ← syms file b
+      if let some agg := aggregates.find? (·.path == file) then
+        for x in ss do
+          unless x.shndx != Elf.SHN_UNDEF && agg.members.any (·.symbol == x.name) do
+            throw s!"imagecheck: the aggregate {file} has the symbol `{x.name}`, which is not one \
+              of its routines' definitions"
+      else if let some c := callers.find? (·.object == file) then
+        for x in ss do
+          unless x.shndx == Elf.SHN_UNDEF && x.bind == 1 do
+            throw s!"imagecheck: the caller object {file} has the symbol `{x.name}` \
+              ({if x.shndx == Elf.SHN_UNDEF then "undefined" else "defined"}, {bind x.bind}): \
+              a caller may only reference a routine, by a global undefined symbol"
+          unless (cSymbols c.cText).contains x.name do
+            throw s!"imagecheck: the caller object {file} references `{x.name}`, but its C file \
+              {c.cFile} does not name it"
+      else
+        if let some x := ss[0]? then
+          throw s!"imagecheck: the link input {file} has the symbol `{x.name}` \
+            ({if x.shndx == Elf.SHN_UNDEF then "undefined" else "defined"}, {bind x.bind}), but \
+            it is neither a checked aggregate nor a checked caller object"
+  for (file, wanted) in archives.toArray do
+    let b ← try IO.FS.readBinFile file catch e =>
+      throw s!"imagecheck: cannot read the link input {file}: {e}"
+    let ms ← lift s!"the archive {file}" (archiveMembers b wanted)
+    for w in wanted do
+      unless ms.any (·.1 == w) do
+        throw s!"imagecheck: the archive {file} has no member `{w}`, which the linker's trace lists"
+    for (nm, off, size) in ms do
+      let ss ← syms s!"{file}({nm})" (b.extract off (off + size))
+      if let some x := ss[0]? then
+        throw s!"imagecheck: the link input {file}({nm}) has the symbol `{x.name}` \
+          ({if x.shndx == Elf.SHN_UNDEF then "undefined" else "defined"}, {bind x.bind}), but it \
+          is neither a checked aggregate nor a checked caller object"
 
 def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let req ← readJson "the request" reqFile
@@ -200,27 +368,41 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
     | some f => try IO.FS.readFile f catch e =>
         throw s!"imagecheck: cannot read the linker output {f}: {e}"
     | none => pure ""
-  let routines ← match ← opt "scan" with
+  let (routines, recordDigests) ← match ← opt "scan" with
     | some d => scanRoutines (System.FilePath.mk d)
-    | none => pure #[]
-  let aggregates ← ((← field (α := Array Json) "aggregates").mapM readAggregate)
-  -- The library inventories that produced the aggregates agree with the scan.
-  let libInvs ← (← field (α := Array String) "libraryInventories").mapM fun f =>
-    readJson "a library inventory" (System.FilePath.mk f)
-  for agg in aggregates do
-    let mut found := false
-    for inv in libInvs do
-      let mods ← lift "a library inventory" (inventoryModules inv)
-      if mods.contains agg.module then
-        found := true
-        let lib ← lift "a library inventory" (inventoryRoutines inv agg.module)
-        let scan := (routines.filter (·.module == agg.module)).map fun r =>
-          (r.symbol, r.certificate, r.typeHash)
-        unless lib == scan do
-          throw s!"imagecheck: the routines of `{agg.module}` in its library's inventory are not \
-            those the reader found when it read every module of the image"
-    unless found do
-      throw s!"imagecheck: no library inventory lists `{agg.module}`, whose aggregate was linked"
+    | none => pure (#[], #[])
+  let aggs ← ((← field (α := Array Json) "aggregates").mapM readAggregate)
+  let aggregates := aggs.map (·.1)
+  -- The library inventory each aggregate was checked against (its binding's) is one of those
+  -- given, still has the recorded digest, lists the same record digest for the module, and the
+  -- same routines as the scan.
+  let libInvFiles ← field (α := Array String) "libraryInventories"
+  for (agg, invPath, invSha) in aggs do
+    unless libInvFiles.contains invPath do
+      throw s!"imagecheck: the aggregate of `{agg.module}` was checked against the inventory \
+        {invPath}, which is not a library inventory of this image"
+    let bytes ← try IO.FS.readBinFile invPath catch e =>
+      throw s!"imagecheck: cannot read the library inventory {invPath}: {e}"
+    unless (← sha256Bytes bytes) == invSha do
+      throw s!"imagecheck: the library inventory {invPath} is not the one the aggregate of \
+        `{agg.module}` was checked against"
+    let inv ← match Json.parse (String.fromUTF8? bytes |>.getD "") with
+      | .ok j => pure j
+      | .error e => throw s!"imagecheck: the library inventory {invPath} is not JSON: {e}"
+    let recSha ← lift "a library inventory" do
+      let rs ← (← inv.getObjVal? "records").getArr?
+      let some r ← rs.findM? fun r => do return (← nameStr (← r.getObjVal? "module")) == agg.module
+        | throw s!"it does not list `{agg.module}`"
+      r.getObjValAs? String "sha256"
+    unless recSha == agg.recordsSha256 do
+      throw s!"imagecheck: the library inventory {invPath} lists other records of `{agg.module}` \
+        than the aggregate's binding"
+    let lib ← lift "a library inventory" (inventoryRoutines inv agg.module)
+    let scan := (routines.filter (·.module == agg.module)).map fun r =>
+      (r.symbol, r.certificate, r.typeHash)
+    unless lib == scan do
+      throw s!"imagecheck: the routines of `{agg.module}` in its library's inventory are not \
+        those the reader found when it read every module of the image"
   let callers ← (← field (α := Array Json) "callers").mapM fun c => do
     let (mod, object, cFile) ← lift "the request" do
       return (← nameStr (← c.getObjVal? "module"), ← c.getObjValAs? String "object",
@@ -228,12 +410,18 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
     let cText ← try IO.FS.readFile cFile catch e =>
       throw s!"imagecheck: cannot read the C file {cFile}: {e}"
     return ({ module := mod, object, cFile, cText } : Caller)
-  let report ← match check { name, image, map?, linkerOutput, routines, aggregates, callers } with
+  let inp : Input :=
+    { name, image, map?, linkerOutput, routines, recordDigests, aggregates, callers }
+  let report ← match check inp with
     | .ok r => pure r
     | .error e => throw e
+  -- Every link input's symbol tables (when the request has the linker's output).
+  unless linkerOutput.isEmpty do
+    checkInputs (← traceInputs linkerOutput) aggregates callers
   let link := (req.getObjVal? "link").toOption.getD .null
   let out := Json.mkObj [("schema", "asm_extern.image"), ("version", (1 : Nat)),
-    ("name", name), ("image", imageFile), ("sha256", ← sha256Bytes image),
+    ("name", name), ("target", (req.getObjVal? "target").toOption.getD .null),
+    ("image", imageFile), ("sha256", ← sha256Bytes image),
     ("kind", report.kind), ("shstk", report.shstk), ("status", "image-checked"),
     ("routines", .arr (report.retained.map placedJson)),
     ("discarded", .arr (report.discarded.map routineJson)),
