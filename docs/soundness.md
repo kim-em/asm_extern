@@ -85,10 +85,13 @@ The checks are designed against these mistakes and adversaries, and no others.
 
 **In scope.**
 - Arbitrary Lean source in the root package and in every downstream package, lakefiles excluded.
-  Source may write declarations, extern registrations and environment-extension entries by hand
-  (fixture 8b's final-signature cases replace the compiler's own entry).
+  Source may write declarations, extern registrations, inline extern patterns and
+  environment-extension entries by hand (fixture 8b's final-signature cases replace the
+  compiler's own entry), in the audited libraries and in the modules they import.
 - Lakefile settings made by mistake that leave the supported configuration (§3.4): C and link
-  flags, the backend, `bootstrap`, a target named like one of this package's executables. The
+  flags (including those of a sibling library without the facet), the backend, `bootstrap`, a
+  target named like one of this package's executables, a root package that is itself named
+  `asm_external`. The
   configuration checks are for these: they catch an unsupported configuration, not a malicious
   one.
 - Stale or partial build state left by genuine earlier builds, of any version of the source,
@@ -96,16 +99,18 @@ The checks are designed against these mistakes and adversaries, and no others.
 
 **Out of scope.**
 - Files in `.lake` written by anything other than Lake and this package's facets. Such a writer can
-  replace the final binary anyway. In particular: a substituted `asm_extern_read` or
-  `asm_extern_objcheck` executable; a hand-written C file whose matching Lake hash was written too
+  replace the final binary anyway. In particular: tampering with the checker binaries (a
+  substituted `asm_extern_read` or `asm_extern_objcheck` in `.lake`) or with Lake's configuration
+  cache (a substituted `lakefile.olean`); a hand-written C file whose matching Lake hash was written too
   (for example one that keeps the expected prototype line in an inactive preprocessor branch); and
   `.olean` parts of different generations whose Lake hashes each match. (Genuine Lake builds
   rebuild a module's dependents, so the last cannot arise from them. The replay-checked level
   (§5.5) is the defence: replay re-type-checks each certificate's closure against the modules it
   pins.)
-- Lakefile code written to subvert the checks: for example aliasing a package to rebind
-  `asm_external`, replacing or shadowing the facets in the workspace's facet registry, or running
-  code at configure time that rewrites build files. A lakefile is arbitrary Lean code run at
+- Lakefile code written to subvert the checks: rebinding facets or packages, for example a
+  dependency that redefines `library_facet asm_extern.read`, a `require` that makes another
+  package stand in for `asm_external`, or a replaced facet in the workspace's facet registry; or
+  code run at configure time that rewrites build files. A lakefile is arbitrary Lean code run at
   configure time, and could equally replace the final binary.
 - A process that modifies files *while* a build runs, including code a lakefile runs concurrently
   with the facets.
@@ -472,10 +477,12 @@ after the library's modules are elaborated and before the reader runs; nothing i
 it passes. Its order is: the backend; the target (`-dumpmachine` of the C compiler Lake would use,
 `LEAN_CC` included); the probe, with the library's `leancArgs` and `weakLeancArgs`; the
 environment; the toolchain's own compiler (`customCc` false); `bootstrap` unset; the allowlists, for the package, the
-library and each executable of the package (each with its `moreLeancArgs`, `weakLeancArgs`,
-`moreLinkArgs` and `weakLinkArgs`); the tools. The target and probe come first so that each has a
-fixture of its own (a cross-compiler through `LEAN_CC`; `-m32`). The executables of other packages
-are the image check's (PR 1f). The toolchain's C compiler rejects `-mabi=ms` for this target
+library, then the package, every other library and every executable of the package, then the
+same for the root package if it is another one (each with its `moreLeancArgs`, `weakLeancArgs`,
+`moreLinkArgs` and `weakLinkArgs`: a sibling library's `-D` can rename the routine in its own
+callers); the tools. The target and probe come first so that each has a
+fixture of its own (a cross-compiler through `LEAN_CC`; `-m32`). The other packages of the
+workspace are the image check's (PR 1f, §15). The toolchain's C compiler rejects `-mabi=ms` for this target
 outright, so the `weakLeancArgs` fixture uses a harmless option instead.
 
 In the review, the same four-argument C prototype compiled with GCC under SysV and under
@@ -1329,8 +1336,22 @@ For each module, the reader computes three sets of declarations, and requires th
   (`[A-Za-z_][A-Za-z0-9_]*`), since Lean writes it into the C file verbatim and `" asm_extern_x"`
   would otherwise name `asm_extern_x` without starting with the prefix; an `inline` entry may not
   mention the prefix; and no `@[export]` name may use it;
+  *As implemented (PR 1e), inline patterns.* Lean pastes an `inline` pattern into the caller's C
+  with each `#N` replaced by an argument (`ExternAttr.lean:88-97`), so a pattern can otherwise
+  reach the preprocessor and rename the routine for every later reference in that C file (for
+  example digraphs that `#define` a macro pasting the symbol together, then
+  `_Pragma("redefine_extname …")`). Outside the toolchain, an inline pattern may not contain:
+  `#` other than an argument placeholder `#N`; the digraph `%:`; the trigraph `??=`; a backslash;
+  a newline or carriage return; `_Pragma` or `__pragma`; `asm` (which also covers `__asm`,
+  `__asm__` and the reserved prefix in every spelling); and the reserved prefix itself;
 - `C`: the `X` for which `X._asm_verified` exists;
 - `M`: the `X` for which `X._asm_manifest` exists.
+
+*As implemented (PR 1e), the modules checked.* These checks, and the per-routine checks below,
+run on every module of the request: the library's own modules and every module outside the
+toolchain that they import, including the modules of a library without the facet. Only the
+library's own modules get records. The modules linked into an image but not imported by an audited
+library are the image check's (§15).
 
 Then, for each `X`:
 - `X._asm_verified` is a theorem (`ConstantInfo.thmInfo`), and its type is *equal* (up to binder
@@ -1765,7 +1786,11 @@ matter only to Lake's consumers of the facets (the link of an executable): the r
 is the inventory's content, and the object facet's is the aggregate's SHA-256, the records'
 SHA-256 and the configuration (with the tool paths and versions). The checker executables are
 those of the `asm_external` package (`Package.findLeanExe?`), not the first target of that name
-in the workspace, which would be the root package's. That guards against a mistake (a root target
+in the workspace, which would be the root package's. The package itself is identified by its
+directory (the lakefile's `__dir__`), not by name, and the facets reject a workspace with another
+package of the same name: Lake resolves `findPackageByName? asm_external` to a root package that
+is itself named `asm_external` (fixture `tests/samename`; Lake loads both packages only when it
+resolves the dependencies afresh). That guards against a mistake (a root target
 named like a checker, fixture in `tests/downstream`); a substituted checker binary in `.lake`, an
 alias that rebinds `asm_external`, or a replaced facet is out of scope (§1.1).
 
@@ -1924,14 +1949,19 @@ fixture has an isolated negative for each set relation (`DropManifest`, `DropExt
 `ManifestOnly`), each manifest field (`ManifestDecl`, `ManifestModule`, `ManifestCertificate`,
 `ManifestSymbol`), the extern entry's shape (`ExternBackend`), a non-theorem certificate
 (`NonTheorem`), a non-canonical entry (`NonCanonical`), an exported name (`ExportPrefix`), an
-inline entry (`InlinePrefix`), omitted inputs (`DropInputs`), declared borrow bits
+inline entry (`InlinePrefix`), forbidden inline patterns (`InlineDigraph`, the red team's
+digraph and `_Pragma("redefine_extname …")` pattern, and `InlineHash`, `InlineTrigraph`,
+`InlineSplice`, `InlineNewline`, `InlinePragma`, `InlineAsm`), an imported module of a library
+without the facet with a reserved extern symbol of another signature (`ClosureExtern`) or a
+forbidden inline pattern (`ClosureInline`), omitted inputs (`DropInputs`), declared borrow bits
 (`PerturbSignature`), the final signature's borrow bits (`Lowering`, 8b), parameter type
 (`FinalParam`) and result type (`FinalResult`), the last two by replacing the compiler's final
 signature from source, the derived C prototype (`PerturbPrototype`, 8c, now caught by the reader), the C file's
 prototype line changed, missing and duplicated (a substituted C file with its Lake hash updated),
 substituted records, aggregate, evidence, `.olean` part and C file, a wrong set of parts, a
 missing dependency, `weakLinkArgs`, the probe (`-m32`), package- and executable-level options,
-`CCC_OVERRIDE_OPTIONS`, `bootstrap := true` (`Bootstrap`), and a non-GNU `as` and `ld` and
+`CCC_OVERRIDE_OPTIONS`, `bootstrap := true` (`Bootstrap`), a sibling library's `-D`
+(`SiblingFlag`), a root package named `asm_external` (`tests/samename`), and a non-GNU `as` and `ld` and
 non-15 `llvm-objdump` and `llvm-readobj` on a warm build. The substitution rows model stale or
 partial state; under §1.1 hand-written files in `.lake` are out of scope, and those checks are
 defence in depth. Wording that
@@ -2043,6 +2073,8 @@ must discharge it (§17). None is left to "later".
 | override hygiene (§12 check 6) and fixtures 4d–4e | implement them | pending: not done in 1e; must land before the milestone-1 guarantee is claimed (with 1f at the latest) |
 | Q8: tracking granularity | keep library `needs`; no per-module mechanism exists in rc2 | 1e (documented in the README's manual section; not solved) |
 | configuration (§3.4) | the exact allowlists and their fixtures | 1e |
+| image-wide correspondence (§8.3) | scan every module linked into the image (not only those an audited library imports) for reserved extern symbols and inline patterns, and check the prototype of every reference to an `asm_extern_*` symbol against the reader's records | 1f |
+| workspace-wide configuration (§3.4) | check the options of every package, library and executable that contributes an object to the image, not only the defining and root packages | 1f |
 | checked link invocation (§3.4) | the link performed by the image check, input hashes, recompiled caller objects, the incompatible→clean fixture | 1f |
 | replay binding (§5.5) | match the record's inventory and transitive `.olean` hashes to the image's build; record the ELF digest | 1f |
 | image check, binding, CET (§9.3–9.5) | all of it, including the SHSTK note | 1f |

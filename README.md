@@ -94,13 +94,15 @@ replay reduces).
 - **Object-checked.** `@[asm_extern]` stores a manifest `foo._asm_manifest` (JSON: symbol,
   literal, signature, C prototype, prototype, emitted source, `include_asm` inputs) next to the
   certificate. Both facets below run on every build and cache no check result, so no record an
-  earlier build left in `.lake` is reused as evidence. For each library, the `asm_extern.read` facet first
-  checks the supported configuration (below), then runs `asm_extern_read` (this package's, not a
-  same-named target elsewhere) on the exact `.olean` parts of every module of the library and of
+  earlier build left in `.lake` is reused as evidence. For each library, the `asm_extern.read`
+  facet first checks the supported configuration (below), then runs `asm_extern_read` (this
+  package's, identified by its directory, not a same-named target or package elsewhere) on the exact `.olean` parts of every module of the library and of
   every module they import outside the toolchain, each checked against Lake's hash for that build,
-  with no `LEAN_PATH` lookup. The reader requires the extern registrations under the reserved
-  prefix `asm_extern_` (every extern symbol a canonical C identifier, no exported name under the
-  prefix), the certificates and the manifests to correspond one to one; requires each
+  with no `LEAN_PATH` lookup. In every one of those modules, the reader requires the extern
+  registrations under the reserved prefix `asm_extern_` (every extern symbol a canonical C
+  identifier, no exported name under the prefix, and no inline pattern that could reach the
+  preprocessor, inline assembly or the prefix: see `docs/soundness.md` §8.3 for the list), the
+  certificates and the manifests to correspond one to one; requires each
   certificate's type to be exactly the one rebuilt from its manifest, and its closure to use no
   axiom but `propext`, `Classical.choice` and `Quot.sound`; checks the prototype, the extern
   entry, the declared borrow bits, the compiler's final signature, the C prototype it derives from
@@ -217,7 +219,8 @@ probe compiled under the library's flags confirming LP64 x86-64 Linux; none of `
 the package not `bootstrap := true` (which makes Lake compile its C against other headers);
 `moreLeancArgs` drawn only from `-O0 -O1 -O2 -O3 -Os -g -g0 -fomit-frame-pointer
 -fno-omit-frame-pointer`; and `weakLeancArgs`, `moreLinkArgs` and `weakLinkArgs` empty, on the
-package, the library and each of the package's executables. The tools on `PATH` must be GNU `as`
+library, and on every package, library and executable of its own package and of the root package
+(other packages are the image check's). The tools on `PATH` must be GNU `as`
 and `ld`, and `llvm-objdump` and `llvm-readobj` from LLVM 15.
 
 **Cost** (`docs/soundness.md`, Q19). The reader is one process per library, on every build, and
