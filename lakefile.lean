@@ -787,12 +787,22 @@ script asm_extern_imagecheck (args) do
 /-! ## Logical replay
 
 `lake run asm_extern_replay [MODULE…]` re-runs kernel type checking on the dependency closure of
-every theorem named `…._asm_verified` in the given modules, against the pinned trusted modules
-(`Init`, `Std`, `Lean`, `Kraken`, `AsmExternal`), one process per module. The pinned modules are
-loaded from the toolchain and the build directories of the `Kraken` and `asm_external` packages,
-not through `LEAN_PATH`. Without arguments, it checks every module of the root package that has
-been built, except those under `AsmExternal`, so run it after `lake build`. Each module's replay
-record is written to `.lake/build/asm_extern/replay/<module>.json`. See
+the certificates of the given modules, against the pinned trusted modules (`Init`, `Std`, `Lean`,
+`Kraken`, `AsmExternal`), one process per module. The certificates are those the reader's
+inventory of the module's library lists (the `asm_extern.read` facet, run afresh), not theorems
+selected by name, and the `.olean` files replayed must be the ones the reader read. The pinned
+modules are loaded from the toolchain and the build directories of the `Kraken` and
+`asm_external` packages, not through `LEAN_PATH`. Without arguments, it checks every module of the
+root package that has been built, except those under `AsmExternal`, so run it after `lake build`.
+Each module's replay record is written to `.lake/build/asm_extern/replay/<module>.json`.
+
+`lake run asm_extern_replay --image TARGET…` replays an image-checked image (after `lake run
+asm_extern_imagecheck TARGET`): it requires the checked image to still have the digest of its image
+record, and the inventory of the image check's reader run to still have its digest, and replays
+every module with a routine in that inventory, with exactly the inventory's certificates and
+against the `.olean` files that run read. It then writes `replay.json` beside the image record:
+the image's ELF digest, the digests of the image record, the inventory and each replay record,
+and the status `replay-checked` (`docs/soundness.md` §1, §5.5). See
 `AsmExternalTools/Replay.lean`.
 -/
 
@@ -801,36 +811,131 @@ lean_exe asm_extern_replay_exe where
   exeName := "asm_extern_replay"
   root := `AsmExternalTools.Replay
 
+/-- The SHA-256 of a file, by `sha256sum`. -/
+def sha256Of (f : FilePath) : IO String := do
+  let out ← IO.Process.output { cmd := "sha256sum", args := #[f.toString] }
+  unless out.exitCode == 0 do throw <| IO.userError s!"sha256sum failed on {f}: {out.stderr}"
+  return (out.stdout.splitOn " ").headD ""
+
+/-- The image mode of `asm_extern_replay`, for the image of `t`: the modules to replay with the
+inventory, and a function writing the image's replay record from the per-module records. -/
+def imageReplayPlan (ws : Workspace) (t : String) :
+    IO (FilePath × Array Lean.Name × (Array (Lean.Name × FilePath) → IO FilePath)) := do
+  let fail {α} (m : String) : IO α := throw <| IO.userError s!"asm_extern_replay: `{t}`: {m}"
+  let dir := ws.root.buildDir / "asm_extern" / "image" / t.replace ":" "_"
+  let recFile := dir / "image.json"
+  unless ← recFile.pathExists do
+    fail s!"no image record {recFile}; run `lake run asm_extern_imagecheck {t}` first"
+  let parse (f : FilePath) : IO Lean.Json := do
+    match Lean.Json.parse (← IO.FS.readFile f) with
+    | .ok j => pure j
+    | .error e => fail s!"{f} is not JSON: {e}"
+  let ofE {α} (x : Except String α) : IO α := match x with
+    | .ok a => pure a
+    | .error e => fail s!"the image record: {e}"
+  let recSha ← sha256Of recFile
+  let rec_ ← parse recFile
+  let (image, imageSha, scan, invSha, routines) ← ofE do
+    unless (← rec_.getObjValAs? String "schema") == "asm_extern.image" &&
+      (← rec_.getObjValAs? Nat "version") == 1 &&
+      (← rec_.getObjValAs? String "status") == "image-checked" do
+      throw "not an image-checked record, version 1"
+    let link ← rec_.getObjVal? "link"
+    let rs := (← (← rec_.getObjVal? "routines").getArr?) ++
+      (← (← rec_.getObjVal? "discarded").getArr?)
+    let rs ← rs.mapM fun r => do
+      return ((← r.getObjValAs? String "symbol" : String),
+        (← r.getObjValAs? String "certificate" : String), (← r.getObjValAs? String "typeHash" : String))
+    return ((← rec_.getObjValAs? String "image" : String), (← rec_.getObjValAs? String "sha256" : String),
+      (← link.getObjValAs? String "scan" : String),
+      (← link.getObjValAs? String "scanInventorySha256" : String), rs)
+  unless (← sha256Of image) == imageSha do
+    fail s!"the image {image} no longer has the digest its image record lists"
+  let invFile := FilePath.mk scan / "inventory.json"
+  unless (← sha256Of invFile) == invSha do
+    fail s!"the inventory {invFile} no longer has the digest the image record lists"
+  let inv ← parse invFile
+  let invRoutines ← ofE do
+    (← (← inv.getObjVal? "routines").getArr?).mapM fun r => do
+      return ((← r.getObjValAs? String "symbol" : String),
+        (← decodeName (← r.getObjVal? "certificate")).toString,
+        (← r.getObjValAs? String "typeHash" : String), ← decodeName (← r.getObjVal? "module"))
+  -- The image's routines, retained or discarded, are exactly the inventory's.
+  let sort (a : Array (String × String × String)) := a.qsort (·.1 < ·.1)
+  unless sort routines == sort (invRoutines.map fun (s, c, h, _) => (s, c, h)) do
+    fail "the routines of the image record are not those of its inventory"
+  let mods := invRoutines.foldl (init := #[]) fun acc (_, _, _, m) =>
+    if acc.contains m then acc else acc.push m
+  let finish (records : Array (Lean.Name × FilePath)) : IO FilePath := do
+    let mut ms := #[]
+    for (m, f) in records do
+      ms := ms.push <| Lean.Json.mkObj [("module", encodeName m), ("record", f.toString),
+        ("sha256", ← sha256Of f)]
+    let out := dir / "replay.json"
+    let j := Lean.Json.mkObj [("schema", "asm_extern.image-replay"), ("version", (1 : Nat)),
+      ("name", t), ("image", image), ("sha256", imageSha),
+      ("imageRecord", Lean.Json.mkObj [("path", recFile.toString), ("sha256", recSha)]),
+      ("inventory", Lean.Json.mkObj [("path", invFile.toString), ("sha256", invSha)]),
+      ("modules", Lean.Json.arr ms), ("status", "replay-checked")]
+    IO.FS.writeFile out (j.pretty ++ "\n")
+    return out
+  return (invFile, mods, finish)
+
 /-- Replay the certificates of the given modules (default: every built module of the root
-package) against the pinned modules, one process per module. -/
+package), or of the given image-checked images (`--image`), against the pinned modules, one
+process per module. -/
 script asm_extern_replay (args) do
   let ws ← getWorkspace
   let pkg ← findAsmPackage ws
   let some exe := pkg.findLeanExe? `asm_extern_replay_exe
     | error "asm_extern_replay: the package `asm_external` has no `asm_extern_replay` executable"
-  let mods ← if args.isEmpty then do
-      -- Every module of the root package that has been built (other than `AsmExternal` itself).
-      let dir := ws.root.leanLibDir
-      let files ← if ← dir.pathExists then dir.walkDir else pure #[]
-      let mut mods := #[]
-      for f in files do
-        unless f.extension == some "olean" do continue
-        let some rel := (f.withExtension "").toString.dropPrefix? (dir.toString ++ "/") | continue
-        let m := (rel.toString.splitOn "/").foldl Lean.Name.str .anonymous
-        if (`AsmExternal).isPrefixOf m then continue
-        let some mod := ws.findModule? m | continue
-        unless mod.pkg.baseName == ws.root.baseName && (← mod.leanFile.pathExists) do continue
-        mods := mods.push m
-      pure (mods.qsort (·.toString < ·.toString))
-    else pure (args.map String.toName).toArray
+  let images := if args.head? == some "--image" then args.tail else []
+  if args.head? == some "--image" && images.isEmpty then
+    IO.eprintln "usage: lake run asm_extern_replay [MODULE…] | --image TARGET…"
+    return 2
+  -- The modules, each with the inventory it is replayed against, and per image, how to finish.
+  let mut jobs : Array (Lean.Name × FilePath × FilePath) := #[]
+  let mut finishers := #[]
+  let mut libMods := #[]
+  if images.isEmpty then
+    let mods ← if args.isEmpty then do
+        -- Every module of the root package that has been built (other than `AsmExternal`).
+        let dir := ws.root.leanLibDir
+        let files ← if ← dir.pathExists then dir.walkDir else pure #[]
+        let mut mods := #[]
+        for f in files do
+          unless f.extension == some "olean" do continue
+          let some rel := (f.withExtension "").toString.dropPrefix? (dir.toString ++ "/") | continue
+          let m := (rel.toString.splitOn "/").foldl Lean.Name.str .anonymous
+          if (`AsmExternal).isPrefixOf m then continue
+          let some mod := ws.findModule? m | continue
+          unless mod.pkg.baseName == ws.root.baseName && (← mod.leanFile.pathExists) do continue
+          mods := mods.push m
+        pure (mods.qsort (·.toString < ·.toString))
+      else pure (args.map String.toName).toArray
+    for m in mods do
+      let some mod := ws.findModule? m | error s!"asm_extern_replay: unknown module `{m}`"
+      libMods := libMods.push mod
+  else
+    for t in images do
+      let (inv, mods, finish) ← imageReplayPlan ws t
+      let base := ws.root.buildDir / "asm_extern" / "image" / t.replace ":" "_" / "replay"
+      for m in mods do
+        jobs := jobs.push (m, inv, base / s!"{m}.json")
+      finishers := finishers.push (t, mods, finish)
   let mut targets := #[]
-  for m in mods ++ #[`Kraken, `AsmExternal] do
+  for m in jobs.map (·.1) ++ #[`Kraken, `AsmExternal] do
     let some mod := ws.findModule? m | error s!"asm_extern_replay: unknown module `{m}`"
     targets := targets.push mod
-  let exeFile ← runBuild (cfg := { verbosity := .quiet }) do
+  let (exeFile, invs) ← runBuild (cfg := { verbosity := .quiet }) do
     let exeJob ← exe.fetch
-    let artJobs ← targets.mapM (·.elabArts.fetch)
-    return exeJob.mix (Job.mixArray artJobs) |>.map fun _ => exe.file
+    let artJobs ← (targets ++ libMods).mapM (·.elabArts.fetch)
+    -- The inventory of each module's library, run afresh.
+    let invJobs ← libMods.mapM fun m => (m.lib.facet `asm_extern.read).fetch
+    return exeJob.mix (Job.mixArray artJobs) |>.zipWith (fun _ invs => (exe.file, invs))
+      (Job.collectArray invJobs)
+  for (m, inv) in libMods.zip invs do
+    jobs := jobs.push (m.name, inv, ws.root.buildDir / "asm_extern" / "replay" / s!"{m.name}.json")
   -- The pinned modules are loaded from these locations only, not through `LEAN_PATH`.
   let mut base := #[]
   let some kraken := ws.findPackageByName? `Kraken
@@ -840,19 +945,23 @@ script asm_extern_replay (args) do
   let sysroot := ws.lakeEnv.lean.sysroot
   let env ← getAugmentedEnv
   let mut failed := #[]
-  for m in mods do
-    let record := ws.root.buildDir / "asm_extern" / "replay" / s!"{m}.json"
+  for (m, inv, record) in jobs do
     let args := #["--sysroot", sysroot.toString] ++ base ++
-      #["--record", record.toString, m.toString]
+      #["--inventory", inv.toString, "--record", record.toString, m.toString]
     let out ← IO.Process.output { cmd := exeFile.toString, args, env }
     IO.print out.stdout
     IO.eprint out.stderr
     unless out.exitCode == 0 do failed := failed.push m
-  if failed.isEmpty then
-    IO.println s!"asm_extern_replay: {mods.size} module(s) replayed"
-    return 0
-  IO.eprintln s!"asm_extern_replay: replay failed for {failed.toList}"
-  return 1
+  unless failed.isEmpty do
+    IO.eprintln s!"asm_extern_replay: replay failed for {failed.toList}"
+    return 1
+  for (t, mods, finish) in finishers do
+    let out ← finish (mods.map fun m =>
+      (m, ws.root.buildDir / "asm_extern" / "image" / t.replace ":" "_" / "replay" / s!"{m}.json"))
+    IO.println s!"asm_extern_replay: `{t}` is replay-checked: {mods.size} module(s) with routines \
+      replayed against the pinned modules, with the image's inventory; the record is {out}"
+  IO.println s!"asm_extern_replay: {jobs.size} module(s) replayed"
+  return 0
 
 /-! ## Tests: proved examples, `#guard_msgs` rejection tests, and an executable that runs them -/
 

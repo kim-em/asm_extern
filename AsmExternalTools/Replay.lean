@@ -11,10 +11,10 @@ import Lean.Data.Json
 # `asm_extern_replay`: logical replay of certificates against the pinned modules
 
 ```
-asm_extern_replay --sysroot DIR --base DIR… [--record FILE] MODULE
+asm_extern_replay --sysroot DIR --base DIR… --inventory FILE [--record FILE] MODULE
 ```
 
-re-checks, in the kernel, the theorems named `…._asm_verified` defined in `MODULE`
+re-checks, in the kernel, the certificates that the reader's inventory `FILE` lists for `MODULE`
 (`docs/soundness.md`, §5.5):
 
 1. It builds a *base environment* by importing only the pinned trusted modules, `Init`, `Std`,
@@ -27,28 +27,32 @@ re-checks, in the kernel, the theorems named `…._asm_verified` defined in `MOD
    `.olean` parts (the main file and its `.server` and `.private` parts, as Lean finds them, each
    with symbolic links resolved) as in the base. So the target cannot bring its own copy of a
    pinned module.
-3. It collects the dependency closure of each such theorem: the constants used by types and
+3. It takes the certificates from the inventory (`asm_extern_read`'s, of a library or of a linked
+   image), not by their name: `MODULE` must be one the reader audited, each certificate the
+   inventory lists for it must be a theorem of `MODULE` whose type has the hash the inventory
+   records, and a theorem of `MODULE` named `…._asm_verified` that the inventory does not list is
+   an error. Every `.olean` part of the target outside the toolchain must be one the inventory
+   lists, with the same SHA-256: so the replayed modules are the ones the reader read.
+4. It collects the dependency closure of each certificate: the constants used by types and
    values, plus each inductive's constructors and recursors. A closure constant that is in the
    base environment must be *identical* to the base one. Every other closure constant is replayed
    into the base environment with `Environment.replay`, the kernel replay of the toolchain's
    `leanchecker`.
-4. On the resulting kernel environment, it walks each theorem's closure again (no precomputed
+5. On the resulting kernel environment, it walks each theorem's closure again (no precomputed
    summaries), checks that the theorem states `AsmExternal.Certified`, and requires that the only
    axioms are `propext`, `Classical.choice` and `Quot.sound`.
-5. With `--record FILE`, it writes a replay record: the theorem names, a hash of each theorem's
-   type (`Expr.hash`), the toolchain's version and commit (which identify the toolchain's own
-   `.olean` files, those under the sysroot, under the assumption that the installation is not
-   modified), and the path and SHA-256 of every other `.olean` part loaded into the base or the
-   target.
+6. With `--record FILE`, it writes a replay record: the inventory and its SHA-256, the
+   certificate names, a hash of each certificate's type (`Expr.hash`), the toolchain's version and
+   commit, and the path and SHA-256 of every `.olean` part loaded into the base or the target, the
+   toolchain's own included.
 
 What this removes is one specific trust: that no declaration in a certificate's closure skipped
 kernel checking (for example under `debug.skipKernelTC`). A declaration that skipped its check
-and is ill-typed is rejected. It is *theorem replay*: it selects theorems by the `_asm_verified`
-suffix and checks their kernel validity and axioms only. It does not check that the attribute
-produced them, that their statement has the canonical shape the attribute generates (a literal
-program, the canonical instance), or that they correspond to the assembly actually linked: those
-are the reader's checks (`asm_extern_read`, run by the build) and the image binding of PR 1f. Run it as one process per module
-(`lake run asm_extern_replay` does).
+and is ill-typed is rejected. It checks kernel validity and axioms only. That the certificates
+have the canonical shape the attribute generates is the reader's check, and that they are the
+ones of the assembly actually linked is the image check's; `lake run asm_extern_replay --image`
+binds the records to an image-checked image (its inventory, `.olean` digests and ELF digest). Run
+it as one process per module (`lake run asm_extern_replay` does).
 -/
 
 open Lean
@@ -100,15 +104,19 @@ def isWithin (root p : System.FilePath) : Bool :=
 
 /-- SHA-256 digests of `files`, computed by `sha256sum`. -/
 def sha256 (files : Array System.FilePath) : IO (Array (System.FilePath × String)) := do
-  if files.isEmpty then return #[]
-  let out ← IO.Process.output { cmd := "sha256sum", args := files.map (·.toString) }
-  unless out.exitCode == 0 do throw <| .userError s!"sha256sum failed: {out.stderr}"
-  let lines := (out.stdout.splitOn "\n").filter (· ≠ "")
-  unless lines.length == files.size do throw <| .userError "sha256sum: unexpected output"
-  return files.zip ((lines.map fun l => (l.splitOn " ").headD "").toArray)
+  let mut out := #[]
+  for i in [0:(files.size + 499) / 500] do
+    let chunk := files.extract (500 * i) (500 * i + 500)
+    let r ← IO.Process.output { cmd := "sha256sum", args := chunk.map (·.toString) }
+    unless r.exitCode == 0 do throw <| .userError s!"sha256sum failed: {r.stderr}"
+    let lines := (r.stdout.splitOn "\n").filter (· ≠ "")
+    unless lines.length == chunk.size do throw <| .userError "sha256sum: unexpected output"
+    out := out ++ chunk.zip ((lines.map fun l => (l.splitOn " ").headD "").toArray)
+  return out
 
 structure Options where
   record : Option System.FilePath := none
+  inventory : Option System.FilePath := none
   sysroot : Option System.FilePath := none
   base : Array System.FilePath := #[]
   module : Option Name := none
@@ -116,6 +124,7 @@ structure Options where
 def parseArgs : List String → Options → Except String Options
   | [], o => pure o
   | "--record" :: f :: rest, o => parseArgs rest { o with record := some f }
+  | "--inventory" :: f :: rest, o => parseArgs rest { o with inventory := some f }
   | "--sysroot" :: d :: rest, o => parseArgs rest { o with sysroot := some d }
   | "--base" :: d :: rest, o => parseArgs rest { o with base := o.base.push d }
   | m :: rest, o =>
@@ -124,7 +133,7 @@ def parseArgs : List String → Options → Except String Options
     else parseArgs rest { o with module := some m.toName }
 
 def usage : String :=
-  "usage: asm_extern_replay --sysroot DIR --base DIR... [--record FILE] MODULE"
+  "usage: asm_extern_replay --sysroot DIR --base DIR... --inventory FILE [--record FILE] MODULE"
 
 /-- The canonical `.olean` parts of every module of `env`, as found in the current search path. -/
 def oleanFiles (env : Environment) : IO (Std.HashMap Name (Array System.FilePath)) := do
@@ -133,9 +142,49 @@ def oleanFiles (env : Environment) : IO (Std.HashMap Name (Array System.FilePath
     files := files.insert m (← oleanParts (← findOLean m))
   return files
 
+/-- A name, as the reader encodes it (`AsmExternal.Manifest.encName`). -/
+def decName (j : Json) : Except String Name := do
+  (← j.getArr?).foldlM (init := .anonymous) fun n c => do
+    match c with
+    | .str s => pure (n.str s)
+    | _ =>
+      let some k := (← c.getObjValAs? String "num").toNat? | throw "bad name component"
+      pure (n.num k)
+
+/-- What the inventory says about `mod`: whether the reader audited it, the certificates it lists
+for it (with their type hashes), and the digest of every `.olean` part the reader read, by
+canonical path. -/
+def readInventory (file : System.FilePath) (mod : Name) :
+    IO (Bool × Array (Name × String) × Std.HashMap System.FilePath String) := do
+  let j ← IO.ofExcept <| Json.parse (← IO.FS.readFile file)
+  let r : Except String _ := do
+    unless (← j.getObjValAs? String "schema") == "asm_extern.inventory" &&
+      (← j.getObjValAs? Nat "version") == 2 do throw "not an inventory, version 2"
+    let audited ← (← (← j.getObjVal? "records").getArr?).anyM fun r => do
+      return (← decName (← r.getObjVal? "module")) == mod
+    let certs ← (← (← j.getObjVal? "routines").getArr?).filterMapM fun r => do
+      if (← decName (← r.getObjVal? "module")) == mod then
+        return some (← decName (← r.getObjVal? "certificate"), ← r.getObjValAs? String "typeHash")
+      else return none
+    let imports ← (← (← j.getObjVal? "imports").getArr?).mapM fun i => do
+      return ((← i.getObjValAs? String "path" : String), (← i.getObjValAs? String "sha256" : String))
+    return (audited, certs, imports)
+  let (audited, certs, imports) ← IO.ofExcept (r.mapError (s!"the inventory {file}: " ++ ·))
+  let mut digests := {}
+  for (p, d) in imports do
+    digests := digests.insert (← IO.FS.realPath p) d
+  return (audited, certs, digests)
+
 unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
   let some sysroot := opts.sysroot
     | throw <| .userError s!"the toolchain is not given (--sysroot)\n{usage}"
+  let some invFile := opts.inventory
+    | throw <| .userError s!"the reader's inventory is not given (--inventory)\n{usage}"
+  let invSha := ((← sha256 #[invFile]).map (·.2))[0]!
+  let (audited, listed, invDigests) ← readInventory invFile mod
+  unless audited do
+    IO.eprintln s!"asm_extern_replay: {mod} is not a module that the inventory {invFile} audited"
+    return 1
   if opts.base.isEmpty then
     throw <| .userError s!"no pinned package build directories are given (--base)\n{usage}"
   -- The base: the pinned modules, from the toolchain and the given directories only.
@@ -156,14 +205,46 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
           {b}"
         mismatched := mismatched + 1
   if mismatched > 0 then return 1
+  -- The target's `.olean` parts outside the toolchain are the ones the reader read.
+  let libDir ← IO.FS.realPath (← getLibDir sysroot)
+  let outside := (targetFiles.toArray.flatMap (·.2)).filter (!isWithin libDir ·)
+  for (p, d) in ← sha256 outside do
+    match invDigests[p]? with
+    | some d' =>
+      unless d == d' do
+        IO.eprintln s!"asm_extern_replay: {mod}: {p} is not the file the reader read (its SHA-256 \
+          was {d'} for the inventory, and is {d} now)"
+        mismatched := mismatched + 1
+    | none =>
+      IO.eprintln s!"asm_extern_replay: {mod}: {p} is not among the files the inventory lists"
+      mismatched := mismatched + 1
+  if mismatched > 0 then return 1
   let some idx := target.getModuleIdx? mod
     | throw <| .userError s!"module {mod} not found"
-  -- The certificates defined in the module.
-  let certs := target.constants.map₁.fold (init := #[]) fun acc n _ =>
+  -- The certificates: the inventory's, and no other theorem of the module with the name.
+  let mut failures := 0
+  for (c, h) in listed do
+    match target.find? c with
+    | some (.thmInfo t) =>
+      unless target.getModuleIdxFor? c == some idx do
+        IO.eprintln s!"asm_extern_replay: the certificate `{c}` is not defined in {mod}"
+        failures := failures + 1
+      unless toString t.type.hash == h do
+        IO.eprintln s!"asm_extern_replay: the type of `{c}` does not have the hash the inventory \
+          records"
+        failures := failures + 1
+    | _ =>
+      IO.eprintln s!"asm_extern_replay: the inventory lists `{c}`, which is not a theorem of {mod}"
+      failures := failures + 1
+  let certs := listed.map (·.1)
+  let named := target.constants.map₁.fold (init := #[]) fun acc n _ =>
     if n.isStr && n.getString! == "_asm_verified" && target.getModuleIdxFor? n == some idx then
       acc.push n else acc
-  let certs := certs.qsort (·.toString < ·.toString)
-  let mut failures := 0
+  for n in named do
+    unless certs.contains n do
+      IO.eprintln s!"asm_extern_replay: `{n}` of {mod} is not a certificate of the inventory"
+      failures := failures + 1
+  if failures > 0 then return 1
   let mut newConstants : Std.HashMap Name ConstantInfo := {}
   let mut closureSize := 0
   for c in certs do
@@ -207,22 +288,21 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
   IO.println s!"asm_extern_replay: {mod}: {certs.size} certificate(s), {newConstants.size} \
     constants replayed against the pinned modules ({closureSize} in the closures)"
   if let some file := opts.record then
-    -- The toolchain's own modules are identified by the toolchain's version and commit; every
-    -- other `.olean` part is hashed.
-    let libDir ← IO.FS.realPath libDir
+    -- Every `.olean` part loaded, the toolchain's included, is hashed.
     let mut files := baseFiles
     for (m, f) in targetFiles do files := files.insert m f
     let mods := files.toArray.qsort (·.1.toString < ·.1.toString)
     let mut oleans := #[]
     let mut toolchainModules := 0
-    for (m, f) in mods do
-      let parts := f
-      if parts.all (isWithin libDir ·) then
-        toolchainModules := toolchainModules + 1
-        continue
-      let parts ← sha256 parts
+    let digests : Std.HashMap System.FilePath String :=
+      .ofList (← sha256 (mods.flatMap (·.2))).toList
+    for (m, parts) in mods do
+      let toolchain := parts.all (isWithin libDir ·)
+      if toolchain then toolchainModules := toolchainModules + 1
+      let parts := parts.map fun p => (p, digests.getD p "")
       oleans := oleans.push <| Json.mkObj [("module", toJson m.toString),
         ("base", toJson (baseFiles.contains m)), ("target", toJson (targetFiles.contains m)),
+        ("toolchain", toJson toolchain),
         ("parts", toJson (parts.map fun (p, h) => Json.mkObj
           [("path", toJson p.toString), ("sha256", toJson h)]))]
     let toolchain := Json.mkObj [("version", toJson Lean.versionString),
@@ -231,8 +311,10 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
       ("modules", toJson toolchainModules)]
     let certJson := certs.map fun c => Json.mkObj [("name", toJson c.toString),
       ("typeHash", toJson (toString ((target.find? c).map (·.type.hash)).get!))]
-    let record := Json.mkObj [("schema", "asm_extern.replay"), ("version", 2),
-      ("module", toJson mod.toString), ("pinned", toJson (pinnedModules.map (·.toString))),
+    let record := Json.mkObj [("schema", "asm_extern.replay"), ("version", 3),
+      ("module", toJson mod.toString),
+      ("inventory", Json.mkObj [("path", toJson invFile.toString), ("sha256", toJson invSha)]),
+      ("pinned", toJson (pinnedModules.map (·.toString))),
       ("certificates", toJson certJson), ("toolchain", toolchain), ("oleans", toJson oleans)]
     if let some dir := file.parent then IO.FS.createDirAll dir
     IO.FS.writeFile file (record.pretty ++ "\n")
