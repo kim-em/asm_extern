@@ -16,6 +16,7 @@ import AsmExternalTests.Freeze
 import AsmExternalTests.RoundTrip
 import AsmExternalTests.Include
 import AsmExternalTests.Manifest
+import AsmExternalTests.USizeRoutines
 
 /-! # Runs the linked assembly and checks its results
 
@@ -58,6 +59,16 @@ def main : IO UInt32 := do
   check "computedIdent 0xFFFFFFFFFFFFFFFF" (Subset.computedIdent 0xFFFFFFFFFFFFFFFF)
     0xFFFFFFFFFFFFFFFF
   check "clangFile 0x8000000000000000" (Include.clangFile 0x8000000000000000) 0x8000000000000000
+  -- `USize` with bit 63 set, in an argument and in the result (`docs/soundness.md` §13).
+  check "usizeXor 0x8000000000000005 3" (USizeRoutines.usizeXor 0x8000000000000005 3)
+    0x8000000000000006
+  check "usizeXor 0xFFFFFFFFFFFFFFFF 0x7FFFFFFFFFFFFFFF"
+    (USizeRoutines.usizeXor 0xFFFFFFFFFFFFFFFF 0x7FFFFFFFFFFFFFFF) 0x8000000000000000
+  check "usizeXor 0x0123456789ABCDEF 0" (USizeRoutines.usizeXor 0x0123456789ABCDEF 0)
+    0x0123456789ABCDEF
+  check "usizeToUInt64 0x8000000000000001" (USizeRoutines.usizeToUInt64 0x8000000000000001)
+    0x8000000000000001
+  check "usizeZero 0x8000000000000000" (USizeRoutines.usizeZero 0x8000000000000000) 0
   let n ← failures.get
   if n == 0 then
     IO.println "all checks passed"

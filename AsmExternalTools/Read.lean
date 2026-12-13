@@ -230,6 +230,7 @@ def impureCType? : Expr → Option String
   | .const ``UInt16 [] => some "uint16_t"
   | .const ``UInt32 [] => some "uint32_t"
   | .const ``UInt64 [] => some "uint64_t"
+  | .const ``USize [] => some "size_t"
   | _ => none
 
 /-- The first directive at which two programs differ. -/

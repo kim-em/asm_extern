@@ -37,9 +37,11 @@ In the order of `docs/soundness.md` §12, it checks that:
 3. kernel checking is not disabled;
 4. `foo_spec` depends only on `propext`, `Classical.choice` and `Quot.sound`;
 5. `foo` is defined as a constant `P` (the *prototype*, up to eta), whose type is supported
-   (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool`; one to six arguments, since a nullary extern
-   is declared as a C variable); the spec's type and calling-convention instance are the canonical
-   ones for `foo`'s type, and `f` is definitionally equal to `foo`;
+   (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool`, `USize`; one to six arguments, since a nullary
+   extern is declared as a C variable; `USize` only when the elaborating Lean reports
+   `System.Platform.numBits = 64`, `docs/soundness.md` §2.4); the spec's type and
+   calling-convention instance are the canonical ones for `foo`'s type, and `f` is definitionally
+   equal to `foo`;
 6. neither `foo` nor `P` has a compiler override visible here: `@[implemented_by]`, `@[extern]`,
    `@[export]`, or a `@[csimp]` lemma whose left-hand side it is. This is hygiene, not part of the
    guarantee (`docs/soundness.md` §1, §12): a module compiled later can still add one.
@@ -123,6 +125,12 @@ meta register_option asm_extern.testing.skipPrototypeOverrideCheck : Bool := {
     (`docs/soundness.md` §12, check 6)"
 }
 
+meta register_option asm_extern.testing.assume32Bit : Bool := {
+  defValue := false
+  descr := "(testing) treat the elaborating platform as 32-bit, so that a `USize` signature is \
+    refused (`docs/soundness.md` §2.4). It can only make the attribute stricter"
+}
+
 meta register_option asm_extern.testing.recordPrototype : String := {
   defValue := ""
   descr := "(testing) record this name, rather than the definition's value, as the prototype"
@@ -137,7 +145,23 @@ meta def scalarOf? (ty : Expr) : MetaM (Option Manifest.Scalar) := do
   | .const n [] => return Manifest.Scalar.ofLeanName? n
   | _ => return none
 
-meta def supported : String := "UInt8, UInt16, UInt32, UInt64, Bool"
+meta def supported : String := "UInt8, UInt16, UInt32, UInt64, Bool, USize"
+
+/-- The platform width that the elaborating Lean reports (`System.Platform.numBits`, computed by
+the runtime), or 32 under `asm_extern.testing.assume32Bit`. -/
+meta def platformBits : MetaM Nat := do
+  if asm_extern.testing.assume32Bit.get (← getOptions) then return 32
+  return System.Platform.numBits
+
+/-- `USize` is accepted only on a 64-bit platform (`docs/soundness.md` §2.4): its canonical
+encoding is the zero extension to 64 bits, which covers every register value only when
+`System.Platform.numBits = 64` (`usize_toUInt64_surj`). -/
+meta def checkUSizePlatform (decl : Name) (sig : Manifest.Signature) : MetaM Unit := do
+  unless sig.result == .usize || sig.params.any (·.ty == .usize) do return
+  let bits ← platformBits
+  unless bits == 64 do
+    throwError "asm_extern: `{decl}` has `USize` in its signature, but this Lean reports \
+      `System.Platform.numBits = {bits}`; `USize` is supported only where it is 64 bits wide"
 
 /-- The expected signature of a declaration of type `ty` (`docs/soundness.md` §10), and the binder
 names. A parameter is borrowed exactly when its binder type is marked `@&`. -/
@@ -288,6 +312,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   if sig.params.size > 6 then
     throwError "asm_extern: `{decl}` takes {sig.params.size} integer arguments; at most 6 are \
       passed in registers"
+  checkUSizePlatform decl sig
   let some protoInfo := env.find? proto | throwError "asm_extern: unknown constant `{proto}`"
   unless ← isDefEq protoInfo.type info.type do
     throwError "asm_extern: the prototype `{proto}` of `{decl}` has type{indentExpr protoInfo.type}\n\

@@ -87,6 +87,11 @@ jobs:
           grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_external/asm_extern_demo/replay.json
           .lake/build/asm_extern/image/exe/asm_external/asm_extern_demo/elf/asm_extern_demo
 
+      # The `USize` routines of the checked test executable (docs/soundness.md §13): retained in
+      # the image, and a caller prototype over `uint64_t` rather than `size_t` is rejected.
+      - name: USize image fixtures
+        run: tests/usize/imagecheck.sh
+
       # The pinned modules are loaded from explicit locations: a copy of `AsmExternal` earlier in
       # `LEAN_PATH` must be rejected, not used as the base.
       - name: Replay rejects a shadowed pinned module

@@ -84,20 +84,26 @@ def leancAllowlist : Array String :=
     "-fno-omit-frame-pointer"]
 
 /-- Environment variables that change what the C compiler or the linker does without appearing
-in Lake's argument lists. The build fails if any is set. -/
+in Lake's argument lists, or (`LAKE_OVERRIDE_LEAN`) which Lean installation, and so which runtime,
+Lake selects instead of the one it is co-located with. The build fails if any is set. -/
 def compilerEnvVars : Array String :=
   #["LEAN_CC", "CCC_OVERRIDE_OPTIONS", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH",
     "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
-    "LIBRARY_PATH", "LEAN_AR"]
+    "LIBRARY_PATH", "LEAN_AR", "LAKE_OVERRIDE_LEAN"]
 
 /-- The configuration probe: compiled with the library's C flags, it fails unless the target is
-LP64 x86-64 Linux. -/
+LP64 x86-64 Linux with a 64-bit `size_t`. `size_t` is the type Lean's C uses for `USize`
+(`docs/soundness.md` §2.4, B7); it comes from `<stddef.h>`, as in `lean/lean.h`, which the probe
+then includes. (That `System.Platform.numBits` is 64 is checked separately, `checkConfig`.) -/
 def probeSource : String :=
-  "_Static_assert(sizeof(void*) == 8, \"asm_extern: pointers must be 64 bits\");\n\
-   _Static_assert(sizeof(__SIZE_TYPE__) == 8, \"asm_extern: size_t must be 64 bits\");\n\
+  "#include <stddef.h>\n\
+   #include <limits.h>\n\
+   _Static_assert(sizeof(void*) == 8, \"asm_extern: pointers must be 64 bits\");\n\
+   _Static_assert(sizeof(size_t) * CHAR_BIT == 64, \"asm_extern: size_t must be 64 bits\");\n\
    #if !defined(__x86_64__) || !defined(__linux__) || defined(_WIN32)\n\
    #error \"asm_extern: the target must be x86-64 Linux\"\n\
-   #endif\n"
+   #endif\n\
+   #include <lean/lean.h>\n"
 
 /-- The source of a module's object when it has no routines (`AsmExternal.Emit.emptySource`, which
 a lakefile cannot import): the stack note and the SHSTK property note of §9.5. -/
@@ -187,13 +193,23 @@ def checkConfig (lib : LeanLib) : JobM String := do
       error s!"asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of \
         library `{lib.name}`:\n{o.stderr}"
   | .error e => error s!"asm_extern: could not run `{lean.cc}`: {e}"
+  -- `System.Platform.numBits`, as the running Lake process's runtime reports it. That is the
+  -- runtime images link only when Lake is co-located with the selected Lean installation (Lake's
+  -- default for a toolchain; `LAKE_OVERRIDE_LEAN`, which selects another, is rejected below): `USize` is encoded as 64 bits (§2.4), which covers every register value
+  -- only at 64. `ASM_EXTERN_TESTING_ASSUME_32BIT` (testing) makes this check fail; it can only
+  -- make the build stricter.
+  let bits := if (← IO.getEnv "ASM_EXTERN_TESTING_ASSUME_32BIT").isSome then 32
+    else System.Platform.numBits
+  unless bits == 64 do
+    error s!"asm_extern: the toolchain's Lean runtime reports `System.Platform.numBits = {bits}`, \
+      but the supported configuration requires 64 (`USize` is passed as a 64-bit `size_t`)"
   -- Then the environment, and the compiler: the target and the probe are checked first, so that
   -- each has a fixture of its own.
   let set ← compilerEnvVars.filterM fun v => return (← IO.getEnv v).isSome
   unless set.isEmpty do
     error s!"asm_extern: the environment variables {", ".intercalate (set.toList.map (s!"`{·}`"))} \
-      must be unset (they change the C compiler's or the linker's behaviour outside Lake's \
-      arguments; checked: {" ".intercalate compilerEnvVars.toList})"
+      must be unset (they change the C compiler's or the linker's behaviour, or the Lean \
+      installation that Lake selects, outside Lake's arguments; checked: {" ".intercalate compilerEnvVars.toList})"
   if lean.customCc then
     error s!"asm_extern: the C compiler must be the toolchain's own, but it is `{lean.cc}`"
   -- The include path of the module's C job: Lake passes `-I` with the toolchain's include
@@ -248,7 +264,7 @@ def checkConfig (lib : LeanLib) : JobM String := do
         `{lines.headD ""}`, but the build requires {if t.startsWith "llvm" then
           s!"LLVM 15's `{t}`" else if t == "as" then "GNU as" else "GNU ld"}"
     tools := tools.push s!"{t}={path} ({" / ".intercalate (lines.take 2)})"
-  return s!"backend={lib.backend} cc={lean.cc} machine={machine} \
+  return s!"backend={lib.backend} cc={lean.cc} machine={machine} numBits={bits} \
     leancArgs={lib.leancArgs} weakLeancArgs={lib.weakLeancArgs} tools={tools}"
 
 /-- The directory of the reader's output for `lib`. -/

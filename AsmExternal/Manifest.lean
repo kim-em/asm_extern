@@ -36,36 +36,36 @@ public section
 
 namespace AsmExternal.Manifest
 
-/-- The scalar types of the integer profile (`docs/soundness.md` §10). `USize` is not accepted by
-the attribute yet. -/
+/-- The scalar types of the integer profile (`docs/soundness.md` §10). -/
 inductive Scalar
-  | uint8 | uint16 | uint32 | uint64 | bool
+  | uint8 | uint16 | uint32 | uint64 | bool | usize
   deriving DecidableEq, Repr, Inhabited
 
 namespace Scalar
 
-def all : List Scalar := [.uint8, .uint16, .uint32, .uint64, .bool]
+def all : List Scalar := [.uint8, .uint16, .uint32, .uint64, .bool, .usize]
 
 /-- The Lean type. -/
 def leanName : Scalar → Name
   | .uint8 => ``UInt8 | .uint16 => ``UInt16 | .uint32 => ``UInt32 | .uint64 => ``UInt64
-  | .bool => ``Bool
+  | .bool => ``Bool | .usize => ``USize
 
 /-- The C type that Lean's C backend uses (`EmitC`). -/
 def cType : Scalar → String
   | .uint8 => "uint8_t" | .uint16 => "uint16_t" | .uint32 => "uint32_t"
-  | .uint64 => "uint64_t" | .bool => "uint8_t"
+  | .uint64 => "uint64_t" | .bool => "uint8_t" | .usize => "size_t"
 
 /-- The type in the compiler's final (impure) signature: `Bool` is passed as `UInt8`. -/
 def impureName : Scalar → Name
   | .bool => ``UInt8
   | s => s.leanName
 
-/-- The canonical `SysVScalar` instance. -/
+/-- The canonical `SysVScalar` instance. For `USize` it is the zero extension to 64 bits
+(`docs/soundness.md` §2.4), so its width is the literal `64` at both platform widths. -/
 def inst : Scalar → Name
   | .uint8 => ``instSysVScalarUInt8 | .uint16 => ``instSysVScalarUInt16
   | .uint32 => ``instSysVScalarUInt32 | .uint64 => ``instSysVScalarUInt64
-  | .bool => ``instSysVScalarBool
+  | .bool => ``instSysVScalarBool | .usize => ``instSysVScalarUSize
 
 def ofLeanName? (n : Name) : Option Scalar := all.find? (·.leanName == n)
 

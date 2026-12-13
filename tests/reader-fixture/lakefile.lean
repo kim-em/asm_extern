@@ -34,6 +34,11 @@ lean_lib Ok where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
+lean_lib USizeOk where
+  roots := #[`Cases.USizeOk]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
 lean_lib JointFault where
   roots := #[`Cases.JointFault]
   nativeFacets := fun shouldExport =>
@@ -232,6 +237,24 @@ lean_lib ProbeM32 where
   roots := #[`Cases.ProbeM32]
   moreLeancArgs := if (get_config? cfg) == some "ProbeM32" then
     #["-m32"] else #[]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-- A `size_t` that is not 64 bits wide, with 64-bit pointers: caught by the probe's `size_t`
+assertion (before the allowlist). -/
+lean_lib ProbeSizeT where
+  roots := #[`Cases.ProbeSizeT]
+  moreLeancArgs := if (get_config? cfg) == some "ProbeSizeT" then
+    #["-D__SIZE_TYPE__=unsigned int"] else #[]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-- A `size_t` typedef that is 32 bits wide while `__SIZE_TYPE__` stays 64 bits (a `<stddef.h>`
+found first through `-I`): caught only by asserting on `size_t` itself, not on the macro. -/
+lean_lib ProbeTypedef where
+  roots := #[`Cases.ProbeTypedef]
+  moreLeancArgs := if (get_config? cfg) == some "ProbeTypedef" then
+    #["-I", (__dir__ / "NarrowSizeT").toString] else #[]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 

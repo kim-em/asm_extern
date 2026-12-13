@@ -18,7 +18,8 @@ restore() {
   for f in "${saved[@]}"; do
     [ -e "$work/saved/$f" ] && cp "$work/saved/$f" "$f"
   done
-  for f in "$lib/Ok.olean" "$lib/Ok.olean.private" "$ir/Ok.c" "$ir/Ok.c.hash"; do
+  for f in "$lib/Ok.olean" "$lib/Ok.olean.private" "$ir/Ok.c" "$ir/Ok.c.hash" "$ir/USizeOk.c" \
+      "$ir/USizeOk.c.hash"; do
     [ -e "$work/saved/$f" ] && cp "$work/saved/$f" "$f"
   done
   rm -rf "$work"
@@ -67,6 +68,8 @@ hash_of() { printf %s "$(lean --run lake_hash.lean "$1")"; }
 # `-R`: start from the default configuration (no `-K` option left by an earlier run).
 expect_ok Ok -R "$(facet Ok)"
 expect_ok AllowedFlags "$(facet AllowedFlags)"
+# `USize` (§2.4, §10): the final signature has `USize`, and the C prototype `size_t`.
+expect_ok USizeOk "$(facet USizeOk)"
 
 # --- Correspondence (§8.3) ----------------------------------------------------------------------
 expect_fail JointFault \
@@ -260,6 +263,17 @@ expect_fail C-prototype-twice 'asm_extern: Ok.c declares `asm_extern_Cases_Ok_f`
   "$(facet Ok)"
 cp "$work/saved/$ir/Ok.c" "$ir/Ok.c"; cp "$work/saved/$ir/Ok.c.hash" "$ir/Ok.c.hash"
 expect_ok Ok-restored "$(facet Ok)"
+# The same for a `USize` routine: its C prototype is over `size_t`, and `uint64_t` (the same width
+# on LP64, another C type) is not it.
+save "$ir/USizeOk.c"; save "$ir/USizeOk.c.hash"
+uproto='size_t asm_extern_Cases_USizeOk_f(size_t, size_t);'
+sed -i "s/^$uproto\$/uint64_t asm_extern_Cases_USizeOk_f(uint64_t, uint64_t);/" "$ir/USizeOk.c"
+hash_of "$ir/USizeOk.c" > "$ir/USizeOk.c.hash"
+expect_fail C-prototype-usize \
+  "asm_extern: the C prototype of \`asm_extern_Cases_USizeOk_f\` in USizeOk.c is \`uint64_t asm_extern_Cases_USizeOk_f(uint64_t, uint64_t);\`, but its final signature gives \`$uproto\`" \
+  "$(facet USizeOk)"
+cp "$work/saved/$ir/USizeOk.c" "$ir/USizeOk.c"; cp "$work/saved/$ir/USizeOk.c.hash" "$ir/USizeOk.c.hash"
+expect_ok USizeOk-restored "$(facet USizeOk)"
 
 # --- The reader: exact parts (§8.2) -------------------------------------------------------------
 # The reader is run directly on the facet's request, changed.
@@ -321,6 +335,24 @@ expect_fail WeakLink 'asm_extern: `weakLinkArgs` must be empty (library `WeakLin
 expect_fail ProbeM32 \
   'asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of library `ProbeM32`' \
   -R -K cfg=ProbeM32 "$(facet ProbeM32)"
+# A 32-bit `size_t` with 64-bit pointers: the probe's own `size_t` assertion (§2.4, B7).
+expect_fail ProbeSizeT 'asm_extern: size_t must be 64 bits' -R -K cfg=ProbeSizeT "$(facet ProbeSizeT)"
+grep -qF 'asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of library `ProbeSizeT`' \
+  "$work/ProbeSizeT.log" || { echo "FAIL: ProbeSizeT: not reported by the probe"; fail=1; }
+# A `size_t` typedef of 32 bits with `__SIZE_TYPE__` left at 64: an assertion on the macro would
+# pass, so this fails only because the probe asserts on `size_t` itself.
+expect_fail ProbeTypedef \
+  "static assertion failed due to requirement 'sizeof(unsigned int) * 8 == 64': asm_extern: size_t must be 64 bits" \
+  -R -K cfg=ProbeTypedef "$(facet ProbeTypedef)"
+# `LAKE_OVERRIDE_LEAN` makes Lake select another Lean installation than the one it is co-located
+# with, whose runtime the `numBits` check below would not measure.
+LAKE_OVERRIDE_LEAN=1 expect_fail LakeOverrideLean \
+  'asm_extern: the environment variables `LAKE_OVERRIDE_LEAN` must be unset' -R "$(facet Ok)"
+# A runtime whose `System.Platform.numBits` is not 64, simulated (the variable can only make the
+# check fail).
+ASM_EXTERN_TESTING_ASSUME_32BIT=1 expect_fail NumBits \
+  'asm_extern: the toolchain'"'"'s Lean runtime reports `System.Platform.numBits = 32`, but the supported configuration requires 64' \
+  -R "$(facet Ok)"
 # A sibling library without the facet, with a macro that renames `Cases.Ok`'s routine in its own
 # callers: the check of library `Ok` covers it.
 expect_fail SiblingFlag \
@@ -343,8 +375,12 @@ chmod +x "$work/aarch64-cc"
 LEAN_CC="$work/aarch64-cc" expect_fail CrossTarget \
   'asm_extern: target `aarch64-unknown-linux-gnu` is not supported (x86-64 Linux LP64 SysV, C backend only)' \
   "$(facet Ok)"
-# Any `LEAN_CC`, even one for the right target; and options passed through the environment.
-LEAN_CC="$clang" expect_fail LeanCc 'asm_extern: the environment variables `LEAN_CC` must be unset' \
+# Any `LEAN_CC`, even one that runs the toolchain's own `leanc` (the right target, and the probe
+# compiles; `leanc` itself would run `LEAN_CC`, so the wrapper unsets it); and options passed
+# through the environment.
+printf '#!/bin/sh\nunset LEAN_CC\nexec "%s" "$@"\n' "$(lean --print-prefix)/bin/leanc" > "$work/leanc-cc"
+chmod +x "$work/leanc-cc"
+LEAN_CC="$work/leanc-cc" expect_fail LeanCc 'asm_extern: the environment variables `LEAN_CC` must be unset' \
   "$(facet Ok)"
 CCC_OVERRIDE_OPTIONS='+-Dasm_extern_Cases_Ok_f=other' expect_fail CccOverride \
   'asm_extern: the environment variables `CCC_OVERRIDE_OPTIONS` must be unset' "$(facet Ok)"
