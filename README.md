@@ -5,10 +5,11 @@ checks that the two agree. `asm_external` provides a checked replacement: write 
 x86-64 assembly, prove with [Kraken](https://github.com/AeneasVerif/kraken) that the assembly
 computes the Lean definition, and compiled code calls the assembly.
 
-**What is checked today is a theorem in Kraken's model about a literal program, a logical replay
-of its proof, and that the object file built for each routine encodes exactly that literal
-(object-checked). Nothing yet checks the linked executable**, so the guarantee does not yet
-extend to what a call in the final image runs (see [Status](#status)).
+**What `lake build` checks today is a theorem in Kraken's model about a literal program, and that
+the object file built for each routine encodes exactly that literal (object-checked), against the
+threat model of [`docs/soundness.md`](docs/soundness.md) §1.1. A separate command,
+`lake run asm_extern_replay`, replays the proofs. Nothing yet checks the linked executable**, so
+the guarantee does not yet extend to what a call in the final image runs (see [Status](#status)).
 
 ```lean
 def double_prototype (x : UInt64) : UInt64 := x + x
@@ -37,9 +38,14 @@ proof automation and documentation described in [PLAN.md](PLAN.md) are still to 
 tracked in [STATUS.md](STATUS.md), and branch dependencies in [DEPENDENCIES.md](DEPENDENCIES.md).
 
 The guarantee above is weaker today than the one PLAN.md describes. What holds now is a theorem
-in Kraken's model about a literal program, a logical replay of its proof, and an object check of
-each routine's object file against the literal of a certificate that the reader audited, built in
-the supported configuration. Nothing yet checks the linked image.
+in Kraken's model about a literal program; an object check, on every build, of each routine's
+object file against the literal of a certificate that the reader audited, built in the supported
+configuration; and, when you run it, a logical replay of the proofs. Nothing yet checks the linked
+image. The object check assumes, as the whole design does, the threat model of
+`docs/soundness.md` §1.1: arbitrary Lean and lakefile code and arbitrary state left in `.lake` are
+in scope, but a process that changes files while a build runs is not, and the `.olean` files Lake
+reports are taken to be the output of kernel-checked elaboration (the provenance row of the
+trusted base, which replay reduces).
 
 - **The statement is bounded and non-vacuous in the model.** The stack budget is part of
   `Implements` (`Implements (stack := d) prog entry f`, with `d ≤ 128`, the red zone), and
@@ -77,19 +83,28 @@ the supported configuration. Nothing yet checks the linked image.
   what is linked (PR 1f).
 - **Object-checked.** `@[asm_extern]` stores a manifest `foo._asm_manifest` (JSON: symbol,
   literal, signature, C prototype, prototype, emitted source, `include_asm` inputs) next to the
-  certificate. For each library, the `asm_extern.read` facet first checks the supported
-  configuration (below), then runs `asm_extern_read` on the exact `.olean` parts of every module.
-  The reader requires the extern registrations under the reserved prefix `asm_extern_`, the
-  certificates and the manifests to correspond one to one; requires each certificate's type to
-  be exactly the one rebuilt from its manifest, and its closure to use no axiom but `propext`,
-  `Classical.choice` and `Quot.sound`; checks the prototype, the extern entry and the compiler's
-  final signature; and writes, per routine, the certified literal. The `asm_extern.o` facet then
-  assembles the recorded source with GNU `as`, runs the object checker `asm_extern_objcheck`
-  (LLVM's disassembler) against the certified literal, which writes the evidence only after the
-  comparison succeeds, checks the C prototype in the module's C file, links the routine objects
-  with `ld -r` and records which member carries each routine. The attribute itself checks, in
-  advance, that the compiler will lower the declaration with the expected signature
-  (`compiler.ignoreBorrowAnnotation` is caught), and rejects nullary functions.
+  certificate. Both facets below run on every build and cache no check result, so nothing an
+  earlier build left in `.lake` is trusted. For each library, the `asm_extern.read` facet first
+  checks the supported configuration (below), then runs `asm_extern_read` (this package's, not a
+  same-named target elsewhere) on the exact `.olean` parts of every module of the library and of
+  every module they import outside the toolchain, each checked against Lake's hash for that build,
+  with no `LEAN_PATH` lookup. The reader requires the extern registrations under the reserved
+  prefix `asm_extern_` (every extern symbol a canonical C identifier, no exported name under the
+  prefix), the certificates and the manifests to correspond one to one; requires each
+  certificate's type to be exactly the one rebuilt from its manifest, and its closure to use no
+  axiom but `propext`, `Classical.choice` and `Quot.sound`; checks the prototype, the extern
+  entry, the declared borrow bits, the compiler's final signature, the C prototype it derives from
+  that signature, and the `include_asm` inputs it recomputes from the spec; and writes, per
+  routine, the certified literal, with the digest of each module's records in the inventory. The
+  `asm_extern.o` facet then reads those records once, requires their digest and fields to match
+  the inventory, assembles the recorded source with GNU `as`, runs the object checker
+  `asm_extern_objcheck` (LLVM's disassembler) against the certified literal, which writes the
+  evidence (with the digest of the bytes it checked) only after the comparison succeeds, checks
+  the derived C prototype in the module's C file, links the routine objects with `ld -r` once each
+  still has its evidence's digest, and checks that the aggregate holds exactly the checked
+  sections and symbols before recording its digest and which member carries each routine. The
+  attribute itself checks, in advance, that the compiler will lower the declaration with the
+  expected signature (`compiler.ignoreBorrowAnnotation` is caught), and rejects nullary functions.
 
 Known limitations, which the rest of milestone 1 closes:
 - **No image-checked status.** The objects are checked, but not the executable they are linked
@@ -104,6 +119,10 @@ Known limitations, which the rest of milestone 1 closes:
   toolchain's own `.olean` files (those under its `lib/lean`) are identified by the toolchain's
   version and commit, not hashed, which assumes the installation is not modified.
 - `include_asm` files are tracked per library, not per module (see the manual below).
+- **The override hygiene check is pending.** The design note's check on `@[implemented_by]`,
+  `@[extern]`, `@[export]` and `@[csimp]` overrides of `foo` and its prototype (§12, check 6, and
+  fixtures 4d–4e) is not implemented. It is hygiene, not part of the guarantee, but it is still
+  owed.
 
 Only x86-64 Linux (ELF) is supported, with `UInt8`, `UInt16`, `UInt32`, `UInt64` and `Bool`
 arguments (at most six) and results.
@@ -152,10 +171,12 @@ one of these types. The certificate is about `foo`, and so about `P`.
 
 **`include_asm`.** `include_asm "f.s"` reads a file relative to the Lean file. It accepts what C
 compilers print around a single routine: before the entry label (the first label), `.text`,
-`.file`, `.ident`, alignment directives, `.globl`/`.type` for the entry and the
-`.note.GNU-stack` section; `.cfi_*` anywhere; after `.size` for the entry, only `.ident` and the
-stack note. Any other directive is an error, naming the line. The manifest records the file's
-SHA-256.
+`.file`, `.ident`, alignment directives, `.globl`/`.type` for the entry alone and the
+`.note.GNU-stack` section; `.cfi_*` inside the routine; after `.size` for the entry, only
+`.cfi_endproc`, `.ident` and the stack note. Any other directive, a `;` statement separator, or
+a directive on a label's line is an error, naming the line. The file's path and SHA-256 are kept
+in the term itself, so they are found wherever the program goes (a definition, the spec's
+statement, an entry computed from it), and the manifest lists them.
 
 Lean does not tell Lake which files a module read, so the supported setup makes every module of
 the library depend on the directory of assembly files:
@@ -178,21 +199,26 @@ seen by Lake; the facet then fails with "asm_extern: `f.s` changed since `M` was
 (sha256 … recorded, now …). Add the directory to the library's `needs` (see the manual)." rather
 than link the stale routine.
 
-**Supported configuration.** Checked by the facet before anything is read: the C backend (not
-`backend := .llvm`); `LEAN_CC` unset, and the toolchain's C compiler targeting
-`x86_64-*-linux-gnu`, with a probe compiled under the library's flags confirming LP64 x86-64
-Linux; `moreLeancArgs` drawn only from `-O0 -O1 -O2 -O3 -Os -g -g0 -fomit-frame-pointer
--fno-omit-frame-pointer`; and `weakLeancArgs`, `moreLinkArgs` and `weakLinkArgs` empty on the
-package, the library and the package's executables. The tools are GNU `as` and `ld`, and
-`llvm-objdump` and `llvm-readobj` from LLVM 15, on `PATH`.
+**Supported configuration.** Checked by the facet on every build, before the reader runs: the C
+backend (not `backend := .llvm`); the toolchain's C compiler targeting `x86_64-*-linux-gnu`, with a
+probe compiled under the library's flags confirming LP64 x86-64 Linux; none of `LEAN_CC`,
+`CCC_OVERRIDE_OPTIONS`, `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`,
+`OBJCPLUS_INCLUDE_PATH`, `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `LIBRARY_PATH` or `LEAN_AR` set;
+`moreLeancArgs` drawn only from `-O0 -O1 -O2 -O3 -Os -g -g0 -fomit-frame-pointer
+-fno-omit-frame-pointer`; and `weakLeancArgs`, `moreLinkArgs` and `weakLinkArgs` empty, on the
+package, the library and each of the package's executables. The tools on `PATH` must be GNU `as`
+and `ld`, and `llvm-objdump` and `llvm-readobj` from LLVM 15.
 
-**Reader cost** (`docs/soundness.md`, Q19). The reader is one process per library, and imports
-every module of it. Measured on a development machine (`asm_extern_read` writes its own timing to
-`.lake/build/asm_extern/lib/<lib>/timing.json`): for this repository's test library (16 modules,
-11 routines), about 0.45 s to import and 0.3 s for the checks, 1.5 s per process in total, with
-1.1 GB peak resident memory, mostly the memory-mapped `.olean` files of Lean and Kraken; for
-`tests/downstream` (1 module, 2 routines), 0.45 s to import, 0.26 s for the checks, 1.4 s in
-total. The import cost is dominated by Lean and Kraken, so it barely grows with the library.
+**Cost** (`docs/soundness.md`, Q19). The reader is one process per library, on every build, and
+imports every module of it. Measured on a development machine (`asm_extern_read` writes its own
+timing to `.lake/build/asm_extern/lib/<lib>/timing.json`): for this repository's test library (16
+modules, 12 routines), about 0.5 s to import and 0.3 s for the checks, 1.0 s per process in
+total, with 1.1 GB peak resident memory, mostly the memory-mapped `.olean` files of Lean and
+Kraken; for `tests/downstream` (1 module, 2 routines), 0.5 s to import, 0.26 s for the checks,
+1.1 s in total. The import cost is dominated by Lean and Kraken, so it barely grows with the
+library. Because nothing is cached, a no-op `lake build` also re-runs the configuration check, the
+reader, and the assembly and object checks of every routine: about 5.5 s for this repository and
+2.2 s for `tests/downstream`.
 
 ## Building
 
