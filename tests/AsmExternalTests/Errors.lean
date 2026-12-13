@@ -59,7 +59,7 @@ theorem trivial_spec : True := trivial
 
 -- A theorem about something else.
 /--
-error: asm_extern: `AsmExternalTests.Errors.trivial_spec` must state `AsmExternal.Implements prog entry f`, but its type is
+error: asm_extern: `AsmExternalTests.Errors.trivial_spec` must state `AsmExternal.Implements prog entry f (stack := d)`, but its type is
   True
 -/
 #guard_msgs in
@@ -88,7 +88,7 @@ abbrev bogus : SysVFn (UInt64 → UInt64) := ⟨fun _ _ _ => True⟩
 /-- warning: declaration uses `sorry` -/
 #guard_msgs in
 set_option warningAsError false in
-theorem bogus_spec : @Implements _ bogus Inc.prog "inc" Inc.inc_prototype := sorry
+theorem bogus_spec : @Implements _ bogus Inc.prog "inc" Inc.inc_prototype 0 := sorry
 
 -- A spec using that instance.
 /--

@@ -24,7 +24,8 @@ theorem foo_spec : AsmExternal.Implements prog "foo" foo_prototype := ...
 @[asm_extern foo_spec] def foo := foo_prototype
 ```
 
-checks that `foo_spec` is a `sorry`-free theorem stating `Implements prog entry f` for the canonical
+checks that `foo_spec` is a `sorry`-free theorem stating `Implements prog entry f` (or
+`Implements (stack := d) prog entry f`, with `d` a numeral at most `maxStack`) for the canonical
 calling-convention instance of `foo`'s type and an `f` definitionally equal to `foo`. It then marks
 `foo` as `@[extern "asm_extern_<foo>"]` and records the assembly for `prog` (printed by
 `Kraken.X64.toATT`, with `asm_extern_<foo>` a global alias of `entry`) in the environment, where the
@@ -105,6 +106,21 @@ meta partial def canonicalFnInst (ty : Expr) : MetaM (Expr × Nat) := do
         Supported: UInt8, UInt16, UInt32, UInt64, Bool."
   return (mkAppN (mkConst ``instSysVFnRet) #[ty, i], 0)
 
+/-- The stack budget `e` of `spec`, which must be a raw natural-number literal `n` or exactly
+`@OfNat.ofNat Nat n (instOfNatNat n)` with `n` a raw literal. Any other instance is rejected: a
+different `OfNat Nat n` instance could denote a value other than `n`. -/
+meta def stackBudget (spec : Name) (e : Expr) : MetaM Nat := do
+  match e.consumeMData with
+  | .lit (.natVal n) => return n
+  | .app (.app (.app (.const ``OfNat.ofNat [.zero]) (.const ``Nat [])) (.lit (.natVal n))) inst =>
+    match inst with
+    | .app (.const ``instOfNatNat []) (.lit (.natVal m)) => if n == m then return n
+    | _ => pure ()
+    throwError "asm_extern: the stack budget in `{spec}` must be a numeral, but `{e}` is \
+      elaborated with the instance{indentExpr inst}\nrather than `instOfNatNat {n}`"
+  | _ => throwError "asm_extern: the stack budget in `{spec}` must be a numeral, but it is\
+      {indentExpr e}"
+
 /-- The C symbol for the assembly implementation of `decl`. -/
 meta def symbolFor (decl : Name) : String := decl.mangle "asm_extern_"
 
@@ -133,9 +149,13 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     throwError "asm_extern: `{spec}` must not be universe polymorphic"
   unless ← isProp thm.type do
     throwError "asm_extern: `{spec}` must be a theorem"
-  let_expr Implements α inst prog entry f := (← instantiateMVars thm.type).consumeMData
-    | throwError "asm_extern: `{spec}` must state `AsmExternal.Implements prog entry f`, \
-        but its type is{indentExpr thm.type}"
+  let_expr Implements α inst prog entry f stack := (← instantiateMVars thm.type).consumeMData
+    | throwError "asm_extern: `{spec}` must state \
+        `AsmExternal.Implements prog entry f (stack := d)`, but its type is{indentExpr thm.type}"
+  let d ← stackBudget spec stack
+  unless d ≤ maxStack do
+    throwError "asm_extern: the stack budget in `{spec}` is {d} bytes, but at most {maxStack} \
+      bytes (the red zone) are supported"
   let (canonical, arity) ← canonicalFnInst info.type
   if arity > 6 then
     throwError "asm_extern: `{decl}` takes {arity} arguments, but only 6 fit in registers"
