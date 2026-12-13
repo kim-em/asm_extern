@@ -86,6 +86,9 @@ expect_fail NonCanonical \
 expect_fail ExportPrefix \
   'asm_extern: `Cases.ExportPrefix.y` is exported as `asm_extern_y`, which uses the reserved prefix `asm_extern_`' \
   "$(facet ExportPrefix)"
+expect_fail InlinePrefix \
+  'asm_extern: `Cases.InlinePrefix.x` has an inline extern entry that mentions the reserved prefix `asm_extern_`' \
+  "$(facet InlinePrefix)"
 expect_fail DropManifest \
   'asm_extern: `Cases.DropManifest.f` has a certificate `Cases.DropManifest.f._asm_verified` but no manifest' \
   "$(facet DropManifest)"
@@ -127,6 +130,12 @@ expect_fail PerturbSignature \
 expect_fail Lowering \
   'asm_extern: the final signature of `Cases.Lowering.f` is `(UInt64, owned) → UInt64`, but the manifest expects `(UInt64, borrowed) → UInt64`' \
   "$(facet Lowering)"
+expect_fail FinalParam \
+  'asm_extern: the final signature of `Cases.FinalParam.f` is `(UInt32, owned) → UInt64`, but the manifest expects `(UInt64, owned) → UInt64`' \
+  "$(facet FinalParam)"
+expect_fail FinalResult \
+  'asm_extern: the final signature of `Cases.FinalResult.f` is `(UInt64, owned) → UInt32`, but the manifest expects `(UInt64, owned) → UInt64`' \
+  "$(facet FinalResult)"
 expect_fail PerturbPrototype \
   'asm_extern: the manifest of `Cases.PerturbPrototype.f` records the C prototype `uint32_t asm_extern_Cases_PerturbPrototype_f(uint64_t);`, but its final signature gives `uint64_t asm_extern_Cases_PerturbPrototype_f(uint64_t);`' \
   "$(facet PerturbPrototype)"
@@ -265,6 +274,9 @@ expect_fail PackageFlag \
 expect_fail ExecutableFlag \
   'asm_extern: `weakLeancArgs` must be empty (executable `needs_demo` has `-mabi=ms`)' \
   -R -K exeFlag=1 "$(facet Ok)"
+expect_fail Bootstrap \
+  'asm_extern: package `asm_external_reader_fixture` sets `bootstrap := true`, so Lake compiles its C against the headers in' \
+  -R -K bootstrap=1 "$(facet Ok)"
 expect_ok Ok-reconfigured -R "$(facet Ok)"
 # A cross-target C compiler: the toolchain's own clang, targeting AArch64.
 clang="$(lean --print-prefix)/bin/clang"
@@ -293,6 +305,20 @@ PATH="$work/bin:$PATH" expect_fail OtherLlvm \
   "is not supported: it reports \`LLVM version 14.0.6\`, but the build requires LLVM 15's \`llvm-objdump\`" \
   "$(facet Ok)"
 rm "$work/bin/llvm-objdump"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "LLD 15.0.7 (compatible with GNU linkers)"; exit 0; }\nexec %s "$@"\n' \
+  "$(command -v ld)" > "$work/bin/ld"
+chmod +x "$work/bin/ld"
+PATH="$work/bin:$PATH" expect_fail OtherLd \
+  'is not supported: it reports `LLD 15.0.7 (compatible with GNU linkers)`, but the build requires GNU ld' \
+  "$(facet Ok)"
+rm "$work/bin/ld"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "LLVM version 16.0.6"; exit 0; }\nexec %s "$@"\n' \
+  "$(command -v llvm-readobj)" > "$work/bin/llvm-readobj"
+chmod +x "$work/bin/llvm-readobj"
+PATH="$work/bin:$PATH" expect_fail OtherReadobj \
+  "is not supported: it reports \`LLVM version 16.0.6\`, but the build requires LLVM 15's \`llvm-readobj\`" \
+  "$(facet Ok)"
+rm "$work/bin/llvm-readobj"
 
 # --- include_asm inputs (§11): fixtures 9a and 9b -----------------------------------------------
 evidence=.lake/build/asm_extern/Needs.F/asm_extern_Needs_f.evidence.json

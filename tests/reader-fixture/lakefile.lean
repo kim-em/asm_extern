@@ -16,6 +16,8 @@ package asm_external_reader_fixture where
   packagesDir := "../../.lake/packages"
   -- `lake build -K pkgFlag=1`: a package-level C option, which every library's check must see.
   moreLeancArgs := if (get_config? pkgFlag).isSome then #["-DPKG_FLAG=1"] else #[]
+  -- `lake build -K bootstrap=1`: Lake then compiles the package's C against other headers.
+  bootstrap := (get_config? bootstrap).isSome
 
 require asm_external from ".." / ".."
 
@@ -114,6 +116,21 @@ lean_lib ExternBackend where
 
 lean_lib NonTheorem where
   roots := #[`Cases.NonTheorem]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InlinePrefix where
+  roots := #[`Cases.InlinePrefix]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib FinalParam where
+  roots := #[`Cases.FinalParam]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib FinalResult where
+  roots := #[`Cases.FinalResult]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 

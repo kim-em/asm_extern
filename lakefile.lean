@@ -165,6 +165,15 @@ def checkConfig (lib : LeanLib) : JobM String := do
       arguments; checked: {" ".intercalate compilerEnvVars.toList})"
   if lean.customCc then
     error s!"asm_extern: the C compiler must be the toolchain's own, but it is `{lean.cc}`"
+  -- The include path of the module's C job: Lake passes `-I` with the toolchain's include
+  -- directory, except for a `bootstrap` package, whose C is compiled against the headers in its
+  -- own build directory (`Package.getLeanIncludeDir?`). The probe uses the toolchain's, so the two
+  -- must agree. (No other Lake option changes that include path; `-I` in `moreLeancArgs` is not in
+  -- the allowlist, and `weakLeancArgs` must be empty.)
+  if pkg.bootstrap then
+    error s!"asm_extern: package `{pkg.baseName}` sets `bootstrap := true`, so Lake compiles its C \
+      against the headers in `{pkg.bootstrapIncludeDir}` rather than the toolchain's \
+      (`{lean.includeDir}`)"
   let sources : Array (String × Lean.Name × Array String × Array String × Array String × Array String) :=
     #[("package", pkg.baseName, pkg.moreLeancArgs, pkg.weakLeancArgs, pkg.moreLinkArgs,
         pkg.weakLinkArgs),
