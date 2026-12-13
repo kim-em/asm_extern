@@ -1,0 +1,199 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Kim Morrison
+-/
+import VersoManual
+
+open Verso.Genre Manual
+
+#doc (Manual) "What is checked, and what you trust" =>
+%%%
+tag := "trust"
+file := "trust"
+%%%
+
+A verified routine is only as good as the chain from the theorem to the bytes the CPU runs.
+This chapter describes that chain: what each build step checks, what the guarantee says, which
+mistakes and adversaries it is designed against, and which components you trust.
+The full story, with every check spelled out, is the design note
+[`docs/soundness.md`](https://github.com/kim-em/asm_external/blob/main/docs/soundness.md); the
+section numbers below refer to it.
+
+# The three build levels
+
+There are three levels of assurance, each including the one before.
+
+## Object-checked: `lake build`
+
+```
+lake build
+```
+
+What happens:
+
+ * The attribute checks the proof, freezes the program into a literal that the kernel confirms
+   is the proved program, checks that it is in the supported subset, and stores a certificate
+   about that literal.
+ * A _reader_, run once per library, checks that the build is in the supported configuration
+   (Lean's C backend, an x86-64 Linux target, no unsupported C or link flags), reads the compiled
+   modules, and audits every certificate: its type, its axioms, the declaration's signature as the
+   compiler will lower it, and the C prototype Lean emits for it.
+ * For every routine, the facet prints assembly from the certified literal, assembles it with GNU
+   `as`, decodes the object file with LLVM's disassembler, and compares it, instruction by
+   instruction, with the literal. A misprinted or misassembled routine fails the build.
+
+Nothing is cached: every build re-runs these checks, so no record left over from an earlier
+build counts as evidence.
+What this does not cover is the final executable: `lake build` and `lake exe` use Lake's own link,
+which is not checked.
+
+## Image-checked: `lake run asm_extern_imagecheck`
+
+```
+lake run asm_extern_imagecheck my_exe     # or LIB:shared for a shared library
+```
+
+This performs the link itself, then checks the result (§9.3–9.5).
+It recompiles every linked module's C file and requires the result to be byte-identical to the
+object that was linked, and it reads the linker's map, input trace and symbol trace.
+Then, for every routine, it requires the bytes at the routine's symbol, in a single executable,
+non-writable segment, to be exactly the checked bytes, with no relocation writing into them, and
+every reference to the routine to come from checked callers in the same image.
+
+The checked image is written to
+`.lake/build/asm_extern/image/exe/<package>/<name>/elf/<name>`, next to its record `image.json`.
+That copy, not Lake's, is the one to ship.
+This is the level at which the guarantee below holds.
+
+## Replay-checked: `lake run asm_extern_replay --image`
+
+```
+lake run asm_extern_replay --image my_exe
+```
+
+This re-runs Lean's kernel on everything each certificate of that image depends on, in a fresh
+process per module, against the pinned base modules (`Init`, `Std`, `Lean`, `Kraken` and
+`AsmExternal`), and checks the axioms again (§5.5).
+It removes one assumption: that every `.olean` file in the build was produced with kernel
+checking on.
+Its record, `replay.json`, sits next to `image.json`.
+
+For the strongest assurance, do all three in a fresh checkout, from a clean build.
+
+# The guarantee
+
+For an image that passed the image check, in plain words:
+
+:::paragraph
+_When native code in the same executable or shared library calls the routine's symbol in the
+standard way, with a return address outside the routine, the CPU runs exactly the bytes that were
+checked, and a kernel-checked theorem, in Kraken's model of x86-64, proves that those bytes return
+to the caller with the Lean definition's value in `rax`._
+:::
+
+"In the standard way" is a precise list, the call profile B1–B13 of §3.3: among other things, an
+aligned stack, a usable red zone, a clear direction flag, no unwinding through the routine, a
+caller compiled by Lean's C backend in the supported configuration, and a CET shadow stack, if
+active, that agrees with the return slot.
+The guarantee also assumes that no other code in the process rewrites the routine's bytes at run
+time.
+The exact statement is §1 of the design note.
+
+Two things it deliberately does not say:
+
+ * It is about calls to the routine's _symbol_. Which Lean calls of `foo` compile to such a call is
+   up to Lean's compiler, exactly as for any compiled Lean code: a `@[csimp]` lemma or
+   `@[implemented_by]` in a later module can redirect them.
+ * It is about the model. Kraken's semantics is trusted to describe the hardware.
+
+# The threat model
+
+The checks are designed against these mistakes and adversaries, and no others (§1.1).
+
+*In scope*:
+
+ * arbitrary Lean source, in your package and in every package it depends on (lakefiles
+   excluded), including hand-written declarations, extern registrations and environment entries;
+ * lakefile settings made by mistake that leave the supported configuration, such as extra C or
+   link flags or another backend: these are caught;
+ * stale or partial build state from earlier genuine builds, including restores from Lake's
+   artifact cache.
+
+*Out of scope*:
+
+ * files in `.lake` written by anything other than Lake and the facets, such as a substituted
+   checker executable or a hand-written `.olean` or C file with a matching hash;
+ * lakefile code written to subvert the checks, such as a package that stands in for
+   `asm_external` or a replaced facet;
+ * files modified while a build is running.
+
+A writer of `.lake` or a malicious lakefile could replace the final binary anyway.
+The defence against tampered build state is a clean build from source in a fresh checkout,
+followed by the image check and `lake run asm_extern_replay --image`.
+
+# What you trust
+
+Every assurance argument stops somewhere. Here is where this one stops (§14):
+
+:::table +header
+*
+  * Trusted
+  * Why
+*
+  * Lean's kernel
+  * It checks every proof and every declaration the attribute generates, and, in a replay, each
+    certificate's closure again.
+*
+  * Kraken's x86-64 semantics
+  * The spec is stated in it.
+*
+  * Provenance of `.olean` files
+  * Every contributing `.olean` was produced with kernel checking on. A replay reduces this to
+    the pinned modules.
+*
+  * The elaborating process while the program is evaluated
+  * The freeze runs the program's compiled code once. A wrong value is rejected by the kernel, but
+    a corrupted process could store an unchecked declaration, which replay re-checks.
+*
+  * The code that decodes the certified literal
+  * `AsmExternal.unreifyProgram`, and the compiled code of Init, Std, Lean and Kraken that runs
+    the reader and the object checker.
+*
+  * GNU `as` and `ld`
+  * `as` assembles the printed source, but its output is compared with the literal; `ld -r`
+    combines the objects, and the result is compared with the checked objects.
+*
+  * The toolchain's linker (LLD) and the dynamic loader
+  * The image check reads the link's map and traces and checks the image's bytes, symbols,
+    segments and relocations, but trusts the loader to map the file as its headers say.
+*
+  * The toolchain's C compiler
+  * It compiles the callers. The image check requires each caller object to be its deterministic
+    recompilation, but trusts that the code passes the right registers.
+*
+  * LLVM 15's `llvm-objdump` and `llvm-readobj`
+  * They decode each routine's object for the object check.
+*
+  * This package's checkers
+  * The attribute, the facets, the reader, the object checker, the image check and the replay
+    could each wrongly accept.
+*
+  * Lean's compiler, including its call-site substitutions
+  * It decides which Lean calls of `foo` become calls of the assembly.
+*
+  * Lean's C ABI for `UInt8`–`UInt64`, `Bool` and `USize`
+  * It maps arguments and results to registers.
+*
+  * No other code in the image writes the routine's bytes at run time
+  * The image check shows what the file maps, not what the process does later: any FFI or C linked
+    into the image could patch the routine.
+*
+  * A real call meets Kraken's `SysV.Call`
+  * The call precondition assumes it, including that the 128 bytes below `rsp`, the red zone, are
+    usable by the callee.
+:::
+
+Notice what is _not_ in the table: the assembly printer (a misprinted object fails the object
+check), the subset check (the kernel evaluates it), and the proof automation (the kernel checks
+the proofs).

@@ -179,3 +179,37 @@ jobs:
           fi
           cat replay.log
           grep -F "(kernel) declaration type mismatch, 'ReplayFixtures.bad_spec'" replay.log
+
+  # ---- The manual (manual/, a Verso document): its own job, so it does not touch the build job. ----
+  # Every Lean example in it is elaborated against the library, `@[asm_extern]` included, and a
+  # broken cross-reference fails `lake exe manual`. Publishing is .github/workflows/pages.yml.
+  manual:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/HEAD/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: manual/.lake/packages
+          key: manual-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('manual/lean-toolchain', 'manual/lake-manifest.json', 'lake-manifest.json') }}
+
+      # The manual's own modules build with `warningAsError`; only warnings inside Kraken's
+      # sources are allowed.
+      - name: Build the manual
+        working-directory: manual
+        run: |
+          lake build 2>&1 | tee build.log
+          if grep -E '^warning:' build.log | grep -vE '^warning: Kraken/'; then
+            echo "::error::unexpected warnings in the manual build"
+            exit 1
+          fi
+          lake exe manual
+          test -f _out/html-multi/index.html
+  # ---- End of the manual job. ----

@@ -1,0 +1,61 @@
+# Builds the Verso manual in `manual/` and publishes it to GitHub Pages
+# (https://kim-em.github.io/asm_external/).
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer push supersedes a queued one, but never cancels a running one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/HEAD/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: manual/.lake/packages
+          key: manual-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('manual/lean-toolchain', 'manual/lake-manifest.json', 'lake-manifest.json') }}
+
+      # The manual elaborates its Lean examples, `@[asm_extern]` included, against the library.
+      - name: Build the manual
+        working-directory: manual
+        run: |
+          lake build
+          lake exe manual
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: manual/_out/html-multi
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
