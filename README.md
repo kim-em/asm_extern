@@ -41,6 +41,11 @@ x86-64 semantics, that those instructions compute `double_prototype` under the S
 convention. The full example, with its proof, is
 [`tests/AsmExternalTests/Double.lean`](tests/AsmExternalTests/Double.lean).
 
+**The manual**, a guide from a first routine to what is checked and trusted, is at
+<https://kim-em.github.io/asm_external/>. Its source is the Verso document in [`manual/`](manual);
+build it with `cd manual && lake build && lake exe manual`, which writes the HTML to
+`manual/_out/html-multi`.
+
 ## Status
 
 Pre-release. This is a port of a working prototype to Lean `v4.37.0-rc2`. The soundness hardening
