@@ -13,7 +13,8 @@ defaults:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Pinned for its `llvm-15` package (see "Install LLVM 15"); `ubuntu-latest` (26.04) has none.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
