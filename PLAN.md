@@ -720,7 +720,7 @@ Each milestone lists its acceptance criteria.
 | 6 | **Float reals (Mathlib).** `toReal`, `isNormal`, `toNearestFloat32`, general rounding facts; the `Float32.Model`↔X86Float bridge | the `mathlib/` package builds; the bridge is proved for each operation it lists, and the list is published |
 | 7 | **Example 3.** Setup files, frozen checker, benchmark protocol, agent runs, the manual chapter | the runs happen as described, with a fixed time budget; whatever the outcome, solutions or failures and all transcripts are published and the chapter's second half is written |
 | 8 | **Lean objects.** Read-only permission model and access rule, `leanByteArray`/`leanString`/`leanFloatArray`, borrowed ABI, `fnv1a` | `fnv1a` proved with a loop invariant; the milestone-8 regressions pass; each admitted type has a runtime-to-model fixture (for each allocator and the compacted form) before it is accepted by the attribute |
-| 9 | **Ergonomics.** `asm_extern def`; `#eval` via the upstream Kraken fix | the examples are rewritten in the command form where it reads better |
+| 9 | **Ergonomics.** `asm_extern def`; `#eval` via the upstream Kraken fix; `USize` specs under `System.Platform.numBits = 64 → Implements …`, with the premise discharged by the runtime ABI check, so width-dependent `USize` arithmetic can be proved (`docs/soundness.md` §2.4, §15) | the examples are rewritten in the command form where it reads better |
 | 10 | **Release 1.0.** Manual complete, Pages live, README | a newcomer can follow the manual from `lake new` to a verified extern |
 
 Release 0.1 and the integer profile do not depend on the float or challenge milestones. Each

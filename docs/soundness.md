@@ -333,16 +333,25 @@ reader's rebuilt type mentions `numBits`. The attribute refuses a signature that
 unless `System.Platform.numBits` is 64 in the elaborating process. The testing option
 `asm_extern.testing.assume32Bit` simulates a 32-bit platform for the fixture, and can only make
 the check stricter. The configuration check (§3.4) requires that the probe's `size_t` is 64 bits,
-and that the toolchain's runtime, which Lake runs on and which images link, reports
-`numBits = 64`. That runtime's `lean_system_platform_nbits` returns the constant 64 [observed,
+and that the runtime of the running Lake process reports `numBits = 64` (under the co-location
+assumption of §3.4, that is the runtime images link). The toolchain's runtime's `lean_system_platform_nbits` returns the constant 64 [observed,
 disassembled, `v4.37.0-rc2`].
 
 A consequence of the encoding, which the design intends: a proof about a `USize` routine must
-hold at both widths, since `Implements` has no `numBits = 64` hypothesis. So only functions whose
-zero extension does not depend on the width can be proved. That includes the bitwise operations,
-comparisons and `toUInt64`. `x + y` wraps at `2^numBits`, which an `addq` does not do at 32 bits,
-so `Implements` for it is not provable. The fixtures (`tests/AsmExternalTests/USizeRoutines.lean`)
-prove `x ^^^ y` and `x.toUInt64`.
+hold at both widths, since `Implements` has no `numBits = 64` hypothesis. So a function can be
+proved only if its result, zero-extended, does not depend on the width. The bitwise operations,
+comparisons, `toUInt64` and constants qualify. Wrapping arithmetic whose result depends on the
+width does not: for the encoded inputs `0xFFFFFFFF` and `1`, `x + y` is `0` at 32 bits and
+`0x100000000` at 64 bits, so no routine implements it at both. Arithmetic that cannot wrap at
+either width is not affected. The fixtures (`tests/AsmExternalTests/USizeRoutines.lean`) prove
+`x ^^^ y`, `x.toUInt64` and a constant.
+
+A sound extension, not part of milestone 1 (§15, milestone 9): the canonical statement for a
+`USize` signature becomes `System.Platform.numBits = 64 → Implements …`. The kernel, and replay,
+check the implication as they check `Implements` now, and the build's runtime ABI check (§3.4,
+which already requires `numBits = 64` for the runtime the image links) discharges the premise for
+the image. Under the premise, `(x + y).toUInt64 = x.toUInt64 + y.toUInt64`, so `addq` implements
+`USize` addition.
 
 ---
 
@@ -480,7 +489,8 @@ package and, in the image check, for every package that contributes an object to
   (clang applies it to every invocation, and an extra `-D` passes the target and probe checks),
   `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`,
   `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `LIBRARY_PATH` and `LEAN_AR` may be set; the error lists
-  those that are, and the whole list.
+  those that are, and the whole list. PR 1g adds `LAKE_OVERRIDE_LEAN` (the co-location assumption
+  below).
 - **The include path.** *As implemented (PR 1e):* the module's package must not set
   `bootstrap := true`. Lake compiles a bootstrap package's C with `-I` naming the headers in the
   package's own build directory (`Build/Module.lean:1484-1488`, `Build/Common.lean:889`) rather
@@ -507,12 +517,23 @@ package and, in the image check, for every package that contributes an object to
   under different options, is caught by these hashes; nothing is deleted. The facet also adds the
   effective compiler arguments, with `-dumpmachine`, to its own trace.
 
+*As implemented (PR 1g), the co-location assumption.* The `numBits` check below measures the
+runtime of the running Lake process. The checked link takes the runtime libraries from the
+selected Lean installation (`lean.leanLibDir`). The two are the same runtime when Lake is
+co-located with that installation, which is how a toolchain ships Lake and how Lake selects the
+installation by default. `LAKE_OVERRIDE_LEAN` makes Lake select another installation, so it is
+in the list of rejected environment variables (fixture `LakeOverrideLean`). A Lake binary
+outside any toolchain, which Lake also supports, is outside the supported configuration and is
+not detected.
+
 *As implemented (PR 1g), the `size_t` probe.* The probe includes `<stddef.h>`, the header from
 which `lean/lean.h` takes `size_t`, and `static_assert`s `sizeof(size_t) * CHAR_BIT == 64` on
 that `size_t`, not on the compiler's `__SIZE_TYPE__` macro. It then includes `lean/lean.h`, so
 the toolchain's header must also compile under the library's flags. A `size_t` narrower than the
-pointers (fixture: `-D__SIZE_TYPE__=unsigned int`, which keeps 64-bit pointers) fails at that
-assertion. Right after the probe, the check requires `System.Platform.numBits = 64` as the
+pointers fails at that assertion. There are two fixtures. `ProbeSizeT` passes
+`-D__SIZE_TYPE__=unsigned int`, which keeps 64-bit pointers. `ProbeTypedef` puts a `<stddef.h>`
+first on the include path that declares a 32-bit `size_t` while leaving `__SIZE_TYPE__` at 64 bits,
+so an assertion on the macro would pass it. Right after the probe, the check requires `System.Platform.numBits = 64` as the
 toolchain's runtime reports it (Lake runs on the runtime that images link, §2.4). The value goes
 into the configuration record. The fixture sets `ASM_EXTERN_TESTING_ASSUME_32BIT`, a testing
 variable that can only make the check fail.
@@ -1928,7 +1949,8 @@ directly, then the checker on its request): the supported Lake invocation reject
   check: in the manifest's expected prototype, in the prototype that the reader derives from the
   final signature (part 2, where `USize` is the final type), in the facet's check of the C file
   (part 3), and in the image check's check of every caller's prototype (§9.3). On LP64,
-  `uint64_t` has the same width but is another C type, and a prototype that uses it is rejected.
+  `uint64_t` and `size_t` are compatible typedefs on the pinned toolchain. The checks compare
+  prototype spelling, so a prototype written with `uint64_t` is rejected.
   Before any of these, the attribute requires `System.Platform.numBits = 64` (§2.4). (In PR 1e
   `USize` was still rejected as an unsupported type.)
 
@@ -2237,7 +2259,7 @@ check"):
 | | high-byte register | `…: `%ah`, `%bh`, `%ch` and `%dh` are not supported` |
 | | immediate out of range (`addb $300, %al`) | `…: immediate 300 does not fit in 8 bits` |
 | types | 7 arguments | `asm_extern: `foo` takes 7 integer arguments; at most 6 are passed in registers` |
-| | `USize` argument and result with bit 63 set *(build)* | the call returns the expected value. *(As implemented, PR 1g: `tests/AsmExternalTests/USizeRoutines.lean` proves `Implements` for `usizeXor : USize → USize → USize` and `usizeToUInt64 : USize → UInt64`. `asm_extern_demo` calls them with bit 63 set, and CI runs the image-checked copy. `tests/usize/imagecheck.sh` checks that both are retained routines of the checked image, and that a caller that declares one over `uint64_t` is rejected. `tests/reader-fixture` has the `size_t` probe, `numBits` and C-prototype cases. `tests/AsmExternalTests/Errors.lean` checks the attribute's refusal on a 32-bit platform, simulated)* |
+| | `USize` argument and result with bit 63 set *(build)* | the call returns the expected value. *(As implemented, PR 1g: `tests/AsmExternalTests/USizeRoutines.lean` proves `Implements` for `usizeXor : USize → USize → USize`, `usizeToUInt64 : USize → UInt64` and `usizeZero : UInt64 → USize`. `asm_extern_demo` calls them with bit 63 set, and CI runs the image-checked copy. `tests/usize/imagecheck.sh` checks that all three are retained routines of the checked image, and that a caller that declares one over `uint64_t` is rejected. `tests/reader-fixture` has the `size_t` probe cases (`ProbeSizeT`, and `ProbeTypedef`, which only an assertion on `size_t` itself catches), the `numBits` and `LAKE_OVERRIDE_LEAN` cases, and the C-prototype case. `tests/AsmExternalTests/Errors.lean` checks the attribute's refusal on a simulated 32-bit platform, for `USize` in arguments and result, in arguments only (`usizeToUInt64`) and in the result only (`usizeZero`))* |
 | correspondence | *(build)* `asm_extern.testing.jointFault`: the attribute changes one operand in both the manifest's `program` and `source` | reader: `asm_extern: the certificate type of `foo` does not match its manifest (directive 2)`. The source-only fault is the object-check row below |
 | | *(build)* a manifest whose `prototype` is not `foo`'s value | reader: `asm_extern: `foo` is defined as `P'`, but its manifest records the prototype `P`` |
 | | *(build)* a module where `asm_extern.testing.dropCertificate` omits both `_asm_verified` and `_asm_manifest` but keeps the extern | reader: `asm_extern: `foo` is registered as `asm_extern_foo` but has no certificate` |
@@ -2332,7 +2354,8 @@ must discharge it (§17). None is left to "later".
 | checked link invocation (§3.4) | the link performed by the image check, input hashes, recompiled caller objects, the incompatible→clean fixture | 1f (done, §3.4; with the toolchain's LLD) |
 | replay binding (§5.5) | match the record's inventory and transitive `.olean` hashes to the image's build; record the ELF digest | 1f (done, §5.5) |
 | image check, binding, CET (§9.3–9.5) | all of it, including the SHSTK note | 1f (done, §9.3–9.5) |
-| `USize` (§2.4, §10) | accept `USize` arguments and results (the width argument in the canonical instance builder, the `size_t` probe) with the bit-63 fixture of §13 | 1g (done, §2.4, §3.4, §10, §13). With it, milestone 1 is complete |
+| `USize` (§2.4, §10) | accept `USize` arguments and results (the width argument in the canonical instance builder, the `size_t` probe) with the bit-63 fixture of §13 | 1g (done, §2.4, §3.4, §10, §13). Milestone 1 is complete once 1g lands with CI green |
+| `USize` under `numBits = 64` (§2.4) | let canonical `USize` signatures carry `System.Platform.numBits = 64 → Implements …`, checked by the kernel and replay, with the premise discharged for the image by the runtime ABI check (§3.4), so that width-dependent wrapping arithmetic can be proved | milestone 9 (ergonomics) |
 | Q18: an independent kernel for replay | not part of milestone 1 | — |
 
 ---
@@ -2392,7 +2415,8 @@ This is too much for one PR, and some parts can only be built once others exist.
 is the one the confirmation review proposed. Each PR keeps CI green, lands with the fixtures for
 the checks it adds (no fixture lands before its check), and earns exactly the claim in its last
 column. The milestone-1 guarantee of §1 is claimed only after 1f, and for `USize` only after 1g; milestone 1
-is complete after 1g. *All seven PRs have landed with 1g, and milestone 1 is complete.*
+is complete after 1g. *1g supplies the last listed deliverable: milestone 1 is complete once 1g
+lands with CI green. The ISA citation audit stays with milestone 2 (§15).*
 
 | PR | Content | Claim it earns |
 |---|---|---|

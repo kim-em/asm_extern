@@ -43,8 +43,9 @@ convention. The full example, with its proof, is
 
 ## Status
 
-Pre-release. This is a port of a working prototype to Lean `v4.37.0-rc2`; the soundness hardening,
-proof automation and documentation described in [PLAN.md](PLAN.md) are still to come. Progress is
+Pre-release. This is a port of a working prototype to Lean `v4.37.0-rc2`. The soundness hardening
+of milestone 1 is done; the adversarial ABI tests, proof automation and documentation described in
+[PLAN.md](PLAN.md) are still to come. Progress is
 tracked in [STATUS.md](STATUS.md), and branch dependencies in [DEPENDENCIES.md](DEPENDENCIES.md).
 
 Milestone 1 (soundness closure) is complete, `USize` signatures included (PR 1g). What holds is
@@ -176,10 +177,11 @@ Known limitations:
 - `include_asm` files are tracked per library, not per module (see the manual below).
 - **`USize` proofs hold at both platform widths.** `USize` is encoded as its zero extension to
   64 bits, and the kernel cannot reduce `System.Platform.numBits`, so a `USize` spec must be true
-  at 32 bits too. Bitwise operations, comparisons and `toUInt64` can be proved, but wrapping
-  arithmetic such as `x + y` cannot (`docs/soundness.md` §2.4). A `USize` signature is accepted
-  only where `System.Platform.numBits = 64`, and the configuration check requires a 64-bit
-  `size_t`.
+  at 32 bits too. Bitwise operations, comparisons, `toUInt64` and constants can be proved.
+  Wrapping arithmetic whose result depends on the width, such as `x + y`, cannot. A sound
+  extension, with specs under `numBits = 64`, is planned for milestone 9
+  (`docs/soundness.md` §2.4, §15). A `USize` signature is accepted only where
+  `System.Platform.numBits = 64`, and the configuration check requires a 64-bit `size_t`.
 - **A checked `LIB:shared` links only its own modules.** Lake's own link of a shared library also
   links the shared libraries of the libraries it imports. The checked link does not, so calls
   into those libraries are calls into another component. A reference to a routine of an
@@ -306,9 +308,11 @@ than link the stale routine.
 
 **Supported configuration.** Checked by the facet on every build, before the reader runs: the C
 backend (not `backend := .llvm`); the toolchain's C compiler targeting `x86_64-*-linux-gnu`, with a
-probe compiled under the library's flags confirming LP64 x86-64 Linux; none of `LEAN_CC`,
+probe compiled under the library's flags confirming LP64 x86-64 Linux with a 64-bit `size_t`;
+`System.Platform.numBits = 64` for Lake's runtime; none of `LEAN_CC`,
 `CCC_OVERRIDE_OPTIONS`, `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`,
-`OBJCPLUS_INCLUDE_PATH`, `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `LIBRARY_PATH` or `LEAN_AR` set;
+`OBJCPLUS_INCLUDE_PATH`, `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `LIBRARY_PATH`, `LEAN_AR` or
+`LAKE_OVERRIDE_LEAN` (Lake must use the Lean installation it ships with, whose runtime it checks) set;
 the package not `bootstrap := true` (which makes Lake compile its C against other headers);
 `moreLeancArgs` drawn only from `-O0 -O1 -O2 -O3 -Os -g -g0 -fomit-frame-pointer
 -fno-omit-frame-pointer`; and `weakLeancArgs`, `moreLinkArgs` and `weakLinkArgs` empty, on the
