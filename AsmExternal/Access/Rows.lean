@@ -74,7 +74,7 @@ a disagreement, and is removed from the profile.
 | `jcc` | Jcc, 2A 3-499 to 3-503 | Jcc p. 203 | 812-815 | no flags; branches on the condition; in 64-bit mode the displacement is sign-extended and added to RIP of the next instruction |
 | `jrcxz` | Jcc (`E3 cb JRCXZ rel8`, 2A 3-499) | JrCXZ p. 207 | 816-820 | tests `rcx` at the 64-bit address size; no flags; rel8 only |
 | `jmp` | JMP (relative), 2A 3-504 to 3-512 | JMP (Near) p. 208 | 821-823 | no flags (the SDM's exception, a task switch, needs a far jump) |
-| `ret` | RET (near), 2B 4-569 to 4-581 | RET (Near) pp. 311-312 | 828-831 | pops 8 bytes at `rsp` into RIP (2B 4-570; APM 3 p. 311); no flags. Exceptions: `#GP(0)` for a non-canonical target, `#SS(0)` for a non-canonical stack address, `#PF` (2B 4-581; APM 3 p. 312), and under CET `#CP` (shadow-stack checking is PR 1f's). Kraken models none of these: the slot read is the access rule's one permitted request, and B5 says the slot is readable |
+| `ret` | RET (near), 2B 4-569 to 4-581 | RET (Near) pp. 311-312 | 828-831 | pops 8 bytes at `rsp` into RIP (2B 4-570; APM 3 p. 311); no flags. Exceptions: `#GP(0)` for a non-canonical target, `#SS(0)` for a non-canonical stack address, `#PF` (2B 4-581; APM 3 p. 312), `#AC` (both tables; ruled out by B1, which makes the entry `rsp`, and so the 8-byte slot, 8-byte aligned, `rsp` being unchanged before the first `ret`), and under CET `#CP` (shadow-stack checking is PR 1f's). Kraken models none of these: the slot read is the access rule's one permitted request, and B5 says the slot is readable |
 | `cld` | CLD, 2A 3-141 | CLD p. 149 | 832 | clears DF only |
 | `nop` | NOP (one-byte `90`), 2B 4-160 | NOP p. 272 | 834 | no effect |
 
@@ -91,10 +91,14 @@ SF, AF, PF are undefined.
 **Q16 (32-bit shifts and rotates by a possibly-zero count). Settled in Kraken's favour.** The
 question is whether a 32-bit shift or rotate whose masked count is 0 writes its destination, and
 so clears the upper 32 bits, as Kraken's zero-count path does (`s.set dst a p next`).
-- SDM: the pseudocode of all four entries ends with an unconditional `DEST := tempDEST`, after the
-  count-0 test that leaves the flags alone (SAL/SAR/SHL/SHR 2B 4-606; RCL/RCR/ROL/ROR 2B 4-535 and
-  4-536; SHLD 2B 4-641; SHRD 2B 4-644). With Vol. 1 §3.4.1.1 ("32-bit operands generate a 32-bit
-  result, zero-extended"), the destination is written, zero-extended, for every count.
+- SDM: the destination write and the flags are stated separately. Each entry's **Flags Affected**
+  text says a count of 0 leaves the flags alone (SAL/SAR/SHL/SHR 2B 4-606; RCL/RCR/ROL/ROR
+  2B 4-537; SHLD 2B 4-641; SHRD 2B 4-644). (The rotate pseudocode itself reaches `OF is
+  undefined` at a count of 0, so it is the Flags Affected text, not the pseudocode, that fixes the
+  flags there.) The pseudocode of all four entries ends with an unconditional `DEST := tempDEST`
+  (2B 4-606; 2B 4-535 and 4-536; 2B 4-641; 2B 4-644), which writes the destination at every count.
+  With Vol. 1 §3.4.1.1 ("32-bit operands generate a 32-bit result, zero-extended"), the 32-bit
+  destination is written, zero-extended, for every count.
 - APM: each entry's count-0 exception concerns only the flags ("If the shift count is 0, no flags
   are modified", pp. 325, 328, 340, 344, 346; "When the rotate count is 0, no flags are affected",
   pp. 302, 304, 318, 320). Table B-1 lists every one of the nine instructions as "Zero-extends 32-bit
@@ -106,8 +110,9 @@ so clears the upper 32 bits, as Kraken's zero-count path does (`s.set dst a p ne
 
 So `count` admits `%cl` at 32 bits. One CPU (AMD Zen 4) was earlier observed to clear the upper
 half for all nine families at `%cl = 0` and `32`, consistent with this reading. Immediate counts
-whose masked value is 0 stay rejected: they are a no-op shift that no compiler emits, and nothing
-needs them. The `StepOK` lemmas below need no premise on the count: the access rule holds for every
+whose masked value is 0 (for example `shll $32, %eax`) stay rejected. This is a restriction of the
+profile, not a claim about the instruction: under the same reading they write the destination too,
+so at 32 bits they clear the upper half of the register. The `StepOK` lemmas below need no premise on the count: the access rule holds for every
 count, and only the destination value was in question.
 -/
 
