@@ -890,10 +890,10 @@ script asm_extern_imagecheck (args) do
 
 `lake run asm_extern_replay [MODULE…]` re-runs kernel type checking on the dependency closure of
 the certificates of the given modules, against the pinned trusted modules (`Init`, `Std`, `Lean`,
-`Kraken`, `AsmExternal`), one process per module. The certificates are those the reader's
+`X86Float`, `Kraken`, `AsmExternal`), one process per module. The certificates are those the reader's
 inventory of the module's library lists (the `asm_extern.read` facet, run afresh), not theorems
 selected by name, and the `.olean` files replayed must be the ones the reader read. The pinned
-modules are loaded from the toolchain and the build directories of the `Kraken` and
+modules are loaded from the toolchain and the build directories of the `x86float`, `Kraken` and
 `asm_external` packages, not through `LEAN_PATH`. Without arguments, it checks every module of the
 root package that has been built, except those under `AsmExternal`, so run it after `lake build`.
 Each module's replay record is written to `.lake/build/asm_extern/replay/<module>.json`.
@@ -1010,45 +1010,53 @@ def imageReplayPlan (ws : Workspace) (t : String) :
     return out
   return (dir, invFile, mods, finish)
 
-/-- The `Kraken` package that `asm_external` requires, found through its dependency edge (not by
-name in the workspace), and checked to be the pinned one: not the root package, a git checkout
-of its own at the revision that `asm_external`'s `lake-manifest.json` pins, with no change to a
+/-- The package `name` that `owner` requires, found through its dependency edge (not by name in
+the workspace), and checked to be the pinned one: not the root package, a git checkout of its own
+at the revision that `asm_external`'s `lake-manifest.json` (`pkg`) pins, with no change to a
 tracked file. (Lake resolves a dependency to any package of the workspace with its name,
 `Lake.Load.Resolve`, so a root package named `Kraken` would otherwise be taken as the base.) -/
-def pinnedKraken (ws : Workspace) (pkg : Package) : IO Package := do
+def pinnedDep (ws : Workspace) (pkg owner : Package) (name : Lean.Name) : IO Package := do
   let fail {α} (m : String) : IO α := throw <| IO.userError s!"asm_extern_replay: {m}"
-  let deps := pkg.depIdxs.filterMap (ws.packages[·]?)
-  let some kraken := deps.find? (·.baseName == `Kraken)
-    | fail "the package `asm_external` has no dependency `Kraken` in this workspace"
-  if (← IO.FS.realPath kraken.dir) == (← IO.FS.realPath ws.root.dir) then
-    fail s!"the dependency `Kraken` of `asm_external` resolves to the root package \
-      ({ws.root.dir}), not to the pinned Kraken"
+  let deps := owner.depIdxs.filterMap (ws.packages[·]?)
+  let some dep := deps.find? (·.baseName == name)
+    | fail s!"the package `{owner.baseName}` has no dependency `{name}` in this workspace"
+  if (← IO.FS.realPath dep.dir) == (← IO.FS.realPath ws.root.dir) then
+    fail s!"the dependency `{name}` of `{owner.baseName}` resolves to the root package \
+      ({ws.root.dir}), not to the pinned `{name}`"
   let manifest ← match Lean.Json.parse (← IO.FS.readFile (pkg.dir / "lake-manifest.json")) with
     | .ok j => pure j
     | .error e => fail s!"cannot read the manifest of `asm_external`: {e}"
   let pinned : Except String String := do
     let ps ← (← manifest.getObjVal? "packages").getArr?
-    let some e := ps.find? (fun e => (e.getObjValAs? String "name").toOption == some "Kraken")
-      | throw "no entry for `Kraken`"
+    let some e := ps.find? (fun e => (e.getObjValAs? String "name").toOption == some name.toString)
+      | throw s!"no entry for `{name}`"
     e.getObjValAs? String "rev"
   let rev ← match pinned with
     | .ok r => pure r
     | .error e => fail s!"the manifest of `asm_external`: {e}"
   let git (args : Array String) : IO String := do
-    let out ← IO.Process.output { cmd := "git", args := #["-C", kraken.dir.toString] ++ args }
+    let out ← IO.Process.output { cmd := "git", args := #["-C", dep.dir.toString] ++ args }
     unless out.exitCode == 0 do
-      fail s!"`git {" ".intercalate args.toList}` failed in {kraken.dir}: {out.stderr}"
+      fail s!"`git {" ".intercalate args.toList}` failed in {dep.dir}: {out.stderr}"
     return out.stdout.trimAscii.toString
   let top ← git #["rev-parse", "--show-toplevel"]
-  unless (← IO.FS.realPath top) == (← IO.FS.realPath kraken.dir) do
-    fail s!"the dependency `Kraken` ({kraken.dir}) is not a git checkout of its own"
+  unless (← IO.FS.realPath top) == (← IO.FS.realPath dep.dir) do
+    fail s!"the dependency `{name}` ({dep.dir}) is not a git checkout of its own"
   let head ← git #["rev-parse", "HEAD"]
   unless head == rev do
-    fail s!"the dependency `Kraken` ({kraken.dir}) is at {head}, but `asm_external` pins {rev}"
+    fail s!"the dependency `{name}` ({dep.dir}) is at {head}, but `asm_external` pins {rev}"
   let status ← git #["status", "--porcelain", "--untracked-files=no"]
   unless status.isEmpty do
-    fail s!"the dependency `Kraken` ({kraken.dir}) has changes to tracked files:\n{status}"
-  return kraken
+    fail s!"the dependency `{name}` ({dep.dir}) has changes to tracked files:\n{status}"
+  return dep
+
+/-- The pinned `Kraken` that `asm_external` requires. -/
+def pinnedKraken (ws : Workspace) (pkg : Package) : IO Package := pinnedDep ws pkg pkg `Kraken
+
+/-- The pinned `x86float` (the package of `kim-em/lean-hardware-float`) that `Kraken` requires:
+`Kraken.X64.Semantics` imports its `X86Float` modules. -/
+def pinnedX86Float (ws : Workspace) (pkg kraken : Package) : IO Package :=
+  pinnedDep ws pkg kraken `x86float
 
 /-- Replay the certificates of the given modules (default: every built module of the root
 package), or of the given image-checked images (`--image`), against the pinned modules, one
@@ -1060,6 +1068,7 @@ script asm_extern_replay (args) do
     | error "asm_extern_replay: the package `asm_external` has no `asm_extern_replay` executable"
   -- The pinned Kraken, checked before anything is built.
   let kraken ← pinnedKraken ws pkg
+  let x86float ← pinnedX86Float ws pkg kraken
   let images := if args.head? == some "--image" then args.tail else []
   if args.head? == some "--image" && images.isEmpty then
     IO.eprintln "usage: lake run asm_extern_replay [MODULE…] | --image TARGET…"
@@ -1108,7 +1117,7 @@ script asm_extern_replay (args) do
     jobs := jobs.push (m.name, inv, ws.root.buildDir / "asm_extern" / "replay" / s!"{m.name}.json")
   -- The pinned modules are loaded from these locations only, not through `LEAN_PATH`.
   let mut base := #[]
-  for p in [kraken, pkg] do
+  for p in [x86float, kraken, pkg] do
     base := base ++ #["--base", p.leanLibDir.toString]
   let sysroot := ws.lakeEnv.lean.sysroot
   let env ← getAugmentedEnv
