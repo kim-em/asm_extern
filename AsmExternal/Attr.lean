@@ -11,6 +11,9 @@ public meta import AsmExternal.Certify
 public meta import AsmExternal.Include
 public meta import AsmExternal.Manifest
 public meta import Lean.Compiler.ExternAttr
+public meta import Lean.Compiler.ExportAttr
+public meta import Lean.Compiler.CSimpAttr
+public meta import Lean.Compiler.ImplementedByAttr
 public meta import Lean.Compiler.NameMangling
 public meta import Lean.Compiler.BorrowedAnnotation
 public meta import Lean.Compiler.LCNF.ToDecl
@@ -36,7 +39,10 @@ In the order of `docs/soundness.md` §12, it checks that:
 5. `foo` is defined as a constant `P` (the *prototype*, up to eta), whose type is supported
    (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool`; one to six arguments, since a nullary extern
    is declared as a C variable); the spec's type and calling-convention instance are the canonical
-   ones for `foo`'s type, and `f` is definitionally equal to `foo`.
+   ones for `foo`'s type, and `f` is definitionally equal to `foo`;
+6. neither `foo` nor `P` has a compiler override visible here: `@[implemented_by]`, `@[extern]`,
+   `@[export]`, or a `@[csimp]` lemma whose left-hand side it is. This is hygiene, not part of the
+   guarantee (`docs/soundness.md` §1, §12): a module compiled later can still add one.
 
 It then freezes the program to a literal and adds, with forced kernel checking
 (`AsmExternal.Certify`), `foo._asm_frozen`, `foo._asm_subset`, `foo._asm_layout` and the
@@ -111,6 +117,12 @@ meta register_option asm_extern.testing.manifestFault : String := {
     `manifestOnly`, `externBackend`"
 }
 
+meta register_option asm_extern.testing.skipPrototypeOverrideCheck : Bool := {
+  defValue := false
+  descr := "(testing) skip the check for compiler overrides on the declaration and its prototype \
+    (`docs/soundness.md` §12, check 6)"
+}
+
 meta register_option asm_extern.testing.recordPrototype : String := {
   defValue := ""
   descr := "(testing) record this name, rather than the definition's value, as the prototype"
@@ -174,6 +186,20 @@ meta def prototypeOf (decl : Name) (value : Expr) : MetaM Name := do
   | _ =>
     throwError "asm_extern: `{decl}` must be defined as its executable prototype, \
       `def {decl.getString!} := P` for a constant `P`, but its value is{indentExpr value}"
+
+/-- A compiler override of `n` visible in `env` (§12, check 6): the attribute or lemma, and what
+compiled calls to `n` run instead. -/
+meta def overrideOf (env : Environment) (n : Name) : Option (MessageData × MessageData) :=
+  if let some q := Compiler.getImplementedBy? env n then
+    some (m!"`@[implemented_by {q}]`", m!"`{q}`")
+  else if let some e := (Compiler.CSimp.ext.getState env).map.find? n then
+    some (m!"the `@[csimp]` lemma `{e.thmName} : {e.fromDeclName} = {e.toDeclName}`",
+      m!"`{e.toDeclName}`")
+  else if isExtern env n then
+    some (m!"`@[extern]`", m!"its external implementation")
+  else if let some x := getExportNameFor? env n then
+    some (m!"`@[export {x}]`", m!"whatever defines the C symbol `{x}`")
+  else none
 
 /-- Part 1 of the signature checks (`docs/soundness.md` §10): lower `decl`, with the extern
 registration it is about to get, as the compiler will, and compare its parameters with the
@@ -277,6 +303,12 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     throwError "asm_extern: `{spec}` is about{indentExpr f}\n\
       which is not definitionally equal to `{decl}`"
   let opts ← getOptions
+  -- Check 6 (hygiene): no compiler override on `foo` or `P`.
+  unless asm_extern.testing.skipPrototypeOverrideCheck.get opts do
+    for (n, what) in [(proto, m!"the prototype `{proto}`"), (decl, m!"`{decl}`")] do
+      if let some (attr, runs) := overrideOf env n then
+        throwError "asm_extern: {what} has a compiler override ({attr}); the difftest would run \
+          {runs}, not `{n}`"
   let envBefore ← getEnv
   -- The freeze, the subset, the layout and the certificate, all checked by the kernel.
   let (cert, v) ← certify decl spec canonTy canonical prog entry d
