@@ -1,0 +1,360 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Kim Morrison
+-/
+module
+
+import Kraken.X64.Parser
+import AsmExternal.Include
+public import AsmExternal.ObjCheck
+
+/-! # Unit tests of the emitter and the object check (`docs/soundness.md` §9, PR 1d)
+
+Each case assembles a routine with GNU `as` (the emitter's flags), runs the object check on the
+object against a literal program, and compares the verdict with the expected one. Most objects come
+from the emitter. Rejection cases either edit the emitted source (an emitter fault the certificate
+does not have) or assemble a hand-written source.
+
+The first group pins the toolchain behaviour the comparison representation relies on (the alias
+table of §9.2), and the measurements of GNU `as`'s immediate ranges against `Emit.immFits` (Q13).
+-/
+
+open Lean AsmExternal AsmExternal.Emit AsmExternal.ObjCheck
+
+namespace AsmExternalTests.ObjCheck
+
+/-! ## Programs -/
+
+/-- Every admitted form, at several widths (Kraken's reading of `AllForms.s`). -/
+def allForms : Program := include_asm "AllForms.s"
+
+def double : Program := ⸨prog|
+double:
+  leaq (%rdi,%rdi), %rax
+  addq $-5, %rax
+  ret⸩
+
+def addb255 : Program := ⸨prog| f: addb $255, %al; ret⸩
+def addbm1 : Program := ⸨prog| f: addb $-1, %al; ret⸩
+def movlm1 : Program := ⸨prog| f: movl $-1, %edx; ret⸩
+def movl4g : Program := ⸨prog| f: movl $4294967295, %edx; ret⸩
+def shlq1 : Program := ⸨prog| f: shlq $1, %rax; ret⸩
+def shlq2 : Program := ⸨prog| f: shlq $2, %rax; ret⸩
+def nopRet : Program := ⸨prog| f: nop; ret⸩
+def xchgProg : Program := ⸨prog| f: xchgl %eax, %ecx; ret⸩
+def alignProg : Program := ⸨prog| f: addq $1, %rax; .align 16; ret⸩
+def addRsi : Program := ⸨prog| f: addq %rsi, %rax; ret⸩
+def addlEsi : Program := ⸨prog| f: addl %esi, %eax; ret⸩
+def leaProg : Program := ⸨prog| f: leaq 8(%rdi,%rsi,4), %rax; ret⸩
+def extraNop : Program := ⸨prog| f: nop; nop; ret⸩
+def shlCl32 : Program := ⸨prog| f: shll %cl, %eax; ret⸩
+def memLoad : Program := ⸨prog| f: movq (%rdi), %rax; ret⸩
+def rspWrite : Program := ⸨prog| f: addq $8, %rsp; ret⸩
+def undefinedLabel : Program := ⸨prog| f: jmp nowhere; ret⸩
+def entryNotFirst : Program := ⸨prog| nop; f: ret⸩
+def dupRet : Program := ⸨prog| f: ret; g:⸩
+def dupLabel : Program := ⸨prog| f: ret; f:⸩
+
+/-- Forward and backward branches, a long (rel32) jump, and a jump to a trailing label. -/
+def branches : Program :=
+  ⸨prog| f: testq %rdi, %rdi; jz l1; jmp l2; l1: decq %rdi; jnz f; jmp far⸩ ++
+  (List.replicate 200 (.instr (.regular .W64 .W64 (.nop 1)))) ++
+  ⸨prog| far: jne l2; ret; l2: ret; tail:⸩
+
+/-- The branch program with its first `jz l1` redirected to `l2`. -/
+def branchesWrong : Program :=
+  ⸨prog| f: testq %rdi, %rdi; jz l2; jmp l2; l1: decq %rdi; jnz f; jmp far⸩ ++
+  (List.replicate 200 (.instr (.regular .W64 .W64 (.nop 1)))) ++
+  ⸨prog| far: jne l2; ret; l2: ret; tail:⸩
+
+/-! ## The harness -/
+
+/-- The expected verdict: accept, or reject with a message containing the given text. -/
+inductive Verdict | accept | reject (msg : String)
+
+structure Ctx where
+  dir : System.FilePath
+  failures : IO.Ref Nat
+  count : IO.Ref Nat
+
+def report (c : Ctx) (name : String) (ok : Bool) (detail : String) : IO Unit := do
+  c.count.modify (· + 1)
+  if ok then IO.println s!"ok: objcheck {name}"
+  else
+    IO.eprintln s!"FAIL: objcheck {name}: {detail}"
+    c.failures.modify (· + 1)
+
+def verdictOk (v : Verdict) (r : Except String Summary) : Bool × String :=
+  match v, r with
+  | .accept, .ok _ => (true, "")
+  | .accept, .error m => (false, s!"expected acceptance, got: {m}")
+  | .reject msg, .error m => ((m.splitOn msg).length > 1,
+      s!"expected a rejection containing `{msg}`, got: {m}")
+  | .reject msg, .ok _ => (false, s!"expected a rejection containing `{msg}`, but it was accepted")
+
+/-- Assemble `src` as routine `sym` and check it against `p`. -/
+def checkSource (c : Ctx) (sym : String) (src : String) (p : Program) (entry : String)
+    (flags : Array String := asFlags) : IO (Except String Summary) := do
+  let s := c.dir / s!"{sym}.s"
+  let o := c.dir / s!"{sym}.o"
+  IO.FS.writeFile s src
+  if let .error m ← runTool "as" (flags ++ #["-o", o.toString, s.toString]) then
+    return .error s!"assembly failed: {m}"
+  checkObject ⟨sym, entry, p⟩ o
+
+/-- The first label of `p`. -/
+def entryOf (p : Program) : String :=
+  match p.head? with | some (.label l) => l | _ => "f"
+
+/-- Emit `p` (then `edit` the source), assemble, and check against `lit` (default `p`). -/
+def caseEmit (c : Ctx) (name : String) (p : Program) (v : Verdict)
+    (edit : String → String := id) (lit : Program := p) (flags : Array String := asFlags) :
+    IO Unit := do
+  let sym := s!"asm_extern_{name}"
+  match emit sym name "AsmExternalTests.ObjCheck" p (entryOf p) with
+  | .error m => report c name false s!"emit failed: {m}"
+  | .ok src =>
+    let r ← checkSource c sym (edit src) lit (entryOf lit) flags
+    let (ok, d) := verdictOk v r
+    report c name ok d
+
+/-- Assemble a hand-written routine body (wrapped in the emitter's header and trailer) and check
+it against `lit`. -/
+def wrap (sym body : String) : String :=
+  s!"\t.section\t.text.{sym},\"ax\",@progbits\n\t.p2align\t4\n\t.globl\t{sym}\n\t.hidden\t{sym}\n\
+    \t.type\t{sym},@function\n{sym}:\n{body}.L{sym}_end:\n\t.size\t{sym}, .L{sym}_end-{sym}\n\
+    \t.section\t.note.GNU-stack,\"\",@progbits\n"
+
+def caseSource (c : Ctx) (name : String) (body : String) (lit : Program) (v : Verdict) :
+    IO Unit := do
+  let sym := s!"asm_extern_{name}"
+  let r ← checkSource c sym (wrap sym body) lit (entryOf lit)
+  let (ok, d) := verdictOk v r
+  report c name ok d
+
+/-- The emitter must reject `p` with a message containing `msg`. -/
+def caseEmitRejects (c : Ctx) (name : String) (p : Program) (msg : String) : IO Unit := do
+  match emit s!"asm_extern_{name}" name "AsmExternalTests.ObjCheck" p (entryOf p) with
+  | .ok _ => report c name false "the emitter accepted it"
+  | .error m => report c name ((m.splitOn msg).length > 1) s!"expected `{msg}`, got: {m}"
+
+def replace (old new : String) (s : String) : String := s.replace old new
+
+/-- Assemble a snippet and return its disassembly as `(bytes, text)` pairs. -/
+def decode (c : Ctx) (name body : String) : IO (Except String (List (String × String))) := do
+  let sym := s!"asm_extern_pin_{name}"
+  let s := c.dir / s!"{sym}.s"
+  let o := c.dir / s!"{sym}.o"
+  IO.FS.writeFile s (wrap sym body)
+  if let .error m ← assemble s o then return .error m
+  match ← runTool "llvm-objdump" (objdumpArgs sym o) with
+  | .error m => return .error m
+  | .ok out => return (parseListing sym out).map fun ds => ds.toList.map fun d =>
+      (" ".intercalate (d.bytes.map fun b =>
+        let h := String.ofList (Nat.toDigits 16 b.toNat)
+        if h.length == 1 then "0" ++ h else h), d.text)
+
+/-- Pin the decoding of a snippet. -/
+def pin (c : Ctx) (name body : String) (expected : List (String × String)) : IO Unit := do
+  match ← decode c name body with
+  | .error m => report c s!"pin {name}" false m
+  | .ok got => report c s!"pin {name}" (got == expected) s!"decoded as {got}"
+
+/-- `as` must accept (`true`) or refuse (`false`) a one-line source. -/
+def pinAs (c : Ctx) (line : String) (accepts : Bool) : IO Unit := do
+  let s := c.dir / "q13.s"
+  IO.FS.writeFile s s!"\t{line}\n"
+  let r ← assemble s (c.dir / "q13.o")
+  report c s!"Q13 `{line}` {if accepts then "accepted" else "refused"} by as"
+    (r.isOk == accepts) (match r with | .ok _ => "accepted" | .error m => m)
+
+/-! ## The cases -/
+
+def widthRegs : List (Width × String) :=
+  [(.W8, "%al"), (.W16, "%ax"), (.W32, "%eax"), (.W64, "%rax")]
+
+def immLo : Width → Int | .W8 => -128 | .W16 => -32768 | _ => -2147483648
+def immHi : Width → Int | .W8 => 255 | .W16 => 65535 | .W32 => 4294967295 | .W64 => 2147483647
+
+def mkImmOp (mk : ∀ {w : Width}, Dst w → Operand w → Operation w) (w : Width) (v : Int) :
+    Instr :=
+  .regular .W64 w (mk (.reg (.low .rax w)) (.imm (.int64 (Int64.ofInt v))))
+
+def retI : Directive := .instr (.regular .W64 .W64 .ret)
+
+/-- One program per immediate position and width, with the two ends of `immFits`. -/
+def boundaryPrograms : List (String × Program) := Id.run do
+  let mut out := []
+  let ops : List (String × (∀ {w : Width}, Dst w → Operand w → Operation w)) :=
+    [("mov", .mov), ("add", .add), ("adc", .adc), ("sub", .sub), ("sbb", .sbb), ("and", .and),
+     ("or", .or), ("xor", .xor), ("cmp", .cmp), ("test", .test)]
+  for (n, mk) in ops do
+    for (w, _) in widthRegs do
+      out := out ++ [(s!"q13_{n}{suffix w}", [.label "f", .instr (mkImmOp mk w (immLo w)),
+        .instr (mkImmOp mk w (immHi w)), retI])]
+  for w in [Width.W16, .W32, .W64] do
+    let imul (v : Int) : Directive := .instr (.regular .W64 w
+      (.imul (some (.reg (.low .rax w))) (.reg (.low .rsi w)) (.imm (.int64 (Int64.ofInt v)))))
+    let btc (v : Int) : Directive := .instr (.regular .W64 w
+      (.btc (.reg (.low .rax w)) (.imm (.int64 (Int64.ofInt v)))))
+    out := out ++ [(s!"q13_imul{suffix w}", [.label "f", imul (immLo w), imul (immHi w), retI]),
+      (s!"q13_btc{suffix w}", [.label "f", btc 0, btc 255, retI])]
+  for w in [Width.W8, .W16, .W32, .W64] do
+    let sh (v : Int) : Directive := .instr (.regular .W64 w
+      (.shl (.reg (.low .rax w)) (.imm8 (.int64 (Int64.ofInt v)))))
+    out := out ++ [(s!"q13_shl{suffix w}", [.label "f", sh 1, sh 255, retI])]
+  return out
+
+def runCases (c : Ctx) : IO Unit := do
+  -- Toolchain pins: the alias table of §9.2, measured with `as` and LLVM 15.
+  pin c "addb" "\taddb\t$255, %al\n\taddb\t$-1, %al\n"
+    [("04 ff", "addb\t$-1, %al"), ("04 ff", "addb\t$-1, %al")]
+  pin c "movl" "\tmovl\t$-1, %edx\n\tmovl\t$4294967295, %edx\n"
+    [("ba ff ff ff ff", "movl\t$4294967295, %edx"), ("ba ff ff ff ff", "movl\t$4294967295, %edx")]
+  pin c "shlq1" "\tshlq\t$1, %rax\n" [("48 d1 e0", "shlq\t%rax")]
+  pin c "xchgq" "\txchgq\t%rax, %rax\n" [("90", "nop")]
+  pin c "xchgl" "\txchgl\t%eax, %ecx\n\txchgl\t%ecx, %eax\n"
+    [("91", "xchgl\t%ecx, %eax"), ("91", "xchgl\t%ecx, %eax")]
+  pin c "ret" "\tret\n" [("c3", "retq")]
+  pin c "movabsq" "\tmovabsq\t$81985529216486895, %rcx\n"
+    [("48 b9 ef cd ab 89 67 45 23 01", "movabsq\t$81985529216486895, %rcx")]
+  pin c "jmp" ".Lx:\n\tjmp\t.Ly\n.Ly:\n\tjne\t.Lx\n"
+    [("eb 00", "jmp\t0x2 <asm_extern_pin_jmp+0x2>"), ("75 fc", "jne\t0x0 <asm_extern_pin_jmp>")]
+  pin c "p2align" "\taddq\t$1, %rax\n\t.p2align\t4\n\tret\n"
+    [("48 83 c0 01", "addq\t$1, %rax"),
+     ("66 66 2e 0f 1f 84 00 00 00 00 00", "nopw\t%cs:(%rax,%rax)"), ("90", "nop"), ("c3", "retq")]
+  -- Q13: `as` accepts both ends of every `immFits` range and refuses the value above it.
+  for (w, r) in widthRegs do
+    for op in ["mov", "add", "adc", "sub", "sbb", "and", "or", "xor", "cmp", "test"] do
+      if !(op == "mov" && w == .W64) then
+        pinAs c s!"{op}{suffix w} ${immLo w}, {r}" true
+        pinAs c s!"{op}{suffix w} ${immHi w}, {r}" true
+        pinAs c s!"{op}{suffix w} ${immHi w + 1}, {r}" false
+  for op in ["add", "adc", "sub", "sbb", "and", "or", "xor", "cmp", "test"] do
+    pinAs c s!"{op}q $-2147483649, %rax" false
+  pinAs c "imulw $65535, %si, %ax" true
+  pinAs c "imull $4294967295, %esi, %eax" true
+  pinAs c "imulq $-2147483648, %rsi, %rax" true
+  pinAs c "imull $4294967296, %esi, %eax" false
+  pinAs c "leaq 2147483648(%rax), %rax" false
+  pinAs c "imulw $65536, %si, %ax" false
+  pinAs c "imulq $2147483648, %rsi, %rax" false
+  pinAs c "btcq $256, %rax" false
+  pinAs c "shlq $256, %rax" false
+  -- Below the range, `as` is more permissive than `immFits`: it silently truncates
+  -- `addb $-129, %al` to `addb $127, %al`. `immFits` keeps such values out.
+  pinAs c "addb $-129, %al" true
+  pin c "addb_m129" "\taddb\t$-129, %al\n" [("04 7f", "addb\t$127, %al")]
+  caseEmitRejects c "q13_below" ⸨prog| f: addb $-129, %al; ret⸩ "does not fit in 8 bits"
+  for (n, p) in boundaryPrograms do
+    caseEmit c n p .accept
+
+  -- Accepted objects.
+  caseEmit c "all_forms" allForms .accept
+  -- The same forms, assembled from the text Kraken parsed rather than from the emitter's output:
+  -- this ties the listing parser's operand order and names to Kraken's reading of AT&T syntax,
+  -- independently of the emitter.
+  caseSource c "all_forms_text" (← IO.FS.readFile "tests/AsmExternalTests/AllForms.s") allForms
+    .accept
+  caseEmit c "double" double .accept
+  caseEmit c "branches" branches .accept
+  caseEmit c "addb255" addb255 .accept
+  caseEmit c "addbm1" addbm1 .accept
+  caseEmit c "movlm1" movlm1 .accept
+  caseEmit c "movl4g" movl4g .accept
+  caseEmit c "shlq1" shlq1 .accept
+  -- The effective-bits comparison: the object of either spelling matches either literal.
+  caseSource c "alias_addb" "\taddb\t$-1, %al\n\tret\n" addb255 .accept
+  caseSource c "alias_movl" "\tmovl\t$4294967295, %edx\n\tret\n" movlm1 .accept
+  caseSource c "alias_shl" "\tshlq\t%rax\n\tret\n" shlq1 .accept
+  -- `xchgq %rax, %rax` assembles to the same byte as `nop`, so its object is `nop`'s.
+  caseSource c "xchg_is_nop" "\txchgq\t%rax, %rax\n\tret\n" nopRet .accept
+
+  -- Rejected objects: emitter faults the certificate does not share.
+  caseEmit c "emitter_fault" double
+    (.reject "instruction 2 decodes as `addq $-4, %rax`, but the certificate has `addq $-5, %rax`")
+    (edit := replace "$-5" "$-4")
+  caseEmit c "wrong_register" addRsi (.reject "instruction 1 decodes as `addq %rdi, %rax`")
+    (edit := replace "%rsi" "%rdi")
+  caseEmit c "wrong_width" addlEsi (.reject "instruction 1 decodes as `addq %rsi, %rax`")
+    (edit := replace "addl\t%esi, %eax" "addq\t%rsi, %rax")
+  caseEmit c "wrong_disp" leaProg (.reject "instruction 1 decodes as `leaq 12(%rdi,%rsi,4), %rax`")
+    (edit := replace "8(%rdi" "12(%rdi")
+  caseEmit c "wrong_target" branches (.reject "instruction 2 decodes as `je")
+    (lit := branchesWrong)
+  caseSource c "shift_count" "\tshlq\t%rax\n\tret\n" shlq2
+    (.reject "instruction 1 decodes as `shlq %rax`, but the certificate has `shlq $2, %rax`")
+  caseSource c "extra_instruction" "\tnop\n\tnop\n\tnop\n\tret\n" extraNop
+    (.reject "the object has 4 instructions, but the certificate has 3")
+  caseEmit c "trailing_byte" nopRet (.reject "the object has 3 instructions, but the certificate has 2")
+    (edit := replace "\tret\n" "\tret\n\t.byte\t0x90\n")
+  -- `xchg`: not emitted, not in a literal, and not accepted in an object.
+  caseEmitRejects c "xchg_emit" xchgProg "`xchg` is outside the integer profile"
+  caseSource c "xchg_literal" "\txchgl\t%eax, %ecx\n\tret\n" xchgProg
+    (.reject "`xchg` is outside the integer profile")
+  caseSource c "xchg_object" "\txchgl\t%eax, %ecx\n\tret\n" nopRet
+    (.reject "instruction 1 decodes as `xchgl %ecx, %eax`: `xchgl %ecx, %eax` is not a form the emitter produces")
+  -- Alignment: not emitted, not in a literal, and padding in an object is extra instructions.
+  caseEmitRejects c "align_emit" alignProg "alignment directives are not allowed inside a routine"
+  caseSource c "align_literal" "\taddq\t$1, %rax\n\t.p2align\t4\n\tret\n" alignProg
+    (.reject "the object has 4 instructions, but the certificate has 3")
+  caseSource c "align_object" "\taddq\t$1, %rax\n\t.p2align\t4\n\tret\n"
+    ⸨prog| f: addq $1, %rax; ret⸩ (.reject "the object has 4 instructions, but the certificate has 2")
+  -- ELF structure.
+  caseEmit c "relocation" ⸨prog| f: jmp l; l: ret⸩ (.reject "unexpected section `.rela.text.asm_extern_relocation`")
+    (edit := replace "jmp\t.Lasm_extern_relocation_1" "jmp\tmemcpy")
+  caseEmit c "not_hidden" nopRet (.reject "is not STV_HIDDEN")
+    (edit := replace "\t.hidden\tasm_extern_not_hidden\n" "")
+  caseEmit c "extra_symbol" nopRet (.reject "exactly one symbol")
+    (edit := replace "\tret\n" "\t.globl\tother\nother:\n\tret\n")
+  caseEmit c "extra_section" nopRet (.reject "unexpected section `.data.x`")
+    (edit := replace "\t.section\t.note.GNU-stack" "\t.section\t.data.x,\"aw\"\n\t.byte\t1\n\t.section\t.note.GNU-stack")
+  caseEmit c "property_note" nopRet (.reject "unexpected section `.note.gnu.property`")
+    (flags := #["--64", "-mx86-used-note=yes", "--fatal-warnings"])
+  caseEmit c "alignment_8" nopRet (.reject "is 8, not 16")
+    (edit := replace ".p2align\t4" ".p2align\t3")
+  caseEmit c "section_flags" nopRet (.reject "not exactly SHF_ALLOC | SHF_EXECINSTR")
+    (edit := replace "\"ax\",@progbits" "\"axR\",@progbits")
+  caseEmit c "symbol_size" nopRet (.reject "is not the size of")
+    (edit := replace ", .Lasm_extern_symbol_size_end-asm_extern_symbol_size" ", 1")
+  caseEmit c "other_symbol" nopRet (.reject "unexpected section `.text.asm_extern_other`")
+    (lit := nopRet) (edit := replace "asm_extern_other_symbol" "asm_extern_other")
+  -- The literal: layout, closedness, entry, and the admitted forms.
+  caseEmit c "duplicate_label" dupRet (.reject "no well-formed layout") (lit := dupLabel)
+  caseEmitRejects c "duplicate_label_emit" dupLabel "label `f` is defined more than once"
+  caseEmit c "undefined_label" ⸨prog| f: jmp l; l: ret⸩ (.reject "refers to label `nowhere`")
+    (lit := undefinedLabel)
+  caseEmitRejects c "undefined_label_emit" undefinedLabel "refers to label `nowhere`"
+  caseEmitRejects c "entry_not_first" entryNotFirst "must be the first directive"
+  caseEmitRejects c "shl_cl_32" shlCl32 "a possibly-zero shift count is not supported at 32 bits"
+  caseEmitRejects c "memory_operand" memLoad "memory operands are not allowed"
+  caseEmitRejects c "rsp_write" rspWrite "`rsp` may not be written"
+  caseSource c "shl_cl_32_literal" "\tshll\t%cl, %eax\n\tret\n" shlCl32
+    (.reject "a possibly-zero shift count is not supported at 32 bits")
+
+/-- The expected-object record round-trips through JSON. -/
+def jsonCases (c : Ctx) : IO Unit := do
+  for (n, p) in [("all_forms", allForms), ("branches", branches), ("xchg", xchgProg),
+      ("align", alignProg), ("mem", memLoad)] ++ boundaryPrograms do
+    let e : Expected := ⟨"asm_extern_x", entryOf p, p⟩
+    let r := do
+      let j ← e.toJson
+      let e' ← Json.Expected.fromJson (← Lean.Json.parse j.compress)
+      pure (e'.symbol == e.symbol && e'.entry == e.entry && decide (e'.program = e.program))
+    report c s!"json round trip {n}" (r.toOption == some true) (match r with | .error m => m | _ => "differs")
+
+public def run : IO Nat := do
+  let dir ← IO.FS.createTempDir
+  let c : Ctx := { dir, failures := ← IO.mkRef 0, count := ← IO.mkRef 0 }
+  for tool in ["as", "llvm-objdump", "llvm-readobj"] do
+    match ← runTool tool #["--version"] with
+    | .ok v => IO.println s!"objcheck tests: {tool}: {((v.splitOn "\n").find? (·.contains "version")).getD v}"
+    | .error m => report c s!"{tool} --version" false m
+  runCases c
+  jsonCases c
+  IO.FS.removeDirAll dir
+  IO.println s!"objcheck tests: {← c.count.get} cases"
+  c.failures.get
+
+end AsmExternalTests.ObjCheck

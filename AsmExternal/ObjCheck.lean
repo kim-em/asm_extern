@@ -1,0 +1,184 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Kim Morrison
+-/
+module
+
+public import AsmExternal.Emit
+public import AsmExternal.ObjCheck.Canon
+public import AsmExternal.ObjCheck.Congr
+public import AsmExternal.ObjCheck.Elf
+public import AsmExternal.ObjCheck.Json
+public import AsmExternal.ObjCheck.Objdump
+
+/-!
+# The object check (`docs/soundness.md` §9.2)
+
+`checkObject e obj` decides whether the relocatable object `obj` is exactly the routine `e.symbol`
+whose code is the literal program `e.program`. It runs `llvm-readobj` and `llvm-objdump` (LLVM 15,
+the LLVM MC disassembler, independent of GNU `as`), and requires:
+
+1–4. the ELF conditions of `checkElf` (one section `.text.S`, one hidden function symbol `S`
+  covering it, no relocations);
+5. that the disassembly of `.text.S` is a sequence of instructions, one per `.instr` directive of
+  the literal, that tile the section exactly, with bytes equal to the section's contents; that the
+  physical layout (Kraken's `Layout` for the literal, with the section's start and the decoded size
+  of each instruction) is a `WellFormedLayout` whose addresses are the decoded offsets and whose
+  entry label is at offset 0; and that each decoded instruction, in the comparison representation
+  `NInstr`, equals the literal's instruction with its labels resolved in that layout.
+
+The checker's input is the literal. In 1d nothing yet ties it to a certificate; the reader (PR 1e)
+will supply it from the certificate's type.
+-/
+
+open Lean Kraken
+
+public section
+
+namespace AsmExternal.ObjCheck
+
+export AsmExternal.ObjCheck.Json (Expected)
+
+/-- The LLVM major version whose disassembly syntax `parseInsn` reads. -/
+def llvmMajor : Nat := 15
+
+/-- The physical layout of `p`: start 0, and size `sizes[i]` for directive `i` (labels have size 0
+in any layout). Sizes are at least 1. -/
+@[instance_reducible] def physLayout (p : Program) (sizes : Array Nat) : Layout p where
+  start := 0
+  instrSize i := max 1 (sizes.getD i 1)
+  instrSize_pos _ := Nat.lt_of_lt_of_le Nat.one_pos (Nat.le_max_left _ _)
+
+/-- Conditions of §4 for the physical layout: the two fields of `WellFormedLayout`. -/
+def wellFormed (p : Program) (L : Layout p) : Bool :=
+  decide (Program.size p (layout := L) < 2 ^ 64) && decide (Program.labels p).Nodup
+
+/-- What a successful check reports. -/
+structure Summary where
+  instructions : Nat
+  size : Nat
+  bytes : ByteArray
+
+def fail {α} (sym msg : String) : Except String α :=
+  throw s!"asm_extern: object check failed for `{sym}`: {msg}"
+
+/-- The pure part of the check: the ELF conditions on `readobj`, and the comparison of the listing
+`objdump` with the literal. -/
+def checkCore (e : Expected) (readobj : Json) (objdump : String) : Except String Summary := do
+  let sym := e.symbol
+  let data ← (checkElf sym readobj).mapError (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
+  let decoded ← match parseListing sym objdump with
+    | .ok d => pure d
+    | .error m => fail sym m
+  -- The decoded instructions tile the section, and their bytes are its bytes.
+  let mut off := 0
+  let mut bytes : Array UInt8 := #[]
+  for d in decoded do
+    unless d.offset == off do fail sym s!"the disassembly is not contiguous at offset {off}"
+    off := off + d.bytes.length
+    bytes := bytes ++ d.bytes.toArray
+  unless off == data.size do
+    fail sym s!"the disassembly covers {off} bytes, but the section has {data.size}"
+  unless bytes == data.data do fail sym "the disassembled bytes differ from the section's contents"
+  -- The literal: no data directives, the entry label first.
+  let p := e.program
+  for d in p do
+    if let .byteArray _ := d then fail sym "data directives are not supported in the integer profile"
+    if let .word .. := d then fail sym "data directives are not supported in the integer profile"
+  unless p.head? == some (.label e.entry) do
+    fail sym s!"the entry label `{e.entry}` must be the first directive of the program"
+  -- Instruction `k` of the literal is decoded instruction `k`.
+  let instrIdx := (p.zipIdx.filterMap fun (d, i) => if let .instr _ := d then some i else none)
+  unless instrIdx.length == decoded.size do
+    fail sym s!"the object has {decoded.size} instructions, but the certificate has {instrIdx.length}"
+  let mut sizes : Array Nat := Array.replicate p.length 1
+  for (i, d) in instrIdx.zip decoded.toList do
+    sizes := sizes.set! i d.bytes.length
+  -- The physical layout.
+  let L := physLayout p sizes
+  unless wellFormed p L do
+    fail sym "the program has no well-formed layout (a label is defined more than once)"
+  let exec := L.apply p
+  for (a, i) in exec.withAddresses.zipIdx do
+    if let .instr _ := a.directive then
+      let k := instrIdx.idxOf i
+      unless a.addr.toBitVec.toNat == decoded[k]!.offset do
+        fail sym s!"instruction {k + 1} is at offset {decoded[k]!.offset}, but at {a.addr.toBitVec.toNat} in the layout"
+  let addr (l : Kraken.Label) : Except String Nat :=
+    match (Executable.labels exec).label? l with
+    | some a => pure a.toBitVec.toNat
+    | none => throw s!"the program refers to label `{l}`, which it does not define"
+  unless (addr e.entry).toOption == some 0 do fail sym s!"the entry label `{e.entry}` is not at offset 0"
+  -- Branch targets are instruction boundaries, or the end of the routine if labels follow it.
+  let trailing := (p.reverse.takeWhile fun | .label _ => true | _ => false) != []
+  let boundaries := decoded.toList.map (·.offset) ++ (if trailing then [data.size] else [])
+  -- Compare.
+  for (i, k) in instrIdx.zipIdx do
+    let d := decoded[k]!
+    let some (.instr j) := p[i]? | fail sym "internal error: not an instruction"
+    let jText := display ((Emit.instrText id j).toOption.getD (reprStr j))
+    let expected ← match canonInstr addr j with
+      | .ok n => pure n
+      | .error m => fail sym s!"instruction {k + 1} of the certificate (`{jText}`) is not supported: {m}"
+    let actual ← match parseInsn sym d.text with
+      | .ok n => pure n
+      | .error m => fail sym s!"instruction {k + 1} decodes as `{display d.text}`: {m}"
+    match actual with
+    | .jcc _ t | .jrcxz t | .jmp t =>
+      unless boundaries.contains t do
+        fail sym s!"instruction {k + 1} (`{display d.text}`) jumps to offset {t}, which is not an instruction boundary"
+    | _ => pure ()
+    unless actual == expected do
+      fail sym s!"instruction {k + 1} decodes as `{display d.text}`, but the certificate has `{jText}`"
+  return { instructions := decoded.size, size := data.size, bytes := data }
+
+/-! ## Running the tools -/
+
+/-- Run a command, returning its standard output, or an error with its standard error. -/
+def runTool (cmd : String) (args : Array String) : IO (Except String String) := do
+  let out ← try IO.Process.output { cmd, args } catch e =>
+    return .error s!"asm_extern: could not run `{cmd}`: {e}"
+  if out.exitCode != 0 then
+    return .error s!"asm_extern: `{cmd} {" ".intercalate args.toList}` failed:\n{out.stderr}"
+  return .ok out.stdout
+
+/-- The first line of `llvm-<tool> --version` that names the version, if it is LLVM `llvmMajor`. -/
+def llvmVersion (tool : String) : IO (Except String String) := do
+  match ← runTool tool #["--version"] with
+  | .error m => return .error m
+  | .ok out =>
+    let some line := (out.splitOn "\n").find? (·.trimAscii.startsWith "LLVM version ") |
+      return .error s!"asm_extern: `{tool} --version` does not report an LLVM version"
+    let v := line.trimAscii.toString
+    if v.startsWith s!"LLVM version {llvmMajor}." then return .ok v
+    return .error s!"asm_extern: `{tool}` is {v}, but the object check requires LLVM {llvmMajor} \
+      (put LLVM {llvmMajor}'s `bin` directory first on `PATH`)"
+
+def objdumpArgs (sym : String) (obj : System.FilePath) : Array String :=
+  #["-d", "-r", "-z", "--no-print-imm-hex", "--x86-asm-syntax=att", "-j", s!".text.{sym}", obj.toString]
+
+def readobjArgs (obj : System.FilePath) : Array String :=
+  #["--elf-output-style=JSON", "--file-headers", "--sections", "--section-data", "--symbols",
+    obj.toString]
+
+/-- The object check on a file. -/
+def checkObject (e : Expected) (obj : System.FilePath) : IO (Except String Summary) := do
+  for tool in ["llvm-objdump", "llvm-readobj"] do
+    if let .error m ← llvmVersion tool then return .error m
+  let readobj ← match ← runTool "llvm-readobj" (readobjArgs obj) with
+    | .ok s => pure s
+    | .error m => return .error m
+  let readobj ← match Json.parse readobj with
+    | .ok j => pure j
+    | .error m => return .error s!"asm_extern: cannot parse the output of llvm-readobj: {m}"
+  let objdump ← match ← runTool "llvm-objdump" (objdumpArgs e.symbol obj) with
+    | .ok s => pure s
+    | .error m => return .error m
+  return checkCore e readobj objdump
+
+/-- Assemble `src` into `obj` with GNU `as` and the emitter's flags (§9.1). -/
+def assemble (src obj : System.FilePath) : IO (Except String Unit) := do
+  return (← runTool "as" (Emit.asFlags ++ #["-o", obj.toString, src.toString])).map fun _ => ()
+
+end AsmExternal.ObjCheck
