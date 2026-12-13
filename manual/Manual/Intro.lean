@@ -71,8 +71,9 @@ The compiled program executes `leaq` and `ret`.
 The rest of this manual shows how to set this up in your own package ({ref "quickstart"}[Quick
 start]), how to write the spec and its proof ({ref "specs"}[Writing specs and proofs]), exactly
 what is checked and what you are trusting ({ref "trust"}[What is checked, and what you trust]),
-some worked {ref "examples"}[examples], and what is not supported yet
-({ref "roadmap"}[Limitations and roadmap]).
+worked {ref "examples"}[examples], from one instruction to the 86 that clang writes for
+{ref "siphash"}[SipHash-1-3], and what is not supported yet ({ref "roadmap"}[Limitations and
+roadmap]).
 
 `asm_external` is pre-release software.
 It supports x86-64 Linux only, with integer and `Bool` arguments and results.

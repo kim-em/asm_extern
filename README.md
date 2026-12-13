@@ -56,7 +56,8 @@ x86-64 semantics, that those instructions compute `double_prototype` under the S
 convention. The proof runs the program symbolically (`kstep`), discharges the calling convention
 (return address, stack, direction flag, callee-saved registers) and then the result.
 
-**A real one: [SipHash-1-3](examples/SipHash/README.md).** The same recipe, on the 86
+**A real one: [SipHash-1-3](examples/SipHash/README.md)** (walked through in
+[the manual](https://kim-em.github.io/asm_external/examples/#siphash)). The same recipe, on the 86
 instructions clang writes for the keyed hash Rust's hash maps use, read unedited from clang's `.s`
 file. The prototype is the algorithm from the paper; the proof is 21 lines that run the program and
 call `grind`, and checks in about 7 seconds. Clang reorders, fuses a rotate and an xor into
