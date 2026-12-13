@@ -69,6 +69,86 @@ def branchesWrong : Program :=
   (List.replicate 200 (.instr (.regular .W64 .W64 (.nop 1)))) ++
   ⸨prog| far: jne l2; ret; l2: ret; tail:⸩
 
+/-! ### `float-v1` programs (`docs/floats.md` §5–6) -/
+
+/-- The constant `0x7fc00000` (little-endian), at label `LC`. -/
+def nanConst : Program := [.label "LC", .byteArray ⟨#[0, 0, 192, 127]⟩]
+
+/-- An `fmin`-shaped routine: a NaN result is loaded from the constants. -/
+def fminLike : Program := ⸨prog|
+f:
+  ucomiss %xmm1, %xmm0
+  jp nan
+  minss %xmm1, %xmm0
+  ret
+nan:
+  movss LC(%rip), %xmm0
+  ret⸩ ++ nanConst
+
+/-- Every admitted `float-v1` row, with high registers, both widths and constant operands. The
+object check of its emitted object pins the mandatory prefixes and REX.W rule (`ssePrefix`). -/
+def floatForms : Program := ⸨prog|
+f:
+  movss %xmm1, %xmm0
+  movss C8(%rip), %xmm9
+  movsd %xmm1, %xmm0
+  movsd C8(%rip), %xmm0
+  movaps %xmm1, %xmm10
+  movapd %xmm1, %xmm0
+  movq %xmm1, %xmm0
+  movq %xmm12, %xmm8
+  movd %eax, %xmm0
+  movd %r9d, %xmm10
+  movq %rax, %xmm0
+  movq %r9, %xmm0
+  movd C8(%rip), %xmm0
+  movq C8(%rip), %xmm0
+  movd %xmm0, %eax
+  movd %xmm10, %r9d
+  movq %xmm0, %rax
+  movq %xmm9, %r10
+  addss %xmm1, %xmm0
+  subss C8(%rip), %xmm0
+  mulss %xmm1, %xmm0
+  divss %xmm1, %xmm0
+  sqrtss %xmm1, %xmm0
+  minss %xmm1, %xmm0
+  maxss %xmm11, %xmm0
+  addsd %xmm1, %xmm0
+  subsd %xmm1, %xmm0
+  mulsd %xmm1, %xmm0
+  divsd C8(%rip), %xmm0
+  sqrtsd %xmm1, %xmm0
+  minsd %xmm1, %xmm0
+  maxsd %xmm1, %xmm0
+  cvtss2sd %xmm1, %xmm0
+  cvtss2sd C8(%rip), %xmm0
+  cvtsd2ss %xmm1, %xmm0
+  ucomiss %xmm1, %xmm0
+  ucomiss C8(%rip), %xmm0
+  comiss %xmm1, %xmm0
+  ucomisd %xmm1, %xmm0
+  comisd %xmm1, %xmm8
+  cvtsi2ssl %eax, %xmm0
+  cvtsi2ssq %rax, %xmm0
+  cvtsi2sdl %r9d, %xmm0
+  cvtsi2sdq %rax, %xmm0
+  cvttss2si %xmm1, %eax
+  cvttss2si %xmm1, %rax
+  cvttss2si C8(%rip), %r9d
+  cvttsd2si %xmm1, %eax
+  cvttsd2si %xmm1, %rax
+  cvttsd2si C8(%rip), %rax
+  ret⸩ ++ [.label "C8", .byteArray ⟨#[0, 0, 192, 127, 0, 0, 0, 0]⟩, .label "C8end",
+    .byteArray ⟨(List.range 40).toArray.map (·.toUInt8)⟩]
+
+/-- Two constants; `loadB` loads the second, `loadA` the first. -/
+def twoConsts : Program := [.label "A", .byteArray ⟨#[0, 0, 128, 63]⟩, .label "B",
+  .byteArray ⟨#[0, 0, 0, 64]⟩]
+def loadA : Program := ⸨prog| f: movss A(%rip), %xmm0; ret⸩ ++ twoConsts
+def loadB : Program := ⸨prog| f: movss B(%rip), %xmm0; ret⸩ ++ twoConsts
+def addssProg : Program := ⸨prog| f: addss %xmm1, %xmm0; ret⸩ ++ nanConst
+
 /-! ## The harness -/
 
 /-- The expected verdict: accept, or reject with a message containing the given text. -/
@@ -465,7 +545,97 @@ def runCases (c : Ctx) : IO Unit := do
   caseEmit c "shl_cl_32" shlCl32 .accept
   caseSource c "shl_cl_32_literal" "\tshll\t%cl, %eax\n\tret\n" shlCl32 .accept
 
-/-- The listing grammar, on crafted text. -/
+/-- `float-v1`: the emitter, the object check and the record on SSE rows and constants. -/
+def floatCases (c : Ctx) : IO Unit := do
+  caseEmit c "float_fmin" fminLike .accept
+  caseEmit c "float_forms" floatForms .accept
+  caseEmit c "float_load_b" loadB .accept
+  -- A constant byte changed in the source (an emitter fault the certificate does not share).
+  caseEmit c "float_data_byte" fminLike
+    (.reject "the section's bytes after the code (offset 19) are not the literal's constants")
+    (edit := replace "\t.byte\t0,0,192,127\n" "\t.byte\t0,0,192,126\n")
+  -- A constant missing, or one byte too many.
+  caseEmit c "float_data_short" fminLike (.reject "the code covers 19 bytes and the constants 4")
+    (edit := replace "\t.byte\t0,0,192,127\n" "\t.byte\t0,0,192\n")
+  caseEmit c "float_data_long" fminLike (.reject "the code covers 19 bytes and the constants 4")
+    (edit := replace "\t.byte\t0,0,192,127\n" "\t.byte\t0,0,192,127,0\n")
+  -- The RIP target is the wrong constant.
+  caseEmit c "float_rip_target" loadB (.reject "instruction 1 decodes as `movss") (lit := loadA)
+  -- Prefixes on SSE rows (`checkEncoding`).
+  caseSource c "float_rexw_addss" "\t.byte\t0xf3, 0x48, 0x0f, 0x58, 0xc1\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
+    addssProg (.reject "the REX.W bit does not match")
+  caseSource c "float_66_addss" "\t.byte\t0x66, 0xf3, 0x0f, 0x58, 0xc1\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
+    addssProg (.reject "instruction 1")
+  caseSource c "float_ds_addss" "\t.byte\t0x3e, 0xf3, 0x0f, 0x58, 0xc1\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
+    addssProg (.reject "instruction 1")
+  caseSource c "float_addr32_movss"
+    "\t.byte\t0x67, 0xf3, 0x0f, 0x10, 0x05, 0x01, 0x00, 0x00, 0x00\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
+    (⸨prog| f: movss LC(%rip), %xmm0; ret⸩ ++ nanConst) (.reject "instruction 1")
+  -- `66 0f d6`, the other `movq xmm, xmm` encoding, is not the one the emitter produces.
+  caseSource c "float_movq_66d6" "\t.byte\t0x66, 0x0f, 0xd6, 0xc8\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
+    (⸨prog| f: movq %xmm1, %xmm0; ret⸩ ++ nanConst) (.reject "instruction 1")
+  -- The emitter (and the literal check) reject what `float-v1` does not admit.
+  caseEmitRejects c "float_store" (⸨prog| f: movss %xmm0, LC(%rip); ret⸩ ++ nanConst)
+    "stores are not allowed"
+  caseEmitRejects c "float_movd_store" (⸨prog| f: movd %xmm0, (%rdi); ret⸩ ++ nanConst)
+    "stores are not allowed"
+  caseEmitRejects c "float_load_rdi" (⸨prog| f: movss (%rdi), %xmm0; ret⸩ ++ nanConst)
+    "the only memory operand allowed is a constant"
+  caseEmitRejects c "float_load_code_label" (⸨prog| f: movss f(%rip), %xmm0; ret⸩ ++ nanConst)
+    "must name a label after the last instruction"
+  caseEmitRejects c "float_load_span"
+    (⸨prog| f: movss LC(%rip), %xmm0; ret⸩ ++ [.byteArray ⟨#[0, 0]⟩, .label "LC", .byteArray ⟨#[0, 0]⟩])
+    "the 4-byte load at label `LC` does not lie inside the constants"
+  caseEmitRejects c "float_data_in_code"
+    ([.label "f", .byteArray ⟨#[0]⟩] ++ ⸨prog| ret⸩) "data must follow the last instruction"
+  caseEmitRejects c "float_jump_to_const" (⸨prog| f: jmp LC; ret⸩ ++ nanConst)
+    "label `LC` follows the last instruction"
+  caseEmitRejects c "float_addps" (⸨prog| f: addps %xmm1, %xmm0; ret⸩)
+    "`addps` is outside the float profile"
+  caseEmitRejects c "float_xmm16"
+    [.label "f", .instr (.avx .W64 .W128 (.addss (.xmm .mm16) (.avx (.xmm .mm0)))), retI]
+    "need an EVEX encoding"
+  caseEmitRejects c "float_movaps_mem" (⸨prog| f: movaps LC(%rip), %xmm0; ret⸩ ++ nanConst)
+    "from memory is not supported"
+  caseEmitRejects c "float_word" ([.label "f", retI, .word 4 (.int64 0)]) "`word` directives"
+  -- `Emit.admitInstrF` agrees with `FloatProfile.instr` (the subset check) on these instructions.
+  let progs : List Program := [fminLike, floatForms, loadA,
+    ⸨prog| f: movss %xmm0, LC(%rip); movd %xmm0, (%rdi); movss (%rdi), %xmm0; movss f(%rip), %xmm0;
+      addps %xmm1, %xmm0; movaps LC(%rip), %xmm0; jmp LC; movd %xmm0, %esp; cvttss2si %xmm0, %rsp;
+      cvtsi2ssl LC(%rip), %xmm0; ret⸩ ++ nanConst, allForms, branches]
+  let mut n := 0
+  let mut bad := []
+  for p in progs do
+    let t := FloatProfile.tail p
+    for d in p do
+      if let .instr i := d then
+        n := n + 1
+        unless (Emit.admitInstrF t i).isOk == FloatProfile.instr t i do bad := bad ++ [reprStr i]
+  report c s!"admitInstrF agrees with FloatProfile.instr ({n} instructions)" bad.isEmpty s!"{bad}"
+  for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("all_forms", allForms),
+      ("branches", branches)] do
+    report c s!"FloatProfile admits {name}" (FloatProfile.admits p (entryOf p)) "rejected"
+  -- The record round-trips SSE rows and data.
+  for (name, p) in [("fmin", fminLike), ("forms", floatForms)] do
+    let e : Expected := ⟨"asm_extern_x", entryOf p, p⟩
+    let r := do
+      let j ← e.toJson
+      let e' ← Json.Expected.fromJson (← Lean.Json.parse j.compress)
+      pure (decide (e'.program = e.program))
+    report c s!"json round trip {name}" (r.toOption == some true) (match r with | .error m => m | _ => "differs")
+  -- The listing grammar: lane comments and RIP targets, only for `float-v1` listings.
+  let hdr := "x.o:\tfile format elf64-x86-64\n\nDisassembly of section .text.S:\n\n0000000000000000 <S>:\n"
+  let lane := "       0: f3 0f 10 05 01 00 00 00      \tmovss\t1(%rip), %xmm0        # xmm0 = mem[0],zero,zero,zero\n                                                                        # 0x9 <S+0x9>\n       8: c3                           \tretq\n       9: 00 00                        \taddb\t%al, (%rax)\n"
+  let ok (name out : String) (limit : Option Nat) (expect : Bool) :=
+    report c s!"listing {name}" ((parseListing "S" "x.o" out limit).isOk == expect)
+      (match parseListing "S" "x.o" out limit with | .ok _ => "accepted" | .error m => m)
+  ok "float lane" (hdr ++ lane) (some 2) true
+  ok "float lane, integer listing" (hdr ++ lane) none false
+  ok "float bad comment" (hdr ++ "       0: f3 0f 58 c1   \taddss\t%xmm1, %xmm0 # hello\n") (some 1) false
+  ok "float orphan continuation" (hdr ++ "        # 0x9 <S+0x9>\n") (some 1) false
+  let targets := (parseListing "S" "x.o" (hdr ++ lane) (some 2)).toOption.map (·.toList.map (·.target))
+  report c "listing float target" (targets == some [some 9, none]) s!"{targets}"
+
 def listingCases (c : Ctx) : IO Unit := do
   let hdr := "x.o:\tfile format elf64-x86-64\n\nDisassembly of section .text.S:\n\n0000000000000000 <S>:\n"
   let ok (name out : String) (expect : Bool) :=
@@ -525,6 +695,7 @@ public def run : IO Nat := do
     | .error m => report c s!"{tool} --version" false m
   runCases c
   listingCases c
+  floatCases c
   admissionCases c
   jsonCases c
   IO.FS.removeDirAll dir

@@ -245,8 +245,8 @@ Only x86-64 Linux (ELF) is supported, with `UInt8`, `UInt16`, `UInt32`, `UInt64`
 | Trusted | Why |
 |---|---|
 | Lean's kernel | checks every proof and every declaration the attribute generates; for replayed modules, re-checks each certificate's closure against the pinned modules |
-| Kraken's x86-64 semantics | the spec is stated in it |
-| Provenance of `.olean` files | every contributing `.olean` was produced with kernel checking on. For modules checked by `lake run asm_extern_replay`, this is reduced to the pinned modules (`Init`, `Std`, `Lean`, `Kraken`, `AsmExternal`) |
+| Kraken's x86-64 semantics, and hardwarefloat's binary32/binary64 specification that its SSE rows call | the spec is stated in it |
+| Provenance of `.olean` files | every contributing `.olean` was produced with kernel checking on. For modules checked by `lake run asm_extern_replay`, this is reduced to the pinned modules (`Init`, `Std`, `Lean`, `Kraken` with hardwarefloat's `X86Float`, `AsmExternal`) |
 | The elaborating process while the program is evaluated | the freeze runs the program's compiled code once; a wrong value is rejected by the kernel, but a corrupted process could store an unchecked declaration (which replay re-checks) |
 | `AsmExternal.unreifyProgram`, and the compiled code of Init, Std, Lean and Kraken that runs the reader and the object checker | decode the certified literal that the object is compared with. (The emitter `AsmExternal.Emit.emit` is no longer in this row: an object it misprints fails the object check) |
 | GNU `as` and `ld` | `as` assembles the printed source, but the object check compares its output with the literal; `ld -r` builds each module's aggregate, which the aggregate check compares with the checked objects |
@@ -255,9 +255,10 @@ Only x86-64 Linux (ELF) is supported, with `UInt8`, `UInt16`, `UInt32`, `UInt64`
 | LLVM's disassembler (`llvm-objdump`, `llvm-readobj` 15) | decodes each routine's object for the object check |
 | The `@[asm_extern]` attribute, the `asm_extern.read` and `asm_extern.o` facets, `asm_extern_read`, `asm_extern_objcheck`, `lake run asm_extern_imagecheck` and `asm_extern_imagecheck`, `lake run asm_extern_replay` and `asm_extern_replay` | each could wrongly accept. (The subset check is not in this row: the kernel evaluates it on the literal) |
 | Lean's compiler, including its call-site substitutions | which Lean calls of `foo` compile to a call of the assembly |
-| Lean's C ABI for `UInt8`–`UInt64`, `Bool` and `USize` (as `size_t`) | maps arguments and results to registers. For `USize`, that the runtime's `System.Platform.numBits` is 64 (the attribute and the configuration check test it, and the probe tests that `size_t` is 64 bits) |
+| Lean's C ABI for `UInt8`–`UInt64`, `Bool`, `USize` (as `size_t`) and `Float32` (as `float`) | maps arguments and results to registers (`Float32` in the low 32 bits of `xmm0`–`xmm7`, counted independently of the integer registers, the result in `xmm0`; `docs/floats.md` §4). For `USize`, that the runtime's `System.Platform.numBits` is 64 (the attribute and the configuration check test it, and the probe tests that `size_t` is 64 bits) |
 | No other code in the image writes the routine's bytes, or what reaches it, at run time | the image check shows what the file maps, not what the process does later: any FFI or C linked into the image could patch the routine (with `mprotect`, say), and so could a function that an inline extern pattern calls. The reader's inline guard is a token and parenthesis filter, not a C parser: it rejects braces, `;`, string and character literals, `#` other than `#N`, preprocessor and attribute keywords, `asm`, `typeof` and unbalanced parentheses, so a pattern cannot add file-scope C or name a routine in pieces; an expression it allows can still call functions with side effects (`docs/soundness.md` §8.3) |
 | A real call meets Kraken's `SysV.Call`, including that the `d ≤ 128` bytes below `rsp` (the red zone) are usable by the callee | the call precondition assumes it |
+| For `float-v1` routines: at every call, MXCSR's control bits are the default (round to nearest, exceptions masked, no FTZ or DAZ), and alignment checking is off (`docs/floats.md` §4, B14 and B15) | Kraken's SSE semantics is hardwarefloat's default environment, and has no MXCSR; no `float-v1` instruction writes MXCSR or touches x87/MMX state |
 
 ## Using it from another package
 

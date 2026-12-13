@@ -17,8 +17,10 @@ public import AsmExternal.ObjCheck.Objdump
 
 `checkObject e obj` decides whether the relocatable object `obj` is exactly the routine `e.symbol`
 whose code is the literal program `e.program`. The literal must be an admitted program
-(`IntProfile.admits`, §6.1: entry label first, final `ret`, no reference to a trailing label,
-closed, unique labels, every instruction in `int-v1`); this is checked first. It runs `llvm-readobj` and `llvm-objdump` (LLVM 15,
+(`FloatProfile.admits`, `docs/floats.md` §5–6, which includes every `IntProfile.admits` program,
+§6.1: entry label first, final `ret`, no reference to a trailing label, closed, unique labels,
+every instruction in `int-v1` or a `float-v1` row, constants only after the code); this is
+checked first. It runs `llvm-readobj` and `llvm-objdump` (LLVM 15,
 the LLVM MC disassembler, independent of GNU `as`), and requires:
 
 1–4. the ELF conditions of `checkElf` (one section `.text.S`, one hidden function symbol `S`
@@ -31,6 +33,12 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
   `NInstr`, equals the literal's instruction with its labels resolved in that layout, and that its
   prefixes, read from the raw bytes, are exactly the ones its form needs (`checkEncoding`: no
   address-size override, so every `lea` has 64-bit addressing, and `nop` is the byte `90`).
+6. for a `float-v1` literal with constants (`docs/floats.md` §6.4): only the first `m` decoded
+  instructions are read (`m` the literal's instruction count; LLVM decodes the constants as
+  instructions too), they must tile `[0, c)`, and the section's bytes `[c, size)`, from
+  `llvm-readobj` and not from the decoder, must be exactly the literal's data bytes. A
+  RIP-relative operand is compared by its target `next + disp`, which must be the layout address
+  of its label, and agree with LLVM's `# 0x… <S+0x…>` annotation.
 
 In the build, its input is the certified literal: the reader `asm_extern_read` takes it from the
 certificate's type, and the `asm_extern.o` facet runs the check (`asm_extern_objcheck`) on each
@@ -72,26 +80,41 @@ def fail {α} (sym msg : String) : Except String α :=
 `objdump` with the literal. -/
 def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String) : Except String Summary := do
   let sym := e.symbol
-  -- The literal must be an admitted program (§6.1, `IntProfile.admits`).
+  -- The literal must be an admitted program (§6.1, `docs/floats.md` §5–6).
   if let .error m := Emit.admitProgram e.program e.entry then
-    fail sym s!"the literal is not an admitted integer-profile program: {m}"
+    fail sym s!"the literal is not an admitted program: {m}"
   let data ← (checkElf sym file readobj).mapError (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
-  let decoded ← match parseListing sym file objdump with
+  let p := e.program
+  let consts := (dataBytes p).toArray
+  -- Instruction `k` of the literal is decoded instruction `k`.
+  let instrIdx := (p.zipIdx.filterMap fun (d, i) => if let .instr _ := d then some i else none)
+  -- With constants, only the code is decoded: the first `m` instructions.
+  let limit := if consts.isEmpty then none else some instrIdx.length
+  let decoded ← match parseListing sym file objdump limit with
     | .ok d => pure d
     | .error m => fail sym m
-  -- The decoded instructions tile the section, and their bytes are its bytes.
+  -- The decoded instructions tile the code, `[0, c)`, and their bytes are the section's; the
+  -- rest of the section, `[c, size)`, is exactly the constants.
   let mut off := 0
   let mut bytes : Array UInt8 := #[]
   for d in decoded do
     unless d.offset == off do fail sym s!"the disassembly is not contiguous at offset {off}"
     off := off + d.bytes.length
     bytes := bytes ++ d.bytes.toArray
-  unless off == data.size do
-    fail sym s!"the disassembly covers {off} bytes, but the section has {data.size}"
-  unless bytes == data.data do fail sym "the disassembled bytes differ from the section's contents"
-  let p := e.program
-  -- Instruction `k` of the literal is decoded instruction `k`.
-  let instrIdx := (p.zipIdx.filterMap fun (d, i) => if let .instr _ := d then some i else none)
+  if consts.isEmpty then
+    unless off == data.size do
+      fail sym s!"the disassembly covers {off} bytes, but the section has {data.size}"
+    unless bytes == data.data do fail sym "the disassembled bytes differ from the section's contents"
+  else
+    unless instrIdx.length == decoded.size do
+      fail sym s!"the object has {decoded.size} instructions, but the literal has {instrIdx.length}"
+    unless off + consts.size == data.size do
+      fail sym s!"the code covers {off} bytes and the constants {consts.size}, but the section has {data.size}"
+    unless bytes == data.data.extract 0 off do
+      fail sym "the disassembled bytes differ from the section's contents"
+    unless data.data.extract off data.size == consts do
+      fail sym s!"the section's bytes after the code (offset {off}) are not the literal's constants"
+
   unless instrIdx.length == decoded.size do
     fail sym s!"the object has {decoded.size} instructions, but the literal has {instrIdx.length}"
   let mut sizes : Array Nat := Array.replicate p.length 1
@@ -112,9 +135,11 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     | some a => pure a.toBitVec.toNat
     | none => throw s!"the program refers to label `{l}`, which it does not define"
   unless (addr e.entry).toOption == some 0 do fail sym s!"the entry label `{e.entry}` is not at offset 0"
-  -- Branch targets are instruction boundaries, or the end of the routine if labels follow it.
+  -- Branch targets are instruction boundaries, or the end of the routine if labels follow it
+  -- (and there are no constants).
   let trailing := (p.reverse.takeWhile fun | .label _ => true | _ => false) != []
-  let boundaries := decoded.toList.map (·.offset) ++ (if trailing then [data.size] else [])
+  let boundaries := decoded.toList.map (·.offset) ++
+    (if trailing && consts.isEmpty then [data.size] else [])
   -- Compare.
   for (i, k) in instrIdx.zipIdx do
     let d := decoded[k]!
@@ -123,7 +148,7 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     let expected ← match canonInstr addr j with
       | .ok n => pure n
       | .error m => fail sym s!"instruction {k + 1} of the literal (`{jText}`) is not supported: {m}"
-    let actual ← match parseInsn sym d.text with
+    let actual ← match parseInsn sym d.text (d.offset + d.bytes.length) with
       | .ok n => pure n
       | .error m => fail sym s!"instruction {k + 1} decodes as `{display d.text}`: {m}"
     if let .error m := checkEncoding actual d.bytes then
@@ -133,6 +158,17 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
       unless boundaries.contains t do
         fail sym s!"instruction {k + 1} (`{display d.text}`) jumps to offset {t}, which is not an instruction boundary"
     | _ => pure ()
+    -- A RIP-relative operand: LLVM's annotation, when present, must be its target.
+    let ripTarget : Option Nat := match actual with
+      | .sse _ (.rip t) _ | .sse _ _ (.rip t) => some t
+      | _ => none
+    match d.target, ripTarget with
+    | some a, some t =>
+      unless a == t do
+        fail sym s!"instruction {k + 1} (`{display d.text}`) is annotated with target {a}, not {t}"
+    | some a, none =>
+      fail sym s!"instruction {k + 1} (`{display d.text}`) is annotated with target {a}, but has no RIP-relative operand"
+    | none, _ => pure ()
     unless actual == expected do
       fail sym s!"instruction {k + 1} decodes as `{display d.text}`, but the literal has `{jText}`"
   return { instructions := decoded.size, size := data.size, bytes := data }

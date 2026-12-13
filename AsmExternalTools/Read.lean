@@ -42,8 +42,8 @@ for a `module`). The request carries no digests. The reader:
    - parses the manifest (strictly), and checks that its `decl`, `module`, `symbol`
      (`X.mangle "asm_extern_"`) and `certificate` are `X`'s;
    - requires `X._asm_verified` to be a theorem whose type is equal (`Expr.eqv`) to the type
-     rebuilt from the manifest, `@Certified α inst lit elit X n`, with `α` and `inst` from the
-     signature (`Manifest.certifiedType`) and `lit = reifyProgram` of the manifest's program;
+     rebuilt from the manifest, `@Certified α inst lit elit X n` (`@CertifiedFloat …` for the
+     profile `float-v1`), with `α` and `inst` from the signature (`Manifest.certifiedType`) and `lit = reifyProgram` of the manifest's program;
    - walks the certificate's dependency closure in the imported environment (no precomputed
      summaries) and requires that its only axioms are `propext`, `Classical.choice` and
      `Quot.sound`;
@@ -231,6 +231,7 @@ def impureCType? : Expr → Option String
   | .const ``UInt32 [] => some "uint32_t"
   | .const ``UInt64 [] => some "uint64_t"
   | .const ``USize [] => some "size_t"
+  | .const ``Float32 [] => some "float"
   | _ => none
 
 /-- The first directive at which two programs differ. -/
@@ -292,16 +293,19 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   let some (.thmInfo cert) := env.find? cname
     | fail s!"the certificate `{cname}` is not a theorem"
   unless cert.levelParams.isEmpty do fail s!"the certificate `{cname}` is universe polymorphic"
-  let expectedType := Manifest.certifiedType m.signature (reifyProgram m.program) m.entry x m.stack
+  let expectedType := Manifest.certifiedType m.signature (reifyProgram m.program) m.entry x m.stack m.profile
   unless cert.type == expectedType do
     let where_ := match cert.type.getAppFn, cert.type.getAppArgs with
-      | .const ``Certified [], #[_, _, lit, _, _, _] =>
-        match unreifyProgram lit with
+      | .const n [], #[_, _, lit, _, _, _] =>
+        if n != m.profile.certified then
+          s!"it states `{n}`, but the manifest's profile `{m.profile.name}` needs \
+            `{m.profile.certified}`"
+        else match unreifyProgram lit with
         | .ok p =>
           if decide (p = m.program) then "its signature, entry, declaration or stack budget"
           else s!"directive {firstDifference p m.program}"
         | .error e => s!"the literal is not canonical: {e}"
-      | _, _ => "it does not state `AsmExternal.Certified`"
+      | _, _ => "it does not state `AsmExternal.Certified` or `AsmExternal.CertifiedFloat`"
     fail s!"the certificate type of `{x}` does not match its manifest ({where_})"
   -- The literal the object check compares with: the certificate's, decoded.
   let lit := cert.type.getAppArgs[2]!

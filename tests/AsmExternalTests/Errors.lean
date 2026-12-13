@@ -48,7 +48,7 @@ def incNat_prototype (x : Nat) : Nat := x + 1
 /--
 error: asm_extern: unsupported argument type
   Nat
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize.
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, and Float32 (with `ImplementsFloat`).
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def incNat := incNat_prototype
@@ -146,7 +146,7 @@ theorem trivial_spec : True := trivial
 
 -- A theorem about something else.
 /--
-error: asm_extern: `AsmExternalTests.Errors.trivial_spec` must state `AsmExternal.Implements prog entry f (stack := d)`, but its type is
+error: asm_extern: `AsmExternalTests.Errors.trivial_spec` must state `AsmExternal.Implements prog entry f (stack := d)` or `AsmExternal.ImplementsFloat prog entry f (stack := d)`, but its type is
   True
 -/
 #guard_msgs in

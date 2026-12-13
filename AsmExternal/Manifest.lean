@@ -9,6 +9,7 @@ public import Lean.Expr
 public import Lean.Data.Json
 public import AsmExternal.Spec
 public import AsmExternal.Certificate
+public import AsmExternal.CertifiedFloat
 public import AsmExternal.Emit
 public import AsmExternal.ObjCheck.Json
 public import AsmExternal.Sha256
@@ -36,36 +37,44 @@ public section
 
 namespace AsmExternal.Manifest
 
-/-- The scalar types of the integer profile (`docs/soundness.md` §10). -/
+/-- The scalar types: those of the integer profile (`docs/soundness.md` §10), and `Float32`,
+which only the float profile admits (`docs/floats.md` §7). -/
 inductive Scalar
-  | uint8 | uint16 | uint32 | uint64 | bool | usize
+  | uint8 | uint16 | uint32 | uint64 | bool | usize | float32
   deriving DecidableEq, Repr, Inhabited
 
 namespace Scalar
 
-def all : List Scalar := [.uint8, .uint16, .uint32, .uint64, .bool, .usize]
+def all : List Scalar := [.uint8, .uint16, .uint32, .uint64, .bool, .usize, .float32]
 
 /-- The Lean type. -/
 def leanName : Scalar → Name
   | .uint8 => ``UInt8 | .uint16 => ``UInt16 | .uint32 => ``UInt32 | .uint64 => ``UInt64
-  | .bool => ``Bool | .usize => ``USize
+  | .bool => ``Bool | .usize => ``USize | .float32 => ``Float32
 
 /-- The C type that Lean's C backend uses (`EmitC`). -/
 def cType : Scalar → String
   | .uint8 => "uint8_t" | .uint16 => "uint16_t" | .uint32 => "uint32_t"
-  | .uint64 => "uint64_t" | .bool => "uint8_t" | .usize => "size_t"
+  | .uint64 => "uint64_t" | .bool => "uint8_t" | .usize => "size_t" | .float32 => "float"
+
+/-- Passed in an SSE register (psABI class SSE), rather than an INTEGER one. -/
+def isSSE : Scalar → Bool
+  | .float32 => true
+  | _ => false
 
 /-- The type in the compiler's final (impure) signature: `Bool` is passed as `UInt8`. -/
 def impureName : Scalar → Name
   | .bool => ``UInt8
   | s => s.leanName
 
-/-- The canonical `SysVScalar` instance. For `USize` it is the zero extension to 64 bits
-(`docs/soundness.md` §2.4), so its width is the literal `64` at both platform widths. -/
+/-- The canonical `SysVScalar` instance, or for `Float32` the canonical `SysVSSE` one. For `USize`
+it is the zero extension to 64 bits (`docs/soundness.md` §2.4), so its width is the literal `64`
+at both platform widths. -/
 def inst : Scalar → Name
   | .uint8 => ``instSysVScalarUInt8 | .uint16 => ``instSysVScalarUInt16
   | .uint32 => ``instSysVScalarUInt32 | .uint64 => ``instSysVScalarUInt64
   | .bool => ``instSysVScalarBool | .usize => ``instSysVScalarUSize
+  | .float32 => ``instSysVSSEFloat32
 
 def ofLeanName? (n : Name) : Option Scalar := all.find? (·.leanName == n)
 
@@ -103,6 +112,26 @@ where
       mkAppN (mkConst ``instSysVFnArg)
         #[mkConst p.ty.leanName, rest.fnType, mkConst p.ty.inst, go ps]
 
+/-- Whether the signature has a `Float32`, so that only the float profile admits it. -/
+def hasSSE (s : Signature) : Bool := s.result.isSSE || s.params.any (·.ty.isSSE)
+
+/-- The number of INTEGER and of SSE parameters (psABI classes, counted independently). -/
+def counts (s : Signature) : Nat × Nat :=
+  ((s.params.filter (!·.ty.isSSE)).size, (s.params.filter (·.ty.isSSE)).size)
+
+/-- The canonical `SysVFnF` instance for `fnType` (`docs/floats.md` §2.2): `instSysVFnFArgInt` or
+`instSysVFnFArgSSE` per parameter, around `instSysVFnFRetInt` or `instSysVFnFRetSSE`. -/
+def fnInstF (s : Signature) : Expr := go s.params.toList
+where
+  go : List Param → Expr
+    | [] =>
+      mkApp2 (mkConst (if s.result.isSSE then ``instSysVFnFRetSSE else ``instSysVFnFRetInt))
+        (mkConst s.result.leanName) (mkConst s.result.inst)
+    | p :: ps =>
+      let rest : Signature := { params := ps.toArray, result := s.result }
+      mkAppN (mkConst (if p.ty.isSSE then ``instSysVFnFArgSSE else ``instSysVFnFArgInt))
+        #[mkConst p.ty.leanName, rest.fnType, mkConst p.ty.inst, go ps]
+
 /-- The C prototype that Lean's C backend writes for the extern symbol `sym`. -/
 def cPrototype (s : Signature) (sym : String) : String :=
   s!"{s.result.cType} {sym}({", ".intercalate (s.params.toList.map (·.ty.cType))});"
@@ -116,12 +145,33 @@ def text (s : Signature) (impure : Bool := false) : String :=
 
 end Signature
 
-/-- The type of the certificate `decl._asm_verified`:
-`@Certified α inst lit elit decl stack`, with `α` and `inst` built from the signature. -/
-def certifiedType (sig : Signature) (lit : Expr) (entry : String) (decl : Name) (stack : Nat) :
-    Expr :=
-  mkAppN (mkConst ``Certified)
-    #[sig.fnType, sig.fnInst, lit, mkStrLit entry, mkConst decl, mkRawNatLit stack]
+/-- The profile of a routine: chosen by its spec's statement (`Implements` or `ImplementsFloat`). -/
+inductive Profile
+  | int | float
+  deriving DecidableEq, Repr, Inhabited
+
+def Profile.name : Profile → String
+  | .int => "int-v1" | .float => "float-v1"
+
+def Profile.ofName? : String → Option Profile
+  | "int-v1" => some .int | "float-v1" => some .float | _ => none
+
+/-- The certificate structure of a profile. -/
+def Profile.certified : Profile → Name
+  | .int => ``Certified | .float => ``CertifiedFloat
+
+/-- The canonical calling-convention instance of a profile, built from the signature. -/
+def Profile.fnInst (p : Profile) (sig : Signature) : Expr :=
+  match p with
+  | .int => sig.fnInst | .float => sig.fnInstF
+
+/-- The type of the certificate `decl._asm_verified`: `@Certified α inst lit elit decl stack` for
+`int-v1`, `@CertifiedFloat α inst lit elit decl stack` for `float-v1`, with `α` and `inst` built
+from the signature. -/
+def certifiedType (sig : Signature) (lit : Expr) (entry : String) (decl : Name) (stack : Nat)
+    (profile : Profile := .int) : Expr :=
+  mkAppN (mkConst profile.certified)
+    #[sig.fnType, profile.fnInst sig, lit, mkStrLit entry, mkConst decl, mkRawNatLit stack]
 
 /-- An `include_asm` file that contributed to the program: the module whose source contains the
 `include_asm`, the path as written there (relative to that module's source file), and the SHA-256
@@ -134,6 +184,7 @@ structure Input where
 
 /-- One manifest, version 1. -/
 structure Manifest where
+  profile : Profile := .int
   module : Name
   decl : Name
   symbol : String
@@ -151,7 +202,6 @@ structure Manifest where
 
 def schema : String := "asm_extern.manifest"
 def version : Nat := 1
-def profile : String := "int-v1"
 def isa : String := "x86-64-v1"
 
 /-! ## Encoding -/
@@ -179,7 +229,7 @@ def Input.toJson (i : Input) : Json :=
 def Manifest.toJson (m : Manifest) : Except String Json := do
   return .mkObj [
     ("schema", schema), ("version", version), ("module", encName m.module),
-    ("decl", encName m.decl), ("symbol", m.symbol), ("profile", profile), ("isa", isa),
+    ("decl", encName m.decl), ("symbol", m.symbol), ("profile", m.profile.name), ("isa", isa),
     ("emitter", Emit.emitterVersion), ("stack", m.stack), ("entry", m.entry),
     ("program", ← ObjCheck.Json.encProgram m.program), ("constants", Json.arr #[]),
     ("signature", .mkObj [
@@ -236,7 +286,9 @@ def Manifest.fromJson (j : Json) : Except String Manifest := do
   unless (← str "schema" (f "schema")) == schema do throw s!"the schema is not `{schema}`"
   unless (← natField "version" (f "version")) == version do
     throw s!"unsupported manifest version (this reader knows version {version})"
-  unless (← str "profile" (f "profile")) == profile do throw s!"the profile is not `{profile}`"
+  let pname ← str "profile" (f "profile")
+  let some profile := Profile.ofName? pname
+    | throw s!"the profile `{pname}` is not `int-v1` or `float-v1`"
   unless (← str "isa" (f "isa")) == isa do throw s!"the ISA baseline is not `{isa}`"
   unless (← natField "emitter" (f "emitter")) == Emit.emitterVersion do
     throw s!"the emitter version is not {Emit.emitterVersion}"
@@ -250,9 +302,11 @@ def Manifest.fromJson (j : Json) : Except String Manifest := do
               borrow := ← boolField "borrow" (pf "borrow") } : Param)
   let r ← fields "the result" (s "result") ["lean", "c"]
   let result ← scalar "the result" (r "lean") (r "c")
+  if profile == .int && ({ params, result } : Signature).hasSSE then
+    throw "a signature with `Float32` requires the profile `float-v1`"
   let inputs ← (← arrField "inputs" (f "inputs")).mapM Input.fromJson
   return {
-    module := ← decName (f "module"), decl := ← decName (f "decl"),
+    profile, module := ← decName (f "module"), decl := ← decName (f "decl"),
     symbol := ← str "symbol" (f "symbol"), stack := ← natField "stack" (f "stack"),
     entry := ← str "entry" (f "entry"), program,
     signature := { params, result }, cPrototype := ← str "cPrototype" (s "cPrototype"),

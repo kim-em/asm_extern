@@ -14,7 +14,13 @@ public import AsmExternal.ObjCheck.Canon
 into offsets, raw bytes and instruction text. `parseInsn` reads one instruction's AT&T text, in
 LLVM's spelling, into the comparison representation `NInstr`. It accepts only the forms the emitter
 can produce and rejects everything else, including `(bad)`, `<unknown>` and every mnemonic outside
-the integer profile (`xchg`, multi-byte `nop`s, memory operands, ...).
+the integer and float profiles (`xchg`, multi-byte `nop`s, memory operands other than a constant
+`disp(%rip)`, packed and VEX forms, ...).
+
+For `float-v1` rows LLVM adds two kinds of comment: a lane comment (`# xmm1 = mem[0],zero,zero,zero`),
+which is dropped, and the target of a RIP-relative operand (`# 0x3e <S+0x3e>`), on the same line or
+on a continuation line of its own, which is kept (`Decoded.target`) and checked against
+`next + disp` by the object check.
 
 The register, condition-code and suffix tables here are written out independently of the
 emitter's, so that a wrong entry in one is not cancelled by the same entry in the other.
@@ -30,6 +36,8 @@ structure Decoded where
   offset : Nat
   bytes : List UInt8
   text : String
+  /-- The target LLVM annotates a RIP-relative operand with (`# 0x… <S+0x…>`). -/
+  target : Option Nat := none
   deriving Repr, Inhabited
 
 /-- Instruction text for messages: the tab after the mnemonic becomes a space. -/
@@ -59,8 +67,27 @@ def parseDec? (s : String) : Option Int :=
 
 /-! ## The listing -/
 
-/-- Read one instruction line, `   <hex offset>: <hex bytes> <padding>\t<text>`. -/
-def parseLine (line : String) : Except String Decoded := do
+/-- A lane comment, `xmm<n> = <lanes>`, with the lanes made of lowercase letters, digits, `[`, `]`
+and `,`. -/
+def laneComment (c : String) : Bool :=
+  match c.splitOn " = " with
+  | [r, lanes] => r.startsWith "xmm" && (r.drop 3).toString.all Char.isDigit && (r.length > 3) &&
+      !lanes.isEmpty && lanes.all fun ch =>
+        ('a' ≤ ch && ch ≤ 'z') || ch.isDigit || ch == '[' || ch == ']' || ch == ','
+  | _ => false
+
+/-- A branch target, `0x<hex> <S>` or `0x<hex> <S+0x<hex>>`, with the annotation naming `S` and the
+same offset. -/
+def parseTarget? (sym : String) (s : String) : Option Nat := do
+  let [addr, label] := s.splitOn " " | none
+  let t ← parseHex? ((addr.dropPrefix? "0x").map (·.toString) |>.getD "")
+  guard (addr == s!"0x{String.ofList (Nat.toDigits 16 t)}")
+  guard (label == if t == 0 then s!"<{sym}>" else s!"<{sym}+0x{String.ofList (Nat.toDigits 16 t)}>")
+  pure t
+
+/-- Read one instruction line, `   <hex offset>: <hex bytes> <padding>\t<text>`. With `sym`, the
+lane and RIP-target comments of `float-v1` rows are accepted (see above). -/
+def parseLine (line : String) (sym : Option String := none) : Except String Decoded := do
   let bad := s!"unexpected line in the disassembly: `{line}`"
   let some colon := line.toList.idxOf? ':' | throw bad
   let offText := (line.take colon).toString.trimAscii.toString
@@ -76,22 +103,36 @@ def parseLine (line : String) : Except String Decoded := do
     let some b := parseHex? w | throw bad
     bytes := bytes ++ [b.toUInt8]
   if bytes.isEmpty then throw bad
-  -- Drop the `# imm = 0x…` comment that LLVM adds to large immediates; reject any other comment.
-  let text ← match text.splitOn " # " with
-    | [t] => pure t
+  -- Drop the `# imm = 0x…` comment that LLVM adds to large immediates and, for `float-v1` rows,
+  -- the lane comment; keep a RIP target. Reject any other comment.
+  let (text, target) ← match text.splitOn " # " with
+    | [t] => pure (t, none)
     | [t, c] =>
       let v := (c.drop 8).toString
       if c.startsWith "imm = 0x" && !v.isEmpty && v.all (fun c => c.isDigit || ('A' ≤ c && c ≤ 'F'))
-      then pure t.trimAsciiEnd.toString
-      else throw bad
+      then pure (t.trimAsciiEnd.toString, none)
+      else match sym with
+        | some sym =>
+          if laneComment c then pure (t.trimAsciiEnd.toString, none)
+          else match parseTarget? sym c with
+            | some tg => pure (t.trimAsciiEnd.toString, some tg)
+            | none => throw bad
+        | none => throw bad
     | _ => throw bad
   if text.contains '#' then throw bad
-  return { offset, bytes, text }
+  return { offset, bytes, text, target }
 
 /-- Read the whole `llvm-objdump` listing of section `.text.S` of the object `file`, for symbol
 `S`. The non-empty lines must be exactly: the file header, the section header, the symbol header,
-then one line per instruction. -/
-def parseListing (sym file : String) (out : String) : Except String (Array Decoded) := do
+then one line per instruction.
+
+With `limit = some m` (a `float-v1` routine with constants), the lane and RIP-target comments are
+accepted, a RIP-target continuation line (`   # 0x… <S+0x…>`) is attached to the instruction
+before it, and only the first `m` instructions (with their continuation lines) are read: LLVM
+decodes the constants after the code as instructions too, and those lines are ignored here (the
+object check compares the constants' bytes with the section's contents instead). -/
+def parseListing (sym file : String) (out : String) (limit : Option Nat := none) :
+    Except String (Array Decoded) := do
   let lines := (out.splitOn "\n").filter (!·.trimAscii.isEmpty)
   match lines with
   | header :: secLine :: symbol :: insns =>
@@ -101,7 +142,23 @@ def parseListing (sym file : String) (out : String) : Except String (Array Decod
       throw s!"unexpected section line in the disassembly: `{secLine}`"
     unless symbol == s!"0000000000000000 <{sym}>:" do
       throw s!"unexpected symbol line in the disassembly: `{symbol}`"
-    return (← insns.mapM parseLine).toArray
+    match limit with
+    | none => return (← insns.mapM (parseLine ·)).toArray
+    | some m =>
+      let mut out : Array Decoded := #[]
+      for line in insns do
+        let t := line.trimAscii.toString
+        if t.startsWith "# " then
+          -- A continuation line: the RIP target of the instruction before it.
+          let some d := out.back? | throw s!"unexpected line in the disassembly: `{line}`"
+          let some tg := parseTarget? sym (t.drop 2).toString |
+            throw s!"unexpected line in the disassembly: `{line}`"
+          if d.target.isSome then throw s!"unexpected line in the disassembly: `{line}`"
+          out := out.pop.push { d with target := some tg }
+        else
+          if out.size ≥ m then break
+          out := out.push (← parseLine line (some sym))
+      return out
   | _ => throw s!"the disassembly has no symbol `{sym}` in section `.text.{sym}`"
 
 /-! ## Instructions -/
@@ -185,15 +242,6 @@ def parseAddr? (s : String) : Option NAddr := do
 /-- Lowercase hexadecimal, as LLVM prints addresses. -/
 def hexText (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
-/-- A branch target, `0x<hex> <S>` or `0x<hex> <S+0x<hex>>`, with the annotation naming `S` and the
-same offset. -/
-def parseTarget? (sym : String) (s : String) : Option Nat := do
-  let [addr, label] := s.splitOn " " | none
-  let t ← parseHex? ((addr.dropPrefix? "0x").map (·.toString) |>.getD "")
-  guard (addr == s!"0x{hexText t}")
-  guard (label == if t == 0 then s!"<{sym}>" else s!"<{sym}+0x{hexText t}>")
-  pure t
-
 def parseOpnd? (s : String) : Option Opnd :=
   if s.startsWith "%" then .reg <$> parseReg? s
   else if s.startsWith "$" then .imm <$> parseDec? (s.drop 1).toString
@@ -211,8 +259,50 @@ def immBits (w : Width) (v : Int) (full : Bool := false) : Except String Nat := 
       throw s!"immediate {v} is out of range for {w.bits} bits"
   return effBits w v
 
-/-- Read one instruction's text (mnemonic, a tab, then the operands separated by `, `). -/
-def parseInsn (sym : String) (text : String) : Except String NInstr := do
+/-! ## `float-v1` rows -/
+
+/-- The SSE/SSE2 scalar mnemonics of `float-v1`, as LLVM prints them. -/
+def sseMnemonics : List String := [
+  "movss", "movsd", "movaps", "movapd", "movq", "movd",
+  "addss", "subss", "mulss", "divss", "sqrtss", "minss", "maxss",
+  "addsd", "subsd", "mulsd", "divsd", "sqrtsd", "minsd", "maxsd",
+  "cvtss2sd", "cvtsd2ss", "ucomiss", "comiss", "ucomisd", "comisd",
+  "cvtsi2ss", "cvtsi2sd", "cvttss2si", "cvttsd2si"]
+
+/-- `%xmm0` … `%xmm15`. -/
+def parseXmm? (s : String) : Option Nat := do
+  let n ← (s.dropPrefix? "%xmm").map (·.toString)
+  guard (!n.isEmpty && n.all Char.isDigit && (n.length == 1 || !n.startsWith "0"))
+  let k := n.toNat!
+  guard (k < 16)
+  pure k
+
+/-- An operand of a `float-v1` row: an xmm register, a general-purpose register, or
+`disp(%rip)`, whose target is `next + disp` (`next` the offset of the next instruction). -/
+def parseNX? (next : Nat) (s : String) : Option NX :=
+  if let some k := parseXmm? s then some (.xmm k)
+  else if let some r := parseReg? s then some (.gpr r)
+  else do
+    let d ← (s.dropSuffix? "(%rip)").map (·.toString)
+    let disp ← if d.isEmpty then pure 0 else parseDec? d
+    let t := (next : Int) + disp
+    guard (0 ≤ t)
+    pure (.rip t.toNat)
+
+/-- A `float-v1` row, `mnem src, dst` (AT&T order), as `NInstr.sse mnem dst src`. -/
+def parseSse? (next : Nat) (mnem : String) (ops : List String) : Option NInstr := do
+  guard (sseMnemonics.contains mnem)
+  let [s, d] := ops | none
+  pure (.sse mnem (← parseNX? next d) (← parseNX? next s))
+
+/-- Whether an instruction's text is a candidate `float-v1` row: an SSE mnemonic, and for `movq`
+(which is also the integer `mov` at 64 bits) an xmm operand. -/
+def isSseText (mnem : String) (opText : String) : Bool :=
+  sseMnemonics.contains mnem && (mnem != "movq" || opText.contains "%xmm")
+
+/-- Read one instruction's text (mnemonic, a tab, then the operands separated by `, `). `next` is
+the offset of the next instruction, for a RIP-relative operand. -/
+def parseInsn (sym : String) (text : String) (next : Nat := 0) : Except String NInstr := do
   let badMsg := s!"`{display text}` is not a form the emitter produces"
   let (mnem, opText) := match text.splitOn "\t" with
     | [m] => (m, "")
@@ -233,6 +323,9 @@ def parseInsn (sym : String) (text : String) : Except String NInstr := do
     let [t] := opStrs | throw badMsg
     let some t := parseTarget? sym t | throw badMsg
     return .jcc cc t
+  if isSseText mnem opText then
+    let some n := parseSse? next mnem opStrs | throw badMsg
+    return n
   let some ops := opStrs.mapM parseOpnd? | throw badMsg
   if mnem.startsWith "set" then
     let some cc := condTable.lookup (mnem.drop 3).toString | throw badMsg
@@ -310,7 +403,34 @@ def NInstr.width? : NInstr → Option Width
   | .mov w .. | .movx _ w .. | .cmovcc _ w .. | .lea w .. | .bin _ w .. | .un _ w ..
   | .imul2 w .. | .imul3 w .. | .sh _ w .. | .dsh _ w .. | .bswap w .. => some w
   | .setcc .. => some .W8
-  | .cld | .nop | .ret | .jcc .. | .jrcxz .. | .jmp .. => none
+  | .cld | .nop | .ret | .jcc .. | .jrcxz .. | .jmp .. | .sse .. => none
+
+/-- The mandatory prefix of a `float-v1` row, and whether it is a valid row at all: measured with
+GNU `as` 2.41 and LLVM 15 (pinned in `tests/AsmExternalTests/ObjCheck.lean`). `f3`: the `ss`
+rows, `movss`, `cvtss2sd`, `cvtsi2ss`, `cvttss2si`, and `movq` to xmm from xmm or memory
+(`f3 0f 7e`); `f2`: the `sd` rows, `movsd`, `cvtsd2ss`, `cvtsi2sd`, `cvttsd2si`; `66`: `movapd`,
+`ucomisd`, `comisd`, and `movd`/`movq` with a general-purpose register (and `movd` from memory);
+none: `movaps`, `ucomiss`, `comiss`. -/
+def ssePrefix (op : String) (d s : NX) : Option (List UInt8) :=
+  let f3 := ["movss", "addss", "subss", "mulss", "divss", "sqrtss", "minss", "maxss", "cvtss2sd",
+    "cvtsi2ss", "cvttss2si"]
+  let f2 := ["movsd", "addsd", "subsd", "mulsd", "divsd", "sqrtsd", "minsd", "maxsd", "cvtsd2ss",
+    "cvtsi2sd", "cvttsd2si"]
+  if f3.contains op then some [0xf3]
+  else if f2.contains op then some [0xf2]
+  else if ["movapd", "ucomisd", "comisd", "movd"].contains op then some [0x66]
+  else if ["movaps", "ucomiss", "comiss"].contains op then some []
+  else if op == "movq" then
+    match d, s with
+    | .xmm _, .xmm _ | .xmm _, .rip _ => some [0xf3]
+    | .xmm _, .gpr _ | .gpr _, .xmm _ => some [0x66]
+    | _, _ => none
+  else none
+
+/-- Whether a `float-v1` row has a 64-bit general-purpose operand (REX.W). -/
+def sseWide (d s : NX) : Bool :=
+  let w : NX → Bool | .gpr r => r.width == .W64 | _ => false
+  w d || w s
 
 def isLegacyPrefix (b : UInt8) : Bool :=
   [0x66, 0x67, 0xf0, 0xf2, 0xf3, 0x2e, 0x36, 0x3e, 0x26, 0x64, 0x65].contains b
@@ -322,6 +442,22 @@ def checkEncoding (n : NInstr) (bytes : List UInt8) : Except String Unit := do
   let single (b : UInt8) (m : String) : Except String Unit :=
     unless bytes == [b] do throw s!"`{m}` must be encoded as the single byte {hexText b.toNat}"
   unless bytes.length ≤ 15 do throw "the instruction is longer than 15 bytes"
+  if let .sse op d s := n then
+    let some want := ssePrefix op d s | throw s!"`{op}` has no encoding with these operands"
+    let pfx := bytes.takeWhile isLegacyPrefix
+    let rest := bytes.dropWhile isLegacyPrefix
+    unless pfx == want do
+      throw s!"unexpected legacy prefixes {pfx.map (hexText ·.toNat)} for `{op}` (it needs exactly {want.map (hexText ·.toNat)})"
+    let (rex, rest) := match rest with
+      | b :: r => if isRex b then (some b, r) else (none, rest)
+      | [] => (none, [])
+    unless rest.head? == some 0x0f do throw s!"`{op}` must have the opcode `0f …` after its prefixes"
+    match rex with
+    | some r =>
+      unless ((r &&& 8) != 0) == sseWide d s do
+        throw "the REX.W bit does not match the width of the general-purpose operand"
+    | none => if sseWide d s then throw "a 64-bit general-purpose operand without REX.W"
+    return
   match n with
   | .nop => single 0x90 "nop"
   | .ret => single 0xc3 "ret"

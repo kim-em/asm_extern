@@ -7,13 +7,16 @@ module
 
 public import Kraken.X64.Syntax
 public import AsmExternal.Subset
+public import AsmExternal.FloatProfile
 
 /-!
 # The emitter (`docs/soundness.md` §9.1)
 
 `emit` prints a Kraken program as a GNU assembler source file defining the symbol `S`. It prints
-exactly the instruction forms of the integer profile `int-v1` (§6.2), and only for programs that
-`IntProfile.admits`; anything else is an error. `@[asm_extern]` prints its certified literal with
+exactly the instruction forms of the integer profile `int-v1` (§6.2) and of the float profile
+`float-v1` (`docs/floats.md` §5–6), and only for programs that `FloatProfile.admits` (which every
+program that `IntProfile.admits` satisfies); anything else is an error. An `int-v1` program prints
+as it did before `float-v1`. `@[asm_extern]` prints its certified literal with
 it, and the `asm_extern.o` facet assembles the result and runs the object check on it.
 
 The emitter is not meant to be trusted: the object check (`AsmExternal.ObjCheck`) decodes the
@@ -30,6 +33,7 @@ rather than linked. Its output layout is:
 S:
 .LS_0:
 	<instructions and labels>
+	<the constants (`float-v1`): their labels, and `.byte` lines>
 .LS_end:
 	.size	S, .LS_end-S
 	.section	.note.GNU-stack,"",@progbits
@@ -255,6 +259,106 @@ def admitInstr : Instr → Except String Unit
   | .regular .. => throw "only 64-bit addressing is supported"
   | .avx .. => throw "vector instructions are not in the integer profile"
 
+/-! ## The `float-v1` rows (`docs/floats.md` §5–6)
+
+These mirror `FloatProfile.sseOp`, with `t` the program's tail (its constants). -/
+
+/-- The `n`-byte constant `L(%rip)`: `FloatProfile.constOk`, with a reason. -/
+def constAddr (t : Program) (n : Nat) (a : AddrExpr) : Except String Unit :=
+  match a with
+  | ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩ =>
+    match FloatProfile.labelOffset t l with
+    | some o =>
+      need (decide (o + n ≤ FloatProfile.dataSize t))
+        s!"the {n}-byte load at label `{l}` does not lie inside the constants"
+    | none => throw s!"`{l}(%rip)` must name a label after the last instruction (a constant)"
+  | _ => throw "the only memory operand allowed is a constant, `L(%rip)` with `L` a label after the last instruction"
+
+def xr : AvxReg .W128 → Except String Unit
+  | .xmm r => need (FloatProfile.lowMm r) "`%xmm16`–`%xmm31` need an EVEX encoding (not in x86-64-v1)"
+
+def xd : AvxRegOrMem .W128 → Except String Unit
+  | .avx r => xr r
+  | .mem _ => throw "stores are not allowed"
+
+def xs (t : Program) (n : Nat) : AvxRegOrMem .W128 → Except String Unit
+  | .avx r => xr r
+  | .mem a => constAddr t n a
+
+def gs {n : Width} : RegOrMem n → Except String Unit
+  | .reg r => rd r
+  | .mem _ => throw "memory operands are not allowed here"
+
+def gsC (t : Program) {n : Width} : RegOrMem n → Except String Unit
+  | .reg r => rd r
+  | .mem a => constAddr t n.bytes a
+
+def gd {n : Width} : RegOrMem n → Except String Unit
+  | .reg r => wr r
+  | .mem _ => throw "stores are not allowed"
+
+def w3264 (n : Width) : Except String Unit :=
+  need (n == .W32 || n == .W64) "only the 32- and 64-bit forms are encodable"
+
+/-- The name of a vector operation's constructor, for messages. -/
+def avxName {w} : AvxOperation w → String
+  | .movups .. => "movups" | .vmovups .. => "vmovups" | .movaps .. => "movaps"
+  | .vmovaps .. => "vmovaps" | .movapd .. => "movapd" | .vmovdqa .. => "vmovdqa"
+  | .subps .. => "subps" | .addps .. => "addps" | .movdqu .. => "movdqu" | .movdqa .. => "movdqa"
+  | .paddd .. => "paddd" | .pshufb .. => "pshufb" | .pshufd .. => "pshufd"
+  | .palignr .. => "palignr" | .pblendw .. => "pblendw" | .movIn .. => "movd/movq"
+  | .movOut .. => "movd/movq" | .movq .. => "movq" | .movss .. => "movss" | .movsd .. => "movsd"
+  | .addss .. => "addss" | .addsd .. => "addsd" | .subss .. => "subss" | .subsd .. => "subsd"
+  | .mulss .. => "mulss" | .mulsd .. => "mulsd" | .divss .. => "divss" | .divsd .. => "divsd"
+  | .sqrtss .. => "sqrtss" | .sqrtsd .. => "sqrtsd" | .minss .. => "minss" | .minsd .. => "minsd"
+  | .maxss .. => "maxss" | .maxsd .. => "maxsd" | .cvtss2sd .. => "cvtss2sd"
+  | .cvtsd2ss .. => "cvtsd2ss" | .ucomiss .. => "ucomiss" | .ucomisd .. => "ucomisd"
+  | .comiss .. => "comiss" | .comisd .. => "comisd" | .cvtsi2ss .. => "cvtsi2ss"
+  | .cvtsi2sd .. => "cvtsi2sd" | .cvttss2si .. => "cvttss2si" | .cvttsd2si .. => "cvttsd2si"
+  | .vmovdqu .. => "vmovdqu" | .vmovIn .. => "vmovd/vmovq" | .vmovOut .. => "vmovd/vmovq"
+  | .vmovq .. => "vmovq" | .vzeroupper => "vzeroupper" | .sha256rnds2 .. => "sha256rnds2"
+  | .sha256msg1 .. => "sha256msg1" | .sha256msg2 .. => "sha256msg2" | .vmovdqu32 .. => "vmovdqu32"
+  | .vmovdqa32 .. => "vmovdqa32" | .vpaddd .. => "vpaddd" | .vprord .. => "vprord"
+  | .vpsrld .. => "vpsrld" | .vpternlogd .. => "vpternlogd" | .vpshufb .. => "vpshufb"
+  | .vshufps .. => "vshufps" | .vpermi2q .. => "vpermi2q" | .vpermi2d .. => "vpermi2d"
+  | .vinserti64x4 .. => "vinserti64x4"
+
+/-- Accepts exactly the operations of `FloatProfile.sseOp t`, with a reason otherwise. -/
+def admitSse (t : Program) (o : AvxOperation .W128) : Except String Unit :=
+  match o with
+  | .movss d s => do xd d; xs t 4 s
+  | .movsd d s => do xd d; xs t 8 s
+  | .movaps d s | .movapd d s => do
+      xd d
+      match s with
+      | .avx r => xr r
+      | .mem _ => throw s!"`{avxName o}` from memory is not supported (it requires 16-byte alignment)"
+  | .movq d s => do xr d; xr s
+  | .movIn n d s => do w3264 n; xr d; gsC t s
+  | .movOut n d s => do w3264 n; gd d; xr s
+  | .addss d s | .subss d s | .mulss d s | .divss d s | .sqrtss d s | .minss d s | .maxss d s
+  | .cvtss2sd d s | .ucomiss d s | .comiss d s => do xr d; xs t 4 s
+  | .addsd d s | .subsd d s | .mulsd d s | .divsd d s | .sqrtsd d s | .minsd d s | .maxsd d s
+  | .cvtsd2ss d s | .ucomisd d s | .comisd d s => do xr d; xs t 8 s
+  | .cvtsi2ss n d s | .cvtsi2sd n d s => do w3264 n; xr d; gs s
+  | .cvttss2si n d s => do w3264 n; wr d; xs t 4 s
+  | .cvttsd2si n d s => do w3264 n; wr d; xs t 8 s
+  | o => throw s!"`{avxName o}` is outside the float profile (only the SSE/SSE2 scalar rows are admitted)"
+
+/-- An instruction of a program whose tail (constants) is `t`: `FloatProfile.instr t`, with a
+reason. An integer instruction is `admitInstr`'s, and must not refer to a tail label. -/
+def admitInstrF (t : Program) (i : Instr) : Except String Unit := do
+  match i with
+  | .regular .W64 _ o =>
+    admitOp o
+    for l in Operation.usedLabels o do
+      if (FloatProfile.labelOffset t l).isSome then
+        throw s!"label `{l}` follows the last instruction, so jumping to it falls off the end of the routine"
+  | .regular .. => throw "only 64-bit addressing is supported"
+  | .avx .W64 .W128 o => admitSse t o
+  | .avx .W64 _ o => throw s!"`{avxName o}` is outside the float profile (256- and 512-bit forms)"
+  | .avx .. => throw "only 64-bit addressing is supported"
+
 /-! ## Printing instructions -/
 
 def regText {w} : Reg w → String
@@ -344,12 +448,84 @@ def opText {w} (lbl : Label → String) (o : Operation w) : Except String String
   | .jmp (.rel (.sub (.label l) .after_current_instruction)) => pure s!"jmp\t{lbl l}"
   | o => throw s!"`{opName o}` is not emitted"
 
-/-- The text of an admitted instruction (checked with `admitInstr` first). -/
+/-- The number of a vector register. -/
+def mmIndex : RegMm → Nat
+  | .mm0 => 0 | .mm1 => 1 | .mm2 => 2 | .mm3 => 3 | .mm4 => 4 | .mm5 => 5 | .mm6 => 6
+  | .mm7 => 7 | .mm8 => 8 | .mm9 => 9 | .mm10 => 10 | .mm11 => 11 | .mm12 => 12 | .mm13 => 13
+  | .mm14 => 14 | .mm15 => 15 | .mm16 => 16 | .mm17 => 17 | .mm18 => 18 | .mm19 => 19
+  | .mm20 => 20 | .mm21 => 21 | .mm22 => 22 | .mm23 => 23 | .mm24 => 24 | .mm25 => 25
+  | .mm26 => 26 | .mm27 => 27 | .mm28 => 28 | .mm29 => 29 | .mm30 => 30 | .mm31 => 31
+
+def xText : AvxReg .W128 → String
+  | .xmm r => s!"%xmm{mmIndex r}"
+
+/-- A constant operand, `L(%rip)`, with `L` printed by `lbl`. -/
+def constText (lbl : Label → String) (a : AddrExpr) : Except String String :=
+  match a with
+  | ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩ => pure s!"{lbl l}(%rip)"
+  | _ => throw "the only memory operand allowed is a constant `L(%rip)`"
+
+def xmText (lbl : Label → String) : AvxRegOrMem .W128 → Except String String
+  | .avx r => pure (xText r)
+  | .mem a => constText lbl a
+
+def gmText (lbl : Label → String) {n : Width} : RegOrMem n → Except String String
+  | .reg r => pure (regText r)
+  | .mem a => constText lbl a
+
+/-- The AT&T text of an admitted `float-v1` row (`admitSse` first): source first, as for the
+integer rows, so `ucomiss a b` (Kraken's order, `a` first) prints `ucomiss b, a`. -/
+def sseText (lbl : Label → String) (o : AvxOperation .W128) : Except String String := do
+  let xx (m : String) (d : AvxReg .W128) (s : AvxRegOrMem .W128) : Except String String := do
+    pure s!"{m}\t{← xmText lbl s}, {xText d}"
+  let mv (n : Width) : String := if n == .W64 then "movq" else "movd"
+  match o with
+  | .movss d s => pure s!"movss\t{← xmText lbl s}, {← xmText lbl d}"
+  | .movsd d s => pure s!"movsd\t{← xmText lbl s}, {← xmText lbl d}"
+  | .movaps d s => pure s!"movaps\t{← xmText lbl s}, {← xmText lbl d}"
+  | .movapd d s => pure s!"movapd\t{← xmText lbl s}, {← xmText lbl d}"
+  | .movq d s => pure s!"movq\t{xText s}, {xText d}"
+  | .movIn n d s => pure s!"{mv n}\t{← gmText lbl s}, {xText d}"
+  | .movOut n d s => pure s!"{mv n}\t{xText s}, {← gmText lbl d}"
+  | .addss d s => xx "addss" d s | .addsd d s => xx "addsd" d s
+  | .subss d s => xx "subss" d s | .subsd d s => xx "subsd" d s
+  | .mulss d s => xx "mulss" d s | .mulsd d s => xx "mulsd" d s
+  | .divss d s => xx "divss" d s | .divsd d s => xx "divsd" d s
+  | .sqrtss d s => xx "sqrtss" d s | .sqrtsd d s => xx "sqrtsd" d s
+  | .minss d s => xx "minss" d s | .minsd d s => xx "minsd" d s
+  | .maxss d s => xx "maxss" d s | .maxsd d s => xx "maxsd" d s
+  | .cvtss2sd d s => xx "cvtss2sd" d s | .cvtsd2ss d s => xx "cvtsd2ss" d s
+  | .ucomiss a b => xx "ucomiss" a b | .ucomisd a b => xx "ucomisd" a b
+  | .comiss a b => xx "comiss" a b | .comisd a b => xx "comisd" a b
+  | .cvtsi2ss n d s => pure s!"cvtsi2ss{suffix n}\t{← gmText lbl s}, {xText d}"
+  | .cvtsi2sd n d s => pure s!"cvtsi2sd{suffix n}\t{← gmText lbl s}, {xText d}"
+  | .cvttss2si _ d s => pure s!"cvttss2si\t{← xmText lbl s}, {regText d}"
+  | .cvttsd2si _ d s => pure s!"cvttsd2si\t{← xmText lbl s}, {regText d}"
+  | o => throw s!"`{avxName o}` is not emitted"
+
+/-- The text of an admitted integer instruction (checked with `admitInstr` first). -/
 def instrText (lbl : Label → String) (i : Instr) : Except String String := do
   admitInstr i
   match i with
   | .regular _ _ o => opText lbl o
   | .avx .. => throw "vector instructions are not in the integer profile"
+
+/-- The text of an instruction of a program whose tail is `t` (checked with `admitInstrF t`). -/
+def instrTextF (t : Program) (lbl : Label → String) (i : Instr) : Except String String := do
+  admitInstrF t i
+  match i with
+  | .regular _ _ o => opText lbl o
+  | .avx _ .W128 o => sseText lbl o
+  | .avx .. => throw "256- and 512-bit vector instructions are not emitted"
+
+/-- `.byte` lines for `bytes`, in decimal, at most 16 per line. -/
+def byteLines (bytes : List UInt8) : String := Id.run do
+  let mut out := ""
+  let mut rest := bytes
+  while !rest.isEmpty do
+    out := out ++ s!"\t.byte\t{",".intercalate ((rest.take 16).map (toString ·.toNat))}\n"
+    rest := rest.drop 16
+  return out
 
 /-! ## The file -/
 
@@ -385,38 +561,45 @@ def labelNumbers (p : Program) : Except String (List (Label × Nat)) := do
       acc := acc ++ [(l, acc.length)]
   return acc
 
-/-- Whole-program admission: `IntProfile.admits p entry` (§6.1), with a reason for the first
-clause that fails. The reasons come from `admitInstr` and the checks below; the gate is
-`IntProfile.admits` itself, so a disagreement between the two is an error, never an acceptance. -/
+/-- Whole-program admission: `FloatProfile.admits p entry` (`docs/floats.md` §5–6, which for a
+program without data or vector instructions is `IntProfile.admits p entry`, §6.1), with a reason
+for the first clause that fails. The reasons come from `admitInstrF` and the checks below; the
+gate is `FloatProfile.admits` itself, so a disagreement between the two is an error, never an
+acceptance. -/
 def admitProgram (p : Program) (entry : Label) : Except String Unit := do
   for l in Kraken.Program.labels p ++ Program.usedLabels p ++ [entry] do
     unless validLabel l do
       throw s!"label `{commentSafe l}` is not of the form [A-Za-z_][A-Za-z0-9_]* or .L[A-Za-z0-9_]+"
   unless p.head? == some (.label entry) do
     throw s!"the entry label `{entry}` must be the first directive of the program"
+  let c := FloatProfile.code p
+  let t := FloatProfile.tail p
   for (d, idx) in p.zipIdx do
     match d with
     | .instr i =>
-      (admitInstr i).mapError (s!"directive {idx}: " ++ ·)
-      unless IntProfile.instr i do
-        throw s!"directive {idx}: internal error: `IntProfile.instr` rejects an instruction the emitter admits"
-    | .byteArray _ | .word _ _ =>
-      throw s!"directive {idx}: data directives are not supported in the integer profile"
+      (admitInstrF t i).mapError (s!"directive {idx}: " ++ ·)
+      unless FloatProfile.instr t i do
+        throw s!"directive {idx}: internal error: `FloatProfile.instr` rejects an instruction the emitter admits"
+      if i matches .regular .. then
+        unless IntProfile.instr i do
+          throw s!"directive {idx}: internal error: `IntProfile.instr` rejects an instruction the emitter admits"
+    | .byteArray _ =>
+      unless idx ≥ c.length do
+        throw s!"directive {idx}: data must follow the last instruction (the routine's constants)"
+    | .word _ _ =>
+      throw s!"directive {idx}: `word` directives are not supported (constants are `byteArray` data after the last instruction)"
     | .label _ => pure ()
   let _ ← labelNumbers p
   for l in Program.usedLabels p do
     unless l ∈ Kraken.Program.labels p do
       throw s!"the program refers to label `{l}`, which it does not define"
-  unless ((p.reverse.dropWhile IntProfile.isLabel).head?.map IntProfile.isRet).getD false do
+  unless ((c.reverse.head?.map IntProfile.isRet).getD false) do
     throw "the program must end in `ret`"
-  for l in IntProfile.trailingLabels p do
-    if l ∈ Program.usedLabels p then
-      throw s!"label `{l}` follows the last instruction, so jumping to it falls off the end of the routine"
-  unless IntProfile.admits p entry do
-    throw "internal error: `IntProfile.admits` rejects a program the emitter admits"
+  unless FloatProfile.admits p entry do
+    throw "internal error: `FloatProfile.admits` rejects a program the emitter admits"
 
 /-- Emit the source for `p` as the routine `sym`. `p` must be admitted (`admitProgram`, which is
-`IntProfile.admits p entry`). `decl` and `module` only appear in the header comment. -/
+`FloatProfile.admits p entry`). `decl` and `module` only appear in the header comment. -/
 def emit (sym : String) (decl module : String) (p : Program) (entry : Label) :
     Except String String := do
   unless validSymbol sym do throw s!"`{sym}` is not a valid symbol name"
@@ -430,6 +613,7 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label) :
     `{commentSafe module}`. Generated; do not edit.\n"
   out := out ++ s!"\t.section\t.text.{sym},\"ax\",@progbits\n\t.p2align\t4\n\t.globl\t{sym}\n\
     \t.hidden\t{sym}\n\t.type\t{sym},@function\n{sym}:\n"
+  let t := FloatProfile.tail p
   let mut idx := 0
   for d in p do
     match d with
@@ -438,11 +622,12 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label) :
       -- Resolve the branch target first, so that an undefined label is an error.
       if let some l := branchLabel? i then
         let _ ← lname l
-      let text ← (instrText (fun l => (lname l).toOption.getD "") i).mapError
+      let text ← (instrTextF t (fun l => (lname l).toOption.getD "") i).mapError
         (s!"directive {idx}: " ++ ·)
       out := out ++ s!"\t{text}\n"
-    | .byteArray _ | .word _ _ =>
-      throw s!"directive {idx}: data directives are not supported in the integer profile"
+    | .byteArray a => out := out ++ byteLines a.toList
+    | .word _ _ =>
+      throw s!"directive {idx}: `word` directives are not supported"
     idx := idx + 1
   out := out ++ s!".L{sym}_end:\n\t.size\t{sym}, .L{sym}_end-{sym}\n\
     \t.section\t.note.GNU-stack,\"\",@progbits\n" ++ shstkNote

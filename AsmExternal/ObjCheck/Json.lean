@@ -23,8 +23,12 @@ with the program as the constructor tree of `docs/soundness.md` §8.1 (each node
 ```
 
 This version covers the constructors that can occur in an integer-profile routine, plus `xchg`
-and `nopalign` so that the checker, not the decoder, reports them. Every other constructor is a
-decoding error. Unknown fields are errors.
+and `nopalign` so that the checker, not the decoder, reports them, and those of a `float-v1`
+routine (`docs/floats.md` §5–7): the admitted SSE/SSE2 scalar operations as
+`["Instr.avx", aw, ["AvxWidth.W128"], ["AvxOperation.<k>", ["AvxWidth.W128"], args…]]`, with
+`["AvxReg.xmm", ["RegMm.mm<n>"]]` and `["AvxRegOrMem.avx" | "AvxRegOrMem.mem", …]` operands, and
+data as `["Kraken.Directive.byteArray", [{"u8": "n"}, …]]`. Every other constructor is a decoding
+error. Unknown fields are errors.
 -/
 
 open Lean
@@ -172,12 +176,67 @@ def encOp {w} (o : Operation w) : Except String Json := do
   | .nopalign a pad => op "nopalign" [encNat a, encOpt encNat pad]
   | _ => throw "this operation is not representable in an integer-profile record"
 
+/-- `RegMm.mm0` … `RegMm.mm31`, in order. -/
+def regMmNames : List (String × RegMm) := [
+  ("mm0", .mm0), ("mm1", .mm1), ("mm2", .mm2), ("mm3", .mm3), ("mm4", .mm4), ("mm5", .mm5),
+  ("mm6", .mm6), ("mm7", .mm7), ("mm8", .mm8), ("mm9", .mm9), ("mm10", .mm10), ("mm11", .mm11),
+  ("mm12", .mm12), ("mm13", .mm13), ("mm14", .mm14), ("mm15", .mm15), ("mm16", .mm16),
+  ("mm17", .mm17), ("mm18", .mm18), ("mm19", .mm19), ("mm20", .mm20), ("mm21", .mm21),
+  ("mm22", .mm22), ("mm23", .mm23), ("mm24", .mm24), ("mm25", .mm25), ("mm26", .mm26),
+  ("mm27", .mm27), ("mm28", .mm28), ("mm29", .mm29), ("mm30", .mm30), ("mm31", .mm31)]
+
+def encMm (r : RegMm) : Json :=
+  enc s!"RegMm.{((regMmNames.find? (·.2 == r)).map (·.1)).getD "?"}" []
+
+def encAW : AvxWidth → Json
+  | .W128 => enc "AvxWidth.W128" [] | .W256 => enc "AvxWidth.W256" []
+  | .W512 => enc "AvxWidth.W512" []
+
+def encX : AvxReg .W128 → Json
+  | .xmm r => enc "AvxReg.xmm" [encMm r]
+
+def encXM : AvxRegOrMem .W128 → Json
+  | .avx r => enc "AvxRegOrMem.avx" [encX r]
+  | .mem a => enc "AvxRegOrMem.mem" [encAddr a]
+
+/-- The operations of `float-v1` (`FloatProfile.sseOp`); every other one is an error. -/
+def encAvxOp (o : AvxOperation .W128) : Except String Json := do
+  let op (k : String) (args : List Json) := pure (enc s!"AvxOperation.{k}" (encAW .W128 :: args))
+  match o with
+  | .movss d s => op "movss" [encXM d, encXM s]
+  | .movsd d s => op "movsd" [encXM d, encXM s]
+  | .movaps d s => op "movaps" [encXM d, encXM s]
+  | .movapd d s => op "movapd" [encXM d, encXM s]
+  | .movq d s => op "movq" [encX d, encX s]
+  | .movIn n d s => op "movIn" [encW n, encX d, encRM s]
+  | .movOut n d s => op "movOut" [encW n, encRM d, encX s]
+  | .addss d s => op "addss" [encX d, encXM s] | .addsd d s => op "addsd" [encX d, encXM s]
+  | .subss d s => op "subss" [encX d, encXM s] | .subsd d s => op "subsd" [encX d, encXM s]
+  | .mulss d s => op "mulss" [encX d, encXM s] | .mulsd d s => op "mulsd" [encX d, encXM s]
+  | .divss d s => op "divss" [encX d, encXM s] | .divsd d s => op "divsd" [encX d, encXM s]
+  | .sqrtss d s => op "sqrtss" [encX d, encXM s] | .sqrtsd d s => op "sqrtsd" [encX d, encXM s]
+  | .minss d s => op "minss" [encX d, encXM s] | .minsd d s => op "minsd" [encX d, encXM s]
+  | .maxss d s => op "maxss" [encX d, encXM s] | .maxsd d s => op "maxsd" [encX d, encXM s]
+  | .cvtss2sd d s => op "cvtss2sd" [encX d, encXM s]
+  | .cvtsd2ss d s => op "cvtsd2ss" [encX d, encXM s]
+  | .ucomiss a b => op "ucomiss" [encX a, encXM b] | .ucomisd a b => op "ucomisd" [encX a, encXM b]
+  | .comiss a b => op "comiss" [encX a, encXM b] | .comisd a b => op "comisd" [encX a, encXM b]
+  | .cvtsi2ss n d s => op "cvtsi2ss" [encW n, encX d, encRM s]
+  | .cvtsi2sd n d s => op "cvtsi2sd" [encW n, encX d, encRM s]
+  | .cvttss2si n d s => op "cvttss2si" [encW n, encReg d, encXM s]
+  | .cvttsd2si n d s => op "cvttsd2si" [encW n, encReg d, encXM s]
+  | _ => throw "this vector operation is not representable in a record (it is outside `float-v1`)"
+
 def encDirective : Directive → Except String Json
   | .label l => pure (enc "Kraken.Directive.label" [leaf "str" l])
   | .instr (.regular aw w o) => do
     pure (enc "Kraken.Directive.instr" [enc "Instr.regular" [encW aw, encW w, ← encOp o]])
-  | .instr (.avx ..) => throw "vector instructions are not representable in an integer-profile record"
-  | .byteArray _ | .word .. => throw "data directives are not representable in an integer-profile record"
+  | .instr (.avx aw .W128 o) => do
+    pure (enc "Kraken.Directive.instr" [enc "Instr.avx" [encW aw, encAW .W128, ← encAvxOp o]])
+  | .instr (.avx ..) => throw "256- and 512-bit vector instructions are not representable in a record"
+  | .byteArray a => pure (enc "Kraken.Directive.byteArray"
+      [.arr (a.toList.toArray.map fun b => leaf "u8" (toString b.toNat))])
+  | .word .. => throw "`word` directives are not representable in a record"
 
 def encProgram (p : Program) : Except String Json := do
   return .arr (← p.toArray.mapM encDirective)
@@ -326,6 +385,67 @@ def decOp (w : Width) (j : Json) : Except String (Operation w) := do
   | "nopalign", [a, pad] => return .nopalign (← decNatLeaf a) (← decOpt decNatLeaf pad)
   | _, _ => bad "an integer-profile operation" j
 
+def decMm (j : Json) : Except String RegMm := do
+  let (k, args) ← unnode j
+  match args, regMmNames.find? (s!"RegMm.{·.1}" == k) with
+  | [], some (_, r) => pure r
+  | _, _ => bad "a vector register" j
+
+def decAW (j : Json) : Except String AvxWidth := do
+  match ← unnode j with
+  | ("AvxWidth.W128", []) => pure .W128 | ("AvxWidth.W256", []) => pure .W256
+  | ("AvxWidth.W512", []) => pure .W512
+  | _ => bad "a vector width" j
+
+def decX (j : Json) : Except String (AvxReg .W128) := do
+  match ← unnode j with
+  | ("AvxReg.xmm", [r]) => .xmm <$> decMm r
+  | _ => bad "an xmm register" j
+
+def decXM (j : Json) : Except String (AvxRegOrMem .W128) := do
+  match ← unnode j with
+  | ("AvxRegOrMem.avx", [r]) => .avx <$> decX r
+  | ("AvxRegOrMem.mem", [a]) => .mem <$> decAddr a
+  | _ => bad "an xmm register or memory operand" j
+
+def decAvxOp (j : Json) : Except String (AvxOperation .W128) := do
+  let (k, args) ← unnode j
+  let some k := k.dropPrefix? "AvxOperation." | bad "a vector operation" j
+  let w0 :: args := args | bad "a vector operation" j
+  unless (← decAW w0) == .W128 do throw s!"vector operation {j.compress} does not have width 128"
+  let xx (mk : AvxReg .W128 → AvxRegOrMem .W128 → AvxOperation .W128) :
+      Except String (AvxOperation .W128) := do
+    let [d, s] := args | bad "a vector operation" j
+    return mk (← decX d) (← decXM s)
+  match k.toString, args with
+  | "movss", [d, s] => return .movss (← decXM d) (← decXM s)
+  | "movsd", [d, s] => return .movsd (← decXM d) (← decXM s)
+  | "movaps", [d, s] => return .movaps (← decXM d) (← decXM s)
+  | "movapd", [d, s] => return .movapd (← decXM d) (← decXM s)
+  | "movq", [d, s] => return .movq (← decX d) (← decX s)
+  | "movIn", [n, d, s] => do let n ← decW n; return .movIn n (← decX d) (← decRM n s)
+  | "movOut", [n, d, s] => do let n ← decW n; return .movOut n (← decRM n d) (← decX s)
+  | "addss", _ => xx .addss | "addsd", _ => xx .addsd
+  | "subss", _ => xx .subss | "subsd", _ => xx .subsd
+  | "mulss", _ => xx .mulss | "mulsd", _ => xx .mulsd
+  | "divss", _ => xx .divss | "divsd", _ => xx .divsd
+  | "sqrtss", _ => xx .sqrtss | "sqrtsd", _ => xx .sqrtsd
+  | "minss", _ => xx .minss | "minsd", _ => xx .minsd
+  | "maxss", _ => xx .maxss | "maxsd", _ => xx .maxsd
+  | "cvtss2sd", _ => xx .cvtss2sd | "cvtsd2ss", _ => xx .cvtsd2ss
+  | "ucomiss", _ => xx .ucomiss | "ucomisd", _ => xx .ucomisd
+  | "comiss", _ => xx .comiss | "comisd", _ => xx .comisd
+  | "cvtsi2ss", [n, d, s] => do let n ← decW n; return .cvtsi2ss n (← decX d) (← decRM n s)
+  | "cvtsi2sd", [n, d, s] => do let n ← decW n; return .cvtsi2sd n (← decX d) (← decRM n s)
+  | "cvttss2si", [n, d, s] => do let n ← decW n; return .cvttss2si n (← decReg n d) (← decXM s)
+  | "cvttsd2si", [n, d, s] => do let n ← decW n; return .cvttsd2si n (← decReg n d) (← decXM s)
+  | _, _ => bad "a `float-v1` vector operation" j
+
+def decU8 (j : Json) : Except String UInt8 := do
+  let n ← decNat (← unleaf "u8" j)
+  unless n < 256 do throw s!"u8 leaf {n} is out of range"
+  pure n.toUInt8
+
 def decDirective (j : Json) : Except String Directive := do
   match ← unnode j with
   | ("Kraken.Directive.label", [l]) => .label <$> unleaf "str" l
@@ -335,8 +455,15 @@ def decDirective (j : Json) : Except String Directive := do
       let aw ← decW aw
       let w ← decW w
       return .instr (.regular aw w (← decOp w o))
-    | _ => bad "an integer-profile instruction" i
-  | _ => bad "an integer-profile directive" j
+    | ("Instr.avx", [aw, w, o]) =>
+      let aw ← decW aw
+      unless (← decAW w) == .W128 do bad "a 128-bit vector instruction" i
+      return .instr (.avx aw .W128 (← decAvxOp o))
+    | _ => bad "an instruction" i
+  | ("Kraken.Directive.byteArray", [bs]) => do
+    let bs ← (bs.getArr?).mapError fun _ => "the bytes of a `byteArray` must be an array"
+    return .byteArray (ByteArray.mk (← bs.mapM decU8))
+  | _ => bad "a directive" j
 
 def decProgram (j : Json) : Except String Program := do
   let ds ← (j.getArr?).mapError fun _ => "the program must be an array of directives"

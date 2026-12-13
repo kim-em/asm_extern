@@ -383,8 +383,10 @@ def check (inp : Input) : Except String Report := do
     let #[seg] := covering
       | fail s!"`{sym}` is not inside the file-backed part of exactly one PT_LOAD segment"
     unless overlapping.size == 1 do fail s!"`{sym}` is mapped by more than one segment"
-    unless seg.flags &&& PF_X != 0 && seg.flags &&& PF_W == 0 do
-      fail s!"`{sym}` is in a segment that is not executable, or is writable"
+    -- Readable too: a float-profile routine reads its constants from its own bytes
+    -- (`docs/floats.md` §6.4); required of every routine, since this check has no program.
+    unless seg.flags &&& PF_X != 0 && seg.flags &&& PF_R != 0 && seg.flags &&& PF_W == 0 do
+      fail s!"`{sym}` is in a segment that is not readable and executable, or is writable"
     let off := seg.offset + (lo - seg.vaddr)
     unless off + p.size ≤ b.size do fail s!"the bytes of `{sym}` are outside the file"
     for i in [0:p.size] do
