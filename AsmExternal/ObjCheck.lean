@@ -169,24 +169,57 @@ def readobjArgs (obj : System.FilePath) : Array String :=
   #["--elf-output-style=JSON", "--file-headers", "--sections", "--section-data", "--symbols",
     obj.toString]
 
-/-- The object check on a file. -/
-def checkObject (e : Expected) (obj : System.FilePath) : IO (Except String Summary) := do
+/-- Run `act` on a private copy of `raw`, so that every tool reads exactly these bytes. -/
+def withSnapshot {α} (raw : ByteArray) (act : System.FilePath → IO α) : IO α := do
+  let (h, tmp) ← IO.FS.createTempFile
+  try
+    h.write raw
+    h.flush
+    act tmp
+  finally
+    try IO.FS.removeFile tmp catch _ => pure ()
+
+/-- The object check on the bytes `raw` of an object (read once by the caller). The tools run on a
+private copy of exactly these bytes. -/
+def checkObjectBytes (e : Expected) (raw : ByteArray) : IO (Except String Summary) := do
   for tool in ["llvm-objdump", "llvm-readobj"] do
     if let .error m ← llvmVersion tool then return .error m
-  let raw ← try IO.FS.readBinFile obj catch err =>
-    return .error s!"asm_extern: cannot read `{obj}`: {err}"
   if let .error m := checkHeaderBytes raw then
     return .error s!"asm_extern: object check failed for `{e.symbol}`: {m}"
-  let readobj ← match ← runTool "llvm-readobj" (readobjArgs obj) with
-    | .ok s => pure s
-    | .error m => return .error m
-  let readobj ← match Json.parse readobj with
-    | .ok j => pure j
-    | .error m => return .error s!"asm_extern: cannot parse the output of llvm-readobj: {m}"
-  let objdump ← match ← runTool "llvm-objdump" (objdumpArgs e.symbol obj) with
-    | .ok s => pure s
-    | .error m => return .error m
-  return checkCore e obj.toString readobj objdump
+  withSnapshot raw fun obj => do
+    let readobj ← match ← runTool "llvm-readobj" (readobjArgs obj) with
+      | .ok s => pure s
+      | .error m => return .error m
+    let readobj ← match Json.parse readobj with
+      | .ok j => pure j
+      | .error m => return .error s!"asm_extern: cannot parse the output of llvm-readobj: {m}"
+    let objdump ← match ← runTool "llvm-objdump" (objdumpArgs e.symbol obj) with
+      | .ok s => pure s
+      | .error m => return .error m
+    return checkCore e obj.toString readobj objdump
+
+/-- The object check on a file. -/
+def checkObject (e : Expected) (obj : System.FilePath) : IO (Except String Summary) := do
+  let raw ← try IO.FS.readBinFile obj catch err =>
+    return .error s!"asm_extern: cannot read `{obj}`: {err}"
+  checkObjectBytes e raw
+
+/-- The aggregate check on the bytes `raw` of the `ld -r` output: exactly the checked routines
+(`checkAggregate`). -/
+def checkAggregateBytes (members : Array (String × ByteArray)) (raw : ByteArray) :
+    IO (Except String Unit) := do
+  if let .error m ← llvmVersion "llvm-readobj" then return .error m
+  if let .error m := checkHeaderBytes raw then
+    return .error s!"asm_extern: aggregate check failed: {m}"
+  withSnapshot raw fun obj => do
+    let readobj ← match ← runTool "llvm-readobj" (readobjArgs obj) with
+      | .ok s => pure s
+      | .error m => return .error m
+    let readobj ← match Json.parse readobj with
+      | .ok j => pure j
+      | .error m => return .error s!"asm_extern: cannot parse the output of llvm-readobj: {m}"
+    return (checkAggregate obj.toString readobj members).mapError
+      (s!"asm_extern: aggregate check failed: " ++ ·)
 
 /-- Assemble `src` into `obj` with GNU `as` and the emitter's flags (§9.1). -/
 def assemble (src obj : System.FilePath) : IO (Except String Unit) := do

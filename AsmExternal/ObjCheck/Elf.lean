@@ -214,4 +214,92 @@ def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := d
     need (s.type != 4 && s.type != 9) s!"the object has a relocation section `{s.name}`"
   return ⟨t.data⟩
 
+/-- The checks on the `ld -r` aggregate of a module's routine objects, `members` (each routine's
+symbol and the bytes of its `.text.S`, from its evidence): ELF64 x86-64 `ET_REL`; the sections
+are the null section, empty `.text`, `.data`, `.bss` and `.note.GNU-stack`, `.symtab`, `.strtab`,
+`.shstrtab`, and one `.text.S` per routine (`SHT_PROGBITS`, `AX`, alignment 16) whose contents are
+exactly the routine's checked bytes, and nothing else (in particular no relocation section); the
+symbols are the null symbol, local section symbols, and for each routine `S`: `STB_GLOBAL`,
+`STT_FUNC`, `STV_HIDDEN`, at offset 0 of `.text.S`, covering it. -/
+def checkAggregate (path : String) (readobj : Json) (members : Array (String × ByteArray)) :
+    Except String Unit := do
+  let files ← (readobj.getArr?).mapError fun _ => "llvm-readobj output is not an array"
+  let #[file] := files | throw "llvm-readobj output does not describe exactly one file"
+  let obj ← (file.getObj?).mapError fun _ => "llvm-readobj output is not an object"
+  let [(key, f)] := obj.toList | throw "llvm-readobj output does not describe exactly one file"
+  need (key == path) s!"llvm-readobj describes `{key}`, not `{path}`"
+  need ((← str f ["FileSummary", "Format"]) == "elf64-x86-64") "the aggregate is not ELF64 x86-64"
+  need ((← str f ["ElfHeader", "Type"]) == "Relocatable (0x1)") "the aggregate is not ET_REL"
+  need ((← nat f ["ElfHeader", "ProgramHeaderCount"]) == 0) "the aggregate has program headers"
+  let secs ← (← arr f ["Sections"]).mapM readSection
+  for h : i in [:secs.size] do
+    need (secs[i].index == i) "llvm-readobj lists the sections out of order"
+  let texts := members.map fun (sym, _) => s!".text.{sym}"
+  let fixed := ["", ".text", ".data", ".bss", ".note.GNU-stack", ".symtab", ".strtab", ".shstrtab"]
+  for s in secs do
+    unless fixed.contains s.name || texts.contains s.name do
+      throw s!"the aggregate has an unexpected section `{s.name}`"
+  -- An object without symbols (a module without routines) has no symbol table.
+  let optional := if members.isEmpty then [".symtab", ".strtab"] else []
+  for n in fixed ++ texts.toList do
+    let k := (secs.filter (·.name == n)).size
+    need (k == 1 || (k == 0 && optional.contains n))
+      s!"the aggregate must have exactly one section `{n}`"
+  let get (n : String) : Except String ElfSection := match secs.find? (·.name == n) with
+    | some s => pure s
+    | none => throw s!"the aggregate has no section `{n}`"
+  let role (s : ElfSection) (type flags : Nat) : Except String Unit :=
+    need (s.type == type && s.flags == flags && s.link == 0 && s.info == 0 && s.entsize == 0)
+      s!"section `{s.name}` does not have the expected type, flags, link, info and entry size"
+  role (← get ".text") 1 6
+  role (← get ".data") 1 3
+  role (← get ".bss") 8 3
+  role (← get ".note.GNU-stack") 1 0
+  for n in [".text", ".data", ".bss", ".note.GNU-stack"] do
+    need ((← get n).size == 0) s!"section `{n}` of the aggregate must be empty"
+  need ((← get ".shstrtab").type == 3) "`.shstrtab` is not SHT_STRTAB"
+  if secs.any (·.name == ".symtab") || secs.any (·.name == ".strtab") then
+    let strtab ← get ".strtab"
+    let symtab ← get ".symtab"
+    need (symtab.type == 2 && symtab.link == strtab.index && symtab.entsize == 24)
+      "`.symtab` of the aggregate does not have the expected type, link and entry size"
+    need (strtab.type == 3) "`.strtab` is not SHT_STRTAB"
+  for s in secs do
+    need (s.type != 4 && s.type != 9) s!"the aggregate has a relocation section `{s.name}`"
+  for (sym, bytes) in members do
+    let t ← get s!".text.{sym}"
+    role t 1 6
+    need (t.align == 16) s!"the alignment of `{t.name}` in the aggregate is {t.align}, not 16"
+    need (t.size == bytes.size && t.data == bytes.data)
+      s!"the bytes of `{t.name}` in the aggregate are not the checked bytes of `{sym}`"
+  -- Symbols.
+  let syms ← (← arr f ["Symbols"]).mapM (field · "Symbol")
+  if let some s0 := syms[0]? then
+    need ((← str s0 ["Name", "Value"]) == "" && (← nat s0 ["Binding", "RawValue"]) == 0 &&
+      (← nat s0 ["Type", "RawValue"]) == 0 && (← nat s0 ["Section", "RawValue"]) == 0)
+      "symbol 0 of the aggregate is not the null symbol"
+  let mut seen : Array String := #[]
+  for s in syms.extract 1 syms.size do
+    let ty ← nat s ["Type", "RawValue"]
+    let name ← str s ["Name", "Value"]
+    if ty == 3 then
+      -- A local section symbol, as `ld -r` adds them.
+      need ((← nat s ["Binding", "RawValue"]) == 0 && (← nat s ["Value"]) == 0 &&
+        (← nat s ["Size"]) == 0 && (← symOther s) == 0)
+        s!"the section symbol for `{name}` in the aggregate is not local, at 0, of size 0"
+      continue
+    let some (_, bytes) := members.find? (·.1 == name) |
+      throw s!"the aggregate has an unexpected symbol `{name}`"
+    need (!seen.contains name) s!"the aggregate defines `{name}` more than once"
+    seen := seen.push name
+    let t ← get s!".text.{name}"
+    need ((← nat s ["Binding", "RawValue"]) == 1) s!"`{name}` is not STB_GLOBAL in the aggregate"
+    need (ty == 2) s!"`{name}` is not STT_FUNC in the aggregate"
+    need ((← symOther s) == 2) s!"`{name}` is not STV_HIDDEN in the aggregate"
+    need ((← nat s ["Section", "RawValue"]) == t.index) s!"`{name}` is not in `{t.name}`"
+    need ((← nat s ["Value"]) == 0 && (← nat s ["Size"]) == bytes.size)
+      s!"`{name}` does not cover `{t.name}` in the aggregate"
+  for (sym, _) in members do
+    need (seen.contains sym) s!"the aggregate does not define `{sym}`"
+
 end AsmExternal.ObjCheck
