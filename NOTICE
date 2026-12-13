@@ -1,0 +1,10 @@
+asm_external
+Copyright (c) 2026 Lean FRO, LLC.
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It depends on the following third-party software, which is not included in this repository and
+keeps its own licence:
+
+- Kraken (https://github.com/AeneasVerif/kraken), MIT License,
+  Copyright (c) 2026 AeneasVerif.
