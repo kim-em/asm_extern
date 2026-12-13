@@ -504,6 +504,17 @@ design. CI checks that it fails with exactly the expected messages, and that a c
 (not a solution, just a trivially accurate routine against a relaxed copy of the contract) builds
 and links. The manual shows the setup file as source.
 
+**First statement: exact rational arithmetic (decided 2026-12-13).** Example 3 runs after
+milestone 5, before milestone 6. Every finite binary32 value is a rational number, so both
+contracts are first stated without Mathlib:
+- `Accurate` is the equivalent rational inequality `(1 - ε)² ≤ y² · x ≤ (1 + ε)²` with `y > 0`, where
+  `x` and `y` are the rational values of the input and output and `ε = 0.00176`;
+- `ieeeCbrt` uses a generic round-to-nearest-even of a number given by its rational lower cut
+  (`q ↦ q³ < x`), defined once for any monotone cut and applied here.
+
+Once milestone 6 lands, a bridge lemma proves these equal to the `toReal` statements below, and
+the published setup files switch to the `toReal` form.
+
 **Choosing the contract.**
 - **The bound is a constant.** We chose `0.00176`. The chapter explains the choice, after the run.
 - **No hints.** The setup states only what is allowed and how good the result must be.
@@ -718,7 +729,7 @@ Each milestone lists its acceptance criteria.
 | 4 | **Example 2.** SipHash spike, then the example. **Release 0.1** (integer profile) | `by asm_vcgen <;> grind` (or the documented closer) on unedited compiler output; build time recorded; tagged |
 | 5 | **Float ABI.** xmm classification, `Float32`/`Float`, NaN rules, MXCSR profile, constants after the code, the per-step access rule, the instruction capability matrix | `fabs`- and `fmin`-style examples proved; the raw-NaN harness passes; the SSE and X86Float branches are pushed at public, immutable commits and build from an empty cache downstream |
 | 6 | **Float reals (Mathlib).** `toReal`, `isNormal`, `toNearestFloat32`, general rounding facts; the `Float32.Model`↔X86Float bridge | the `mathlib/` package builds; the bridge is proved for each operation it lists, and the list is published |
-| 7 | **Example 3.** Setup files, frozen checker, benchmark protocol, agent runs, the manual chapter | the runs happen as described, with a fixed time budget; whatever the outcome, solutions or failures and all transcripts are published and the chapter's second half is written |
+| 7 | **Example 3** (after milestone 5; contracts first stated in exact rational arithmetic, switched to `toReal` once milestone 6 lands). Setup files, frozen checker, benchmark protocol, agent runs, the manual chapter | the runs happen as described, with a fixed time budget; whatever the outcome, solutions or failures and all transcripts are published and the chapter's second half is written |
 | 8 | **Lean objects.** Read-only permission model and access rule, `leanByteArray`/`leanString`/`leanFloatArray`, borrowed ABI, `fnv1a` | `fnv1a` proved with a loop invariant; the milestone-8 regressions pass; each admitted type has a runtime-to-model fixture (for each allocator and the compacted form) before it is accepted by the attribute |
 | 9 | **Ergonomics.** `asm_extern def`; `#asm_extern_info`, a pretty-printer for a declaration's manifest and build level; `#eval` via the upstream Kraken fix; `USize` specs under `System.Platform.numBits = 64 → Implements …`, with the premise discharged by the runtime ABI check, so width-dependent `USize` arithmetic can be proved (`docs/soundness.md` §2.4, §15) | the examples are rewritten in the command form where it reads better |
 | 10 | **Release 1.0.** Manual complete, Pages live, README | a newcomer can follow the manual from `lake new` to a verified extern |
