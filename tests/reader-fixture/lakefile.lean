@@ -134,6 +134,41 @@ lean_lib FinalResult where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
+lean_lib InlineDigraph where
+  roots := #[`Cases.InlineDigraph]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InlineHash where
+  roots := #[`Cases.InlineHash]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InlineTrigraph where
+  roots := #[`Cases.InlineTrigraph]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InlineSplice where
+  roots := #[`Cases.InlineSplice]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InlineNewline where
+  roots := #[`Cases.InlineNewline]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InlinePragma where
+  roots := #[`Cases.InlinePragma]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InlineAsm where
+  roots := #[`Cases.InlineAsm]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
 lean_lib NonCanonical where
   roots := #[`Cases.NonCanonical]
   nativeFacets := fun shouldExport =>
@@ -154,7 +189,11 @@ lean_lib DropInputs where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
-/-! ## The supported configuration (§3.4) -/
+/-! ## The supported configuration (§3.4)
+
+The facet checks the options of every library of the package, so a library with an unsupported
+option would fail every case. Each such option is therefore set only under
+`lake build -R -K cfg=<Library>`. -/
 
 /-- The LLVM backend. -/
 lean_lib Llvm where
@@ -167,35 +206,59 @@ lean_lib Llvm where
 such as `-mabi=ms` for this target by itself; any option here is an error.) -/
 lean_lib WeakArgs where
   roots := #[`Cases.WeakArgs]
-  weakLeancArgs := #["-fno-builtin"]
+  weakLeancArgs := if (get_config? cfg) == some "WeakArgs" then
+    #["-fno-builtin"] else #[]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
 /-- A macro that could rename the symbol after the prototype check. -/
 lean_lib DefineFlag where
   roots := #[`Cases.DefineFlag]
-  moreLeancArgs := #["-Dasm_extern_foo=other"]
+  moreLeancArgs := if (get_config? cfg) == some "DefineFlag" then
+    #["-Dasm_extern_foo=other"] else #[]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
 /-- Linker forwarding that could redirect references. -/
 lean_lib WrapLink where
   roots := #[`Cases.WrapLink]
-  moreLinkArgs := #["-Wl,--wrap=asm_extern_foo"]
+  moreLinkArgs := if (get_config? cfg) == some "WrapLink" then
+    #["-Wl,--wrap=asm_extern_foo"] else #[]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
 /-- A 32-bit target, caught by the configuration probe (before the allowlist). -/
 lean_lib ProbeM32 where
   roots := #[`Cases.ProbeM32]
-  moreLeancArgs := #["-m32"]
+  moreLeancArgs := if (get_config? cfg) == some "ProbeM32" then
+    #["-m32"] else #[]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
 /-- An untraced link option. -/
 lean_lib WeakLink where
   roots := #[`Cases.WeakLink]
-  weakLinkArgs := #["-Wl,-z,now"]
+  weakLinkArgs := if (get_config? cfg) == some "WeakLink" then
+    #["-Wl,-z,now"] else #[]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-- A sibling library without the facet. Its modules are imported by the closure cases below;
+under `-K cfg=Sibling` it has a macro that renames `Cases.Ok`'s routine in its own callers. -/
+lean_lib Sibling where
+  globs := #[.submodules `Sibling]
+  moreLeancArgs := if (get_config? cfg) == some "Sibling" then
+    #["-Dasm_extern_Cases_Ok_f=evil_f"] else #[]
+
+/-- An audited module that imports a sibling module with a reserved extern symbol. -/
+lean_lib ClosureExtern where
+  roots := #[`Cases.ClosureExtern]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-- An audited module that imports a sibling module with a forbidden inline pattern. -/
+lean_lib ClosureInline where
+  roots := #[`Cases.ClosureInline]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 

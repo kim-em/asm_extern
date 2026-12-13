@@ -64,7 +64,8 @@ facet() { echo "+Cases.$1:asm_extern.o"; }
 hash_of() { printf %s "$(lean --run lake_hash.lean "$1")"; }
 
 # --- Accepted ------------------------------------------------------------------------------------
-expect_ok Ok "$(facet Ok)"
+# `-R`: start from the default configuration (no `-K` option left by an earlier run).
+expect_ok Ok -R "$(facet Ok)"
 expect_ok AllowedFlags "$(facet AllowedFlags)"
 
 # --- Correspondence (§8.3) ----------------------------------------------------------------------
@@ -89,6 +90,34 @@ expect_fail ExportPrefix \
 expect_fail InlinePrefix \
   'asm_extern: `Cases.InlinePrefix.x` has an inline extern entry that mentions the reserved prefix `asm_extern_`' \
   "$(facet InlinePrefix)"
+expect_fail InlineDigraph \
+  'asm_extern: `Cases.InlineDigraph.trick` has an inline extern entry that contains `%:`, which is not allowed' \
+  "$(facet InlineDigraph)"
+expect_fail InlineHash \
+  'asm_extern: `Cases.InlineHash.trick` has an inline extern entry that contains `#` other than an argument placeholder `#N`, which is not allowed' \
+  "$(facet InlineHash)"
+expect_fail InlineTrigraph \
+  'asm_extern: `Cases.InlineTrigraph.trick` has an inline extern entry that contains `??=`, which is not allowed' \
+  "$(facet InlineTrigraph)"
+expect_fail InlineSplice \
+  'asm_extern: `Cases.InlineSplice.trick` has an inline extern entry that contains a backslash, which is not allowed' \
+  "$(facet InlineSplice)"
+expect_fail InlineNewline \
+  'asm_extern: `Cases.InlineNewline.trick` has an inline extern entry that contains a newline, which is not allowed' \
+  "$(facet InlineNewline)"
+expect_fail InlinePragma \
+  'asm_extern: `Cases.InlinePragma.trick` has an inline extern entry that contains `_Pragma`, which is not allowed' \
+  "$(facet InlinePragma)"
+expect_fail InlineAsm \
+  'asm_extern: `Cases.InlineAsm.trick` has an inline extern entry that contains `asm`, which is not allowed' \
+  "$(facet InlineAsm)"
+# Modules imported from a library without the facet are checked as the library's own are.
+expect_fail ClosureExtern \
+  'asm_extern: `Sibling.BadExtern.badF` is registered as `asm_extern_Cases_Ok_f`, which uses the reserved prefix `asm_extern_`, but has no certificate' \
+  "$(facet ClosureExtern)"
+expect_fail ClosureInline \
+  'asm_extern: `Sibling.BadInline.trick` has an inline extern entry that contains `%:`, which is not allowed' \
+  "$(facet ClosureInline)"
 expect_fail DropManifest \
   'asm_extern: `Cases.DropManifest.f` has a certificate `Cases.DropManifest.f._asm_verified` but no manifest' \
   "$(facet DropManifest)"
@@ -257,17 +286,24 @@ LEAN_PATH="$(cd ../.. && pwd)/.lake/build/lib/lean" \
 
 # --- The supported configuration (§3.4) ---------------------------------------------------------
 expect_fail Llvm 'asm_extern: the LLVM backend is not supported (C backend only)' "$(facet Llvm)"
+# Each unsupported library option is set only under `-K cfg=<Library>` (the check covers every
+# library of the package).
 expect_fail WeakArgs 'asm_extern: `weakLeancArgs` must be empty (library `WeakArgs` has `-fno-builtin`)' \
-  "$(facet WeakArgs)"
+  -R -K cfg=WeakArgs "$(facet WeakArgs)"
 expect_fail DefineFlag 'asm_extern: C compiler option `-Dasm_extern_foo=other` is not allowed' \
-  "$(facet DefineFlag)"
+  -R -K cfg=DefineFlag "$(facet DefineFlag)"
 expect_fail WrapLink 'asm_extern: `moreLinkArgs` must be empty (library `WrapLink` has `-Wl,--wrap=asm_extern_foo`)' \
-  "$(facet WrapLink)"
+  -R -K cfg=WrapLink "$(facet WrapLink)"
 expect_fail WeakLink 'asm_extern: `weakLinkArgs` must be empty (library `WeakLink` has `-Wl,-z,now`)' \
-  "$(facet WeakLink)"
+  -R -K cfg=WeakLink "$(facet WeakLink)"
 expect_fail ProbeM32 \
   'asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of library `ProbeM32`' \
-  "$(facet ProbeM32)"
+  -R -K cfg=ProbeM32 "$(facet ProbeM32)"
+# A sibling library without the facet, with a macro that renames `Cases.Ok`'s routine in its own
+# callers: the check of library `Ok` covers it.
+expect_fail SiblingFlag \
+  'asm_extern: C compiler option `-Dasm_extern_Cases_Ok_f=evil_f` is not allowed (library `Sibling` has it in `moreLeancArgs`' \
+  -R -K cfg=Sibling "$(facet Ok)"
 expect_fail PackageFlag \
   'asm_extern: C compiler option `-DPKG_FLAG=1` is not allowed (package `asm_external_reader_fixture` has it in `moreLeancArgs`' \
   -R -K pkgFlag=1 "$(facet Ok)"

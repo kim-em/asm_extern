@@ -188,6 +188,28 @@ def isCIdent (s : String) : Bool :=
 /-- Whether `s` contains the reserved prefix. -/
 def containsPrefix (s : String) : Bool := (s.splitOn prefix_).length > 1
 
+/-- The substrings that an inline extern pattern outside the toolchain may not contain
+(`docs/soundness.md` §8.3). Lean pastes the pattern into the caller's C with each `#N` replaced
+by an argument, so a pattern could otherwise reach the preprocessor (digraphs, trigraphs, line
+splices, `_Pragma`), inline assembly, or the reserved names. (`asm` also covers `__asm`,
+`__asm__` and the reserved prefix in any spelling that the preprocessor cannot assemble.) -/
+def inlineForbidden : Array (String × String) :=
+  #[("%:", "`%:`"), ("??=", "`??=`"), ("\\", "a backslash"), ("\n", "a newline"),
+    ("\r", "a carriage return"), ("_Pragma", "`_Pragma`"), ("__pragma", "`__pragma`"),
+    ("asm", "`asm`")]
+
+/-- Why the inline pattern `p` is not allowed, if it is not: a `#` that is not an argument
+placeholder `#N`, or a forbidden substring. -/
+def inlineHazard? (p : String) : Option String := Id.run do
+  let cs := p.toList.toArray
+  for i in [0:cs.size] do
+    if cs[i]! == '#' && !(cs[i+1]?.any Char.isDigit) then
+      return some "`#` other than an argument placeholder `#N`"
+  for (t, shown) in inlineForbidden do
+    if (p.splitOn t).length > 1 then
+      return some shown
+  return none
+
 /-- The C type of a final-signature type. -/
 def impureCType? : Expr → Option String
   | .const ``UInt8 [] => some "uint8_t"
@@ -359,6 +381,10 @@ def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :
         | .inline _ p =>
           if containsPrefix p then
             fail s!"`{n}` has an inline extern entry that mentions the reserved prefix `{prefix_}`"
+          if let some why := inlineHazard? p then
+            fail s!"`{n}` has an inline extern entry that contains {why}, which is not allowed \
+              in an inline pattern outside the toolchain (forbidden: `#` other than `#N`, \
+              {", ".intercalate (inlineForbidden.toList.map (·.2))})"
         | .adhoc _ | .opaque => pure ()
     if let some ex := getExportNameFor? env n then
       if containsPrefix ex.toString then
@@ -414,13 +440,20 @@ def run (reqFile : System.FilePath) (out : System.FilePath) : ExceptT String IO 
   let mut perModule : Array (Name × Array Routine) := #[]
   let mut symbols : Std.HashMap String Name := {}
   let clean ← IO.mkRef {}
-  for m in audited do
+  -- Every module outside the toolchain that the library imports is checked as its own modules
+  -- are (the extern and export scans, the set relations and each routine), so that a reserved
+  -- symbol or an inline pattern in an imported module of a library without the facet is caught
+  -- too; only the library's own modules get records.
+  let mut nRoutines := 0
+  for m in req.modules do
     let rs ← checkModule env clean m.name
     for r in rs do
       if let some other := symbols[r.symbol]? then
         fail s!"the symbol `{r.symbol}` is defined by both `{other}` and `{r.decl}`"
       symbols := symbols.insert r.symbol r.decl
-    perModule := perModule.push (m.name, rs)
+    if m.audit then
+      perModule := perModule.push (m.name, rs)
+      nRoutines := nRoutines + rs.size
   let t2 ← IO.monoMsNow
   IO.FS.createDirAll (out / "modules")
   let mut inventory := #[]
@@ -449,8 +482,8 @@ def run (reqFile : System.FilePath) (out : System.FilePath) : ExceptT String IO 
   IO.FS.writeFile (out / "inventory.json") (inv.pretty ++ "\n")
   IO.FS.writeFile (out / "timing.json") <| (Json.mkObj [("modules", audited.size),
     ("imported", req.modules.size),
-    ("routines", symbols.size), ("importMs", t1 - t0), ("checkMs", t2 - t1)]).compress ++ "\n"
-  IO.println s!"asm_extern_read: {req.library}: {audited.size} module(s), {symbols.size} \
+    ("routines", nRoutines), ("importMs", t1 - t0), ("checkMs", t2 - t1)]).compress ++ "\n"
+  IO.println s!"asm_extern_read: {req.library}: {audited.size} module(s), {nRoutines} \
     routine(s); import {t1 - t0} ms, checks {t2 - t1} ms"
 
 end AsmExternal.Read
