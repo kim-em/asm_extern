@@ -47,7 +47,7 @@ and is ill-typed is rejected. It is *theorem replay*: it selects theorems by the
 suffix and checks their kernel validity and axioms only. It does not check that the attribute
 produced them, that their statement has the canonical shape the attribute generates (a literal
 program, the canonical instance), or that they correspond to the assembly actually linked: those
-are the inventory and image binding of PRs 1e and 1f. Run it as one process per module
+are the reader's checks (`asm_extern_read`, run by the build) and the image binding of PR 1f. Run it as one process per module
 (`lake run asm_extern_replay` does).
 -/
 

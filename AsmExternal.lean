@@ -16,3 +16,5 @@ public import AsmExternal.Include
 public import AsmExternal.Access
 public import AsmExternal.Emit
 public import AsmExternal.ObjCheck
+public import AsmExternal.Sha256
+public import AsmExternal.Manifest

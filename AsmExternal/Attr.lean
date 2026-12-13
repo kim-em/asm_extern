@@ -6,9 +6,14 @@ Authors: Kim Morrison
 module
 
 public import AsmExternal.Certify
+public import AsmExternal.Include
 public meta import AsmExternal.Certify
+public meta import AsmExternal.Include
+public meta import AsmExternal.Manifest
 public meta import Lean.Compiler.ExternAttr
 public meta import Lean.Compiler.NameMangling
+public meta import Lean.Compiler.BorrowedAnnotation
+public meta import Lean.Compiler.LCNF.ToDecl
 public meta import Lean.Elab.InfoTree.Main
 public meta import Lean.Elab.Term
 public meta import AsmExternal.Spec
@@ -22,22 +27,29 @@ theorem foo_spec : AsmExternal.Implements prog "foo" foo_prototype := ...
 @[asm_extern foo_spec] def foo := foo_prototype
 ```
 
-checks that `foo_spec` is a theorem that depends only on the standard axioms (`propext`,
-`Classical.choice`, `Quot.sound`), stating `Implements prog entry f` (or
-`Implements (stack := d) prog entry f`, with `d` a numeral at most `maxStack`) for the canonical
-calling-convention instance of `foo`'s type and an `f` definitionally equal to `foo`. It then
-freezes the program to a literal and adds, with forced kernel checking (`AsmExternal.Certify`):
-- `foo._asm_frozen : prog = <literal> ∧ entry = "<entry>"`;
-- `foo._asm_subset : IntProfile.admits <literal> "<entry>" = true` (the integer profile);
-- `foo._asm_layout : WellFormedLayout <literal>`;
-- `foo._asm_verified : Certified <literal> "<entry>" foo d`, the certificate, whose axioms are
-  audited.
+In the order of `docs/soundness.md` §12, it checks that:
+1. `foo_spec` is a theorem (not an axiom) stating `Implements prog entry f` (or
+   `Implements (stack := d) prog entry f`);
+2. the stack budget is a numeral `d ≤ maxStack`;
+3. kernel checking is not disabled;
+4. `foo_spec` depends only on `propext`, `Classical.choice` and `Quot.sound`;
+5. `foo` is defined as a constant `P` (the *prototype*, up to eta), whose type is supported
+   (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool`; one to six arguments, since a nullary extern
+   is declared as a C variable); the spec's type and calling-convention instance are the canonical
+   ones for `foo`'s type, and `f` is definitionally equal to `foo`.
 
-Finally it marks `foo` as `@[extern "asm_extern_<foo>"]` and records assembly source for the
-literal read back from the certificate's type, which the Lake facet `asm_extern.o` assembles. The
-source is printed by the emitter `AsmExternal.Emit.emit`, which defines the hidden symbol
-`asm_extern_<foo>` at the entry and names every label `.Lasm_extern_<foo>_<k>`. The object
-check (`AsmExternal.ObjCheck`) is not yet run on it (PR 1e).
+It then freezes the program to a literal and adds, with forced kernel checking
+(`AsmExternal.Certify`), `foo._asm_frozen`, `foo._asm_subset`, `foo._asm_layout` and the
+certificate `foo._asm_verified : Certified <literal> "<entry>" foo d`, whose axioms are audited. It
+checks the compiler's lowering of `foo` against the expected signature (`docs/soundness.md` §10,
+part 1), decodes the literal back from the certificate's type, prints it with the emitter
+(`AsmExternal.Emit.emit`), and stores the manifest (`AsmExternal.Manifest`) as
+`foo._asm_manifest : String`. Finally it marks `foo` as `@[extern "asm_extern_<foo>"]`.
+
+The Lake facet `asm_extern.o` does not read anything out of the `.olean` itself: the reader
+(`asm_extern_read`) imports the module, checks that registrations, certificates and manifests
+correspond, and hands the facet the certified literal, which the object check compares with the
+assembled object.
 -/
 
 open Lean Meta
@@ -49,44 +61,89 @@ namespace AsmExternal
 /-- Syntax for `@[asm_extern spec]`. -/
 syntax (name := asm_extern) "asm_extern " ident : attr
 
-/-- One assembled unit: the C symbol and a complete GNU assembler source defining it. -/
-abbrev Entry := String × String
-
-/-- The assembly sources recorded in a module. The Lake facet `asm_extern.o` reads these entries out
-of the `.olean` by this extension's name, `AsmExternal.asmExternExt`, so keep it and `Entry` in sync
-with `lakefile.lean`. -/
-meta initialize asmExternExt : SimplePersistentEnvExtension Entry (Array Entry) ←
+/-- The names of the manifests (`foo._asm_manifest`) added in each module, for in-Lean tools. The
+build does not use it: the reader finds manifests by name in the imported environment. -/
+meta initialize manifestExt : SimplePersistentEnvExtension Name (Array Name) ←
   registerSimplePersistentEnvExtension {
     addEntryFn := Array.push
-    addImportedFn := fun _ => #[]
+    addImportedFn := fun as => as.flatten
   }
 
-/-- The `SysVScalar` instance for a supported Lean type. -/
-meta def scalarInst? (ty : Expr) : MetaM (Option Expr) := do
-  let ty ← whnfR ty
-  let table : List (Name × Name) :=
-    [(``UInt8, ``instSysVScalarUInt8), (``UInt16, ``instSysVScalarUInt16),
-     (``UInt32, ``instSysVScalarUInt32), (``UInt64, ``instSysVScalarUInt64),
-     (``Bool, ``instSysVScalarBool)]
-  return table.find? (fun (t, _) => ty.isConstOf t) |>.map (mkConst ·.2)
+/-! ## Testing options
 
-/-- The canonical form of the function type `ty` (with the supported scalar types as constants),
-its canonical `SysVFn` instance, and its arity. Throws if `ty` is unsupported. -/
-meta partial def canonicalFnInst (ty : Expr) : MetaM (Expr × Expr × Nat) := do
+Each makes the attribute record something wrong, so that a fixture can show that a later check (the
+reader, the object check or the facet) catches it. -/
+
+meta register_option asm_extern.testing.jointFault : Bool := {
+  defValue := false
+  descr := "(testing) change one immediate in both the manifest's program and the emitted source"
+}
+
+meta register_option asm_extern.testing.emitterFault : Bool := {
+  defValue := false
+  descr := "(testing) change one immediate in the emitted source only"
+}
+
+meta register_option asm_extern.testing.perturbSignature : Bool := {
+  defValue := false
+  descr := "(testing) record wrong borrow bits in the manifest's expected signature"
+}
+
+meta register_option asm_extern.testing.perturbPrototype : Bool := {
+  defValue := false
+  descr := "(testing) record a wrong C prototype in the manifest"
+}
+
+meta register_option asm_extern.testing.dropCertificate : Bool := {
+  defValue := false
+  descr := "(testing) keep the extern registration, but add neither the certificate nor the manifest"
+}
+
+meta register_option asm_extern.testing.skipLoweringCheck : Bool := {
+  defValue := false
+  descr := "(testing) skip the early lowering check (`docs/soundness.md` §10, part 1)"
+}
+
+meta register_option asm_extern.testing.manifestFault : String := {
+  defValue := ""
+  descr := "(testing) record one wrong field, or add an incomplete or wrongly shaped triple: \
+    `decl`, `module`, `certificate`, `symbol`, `inputs`, `dropManifest`, `dropExtern`, \
+    `manifestOnly`, `externBackend`"
+}
+
+meta register_option asm_extern.testing.recordPrototype : String := {
+  defValue := ""
+  descr := "(testing) record this name, rather than the definition's value, as the prototype"
+}
+
+/-! ## Types and signatures -/
+
+/-- The scalar type `ty`, after `whnfR` (so reducible aliases are accepted). -/
+meta def scalarOf? (ty : Expr) : MetaM (Option Manifest.Scalar) := do
   let ty ← whnfR ty
-  if let .forallE n a b bi := ty then
-    if b.hasLooseBVars then
-      throwError "asm_extern: dependent function types are not supported:{indentExpr ty}"
-    let some ia ← scalarInst? a
-      | throwError "asm_extern: unsupported argument type{indentExpr a}\n\
-          Supported: UInt8, UInt16, UInt32, UInt64, Bool."
-    let a ← whnfR a
-    let (b, ib, k) ← canonicalFnInst b
-    return (.forallE n a b bi, mkAppN (mkConst ``instSysVFnArg) #[a, b, ia, ib], k + 1)
-  let some i ← scalarInst? ty
-    | throwError "asm_extern: unsupported result type{indentExpr ty}\n\
-        Supported: UInt8, UInt16, UInt32, UInt64, Bool."
-  return (ty, mkAppN (mkConst ``instSysVFnRet) #[ty, i], 0)
+  match ty with
+  | .const n [] => return Manifest.Scalar.ofLeanName? n
+  | _ => return none
+
+meta def supported : String := "UInt8, UInt16, UInt32, UInt64, Bool"
+
+/-- The expected signature of a declaration of type `ty` (`docs/soundness.md` §10), and the binder
+names. A parameter is borrowed exactly when its binder type is marked `@&`. -/
+meta partial def signatureOf (ty : Expr) : MetaM (Manifest.Signature × Array Name) := do
+  let rec go (ty : Expr) (ps : Array Manifest.Param) (ns : Array Name) :
+      MetaM (Manifest.Signature × Array Name) := do
+    match ← whnfR ty with
+    | .forallE n a b _ =>
+      if b.hasLooseBVars then
+        throwError "asm_extern: dependent function types are not supported:{indentExpr ty}"
+      let some s ← scalarOf? a
+        | throwError "asm_extern: unsupported argument type{indentExpr a}\nSupported: {supported}."
+      go b (ps.push { ty := s, borrow := isMarkedBorrowed a }) (ns.push n)
+    | r =>
+      let some s ← scalarOf? r
+        | throwError "asm_extern: unsupported result type{indentExpr r}\nSupported: {supported}."
+      return ({ params := ps, result := s }, ns)
+  go ty #[] #[]
 
 /-- The stack budget `e` of `spec`, which must be a raw natural-number literal `n` or exactly
 `@OfNat.ofNat Nat n (instOfNatNat n)` with `n` a raw literal. Any other instance is rejected: a
@@ -105,6 +162,71 @@ meta def stackBudget (spec : Name) (e : Expr) : MetaM Nat := do
 
 /-- The C symbol for the assembly implementation of `decl`. -/
 meta def symbolFor (decl : Name) : String := decl.mangle "asm_extern_"
+
+/-- The prototype of `decl`: its value, which must be a constant after eta-reduction (§12,
+check 5). -/
+meta def prototypeOf (decl : Name) (value : Expr) : MetaM Name := do
+  match value.eta with
+  | .const p [] =>
+    if p == decl then
+      throwError "asm_extern: `{decl}` must be defined as a different function, its prototype"
+    return p
+  | _ =>
+    throwError "asm_extern: `{decl}` must be defined as its executable prototype, \
+      `def {decl.getString!} := P` for a constant `P`, but its value is{indentExpr value}"
+
+/-- Part 1 of the signature checks (`docs/soundness.md` §10): lower `decl`, with the extern
+registration it is about to get, as the compiler will, and compare its parameters with the
+expected pure types and borrow flags. -/
+meta def checkLowering (decl : Name) (sym : String) (sig : Manifest.Signature)
+    (names : Array Name) : MetaM Unit := do
+  let ignoreBorrow := (← getOptions).getBool `compiler.ignoreBorrowAnnotation false
+  let lowered ← withoutModifyingEnv do
+    let externData : ExternAttrData := { entries := [.standard `all sym] }
+    match externAttr.setParam (← getEnv) decl externData with
+    | .ok env => setEnv env
+    | .error msg => throwError "asm_extern: {msg}"
+    Compiler.LCNF.toDecl decl |>.run
+  unless lowered.params.size == sig.params.size do
+    throwError "asm_extern: the compiler lowers `{decl}` with {lowered.params.size} parameters, \
+      but its type has {sig.params.size}"
+  for h : i in [0:sig.params.size] do
+    let p := sig.params[i]
+    let q := lowered.params[i]!
+    let name := names[i]!
+    unless q.type.consumeMData == mkConst p.ty.leanName do
+      throwError "asm_extern: the compiler lowers parameter `{name}` of `{decl}` to the type\
+        {indentExpr q.type}\nbut its type is `{p.ty.leanName}`"
+    unless q.borrow == p.borrow do
+      let how (b : Bool) := if b then "borrowed" else "owned"
+      let why := if ignoreBorrow then " (`compiler.ignoreBorrowAnnotation` is set)" else ""
+      throwError "asm_extern: the compiler will pass parameter `{name}` of `{decl}` as \
+        {how q.borrow}{why}, but its type marks it {how p.borrow}\
+        {if p.borrow then " (`@&`)" else ""}"
+
+/-! ## Faults, for the testing options -/
+
+/-- Add one to the first immediate operand of an `add`/`sub`/`mov` (for fault fixtures). -/
+meta def perturbImm (p : Program) : Option Program := Id.run do
+  let bump (c : ConstExpr) : Option ConstExpr := match c with
+    | .int64 i => some (.int64 (i + 1))
+    | _ => none
+  let mut out : Array Directive := #[]
+  let mut done := false
+  for d in p do
+    let d' : Directive := if done then d else match d with
+      | .instr (.regular aw w (.add dst (.imm c))) =>
+        (bump c).map (fun c => .instr (.regular aw w (.add dst (.imm c)))) |>.getD d
+      | .instr (.regular aw w (.sub dst (.imm c))) =>
+        (bump c).map (fun c => .instr (.regular aw w (.sub dst (.imm c)))) |>.getD d
+      | .instr (.regular aw w (.mov dst (.imm c))) =>
+        (bump c).map (fun c => .instr (.regular aw w (.mov dst (.imm c)))) |>.getD d
+      | _ => d
+    if !done && !(decide (d' = d)) then done := true
+    out := out.push d'
+  return if done then some out.toList else none
+
+/-! ## The attribute -/
 
 meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let env ← getEnv
@@ -131,9 +253,21 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     unless getOriginalConstKind? env spec matches some .thm do
       throwError "asm_extern: `{spec}` is an axiom"
   auditAxioms spec
-  let (canonTy, canonical, arity) ← canonicalFnInst info.type
-  if arity > 6 then
-    throwError "asm_extern: `{decl}` takes {arity} arguments, but only 6 fit in registers"
+  -- Check 5: the prototype and the type.
+  let proto ← prototypeOf decl info.value
+  let (sig, names) ← signatureOf info.type
+  if sig.params.isEmpty then
+    throwError "asm_extern: `{decl}` takes no arguments. Nullary functions are not supported: \
+      Lean's C backend declares a nullary extern as a variable, not a function."
+  if sig.params.size > 6 then
+    throwError "asm_extern: `{decl}` takes {sig.params.size} integer arguments; at most 6 are \
+      passed in registers"
+  let some protoInfo := env.find? proto | throwError "asm_extern: unknown constant `{proto}`"
+  unless ← isDefEq protoInfo.type info.type do
+    throwError "asm_extern: the prototype `{proto}` of `{decl}` has type{indentExpr protoInfo.type}\n\
+      but `{decl}` has type{indentExpr info.type}"
+  let canonTy := sig.fnType
+  let canonical := sig.fnInst
   unless ← isDefEq α info.type do
     throwError "asm_extern: `{spec}` is about a function of type{indentExpr α}\n\
       but `{decl}` has type{indentExpr info.type}"
@@ -142,24 +276,77 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   unless ← withTransparency .all <| isDefEq f (mkConst decl) do
     throwError "asm_extern: `{spec}` is about{indentExpr f}\n\
       which is not definitionally equal to `{decl}`"
+  let opts ← getOptions
+  let envBefore ← getEnv
   -- The freeze, the subset, the layout and the certificate, all checked by the kernel.
   let (cert, v) ← certify decl spec canonTy canonical prog entry d
   -- Emit from the literal in the certificate's type, decoded syntactically; the evaluated value
   -- is only used for a sanity check.
-  let (w, entry) ← readCertificate cert
+  let (w, entryStr) ← readCertificate cert
   unless decide (w = v) do
     throwError "asm_extern: internal error: the decoded literal differs from the evaluated program"
+  let sym := symbolFor decl
+  -- Part 1 of the signature checks.
+  unless asm_extern.testing.skipLoweringCheck.get opts do
+    checkLowering decl sym sig names
   -- Print with the emitter (`AsmExternal.Emit`): it admits the program again and names every
   -- label `.L<sym>_<k>`, so no label text of the program reaches the assembler.
-  let sym := symbolFor decl
-  let src ← match Emit.emit sym decl.toString (← getEnv).mainModule.toString w entry with
+  let fault (on : Bool) : MetaM Program := do
+    unless on do return w
+    let some p := perturbImm w
+      | throwError "asm_extern: (testing) the program has no immediate operand to change"
+    return p
+  let recorded ← fault (asm_extern.testing.jointFault.get opts)
+  let emitted ← if asm_extern.testing.emitterFault.get opts then fault true else pure recorded
+  let module := (← getEnv).mainModule
+  let src ← match Emit.emit sym decl.toString module.toString emitted entryStr with
     | .ok src => pure src
     | .error e => throwError "asm_extern: the emitter rejects the certified program: {e}"
-  let externData : ExternAttrData := { entries := [.standard `all sym] }
+  let sigRecorded := if asm_extern.testing.perturbSignature.get opts then
+      { sig with params := sig.params.map fun p => { p with borrow := !p.borrow } }
+    else sig
+  let cProto := if asm_extern.testing.perturbPrototype.get opts then
+      let wrong := if sig.result == .uint32 then "uint64_t" else "uint32_t"
+      s!"{wrong} {sym}({", ".intercalate (sig.params.toList.map (·.ty.cType))});"
+    else sig.cPrototype sym
+  let protoRecorded := match asm_extern.testing.recordPrototype.get opts with
+    | "" => proto
+    | s => s.toName
+  -- The `include_asm` records of the spec's statement and of the definitions it uses.
+  let inputs ← match inputsIn (← getEnv) #[← instantiateMVars thm.type] with
+    | .ok i => pure i
+    | .error e => throwError "asm_extern: {e}"
+  let mfault := asm_extern.testing.manifestFault.get opts
+  let manifest : Manifest.Manifest := {
+    module := if mfault == "module" then `Other.Module else module,
+    decl := if mfault == "decl" then decl ++ `other else decl,
+    symbol := if mfault == "symbol" then sym ++ "_other" else sym,
+    stack := d, entry := entryStr, program := recorded,
+    signature := sigRecorded, cPrototype := cProto, prototype := protoRecorded, spec,
+    certificate := if mfault == "certificate" then decl ++ `_asm_other else cert,
+    inputs := if mfault == "inputs" then #[] else inputs, source := src,
+    sourceSha256 := Sha256.ofString src }
+  let text ← match manifest.render with
+    | .ok t => pure t
+    | .error e => throwError "asm_extern: cannot encode the manifest: {e}"
+  if asm_extern.testing.dropCertificate.get opts || mfault == "manifestOnly" then
+    setEnv envBefore
+  if mfault == "dropManifest" || asm_extern.testing.dropCertificate.get opts then
+    pure ()
+  else
+    let manifestName := decl ++ `_asm_manifest
+    addCheckedDecl (.defnDecl {
+        name := manifestName, levelParams := [], type := mkConst ``String,
+        value := mkStrLit text, hints := .opaque, safety := .safe })
+      m!"the manifest of `{decl}`" m!"internal error"
+    modifyEnv (addNoncomputable · manifestName)
+    modifyEnv (manifestExt.addEntry · manifestName)
+  if mfault == "dropExtern" || mfault == "manifestOnly" then return
+  let externData : ExternAttrData :=
+    { entries := [.standard (if mfault == "externBackend" then `c else `all) sym] }
   match externAttr.setParam (← getEnv) decl externData with
   | .ok env => setEnv env
   | .error msg => throwError "asm_extern: {msg}"
-  modifyEnv (asmExternExt.addEntry · (sym, src))
 
 meta initialize registerBuiltinAttribute {
   name := `asm_extern

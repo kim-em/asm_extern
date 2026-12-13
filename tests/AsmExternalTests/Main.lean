@@ -14,6 +14,8 @@ import AsmExternalTests.ObjCheck
 import AsmExternalTests.Subset
 import AsmExternalTests.Freeze
 import AsmExternalTests.RoundTrip
+import AsmExternalTests.Include
+import AsmExternalTests.Manifest
 
 /-! # Runs the linked assembly and checks its results
 
@@ -55,6 +57,7 @@ def main : IO UInt32 := do
   check "cppIdent 0x0123456789ABCDEF" (Subset.cppIdent 0x0123456789ABCDEF) 0x0123456789ABCDEF
   check "computedIdent 0xFFFFFFFFFFFFFFFF" (Subset.computedIdent 0xFFFFFFFFFFFFFFFF)
     0xFFFFFFFFFFFFFFFF
+  check "clangFile 0x8000000000000000" (Include.clangFile 0x8000000000000000) 0x8000000000000000
   let n ← failures.get
   if n == 0 then
     IO.println "all checks passed"
