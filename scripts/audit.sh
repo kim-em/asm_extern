@@ -8,9 +8,10 @@
 #   sorry   no `sorry` (or `admit`) outside the allowed files below;
 #   native  no `native_decide`, `bv_decide` or `ofReduceBool` (and their relatives, see
 #           scripts/audit_sources.py) anywhere;
-#   axioms  `#print axioms` of every spec and certificate in the library, the tests and the
-#           downstream fixture, and of every theorem of the library: only `propext`,
-#           `Classical.choice` and `Quot.sound` (the `asm_extern_audit` executable);
+#   axioms  `#print axioms` of every spec and certificate in the library, the tests, the
+#           examples (examples/) and the downstream fixture, and of every theorem of the library:
+#           only `propext`, `Classical.choice` and `Quot.sound` (the `asm_extern_audit`
+#           executable);
 #   extern  no `@[extern]` or `@[implemented_by]` on any declaration of the library, other than
 #           the attribute's own output and the overrides Lean itself generates (the same
 #           executable), and no `extern` or `implemented_by` token in the library's code (the
@@ -100,10 +101,21 @@ modules() {
    done) | sed 's|^\./||; s|\.lean$||; s|/|.|g' | sort
 }
 
+# The modules of every example, examples/NAME/**.lean (relative to examples/NAME), in tree `$1`.
+example_modules() {
+  local d
+  for d in "$1"/examples/*/; do
+    [ -d "$d" ] || continue
+    modules "$1" "examples/$(basename "$d")" .
+  done | grep -vx 'lakefile' || true
+}
+
 if [ "$only" != "sources" ]; then
   audit_exe="$repo/.lake/build/bin/asm_extern_audit"
   lib_mods="$(modules "$root" . AsmExternal.lean AsmExternal AsmExternalTools)"
   test_mods="$(modules "$root" tests AsmExternalTests)"
+  # The examples: each is a library of this package whose source directory is examples/NAME.
+  example_mods="$(example_modules "$root")"
   ds_mods="$(modules "$root" tests/downstream Downstream Main.lean)"
   # Every module of this repository's lists is built (the executable roots are not default
   # targets); a fixture module of `--root` is built by its caller.
@@ -113,10 +125,11 @@ if [ "$only" != "sources" ]; then
     done
   }
   repo_mods="$(modules "$repo" . AsmExternal.lean AsmExternal AsmExternalTools)
-$(modules "$repo" tests AsmExternalTests)"
+$(modules "$repo" tests AsmExternalTests)
+$(example_modules "$repo")"
   repo_ds="$(modules "$repo" tests/downstream Downstream Main.lean)"
   # shellcheck disable=SC2046
-  (cd "$repo" && lake build asm_extern_audit $(build_targets "$lib_mods $test_mods" "$repo_mods") \
+  (cd "$repo" && lake build asm_extern_audit $(build_targets "$lib_mods $test_mods $example_mods" "$repo_mods") \
     > /dev/null)
   # shellcheck disable=SC2046
   (cd "$repo/tests/downstream" && lake build $(build_targets "$ds_mods" "$repo_ds") > /dev/null)
@@ -125,6 +138,13 @@ $(modules "$repo" tests AsmExternalTests)"
   for m in $lib_mods; do args+=(--library "$m"); done
   echo "== audit: axioms and overrides of the library and the tests"
   for m in $test_mods; do args+=(--module "$m"); done
+  if ! (cd "$repo" && lake env "$audit_exe" --require-certificates "${args[@]}"); then
+    failed=1
+  fi
+
+  echo "== audit: axioms of the examples"
+  args=()
+  for m in $example_mods; do args+=(--module "$m"); done
   if ! (cd "$repo" && lake env "$audit_exe" --require-certificates "${args[@]}"); then
     failed=1
   fi
