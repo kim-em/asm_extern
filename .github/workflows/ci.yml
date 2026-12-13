@@ -171,6 +171,10 @@ jobs:
       - name: Audit rejects its fixtures
         run: tests/audit/run.sh
 
+      # lean.h's scalar types and boxing conventions, as static assertions compiled by the
+      # toolchain's C compiler; and negating each one must fail the compilation.
+      - name: ABI static assertions
+        run: tests/abi/run.sh
       # ---- Milestone 2a: audit and ABI static assertions (end) ----
 
       # A root package that is itself named `asm_external` is rejected, and its same-named

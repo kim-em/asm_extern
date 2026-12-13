@@ -1,0 +1,93 @@
+/*
+Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Kim Morrison
+*/
+
+/*
+The facts of `lean.h` and of the C ABI that asm_external relies on, as static assertions,
+compiled by `tests/abi/run.sh` with the toolchain's C compiler (`leanc`, as Lake compiles Lean's
+C) against the toolchain's `lean.h`.
+
+Today these are the scalar types of the integer profile (`docs/soundness.md` §10, B7 and B9 of
+§3.3) and the boxing conventions that the reader and the image check take for granted: the reader
+requires every routine's final signature to consist of unboxed scalars, and the image check
+compares each caller's prototype with the one derived from it, so a call through a closure or a
+partial application goes through the `_boxed` wrapper that Lean's C backend writes, which unboxes
+each argument and boxes the result with the primitives below. No object layout (offsets of
+`lean_object` fields) is relied on yet; milestone 8 adds those here.
+
+Each assertion has a number. `run.sh` also compiles this file once per number `N` with
+`-DABI_NEGATE=N`, which negates assertion `N` only, and requires that compilation to fail with
+that assertion's message: so every assertion is compiled, and is not vacuous.
+*/
+
+#include <lean/lean.h>
+#include <limits.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifndef ABI_NEGATE
+#define ABI_NEGATE 0
+#endif
+
+#define ABI_ASSERT(n, cond, msg) \
+  _Static_assert((ABI_NEGATE == (n)) ? !(cond) : (cond), "abi " #n ": " msg)
+
+/* `_Generic` selects 1 exactly when `e` has type `T` (after lvalue conversion). */
+#define ABI_HAS_TYPE(e, T) _Generic((e), T: 1, default: 0)
+
+/* --- The platform: LP64 x86-64 (§3.4, the configuration probe). --- */
+
+ABI_ASSERT(1, CHAR_BIT == 8, "a byte is 8 bits");
+ABI_ASSERT(2, sizeof(void *) == 8, "pointers are 64 bits (LP64)");
+
+/* --- The scalar types of the integer profile (§10): width, and unsigned. --- */
+
+ABI_ASSERT(3, sizeof(uint8_t) == 1 && (uint8_t)-1 == 0xFFu, "uint8_t is unsigned 8-bit (UInt8, Bool)");
+ABI_ASSERT(4, sizeof(uint16_t) == 2 && (uint16_t)-1 == 0xFFFFu, "uint16_t is unsigned 16-bit (UInt16)");
+ABI_ASSERT(5, sizeof(uint32_t) == 4 && (uint32_t)-1 == 0xFFFFFFFFu,
+           "uint32_t is unsigned 32-bit (UInt32)");
+ABI_ASSERT(6, sizeof(uint64_t) == 8 && (uint64_t)-1 == 0xFFFFFFFFFFFFFFFFull,
+           "uint64_t is unsigned 64-bit (UInt64)");
+/* `USize` is `size_t` (§2.4, B7): 64 bits, so `System.Platform.numBits = 64`. */
+ABI_ASSERT(7, sizeof(size_t) * CHAR_BIT == 64 && (size_t)-1 == 0xFFFFFFFFFFFFFFFFull,
+           "size_t is unsigned 64-bit (USize)");
+/* §10: on LP64, `uint64_t` and `size_t` are the same type; the checks still compare spellings. */
+ABI_ASSERT(8, ABI_HAS_TYPE((size_t)0, uint64_t), "size_t and uint64_t are the same type");
+
+/* --- `Bool` is passed and returned as `uint8_t` (`instSysVScalarBool`, B9). --- */
+
+/* lean.h's own `Bool`-valued primitives return `uint8_t`, as Lean's C backend lowers `Bool`. */
+ABI_ASSERT(9, ABI_HAS_TYPE(&lean_nat_dec_eq, uint8_t (*)(b_lean_obj_arg, b_lean_obj_arg)),
+           "Bool-valued primitives return uint8_t (lean_nat_dec_eq)");
+ABI_ASSERT(10, ABI_HAS_TYPE(&lean_is_scalar, uint8_t (*)(lean_object *)),
+           "lean_is_scalar returns uint8_t");
+
+/* --- Boxing, as the `_boxed` wrappers use it. --- */
+
+/* `UInt8`, `UInt16` and `Bool` are boxed as small scalars, `lean_box(size_t)` and
+   `lean_unbox`, which keep 63 bits: enough for 16. */
+ABI_ASSERT(11, ABI_HAS_TYPE(&lean_box, lean_object *(*)(size_t)), "lean_box takes a size_t");
+ABI_ASSERT(12, ABI_HAS_TYPE(&lean_unbox, size_t (*)(lean_object *)), "lean_unbox returns a size_t");
+ABI_ASSERT(13, sizeof(size_t) * CHAR_BIT - 1 >= 16, "a small scalar holds 16 bits");
+/* `UInt32`: `lean_box_uint32` and `lean_unbox_uint32`, which on a 64-bit platform are
+   `lean_box` and `lean_unbox` (lean.h tests `sizeof(void*) == 4`). */
+ABI_ASSERT(14, ABI_HAS_TYPE(&lean_box_uint32, lean_obj_res (*)(uint32_t)),
+           "lean_box_uint32 takes a uint32_t");
+ABI_ASSERT(15, ABI_HAS_TYPE(&lean_unbox_uint32, uint32_t (*)(b_lean_obj_arg)),
+           "lean_unbox_uint32 returns a uint32_t");
+ABI_ASSERT(16, sizeof(size_t) * CHAR_BIT - 1 >= 32, "a small scalar holds 32 bits (UInt32)");
+/* `UInt64` and `USize` are boxed in a constructor object with one scalar field. */
+ABI_ASSERT(17, ABI_HAS_TYPE(&lean_box_uint64, lean_obj_res (*)(uint64_t)),
+           "lean_box_uint64 takes a uint64_t");
+ABI_ASSERT(18, ABI_HAS_TYPE(&lean_unbox_uint64, uint64_t (*)(b_lean_obj_arg)),
+           "lean_unbox_uint64 returns a uint64_t");
+ABI_ASSERT(19, ABI_HAS_TYPE(&lean_box_usize, lean_obj_res (*)(size_t)),
+           "lean_box_usize takes a size_t");
+ABI_ASSERT(20, ABI_HAS_TYPE(&lean_unbox_usize, size_t (*)(b_lean_obj_arg)),
+           "lean_unbox_usize returns a size_t");
+
+/* The number of assertions, for `run.sh`. */
+#define ABI_ASSERTIONS 20
+_Static_assert(ABI_NEGATE >= 0 && ABI_NEGATE <= ABI_ASSERTIONS, "abi: ABI_NEGATE names no assertion");
