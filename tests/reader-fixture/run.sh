@@ -11,11 +11,13 @@ work=$(mktemp -d)
 restore() {
   cp "$work/f.s.orig" Needs/f.s 2>/dev/null || true
   cp "$work/g.s.orig" NoNeeds/g.s 2>/dev/null || true
+  cp "$work/EmitterFault.lean.orig" Cases/EmitterFault.lean 2>/dev/null || true
   rm -rf "$work"
 }
 trap restore EXIT
 cp Needs/f.s "$work/f.s.orig"
 cp NoNeeds/g.s "$work/g.s.orig"
+cp Cases/EmitterFault.lean "$work/EmitterFault.lean.orig"
 fail=0
 
 # expect_ok NAME TARGET...
@@ -70,6 +72,12 @@ expect_fail PerturbSignature \
 expect_fail PerturbPrototype \
   'asm_extern: the C prototype of `asm_extern_Cases_PerturbPrototype_f` in PerturbPrototype.c is `uint64_t asm_extern_Cases_PerturbPrototype_f(uint64_t);`, but the manifest expects `uint32_t asm_extern_Cases_PerturbPrototype_f(uint64_t);`' \
   "$(facet PerturbPrototype)"
+# First without the fault, so that the faulty build below starts from an up-to-date object whose
+# certificate and inventory it does not change: only the recorded source differs, and the facet
+# must still rebuild and check the object.
+sed -i 's/emitterFault true/emitterFault false/' Cases/EmitterFault.lean
+expect_ok EmitterFault-clean "$(facet EmitterFault)"
+cp "$work/EmitterFault.lean.orig" Cases/EmitterFault.lean
 expect_fail EmitterFault \
   'asm_extern: object check failed for `asm_extern_Cases_EmitterFault_f`: instruction 2 decodes as `addq $2, %rax`, but the literal has `addq $1, %rax`' \
   "$(facet EmitterFault)"

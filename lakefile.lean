@@ -250,10 +250,13 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
   let oFile := dir / "asm_extern.o"
   let dep := readJob.zipWith (·, ·) (checkJob.zipWith (·, ·) cJob)
   -- The `include_asm` guard (§11), computed before Lake decides whether `oFile` is up to date, so
-  -- it also runs on a cache hit. It also notes whether the facet's other outputs are present.
+  -- it also runs on a cache hit. It also traces the module's records and notes whether the facet's
+  -- other outputs are present.
   let guard : JobM BuildTrace := do
     let (_, recs) ← readRecords mod
-    let mut digests := #[]
+    -- The module's records themselves: the reader's output trace is only the inventory's hash,
+    -- and a change of source or flags alone does not change the inventory.
+    let mut digests := #[s!"records={← sha256File (readDir mod.lib / "modules" / s!"{mod.name}.json")}"]
     let mut present := ← (dir / "members.json").pathExists
     for r in recs do
       for (owner, path, recorded) in r.inputs do
