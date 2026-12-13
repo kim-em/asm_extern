@@ -88,8 +88,12 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
   let consts := (dataBytes p).toArray
   -- Instruction `k` of the literal is decoded instruction `k`.
   let instrIdx := (p.zipIdx.filterMap fun (d, i) => if let .instr _ := d then some i else none)
-  -- With constants, only the code is decoded: the first `m` instructions.
-  let limit := if consts.isEmpty then none else some instrIdx.length
+  -- A program with SSE rows or constants is read with the float listing grammar (LLVM's lane
+  -- comments, RIP-target lines), up to the first `m` instructions: with constants, only the code
+  -- is decoded; without, the tiling check below still requires those `m` to cover the section.
+  -- A purely integer program keeps the integer grammar.
+  let hasSse := p.any fun | .instr (.avx ..) => true | _ => false
+  let limit := if consts.isEmpty && !hasSse then none else some instrIdx.length
   let decoded ← match parseListing sym file objdump limit with
     | .ok d => pure d
     | .error m => fail sym m

@@ -550,6 +550,10 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmit c "float_fmin" fminLike .accept
   caseEmit c "float_forms" floatForms .accept
   caseEmit c "float_load_b" loadB .accept
+  -- SSE rows and no constants: LLVM still prints lane comments (`# xmm0 = xmm1[0],xmm0[1,2,3]`).
+  caseEmit c "float_movss_noconst" (⸨prog| f: movss %xmm1, %xmm0; ret⸩) .accept
+  caseEmit c "float_movsd_noconst" (⸨prog| f: movsd %xmm1, %xmm0; ret⸩) .accept
+  caseEmit c "float_movq_noconst" (⸨prog| f: movq %xmm1, %xmm0; ret⸩) .accept
   -- A constant byte changed in the source (an emitter fault the certificate does not share).
   caseEmit c "float_data_byte" fminLike
     (.reject "the section's bytes after the code (offset 19) are not the literal's constants")

@@ -115,8 +115,10 @@ def ImplementsFloatWith {α : Type} [SysVFnF α] (d : Nat) (prog : Program) (ent
         (fun t s => SysV.Ret d (Consts prog ⋆ R) ra t s ∧ SysVFnF.Spec f (entryArgs t) s) h
 
 /-- The procedure at `entry` in `prog` implements `f` (whose arguments and result may be
-`Float32`) under System V, using at most `stack ≤ 128` bytes below the return-address slot, and
-reading only its own constants. -/
+`Float32`) under System V, using at most `stack ≤ 128` bytes below the return-address slot. Like
+`Implements`, it constrains the final state only; that every step before the return reads only
+the routine's own constants (and the return slot) is `CertifiedFloat.firstReturn`, for an admitted
+program. -/
 def ImplementsFloat {α : Type} [SysVFnF α] (prog : Program) (entry : Kraken.Label) (f : α)
     (stack : Nat := 0) : Prop :=
   stack ≤ maxStack ∧ ImplementsFloatWith stack prog entry f
