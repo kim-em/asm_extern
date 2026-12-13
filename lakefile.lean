@@ -1157,3 +1157,23 @@ input_dir asm_test_sources where
 @[default_target] lean_exe asm_extern_demo where
   srcDir := "tests"
   root := `AsmExternalTests.Main
+
+/-! ## Example 2: SipHash-1-3 from clang's output (`examples/SipHash/README.md`) -/
+
+/-- The `include_asm` source of the SipHash example. -/
+input_dir siphash_sources where
+  path := "examples/SipHash"
+  filter := .extension (.mem #["s", "S"])
+
+@[default_target] lean_lib SipHash where
+  srcDir := "examples/SipHash"
+  roots := #[`SipHash]
+  globs := #[.andSubmodules `SipHash]
+  needs := #[siphash_sources]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-- `lake exe siphash_demo`: the test vectors, a comparison with the Lean prototype, timings. -/
+@[default_target] lean_exe siphash_demo where
+  srcDir := "examples/SipHash"
+  root := `SipHashDemo
