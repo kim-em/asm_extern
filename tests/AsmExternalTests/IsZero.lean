@@ -51,6 +51,9 @@ theorem isZero_spec : Implements prog "is_zero" isZero_prototype := by
         show (t.regs.rdi.toUInt32.toBitVec == 0#32) = (t.regs.rdi.toUInt32 == 0) from rfl]
     cases t.regs.rdi.toUInt32 == 0 <;> rfl
 
+/-- The program is in the integer profile (checked by the kernel). -/
+theorem isZero_admits : IntProfile.admits prog "is_zero" = true := by decide +kernel
+
 @[asm_extern isZero_spec] def isZero := isZero_prototype
 
 end AsmExternalTests.IsZero
