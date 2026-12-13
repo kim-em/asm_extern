@@ -16,7 +16,8 @@ public import AsmExternal.Spec
 from a state with `pc = ra`. So `Implements` alone does not say that the state right after the
 routine's first `ret` is the one that satisfies the postcondition: if `ra` were an address inside
 the routine, the model could continue there (`docs/soundness.md` §2.2). This file proves that, for
-an admitted program and a return address outside the program's span `[S, S + size)`, it is
+an admitted program that satisfies `Implements`, and a return address outside the program's span
+`[S, S + size)` (addresses modulo 2^64), it is
 (`firstReturn`).
 
 The proof composes the per-row lemmas through Kraken's step function:
@@ -178,18 +179,30 @@ theorem eventually_stutter {e : Executable} {Q : MachineState → Prop} {pc : In
     rw [hst] at hstep
     exact ih _ hstep rfl
 
+/-- The PC is the address of an instruction of `p` satisfying `P`. -/
+def AtInstr (p : Program) [Layout p] (P : Instr → Prop) (st : MachineState) : Prop :=
+  ∃ (j : Nat) (i : Instr), p[j]? = some (.instr i) ∧ P i ∧ st.pc = p.toExecutable.addrOf j
+
 /-- **Every execution from `st` runs to its first `ret`, and the state right after it satisfies
 `Q`.** `t` is the entry state (`h`: its `rsp` is entry-aligned) and `ra` the return address.
 
 Along every path (every value of every `undefined` choice), each state before the first `ret`
-has a PC different from `ra`, the entry `rsp` and the entry data memory, and its step issues no
-data request (`step`). The first `ret` (`ret`) is a step whose tree is exactly: the instruction
-fetch, the 8-byte read of the return slot at the entry `rsp`, and a transfer to `ra` with
-`rsp + 8` and memory unchanged. The state it produces satisfies `Q`. Since this is an inductive
-predicate, every path is finite. -/
+satisfies `atStep`, has a PC different from `ra`, the entry `rsp` and the entry data memory, and
+its step issues no data request (`step`). The last step (`ret`) is taken from a state satisfying
+`atRet`, and its tree is exactly: the instruction fetch, the 8-byte read of the return slot at the
+entry `rsp`, and a transfer to `ra` with `rsp + 8` and memory unchanged. The state it produces
+satisfies `Q`. Since this is an inductive predicate, every path is finite.
+
+On its own, the `ret` constructor only recognises an *effect tree*. For an arbitrary executable,
+another instruction could produce the same tree (a `popq %rax` that falls through to `ra` when
+`rax` already holds `ra`). That the step really is the routine's first `ret` instruction comes
+from `atRet` and `atStep`. `firstReturn` instantiates them with the instruction-address
+invariant of its induction: every step before the last is taken at the address of an admitted
+non-`ret` instruction of the program, and the last at the address of a `ret`. -/
 inductive FirstReturn (e : Executable) (ra : Int64) (t : MachineData)
-    (h : t.regs.rsp.toBitVec.toNat % 16 = 8) (Q : MachineState → Prop) : MachineState → Prop
-  | ret (st : MachineState) (span : Std.Rco Int64) :
+    (h : t.regs.rsp.toBitVec.toNat % 16 = 8) (atRet atStep : MachineState → Prop)
+    (Q : MachineState → Prop) : MachineState → Prop
+  | ret (st : MachineState) (span : Std.Rco Int64) : atRet st →
       st.pc ≠ ra → st.data.regs.rsp = t.regs.rsp → st.data.dmem = t.dmem →
       Executable.step e st .done =
         .require_exec_access span (fun _ =>
@@ -197,31 +210,33 @@ inductive FirstReturn (e : Executable) (ra : Int64) (t : MachineData)
             .done ⟨{ st.data with regs := st.data.regs.set64 .rsp (st.data.regs.get64 .rsp + 8) },
               ra⟩)) →
       Q ⟨{ st.data with regs := st.data.regs.set64 .rsp (st.data.regs.get64 .rsp + 8) }, ra⟩ →
-      FirstReturn e ra t h Q st
-  | step (st : MachineState) (mid : MachineState → Prop) :
+      FirstReturn e ra t h atRet atStep Q st
+  | step (st : MachineState) (mid : MachineState → Prop) : atStep st →
       st.pc ≠ ra → st.data.regs.rsp = t.regs.rsp → st.data.dmem = t.dmem →
       NoData (Executable.step e st .done) →
-      step1 e st mid → (∀ m, mid m → FirstReturn e ra t h Q m) →
-      FirstReturn e ra t h Q st
+      step1 e st mid → (∀ m, mid m → FirstReturn e ra t h atRet atStep Q m) →
+      FirstReturn e ra t h atRet atStep Q st
 
 theorem FirstReturn.mono {e : Executable} {ra : Int64} {t : MachineData}
-    {h : t.regs.rsp.toBitVec.toNat % 16 = 8} {Q Q' : MachineState → Prop}
-    (hQ : ∀ st, Q st → Q' st) {st : MachineState} (hf : FirstReturn e ra t h Q st) :
-    FirstReturn e ra t h Q' st := by
+    {h : t.regs.rsp.toBitVec.toNat % 16 = 8} {atRet atStep atRet' atStep' Q Q' : MachineState → Prop}
+    (hR : ∀ st, atRet st → atRet' st) (hS : ∀ st, atStep st → atStep' st)
+    (hQ : ∀ st, Q st → Q' st) {st : MachineState} (hf : FirstReturn e ra t h atRet atStep Q st) :
+    FirstReturn e ra t h atRet' atStep' Q' st := by
   induction hf with
-  | ret st span h1 h2 h3 h4 h5 => exact .ret st span h1 h2 h3 h4 (hQ _ h5)
-  | step st mid h1 h2 h3 h4 h5 _ ih => exact .step st mid h1 h2 h3 h4 h5 ih
+  | ret st span h0 h1 h2 h3 h4 h5 => exact .ret st span (hR _ h0) h1 h2 h3 h4 (hQ _ h5)
+  | step st mid h0 h1 h2 h3 h4 h5 _ ih => exact .step st mid (hS _ h0) h1 h2 h3 h4 h5 ih
 
 /-- `FirstReturn` refines the `Eventually` of `CallSpec`: the run it describes stops at the state
 right after the first `ret`. -/
 theorem FirstReturn.eventually {e : Executable} {ra : Int64} {t : MachineData}
-    {h : t.regs.rsp.toBitVec.toNat % 16 = 8} {Q : MachineState → Prop} {st : MachineState}
-    (hf : FirstReturn e ra t h Q st) : Eventually (step1 e) Q st := by
+    {h : t.regs.rsp.toBitVec.toNat % 16 = 8} {atRet atStep Q : MachineState → Prop}
+    {st : MachineState}
+    (hf : FirstReturn e ra t h atRet atStep Q st) : Eventually (step1 e) Q st := by
   induction hf with
-  | ret st span _ _ _ hstep hq =>
+  | ret st span _ _ _ _ hstep hq =>
     refine .step _ (fun m => m = _) ?_ fun m hm => hm ▸ .done _ hq
     unfold step1; rw [hstep]; rfl
-  | step st mid _ _ _ _ hstep _ ih => exact .step _ mid hstep ih
+  | step st mid _ _ _ _ _ hstep _ ih => exact .step _ mid hstep ih
 
 open Kraken.X64.Stack in
 /-- **The first-return theorem**, for any postcondition that forces `pc = ra`. If an admitted
@@ -236,13 +251,15 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label}
     (hmem : t.dmem =⋆ RetCell ra t.regs.rsp.toBitVec ⋆ R)
     {Q : MachineState → Prop} (hQ : ∀ st, Q st → st.pc = ra)
     (hev : Eventually (step1 p.toExecutable) Q ⟨t, L.start⟩) :
-    FirstReturn p.toExecutable ra t halign Q ⟨t, L.start⟩ := by
+    FirstReturn p.toExecutable ra t halign (AtInstr p (· = retI))
+      (AtInstr p fun i => instr i = true ∧ i ≠ retI) Q ⟨t, L.start⟩ := by
   obtain ⟨-, hdirs, Lr, hL, hafter, hused⟩ := shape_of_admits hadm
   suffices H : ∀ st, Eventually (step1 p.toExecutable) Q st →
       (∃ (j : Nat) (i : Instr), p[j]? = some (.instr i) ∧ instr i = true ∧
         st.pc = p.toExecutable.addrOf j) →
       st.data.regs.rsp = t.regs.rsp → st.data.dmem = t.dmem →
-      FirstReturn p.toExecutable ra t halign Q st by
+      FirstReturn p.toExecutable ra t halign (AtInstr p (· = retI))
+      (AtInstr p fun i => instr i = true ∧ i ≠ retI) Q st by
     obtain ⟨j, i, hj, hadmi, heq⟩ := next_instr hdirs hL 0 (Nat.zero_le _)
     exact H _ hev ⟨j, i, hj, hadmi, by rw [← heq, Kraken.Executable.addrOf_zero]; rfl⟩ rfl rfl
   intro st hev
@@ -267,14 +284,15 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label}
       have hret := ret_of_cell R ra s halign' hcell
         ⟨p.toExecutable.addrOf j, p.toExecutable.addrOf (j + 1)⟩
       rw [slot_congr (congrArg UInt64.toBitVec hrsp) halign' halign] at hret
-      refine .ret _ _ hne hrsp hmem' (heq.trans hret) ?_
+      refine .ret _ _ ⟨j, _, hj, rfl, rfl⟩ hne hrsp hmem' (heq.trans hret) ?_
       have hmid : mid ⟨{ s with regs := s.regs.set64 .rsp (s.regs.get64 .rsp + 8) }, ra⟩ := by
         unfold step1 at hstep; rw [heq, hret] at hstep; exact hstep
       exact eventually_stutter (fun s => step_outside hra s) (hall _ hmid)
     · have hok := (instr_stepOK hadmi).resolve_left hi
       have hsafe := hok.safe_tree s ⟨p.toExecutable.addrOf j, p.toExecutable.addrOf (j + 1)⟩
       rw [← heq] at hsafe
-      refine .step _ (fun m => mid m ∧ Next i s _ m) hne hrsp hmem' hsafe.noData
+      refine .step _ (fun m => mid m ∧ Next i s _ m) ⟨j, i, hj, ⟨hadmi, hi⟩, rfl⟩ hne hrsp hmem'
+        hsafe.noData
         (all_of_leaves hstep hsafe.leaves) ?_
       rintro m ⟨hm, hm1, hm2, hm3⟩
       refine ih m hm ?_ (hm1.trans hrsp) (hm2.trans hmem')
@@ -310,21 +328,25 @@ theorem entry_pc {p : Program} [L : WellFormedLayout p] {entry : Kraken.Label}
 
 /-- **The first-return theorem.** Let `p` be admitted by the integer profile and implement `f`
 with stack budget `d`. For every well-formed layout, frame `R`, return address `ra` outside the
-program's span `[S, S + size)`, and entry state `t` meeting `SysV.Call d R ra`, every execution
-from the entry runs to its first `ret`: before it, no step issues a data request, and `rsp` and
-data memory keep their entry values; that `ret` reads exactly the return slot and transfers to
-`ra` with `rsp + 8`; and the state right after it satisfies the postcondition of `Implements`. -/
+program's span `[S, S + size)` (addresses taken modulo 2^64, as in `Program.ContainsAddr`), and
+entry state `t` meeting `SysV.Call d R ra`, every execution from the entry runs to its first
+`ret`: before it, every step is taken at the address of an admitted non-`ret` instruction, issues
+no data request, and keeps `rsp` and data memory at their entry values; that `ret` (at the address
+of a `ret` instruction) reads exactly the return slot and transfers to `ra` with `rsp + 8`; and
+the state right after it satisfies the postcondition of `Implements`. Termination comes from
+`Implements`: `admits` alone allows a routine that loops forever. -/
 theorem firstReturn {α : Type} [SysVFn α] {p : Program} {entry : Kraken.Label} {f : α} {d : Nat}
     (hadm : admits p entry = true) (himpl : Implements p entry f d) [L : WellFormedLayout p]
     (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr p ra)
     (t : MachineData) (ht : SysV.Call d R ra t) :
-    FirstReturn p.toExecutable ra t ht.1
+    FirstReturn p.toExecutable ra t ht.1 (AtInstr p (· = retI))
+      (AtInstr p fun i => instr i = true ∧ i ≠ retI)
       (fun st => SysV.Ret d R ra t st.data ∧ SysVFn.Spec f (argRegs t) st.data.regs.rax)
       ⟨t, L.start⟩ := by
   obtain ⟨-, hm, hspec⟩ := himpl
   have hev := hspec R ra t ht
   rw [entry_pc (shape_of_admits hadm).1 hm] at hev
   exact (firstReturn_of_eventually hadm _ ra hra t ht.1 ht.2.2 (fun _ h => h.1) hev).mono
-    fun _ h => h.2
+    (fun _ => id) (fun _ => id) fun _ h => h.2
 
 end AsmExternal.IntProfile

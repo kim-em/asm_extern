@@ -25,7 +25,8 @@ namespace AsmExternalTests.Access
 example [L : WellFormedLayout Double.prog] (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr Double.prog ra) (t : MachineData)
     (ht : SysV.Call 0 R ra t) :
-    FirstReturn Double.prog.toExecutable ra t ht.1
+    FirstReturn Double.prog.toExecutable ra t ht.1 (AtInstr Double.prog (· = retI))
+      (AtInstr Double.prog fun i => instr i = true ∧ i ≠ retI)
       (fun st => SysV.Ret 0 R ra t st.data ∧
         SysVFn.Spec Double.double_prototype (argRegs t) st.data.regs.rax) ⟨t, L.start⟩ :=
   firstReturn Double.double_admits Double.double_spec R ra hra t ht
@@ -33,7 +34,8 @@ example [L : WellFormedLayout Double.prog] (R : Mem 64 → Prop) (ra : Int64)
 example [L : WellFormedLayout Max.prog] (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr Max.prog ra) (t : MachineData)
     (ht : SysV.Call 0 R ra t) :
-    FirstReturn Max.prog.toExecutable ra t ht.1
+    FirstReturn Max.prog.toExecutable ra t ht.1 (AtInstr Max.prog (· = retI))
+      (AtInstr Max.prog fun i => instr i = true ∧ i ≠ retI)
       (fun st => SysV.Ret 0 R ra t st.data ∧
         SysVFn.Spec Max.umax_prototype (argRegs t) st.data.regs.rax) ⟨t, L.start⟩ :=
   firstReturn Max.umax_admits Max.umax_spec R ra hra t ht

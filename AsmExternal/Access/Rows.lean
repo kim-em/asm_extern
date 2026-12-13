@@ -15,11 +15,17 @@ operand premises that `IntProfile.admits` imposes. Each says: the instruction is
 request, keeps `rsp` and data memory, and continues at `next` or at a label it names. `ret` is
 treated separately (`AsmExternal.Access.Ret`).
 
-## Citations
+## Citations (UNVERIFIED)
+
+**UNVERIFIED.** The table below and the Q16 paragraph were written without consulting the
+manuals. They must be checked against the Intel SDM and the AMD APM, with edition-specific
+references, before they are relied on. That check is an open obligation (`docs/soundness.md` §15).
+The proofs in this file do not depend on the table: it documents the trusted-base row "the ISA
+documentation agrees with Kraken for the admitted rows" (§14).
 
 Kraken's model of each row is in `Kraken/X64/Semantics.lean` (at the pinned commit), in
 `Operation.interp`. Its correspondence to hardware is in the trusted base (§14). The table lists,
-for each row, the architectural description it is checked against: the instruction's entry in the
+for each row, the architectural description it is to be checked against: the instruction's entry in the
 Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 2 (instruction set reference,
 "SDM 2"), and in the AMD64 Architecture Programmer's Manual, Volume 3 (general-purpose
 instructions, "APM 3"), which cover the destination, the flags, the implicit operands and the
@@ -44,23 +50,23 @@ register is zero-extended to 64 bits, and 8- and 16-bit destinations leave the o
 | `mul` | MUL | 558-567 | implicit `al`/`ax`/`eax`/`rax`, writes `ax` or `dx:ax`/`edx:eax`/`rdx:rax`. CF = OF = (upper half ≠ 0); SF, ZF, AF, PF undefined (nondeterministic in Kraken) |
 | `imul1` | IMUL (one operand) | 577-591 | as `mul`, signed; CF = OF = (the signed product does not fit the lower half) |
 | `imul` | IMUL (two and three operands) | 592-600 | truncated product in the destination; CF = OF = (truncation changed the signed value); SF, ZF, AF, PF undefined |
-| `div`, `idiv` | DIV, IDIV | 601-623 | implicit dividend `ax`/`dx:ax`/`edx:eax`/`rdx:rax`; quotient and remainder written back. `#DE` for a zero divisor or a quotient that does not fit (Kraken's `divide_error`); all flags undefined |
+| `div`, `idiv` | DIV, IDIV | 601-623 | implicit dividend `ax`/`dx:ax`/`edx:eax`/`rdx:rax`; quotient and remainder written back. `#DE` for a zero divisor or a quotient that does not fit (Kraken's `divide_error`); the six arithmetic status flags (CF, OF, SF, ZF, AF, PF) undefined; DF unaffected |
 | `test` | TEST | 624-630 | OF = CF = 0; SF, ZF, PF from the result; AF undefined |
 | `and`, `or`, `xor` | AND, OR, XOR | 631-637 | as `test`, with the result written |
 | `not` | NOT | 638-641 | no flags |
-| `shl`, `shr`, `sar` | SAL/SAR/SHL/SHR | 642-669 | count masked to 5 bits (6 at 64 bits); a masked count of 0 affects no flags; OF defined only for a count of 1; AF undefined; for `shl`/`shr` at 8 and 16 bits, a count of at least the width leaves CF undefined |
-| `shld`, `shrd` | SHLD, SHRD | 670-696 | count masked as above; a count greater than the operand size (only possible at 16 bits) leaves the result and the flags undefined; OF defined only for a count of 1; AF undefined |
+| `shl`, `shr`, `sar` | SAL/SAR/SHL/SHR | 642-669 | count masked to 5 bits (6 at 64 bits); a masked count of 0 affects no flags; OF defined only for a count of 1; AF undefined for a nonzero masked count; for `shl`/`shr` at 8 and 16 bits, a count of at least the width leaves CF undefined |
+| `shld`, `shrd` | SHLD, SHRD | 670-696 | count masked as above; a count greater than the operand size (only possible at 16 bits) leaves the result and the flags undefined; OF defined only for a count of 1; AF undefined for a nonzero masked count |
 | `rol`, `ror`, `rcl`, `rcr` | RCL/RCR/ROL/ROR | 697-728 | count masked as above, then for `rcl`/`rcr` taken modulo 9 (8 bits) or 17 (16 bits); only CF and OF are affected; OF defined only for a count of 1 |
 | `bswap` | BSWAP | 729-739 | 32 and 64 bits only (the 16-bit form is undefined); no flags |
 | `btc` | BTC | 771-786 | register destination: the bit offset is taken modulo the operand size; CF = the selected bit; ZF unaffected; OF, SF, AF, PF undefined |
 | `jcc` | Jcc | 812-815 | no flags; branches on the condition |
-| `jrcxz` | JrCXZ | 816-820 | at the 64-bit address size tests `rcx`; no flags; rel8 only |
+| `jrcxz` | Jcc (Intel lists JRCXZ there); JrCXZ (AMD) | 816-820 | at the 64-bit address size tests `rcx`; no flags; rel8 only |
 | `jmp` | JMP (relative) | 821-823 | no flags |
-| `ret` | RET (near) | 828-831 | reads the return address at `rsp`, adds 8 to `rsp`, transfers to it; no flags. Shadow-stack checking (CET) is PR 1f's |
+| `ret` | RET (near) | 828-831 | reads the return address at `rsp`, adds 8 to `rsp`, transfers to it; no flags. Exceptions: `#GP(0)` for a noncanonical target, `#SS(0)` for a noncanonical or faulting stack address, `#PF` for a page fault on the slot (and, under CET, `#CP`; shadow-stack checking is PR 1f's). Kraken models none of these: the slot read is the access rule's one permitted request, and B5 says the slot is readable |
 | `cld` | CLD | 832 | clears DF only |
 | `nop` | NOP (one-byte `90`) | 834 | no effect |
 
-**Q16 (32-bit shifts and rotates by a possibly-zero count).** No citation settles whether a
+**Q16 (32-bit shifts and rotates by a possibly-zero count). UNVERIFIED, like the table.** No citation settles whether a
 32-bit shift or rotate whose masked count is zero writes (and so zero-extends) its destination.
 The SDM entries describe that case only as leaving the flags unaffected, and their pseudocode does
 not assign the destination on that path; we found no statement in the APM entries that settles it
