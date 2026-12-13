@@ -18,6 +18,8 @@ public section
 
 namespace AsmExternalTests.Errors
 
+def plusTwo_prototype (x : UInt64) : UInt64 := x + 2
+
 -- A different function.
 /--
 error: asm_extern: `AsmExternalTests.Inc.inc_spec` is about
@@ -25,7 +27,9 @@ error: asm_extern: `AsmExternalTests.Inc.inc_spec` is about
 which is not definitionally equal to `AsmExternalTests.Errors.plusTwo`
 -/
 #guard_msgs in
-@[asm_extern Inc.inc_spec] def plusTwo (x : UInt64) : UInt64 := x + 2
+@[asm_extern Inc.inc_spec] def plusTwo := plusTwo_prototype
+
+def inc32_prototype (x : UInt32) : UInt32 := x + 1
 
 -- A different type.
 /--
@@ -35,7 +39,9 @@ but `AsmExternalTests.Errors.inc32` has type
   UInt32 → UInt32
 -/
 #guard_msgs in
-@[asm_extern Inc.inc_spec] def inc32 (x : UInt32) : UInt32 := x + 1
+@[asm_extern Inc.inc_spec] def inc32 := inc32_prototype
+
+def incNat_prototype (x : Nat) : Nat := x + 1
 
 -- A type Lean does not pass in a register.
 /--
@@ -44,14 +50,50 @@ error: asm_extern: unsupported argument type
 Supported: UInt8, UInt16, UInt32, UInt64, Bool.
 -/
 #guard_msgs in
-@[asm_extern Inc.inc_spec] def incNat (x : Nat) : Nat := x + 1
+@[asm_extern Inc.inc_spec] def incNat := incNat_prototype
 
 -- Too many arguments for the argument registers.
+def sum7_prototype (a b c d e f g : UInt64) : UInt64 := a + b + c + d + e + f + g
 /--
-error: asm_extern: `AsmExternalTests.Errors.sum7` takes 7 arguments, but only 6 fit in registers
+error: asm_extern: `AsmExternalTests.Errors.sum7` takes 7 integer arguments; at most 6 are passed in registers
 -/
 #guard_msgs in
-@[asm_extern Inc.inc_spec] def sum7 (a b c d e f g : UInt64) : UInt64 := a + b + c + d + e + f + g
+@[asm_extern Inc.inc_spec] def sum7 := sum7_prototype
+
+-- The value must be the prototype, a constant (up to eta).
+/--
+error: asm_extern: `AsmExternalTests.Errors.inlineBody` must be defined as its executable prototype, `def inlineBody := P` for a constant `P`, but its value is
+  fun x => x + 1
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def inlineBody (x : UInt64) : UInt64 := x + 1
+
+-- Up to eta, a definition with binders is fine (it then fails a later check here).
+/--
+error: asm_extern: `AsmExternalTests.Inc.inc_spec` is about
+  Inc.inc_prototype
+which is not definitionally equal to `AsmExternalTests.Errors.etaPlusTwo`
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def etaPlusTwo (x : UInt64) : UInt64 := plusTwo_prototype x
+
+/-- A constant. -/
+def c_prototype : UInt64 := 7
+
+-- Fixture 7: a nullary extern.
+/--
+error: asm_extern: `AsmExternalTests.Errors.c` takes no arguments. Nullary functions are not supported: Lean's C backend declares a nullary extern as a variable, not a function.
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def c : UInt64 := c_prototype
+
+-- Fixture 8a: the compiler would pass a borrowed parameter as owned.
+/--
+error: asm_extern: the compiler will pass parameter `x` of `AsmExternalTests.Errors.borrowed` as owned (`compiler.ignoreBorrowAnnotation` is set), but its type marks it borrowed (`@&`)
+-/
+#guard_msgs in
+set_option compiler.ignoreBorrowAnnotation true in
+@[asm_extern Inc.inc_spec] def borrowed (x : @& UInt64) : UInt64 := Inc.inc_prototype x
 
 -- Not a proof.
 /-- error: asm_extern: `AsmExternalTests.Inc.prog` must be a theorem -/

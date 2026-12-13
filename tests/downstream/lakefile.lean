@@ -19,6 +19,7 @@ require asm_external from ".." / ".."
 module_data asm_extern.o : FilePath
 
 lean_lib Downstream where
+  globs := #[.submodules `Downstream]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 

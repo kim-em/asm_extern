@@ -15,6 +15,9 @@ def main : IO UInt32 := do
       ("myXor 0xF0 0xFF", Downstream.myXor 0xF0 0xFF, (0x0F : UInt64)),
       ("myXor 0 0", Downstream.myXor 0 0, 0),
       ("myXor 0xFFFFFFFFFFFFFFFF 1", Downstream.myXor 0xFFFFFFFFFFFFFFFF 1, 0xFFFFFFFFFFFFFFFE),
+      ("myAnd 0xF0 0x3C", Downstream.myAnd 0xF0 0x3C, 0x30),
+      ("myAnd 0xFFFFFFFFFFFFFFFF 0x8000000000000001",
+        Downstream.myAnd 0xFFFFFFFFFFFFFFFF 0x8000000000000001, 0x8000000000000001),
       ("umax 2 9", AsmExternalTests.Max.umax 2 9, 9),
       ("umax (2^63) 9", AsmExternalTests.Max.umax (2^63) 9, 2^63)] do
     if actual == expected then

@@ -129,14 +129,16 @@ f:
 f:
   ret⸩
 
-theorem dup_spec : Implements dupProg "f" (fun x : UInt64 => x + 7) :=
+def plus7 (x : UInt64) : UInt64 := x + 7
+
+theorem dup_spec : Implements dupProg "f" plus7 :=
   Implements.intro (spec := by intro L _ _; exact absurd L.unique_labels (by decide))
 
 /--
 error: asm_extern: the program has no well-formed layout: label `f` is defined more than once
 -/
 #guard_msgs in
-@[asm_extern dup_spec] def dupIdent (x : UInt64) : UInt64 := x + 7
+@[asm_extern dup_spec] def dupIdent := plus7
 
 /-- Fixture 2b: a jump to a label the program does not define. -/
 def openProg : Program := ⸨prog|
