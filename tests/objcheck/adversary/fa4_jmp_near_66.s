@@ -14,3 +14,13 @@ asm_extern_t:
 .Lasm_extern_t_end:
 	.size	asm_extern_t, .Lasm_extern_t_end-asm_extern_t
 	.section	.note.GNU-stack,"",@progbits
+	.section	.note.gnu.property,"a",@note
+	.p2align	3
+	.long	4
+	.long	16
+	.long	5
+	.asciz	"GNU"
+	.long	0xc0000002
+	.long	4
+	.long	2
+	.p2align	3

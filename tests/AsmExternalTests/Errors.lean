@@ -213,6 +213,66 @@ error: asm_extern: could not evaluate the program `externProg`:
 set_option asm_extern.testing.skipOverrideCheck true in
 @[asm_extern extern_spec] def inc6d := Inc.inc_prototype
 
+/-! ## Compiler overrides on the declaration and its prototype (§12 check 6, fixture 4d)
+
+Hygiene, not part of the guarantee: a module compiled later can still add an override. -/
+
+/-- Computes something else than `Inc.inc_prototype`. -/
+def incOther (x : UInt64) : UInt64 := x + 2
+
+@[implemented_by incOther] def incImpl (x : UInt64) : UInt64 := x + 1
+
+theorem incImpl_spec : Implements Inc.prog "inc" incImpl := Inc.inc_spec
+
+/--
+error: asm_extern: the prototype `AsmExternalTests.Errors.incImpl` has a compiler override (`@[implemented_by AsmExternalTests.Errors.incOther]`); the difftest would run `AsmExternalTests.Errors.incOther`, not `AsmExternalTests.Errors.incImpl`
+-/
+#guard_msgs in
+@[asm_extern incImpl_spec] def incO1 := incImpl
+
+def incCs (x : UInt64) : UInt64 := x + 1
+def incCsAlt (x : UInt64) : UInt64 := 1 + x
+
+@[csimp] theorem incCs_eq : @incCs = @incCsAlt := by
+  funext x; simp only [incCs, incCsAlt, UInt64.add_comm]
+
+theorem incCs_spec : Implements Inc.prog "inc" incCs := Inc.inc_spec
+
+/--
+error: asm_extern: the prototype `AsmExternalTests.Errors.incCs` has a compiler override (the `@[csimp]` lemma `AsmExternalTests.Errors.incCs_eq : AsmExternalTests.Errors.incCs = AsmExternalTests.Errors.incCsAlt`); the difftest would run `AsmExternalTests.Errors.incCsAlt`, not `AsmExternalTests.Errors.incCs`
+-/
+#guard_msgs in
+@[asm_extern incCs_spec] def incO2 := incCs
+
+@[extern "lean_uint64_add_one"] def incExt (x : UInt64) : UInt64 := x + 1
+
+theorem incExt_spec : Implements Inc.prog "inc" incExt := Inc.inc_spec
+
+/--
+error: asm_extern: the prototype `AsmExternalTests.Errors.incExt` has a compiler override (`@[extern]`); the difftest would run its external implementation, not `AsmExternalTests.Errors.incExt`
+-/
+#guard_msgs in
+@[asm_extern incExt_spec] def incO3 := incExt
+
+@[export errors_inc_exported] def incExp (x : UInt64) : UInt64 := x + 1
+
+theorem incExp_spec : Implements Inc.prog "inc" incExp := Inc.inc_spec
+
+/--
+error: asm_extern: the prototype `AsmExternalTests.Errors.incExp` has a compiler override (`@[export errors_inc_exported]`); the difftest would run whatever defines the C symbol `errors_inc_exported`, not `AsmExternalTests.Errors.incExp`
+-/
+#guard_msgs in
+@[asm_extern incExp_spec] def incO4 := incExp
+
+theorem incO5_spec : Implements Inc.prog "inc" Inc.inc_prototype := Inc.inc_spec
+
+-- On the declaration itself.
+/--
+error: asm_extern: `AsmExternalTests.Errors.incO5` has a compiler override (`@[implemented_by AsmExternalTests.Errors.incOther]`); the difftest would run `AsmExternalTests.Errors.incOther`, not `AsmExternalTests.Errors.incO5`
+-/
+#guard_msgs in
+@[implemented_by incOther, asm_extern incO5_spec] def incO5 := Inc.inc_prototype
+
 /-! ## Axioms and kernel checking -/
 
 axiom myAxiom : True

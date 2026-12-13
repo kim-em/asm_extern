@@ -21,7 +21,7 @@ assembled object and compares it with the certified literal, so an emitter fault
 rather than linked. Its output layout is:
 
 ```
-# asm_extern emitter 1: `decl` in module `Mod`. Generated; do not edit.
+# asm_extern emitter 2: `decl` in module `Mod`. Generated; do not edit.
 	.section	.text.S,"ax",@progbits
 	.p2align	4
 	.globl	S
@@ -33,6 +33,8 @@ S:
 .LS_end:
 	.size	S, .LS_end-S
 	.section	.note.GNU-stack,"",@progbits
+	.section	.note.gnu.property,"a",@note
+	<the SHSTK property note: `shstkNote`>
 ```
 
 Labels are numbered in order of definition (the entry label, which must be the first directive, is
@@ -45,7 +47,25 @@ public section
 namespace AsmExternal.Emit
 
 /-- Recorded in the manifest and the build trace. Bump it whenever the output changes. -/
-def emitterVersion : Nat := 1
+def emitterVersion : Nat := 2
+
+/-- The GNU property note that marks the routine's object as shadow-stack compatible
+(`docs/soundness.md` §9.5): one `NT_GNU_PROPERTY_TYPE_0` note, owner `GNU`, with the single
+property `GNU_PROPERTY_X86_FEATURE_1_AND` (`0xc0000002`) = `GNU_PROPERTY_X86_FEATURE_1_SHSTK` (2),
+padded to 8 bytes. An `int-v1` routine returns with one `ret` to the address in its return slot,
+which is what a shadow stack checks (the first-return theorem, `AsmExternal.Access`, and B13).
+IBT is not claimed: the routines have no `endbr64`. The object check requires exactly these 32
+bytes (`AsmExternal.ObjCheck.shstkNoteBytes`). -/
+def shstkNote : String :=
+  "\t.section\t.note.gnu.property,\"a\",@note\n\t.p2align\t3\n\
+   \t.long\t4\n\t.long\t16\n\t.long\t5\n\t.asciz\t\"GNU\"\n\
+   \t.long\t0xc0000002\n\t.long\t4\n\t.long\t2\n\t.p2align\t3\n"
+
+/-- The source of a module's object when it has no routines: only the stack note and the SHSTK
+note (an unmarked input would clear the SHSTK property of a default link, §9.5). The
+`asm_extern.o` facet writes the same text. -/
+def emptySource : String :=
+  "\t.section\t.note.GNU-stack,\"\",@progbits\n" ++ shstkNote
 
 /-- The flags the object is assembled with (§9.1). -/
 def asFlags : Array String := #["--64", "-mx86-used-note=no", "--fatal-warnings"]
@@ -433,7 +453,7 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label) :
       throw s!"directive {idx}: data directives are not supported in the integer profile"
     idx := idx + 1
   out := out ++ s!".L{sym}_end:\n\t.size\t{sym}, .L{sym}_end-{sym}\n\
-    \t.section\t.note.GNU-stack,\"\",@progbits\n"
+    \t.section\t.note.GNU-stack,\"\",@progbits\n" ++ shstkNote
   return out
 
 end AsmExternal.Emit

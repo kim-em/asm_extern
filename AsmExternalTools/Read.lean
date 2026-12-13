@@ -192,14 +192,21 @@ def containsPrefix (s : String) : Bool := (s.splitOn prefix_).length > 1
 (`docs/soundness.md` §8.3). Lean pastes the pattern into the caller's C with each `#N` replaced
 by an argument, so a pattern could otherwise reach the preprocessor (digraphs, trigraphs, line
 splices, `_Pragma`), inline assembly, or the reserved names. (`asm` also covers `__asm`,
-`__asm__` and the reserved prefix in any spelling that the preprocessor cannot assemble.) -/
+`__asm__` and the reserved prefix in any spelling that the preprocessor cannot assemble.) The
+rest keep the pattern a single C expression: no braces or `;` (which could close the caller's
+function and open file-scope C), no string or character literals (which could spell the
+reserved prefix in pieces, as `"as" "m_extern_…"` does), and no attributes, `__declspec`,
+`__extension__` or `typeof` (which could declare an alias of a routine, as `weakref` does). -/
 def inlineForbidden : Array (String × String) :=
   #[("%:", "`%:`"), ("??=", "`??=`"), ("\\", "a backslash"), ("\n", "a newline"),
     ("\r", "a carriage return"), ("_Pragma", "`_Pragma`"), ("__pragma", "`__pragma`"),
-    ("asm", "`asm`")]
+    ("asm", "`asm`"), ("{", "`{`"), ("}", "`}`"), (";", "`;`"), ("\"", "a string literal"),
+    ("'", "a character literal"), ("__attribute__", "`__attribute__`"),
+    ("__declspec", "`__declspec`"), ("__extension__", "`__extension__`"),
+    ("typeof", "`typeof`")]
 
 /-- Why the inline pattern `p` is not allowed, if it is not: a `#` that is not an argument
-placeholder `#N`, or a forbidden substring. -/
+placeholder `#N`, a forbidden substring, or unbalanced parentheses. -/
 def inlineHazard? (p : String) : Option String := Id.run do
   let cs := p.toList.toArray
   for i in [0:cs.size] do
@@ -208,6 +215,13 @@ def inlineHazard? (p : String) : Option String := Id.run do
   for (t, shown) in inlineForbidden do
     if (p.splitOn t).length > 1 then
       return some shown
+  let mut depth : Int := 0
+  for c in cs do
+    if c == '(' then depth := depth + 1
+    if c == ')' then
+      depth := depth - 1
+      if depth < 0 then return some "unbalanced parentheses"
+  if depth != 0 then return some "unbalanced parentheses"
   return none
 
 /-- The C type of a final-signature type. -/
@@ -384,9 +398,16 @@ def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :
           if let some why := inlineHazard? p then
             fail s!"`{n}` has an inline extern entry that contains {why}, which is not allowed \
               in an inline pattern outside the toolchain (forbidden: `#` other than `#N`, \
-              {", ".intercalate (inlineForbidden.toList.map (·.2))})"
+              {", ".intercalate (inlineForbidden.toList.map (·.2))}, unbalanced parentheses)"
         | .adhoc _ | .opaque => pure ()
     if let some ex := getExportNameFor? env n then
+      -- The C emitter writes a stored export name into the C file verbatim, and an entry added
+      -- by hand (not through `@[export]`, whose parser checks it) need not be an identifier.
+      let simple := match ex with
+        | .str .anonymous s => isCIdent s
+        | _ => false
+      unless simple do
+        fail s!"`{n}` has the export name `{ex}`, which is not a single canonical C identifier"
       if containsPrefix ex.toString then
         fail s!"`{n}` is exported as `{ex}`, which uses the reserved prefix `{prefix_}`"
     if let .str p s := n then

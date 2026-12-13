@@ -87,6 +87,10 @@ expect_fail NonCanonical \
 expect_fail ExportPrefix \
   'asm_extern: `Cases.ExportPrefix.y` is exported as `asm_extern_y`, which uses the reserved prefix `asm_extern_`' \
   "$(facet ExportPrefix)"
+# An export entry added by hand, whose stored name is not an identifier.
+expect_fail ExportRaw \
+  'asm_extern: `Cases.ExportRaw.z` has the export name `«lean_z /*»`, which is not a single canonical C identifier' \
+  "$(facet ExportRaw)"
 expect_fail InlinePrefix \
   'asm_extern: `Cases.InlinePrefix.x` has an inline extern entry that mentions the reserved prefix `asm_extern_`' \
   "$(facet InlinePrefix)"
@@ -111,6 +115,24 @@ expect_fail InlinePragma \
 expect_fail InlineAsm \
   'asm_extern: `Cases.InlineAsm.trick` has an inline extern entry that contains `asm`, which is not allowed' \
   "$(facet InlineAsm)"
+# An inline pattern must stay one C expression: the red team's pattern that closes the caller's
+# function and declares a `weakref` alias of a routine, spelled in two string literals, and each
+# rule alone.
+expect_fail InlineStatement \
+  'asm_extern: `Cases.InlineStatement.trick` has an inline extern entry that contains `{`, which is not allowed' \
+  "$(facet InlineStatement)"
+expect_fail InlineSemicolon \
+  'asm_extern: `Cases.InlineSemicolon.trick` has an inline extern entry that contains `;`, which is not allowed' \
+  "$(facet InlineSemicolon)"
+expect_fail InlineString \
+  'asm_extern: `Cases.InlineString.trick` has an inline extern entry that contains a string literal, which is not allowed' \
+  "$(facet InlineString)"
+expect_fail InlineAttribute \
+  'asm_extern: `Cases.InlineAttribute.trick` has an inline extern entry that contains `__attribute__`, which is not allowed' \
+  "$(facet InlineAttribute)"
+expect_fail InlineParen \
+  'asm_extern: `Cases.InlineParen.trick` has an inline extern entry that contains unbalanced parentheses, which is not allowed' \
+  "$(facet InlineParen)"
 # Modules imported from a library without the facet are checked as the library's own are.
 expect_fail ClosureExtern \
   'asm_extern: `Sibling.BadExtern.badF` is registered as `asm_extern_Cases_Ok_f`, which uses the reserved prefix `asm_extern_`, but has no certificate' \
