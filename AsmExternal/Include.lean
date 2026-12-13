@@ -18,20 +18,30 @@ the working directory), so it also works when the package is built as a dependen
 assembler directives through an explicit table (`docs/soundness.md` §11) instead of dropping every
 line that starts with `.`:
 - **dropped, before the entry label only** (the entry label is the first label of the file):
-  `.text`, `.globl S`/`.global S` and `.type S,@function` for the entry `S`,
-  `.p2align`/`.align`/`.balign` (the emitter sets the section's alignment), `.file`, `.ident`, and
-  `.section .note.GNU-stack…`;
-- **dropped anywhere**: `.cfi_*` (no unwind tables are emitted);
+  `.text` (without a subsection), `.globl S`/`.global S` and `.type S,@function` for the entry
+  `S` alone, `.p2align`/`.align`/`.balign` (the emitter sets the section's alignment), `.file`,
+  `.ident`, and `.section .note.GNU-stack…`;
+- **dropped inside the routine**: `.cfi_*` (no unwind tables are emitted);
 - **the trailer**: `.size S, …` for the entry `S`, after which only `.ident`,
   `.section .note.GNU-stack…` and blank or comment lines may follow;
 - **an error anywhere else**: alignment after the entry label, data directives, other sections,
-  `.org`, `.fill`, `.skip`, `.set`, `.equ`, macros, and every directive not in the table.
+  `.org`, `.fill`, `.skip`, `.set`, `.equ`, macros, every directive not in the table, a statement
+  separator `;` on any line, and a directive on the same line as a label.
 
-Files may end in `.s` or `.S`; there is no preprocessor either way. Each file read is recorded,
-with the SHA-256 of its bytes, for the definition being elaborated (`includeExt`). `@[asm_extern]`
-lists, in its manifest, the inputs of every definition its program depends on, and the
-`asm_extern.o` facet refuses to link a routine whose input has changed since the module was
-elaborated.
+Files may end in `.s` or `.S`; there is no preprocessor either way.
+
+**Provenance.** The term `include_asm "f.s"` elaborates to `includedAsm input lit`, where `lit` is
+the parsed program and `input` records the module, the path (relative to the module's source file)
+and the SHA-256 of the bytes read. `includedAsm` is the identity, so proofs see the literal. Because
+the record is part of the term, it survives wherever the term goes: into a definition's value, or
+directly into the statement of a spec. `inputsIn` collects the records reachable from an
+expression through the values of the definitions it uses; `@[asm_extern]` lists those of its spec
+in the manifest, the reader recomputes them, and the `asm_extern.o` facet refuses to link a
+routine whose input has changed since the module was elaborated. A program computed at
+elaboration time from such a term (by evaluating it, so that the term itself is not kept) has no
+record; nor does a file read by any other means (Kraken's `include_x64`, or a custom elaborator).
+That is not unsound, since the object comes from the certified literal, but Lake will not see an
+edit of such a file.
 
 Lake does not know that the Lean file reads `file.s`. To rebuild when it changes, add the
 directory to the library's `needs`:
@@ -50,18 +60,50 @@ public section
 
 namespace AsmExternal
 
-/-- A file read by `include_asm`, and the definition being elaborated when it was read. -/
-structure IncludeEntry where
-  decl : Name
-  input : Manifest.Input
-  deriving Inhabited
+/-- The program `p`, read from the file described by `input` (the JSON of a `Manifest.Input`).
+This is the identity: it only records where `p` came from (see the module documentation). -/
+@[expose, reducible] def includedAsm (_input : String) (p : Program) : Program := p
 
-/-- The `include_asm` inputs recorded in each module, by definition. -/
-meta initialize includeExt : SimplePersistentEnvExtension IncludeEntry (Array IncludeEntry) ←
-  registerSimplePersistentEnvExtension {
-    addEntryFn := Array.push
-    addImportedFn := fun as => as.flatten
-  }
+/-- The roots whose definitions are not searched for inputs: the toolchain and Kraken. -/
+def inputTrustedRoots : List Name := [`Init, `Std, `Lean, `Kraken]
+
+/-- The `include_asm` records in `roots` and, transitively, in the values of the definitions they
+use (outside `inputTrustedRoots`), in order of first occurrence. An `includedAsm` whose record is
+not a string literal that decodes as an input is an error. -/
+partial def inputsIn (env : Environment) (roots : Array Expr) :
+    Except String (Array Manifest.Input) := do
+  let trusted (n : Name) : Bool := match env.getModuleIdxFor? n with
+    | some idx => inputTrustedRoots.contains (env.header.moduleNames[idx.toNat]!).getRoot
+    | none => false
+  let mut todo := roots.toList
+  let mut seen : NameSet := {}
+  let mut out : Array Manifest.Input := #[]
+  while !todo.isEmpty do
+    let e := todo.head!
+    todo := todo.tail!
+    -- The records in `e` itself.
+    for r in collect e #[] do
+      match r.consumeMData with
+      | .lit (.strVal t) =>
+        match Json.parse t >>= Manifest.Input.fromJson with
+        | .ok i => unless out.contains i do out := out.push i
+        | .error m => throw s!"an `include_asm` record cannot be read: {m}"
+      | x => throw s!"an `include_asm` record is not a string literal: {x}"
+    for n in e.getUsedConstants do
+      if seen.contains n || trusted n then continue
+      seen := seen.insert n
+      if let some (.defnInfo d) := env.find? n then todo := d.value :: todo
+  return out
+where
+  /-- The first arguments of the `includedAsm` applications in `e`. -/
+  collect (e : Expr) (acc : Array Expr) : Array Expr :=
+    let acc := if e.isAppOfArity ``includedAsm 2 then acc.push e.appFn!.appArg! else acc
+    match e with
+    | .app f a => collect a (collect f acc)
+    | .lam _ t b _ | .forallE _ t b _ => collect b (collect t acc)
+    | .letE _ t v b _ => collect b (collect v (collect t acc))
+    | .mdata _ b | .proj _ _ b => collect b acc
+    | _ => acc
 
 /-- The directives that the table drops before the entry label, without arguments. -/
 meta def outsideOnly : List String := [".text", ".file", ".ident"]
@@ -102,8 +144,14 @@ meta def filterDirectives (file : String) (content : String) : Except String Str
     if code.isEmpty then
       out := out.push line
       continue
+    -- A separator could hide a second statement behind a dropped directive.
+    if code.contains ';' then
+      throw s!"include_asm: {at_}: statement separators (`;`) are not supported"
     if let some l := labelOf? code then
       if inTrailer then throw s!"include_asm: {at_}: nothing may follow the `.size` directive"
+      let rest := ((code.splitOn ":").drop 1 |> ":".intercalate).trimAscii.toString
+      if rest.startsWith "." then
+        throw s!"include_asm: {at_}: a directive on the same line as a label is not supported"
       if some l == entry? then seenEntry := true
       out := out.push line
       continue
@@ -116,12 +164,16 @@ meta def filterDirectives (file : String) (content : String) : Except String Str
     let stackNote := d == ".section" &&
       (((args.splitOn ",").headD "").trimAscii.toString.replace "\"" "") == ".note.GNU-stack"
     let drop := out.push "#"
-    if d.startsWith ".cfi_" then out := drop; continue
     if inTrailer then
-      if d == ".ident" || stackNote then
+      -- Compilers close the frame description after `.size`.
+      if d == ".ident" || stackNote || (d == ".cfi_endproc" && args.isEmpty) then
         out := drop; continue
-      throw s!"include_asm: {at_}: only `.ident` and `.section .note.GNU-stack` may follow the \
-        `.size` directive"
+      throw s!"include_asm: {at_}: only `.cfi_endproc`, `.ident` and `.section .note.GNU-stack` \
+        may follow the `.size` directive"
+    if d.startsWith ".cfi_" then
+      unless seenEntry do
+        throw s!"include_asm: {at_}: call-frame directives are only allowed inside the routine"
+      out := drop; continue
     if alignment.contains d then
       if seenEntry then
         throw s!"include_asm: {at_}: alignment directives are only allowed before the entry label"
@@ -129,19 +181,26 @@ meta def filterDirectives (file : String) (content : String) : Except String Str
     if outsideOnly.contains d || stackNote then
       if seenEntry then
         throw s!"include_asm: {at_}: `{d}` is only allowed before the entry label"
+      if d == ".text" && !args.isEmpty then
+        throw s!"include_asm: {at_}: text subsections are not supported"
       out := drop; continue
     if d == ".globl" || d == ".global" || d == ".type" then
       if seenEntry then
         throw s!"include_asm: {at_}: `{d}` is only allowed before the entry label"
-      let sym := ((args.splitOn ",").headD "").trimAscii.toString
-      if d == ".type" && (args.splitOn ",").map (·.trimAscii.toString) != [sym, "@function"] then
+      let ops := (args.splitOn ",").map (·.trimAscii.toString)
+      let sym := ops.headD ""
+      if d == ".type" && ops != [sym, "@function"] then
         throw s!"include_asm: {at_}: only `.type S,@function` is supported"
+      if d != ".type" && ops.length != 1 then
+        throw s!"include_asm: {at_}: `{d}` must name exactly one symbol, the entry label"
       named := named.push (sym, code, n)
       out := drop; continue
     if d == ".size" then
       unless seenEntry do throw s!"include_asm: {at_}: `.size` must follow the routine"
-      let sym := ((args.splitOn ",").headD "").trimAscii.toString
-      named := named.push (sym, code, n)
+      let ops := (args.splitOn ",").map (·.trimAscii.toString)
+      unless ops.length == 2 do
+        throw s!"include_asm: {at_}: only `.size S, <expression>` is supported"
+      named := named.push (ops.headD "", code, n)
       inTrailer := true
       out := drop; continue
     throw s!"include_asm: {at_}: the directive `{d}` is not supported"
@@ -152,7 +211,7 @@ meta def filterDirectives (file : String) (content : String) : Except String Str
   return "\n".intercalate out.toList
 
 /-- The Kraken x64 program in `file.s` (relative to the current Lean file), read through the
-directive table above. -/
+directive table above, with its provenance (`includedAsm`). -/
 elab "include_asm " path:str : term => do
   let dir := (System.FilePath.mk (← getFileName)).parent.getD "."
   let file := dir / path.getString
@@ -164,11 +223,10 @@ elab "include_asm " path:str : term => do
   let text ← match filterDirectives path.getString content with
     | .ok t => pure t
     | .error e => throwErrorAt path e
-  if let some decl ← getDeclName? then
-    let input : Manifest.Input :=
-      { module := (← getEnv).mainModule, path := path.getString,
-        sha256 := Sha256.hexDigest bytes }
-    modifyEnv (includeExt.addEntry · { decl, input })
-  withRef path <| Kraken.X64.Parser.elabX64 text
+  let input : Manifest.Input :=
+    { module := (← getEnv).mainModule, path := path.getString,
+      sha256 := Sha256.hexDigest bytes }
+  let lit ← withRef path <| Kraken.X64.Parser.elabX64 text
+  return mkApp2 (mkConst ``includedAsm) (mkStrLit input.toJson.compress) lit
 
 end AsmExternal
