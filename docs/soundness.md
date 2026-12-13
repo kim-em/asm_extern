@@ -48,10 +48,13 @@ with `sorry` proofs. Unmarked snippets are specifications that have not been ela
 `S`. Consider a final ELF executable or shared library built by Lake in the supported
 configuration (§3.4), whose image check passed (§9.3). Then:
 
-> the bytes at `S` in that image are the checked routine, and **every execution of the routine,
-> entered through a native transfer to `S` that meets the call profile (B1–B13, §3.3), runs to its
-> first `ret`, returns to the caller's continuation, and leaves in `rax` the representation of
-> `P` applied to the arguments it was entered with**, under the trusted-base rows of §14.
+> if the routine's section `.text.S` is retained in the image (not garbage-collected, §9.3), the
+> bytes at `S` are the checked routine, and **every execution of the routine, entered through a
+> native transfer to `S` that meets the call profile (B1–B13, §3.3), with a return address outside
+> the routine's section `[S, S + size)`, runs to its first `ret`, returns to the caller's
+> continuation, and leaves in `rax` the representation of `P` applied to the arguments it was
+> entered with**, under the trusted-base rows of §14. A routine whose section was discarded has no
+> bytes in the image, and the image check requires that nothing references it.
 
 The guarantee is about transfers to `S`. It does **not** claim that every source-level call of
 `foo` executes `S`. Which Lean calls compile to a transfer to `S` is Lean compiler behaviour:
@@ -188,11 +191,15 @@ Consequences that matter for soundness:
   return address is external: it follows a `call` in the caller's code, and the routine contains
   no `call` and is the whole of its section (§9.1). For an external `ra`, every PC reached before
   the first `ret` is an instruction address of the routine, so differs from `ra`. After the first
-  `ret` the PC is `ra`, which has no directives, so Kraken stutters there with the state unchanged
-  (`Semantics.lean:980`). So every path's final state is the state immediately after the first
+  `ret` the PC is `ra`. If `ra` is not an address of the program, it has no directives, and Kraken
+  stutters there with the state unchanged (`Semantics.lean:980`). The one external address that
+  *is* an address of the program is `S + size`, which carries the trailing labels (§6.1): there
+  the directive list is those zero-size labels, which Kraken passes through to the empty list, so
+  it stutters too. The stuttering lemma must cover both cases. So every path's final state is the state immediately after the first
   `ret`, and it satisfies the postcondition. Termination comes from `Implements` itself (`admits`
-  alone allows an internal loop). The proof of this, from the §7 lemmas and a stuttering lemma for
-  addresses outside the program, is an obligation of PR 1c.
+  alone allows an internal loop). The proof of this, from the §7 lemmas and the stuttering lemma
+  (for addresses outside the program and for `S + size` with trailing labels), is an obligation of
+  PR 1c.
 - MXCSR and the x87 control word are not part of Kraken's `MachineData`
   (`X64/Semantics.lean:220-226`), so `Ret` says nothing about them. The integer profile preserves
   them syntactically (§6: no admitted instruction writes either), which is a CPU fact in the
@@ -328,7 +335,7 @@ consists of. The manual lists them with the same numbers.
 | # | Fact | Source |
 |---|---|---|
 | B1 | On entry, `(rsp + 8) % 16 = 0` | psABI §3.2.2. Lean's C is compiled by a psABI-conforming C compiler, and the runtime's thread stacks are aligned |
-| B2 | On entry, the 8 bytes at `rsp` hold a return address `ra`. Transferring control to `ra` with `rsp + 8`, and with the registers of B8 preserved, resumes the logical caller's continuation. This holds for a `call` and for a tail call (`jmp S`), where the slot holds the tail-calling function's own return address | psABI §3.2. The C compiler may emit either form for a call to an `extern` function (`EmitC.lean:640-663`); the review observed a tail `jmp` |
+| B2 | On entry, the 8 bytes at `rsp` hold a return address `ra`. Transferring control to `ra` with `rsp + 8`, and with the registers of B8 preserved, resumes the logical caller's continuation. This holds for a `call` and for a tail call (`jmp S`), where the slot holds the tail-calling function's own return address. `ra` lies outside the routine's section `[S, S + size)` (§2.2) | psABI §3.2. The C compiler may emit either form for a call to an `extern` function (`EmitC.lean:640-663`); the review observed a tail `jmp`. A return address follows a `call` in the caller's code, and the routine contains no `call` (§6.2) and is the whole of its section (§9.1) |
 | B3 | On entry, DF is clear, and the caller expects it clear on return | psABI §3.2.1, *Registers* ("The direction flag DF … must be clear … on function entry and return") |
 | B4a | *(ABI)* The 128 bytes `[rsp − 128, rsp)` are not modified by signal handlers or other asynchronous code of the same thread, and the caller keeps no live data below its own `rsp` across the call | psABI §3.2.2, red zone. A caller's red zone is dead at a call, since the callee may clobber it |
 | B4b | *(environment)* Those 128 bytes are mapped and writable, and no other thread reads or writes them while the routine runs | the runtime's stacks (main thread and Lean task threads), and the absence of cross-thread stack sharing |
@@ -371,17 +378,22 @@ package and, in the image check, for every package that contributes an object to
 
   Anything else is an error naming the option and the package. Calling-convention options
   (`-mabi=ms`, `-m32`, `-mregparm`, `-ffixed-*`, …) are rejected along with everything else.
-- **The caller objects are the ones checked.** Lake traces `moreLeancArgs` for a module's C
-  object but passes `weakLeancArgs` untraced (`Build/Common.lean:874-885`). So a `.c.o` built
-  earlier under a different weak option is reused after the option is removed, and the check
-  above, which sees only the current options, would pass. Image-checked status therefore requires
-  that every C object consumed by the link was compiled in the checked configuration:
-  `lake run asm_extern_imagecheck` removes the contributing modules' `.c.o` files and their
-  traces, rebuilds them, records the effective compiler arguments and the resulting object hashes,
-  and checks through the link map (§9.3) that the link consumed exactly those objects. The facet
-  adds the same effective arguments, with `-dumpmachine`, to its own trace. A fixture builds a
-  caller with `weakLeancArgs := #["-mabi=ms"]`, removes the option, and runs the image check: the
-  caller is rebuilt and the result is correct.
+- **Link flags at every level.** Lake also takes link arguments on each `lean_lib` and
+  `lean_exe` (`moreLinkArgs`, `weakLinkArgs`), besides the package's. For every library and
+  executable that contributes to the image, all of them are empty. (No link option is
+  allowlisted in milestone 1.)
+- **The checked link invocation (PR 1f).** Lake traces `moreLeancArgs` for a module's C object but
+  passes `weakLeancArgs` untraced (`Build/Common.lean:874-885`), and an artifact cache can restore
+  objects built elsewhere. So the current options alone say nothing about the objects actually
+  linked. Image-checked status is therefore bound to one checked link invocation:
+  `lake run asm_extern_imagecheck` performs the link itself, with Lake's link command and the
+  checked (empty) flag lists, records the exact command line, and records the hash of every input
+  it consumed: each caller C object, each facet `ld -r` aggregate, and every archive. For each
+  caller C object, it compiles the module's C file again with `leanc` and the checked arguments,
+  and requires the result to be byte-identical to the object that was linked. (This relies on `leanc` being deterministic for the same input and arguments; if it is not, the check fails closed.) For each aggregate,
+  it requires the hash recorded by the facet (§8.3). An object restored from a cache, or built
+  under different options, is caught by these hashes; nothing is deleted. The facet also adds the
+  effective compiler arguments, with `-dumpmachine`, to its own trace.
 
 In the review, the same four-argument C prototype compiled with GCC under SysV and under
 `-mabi=ms` put its first argument in `edi` and `ecx` respectively, so this is not hypothetical. The cross-target fixture
@@ -648,8 +660,10 @@ manifest reader (§8.2) uses the same `unreifyProgram` on the certificate's type
   `sorryAx`, `Lean.ofReduceBool`, `Lean.trustCompiler` and the auxiliary axioms that rc2's
   `native_decide` creates (named `<decl>._native.native_decide.ax_1_1`, `Meta/Native.lean:73-87`).
 - **What replay removes, and only that.** A contributing `.olean` may contain a declaration
-  that was never kernel-checked (§5.1). Replay re-runs kernel type checking on every such
-  declaration that a certificate depends on. That is its whole claim. It does not authenticate the
+  that was never kernel-checked (§5.1). Replay re-runs the kernel's checks on every declaration
+  that a certificate depends on, outside the pinned modules. A declaration that skipped its check
+  and is ill-typed is rejected. One that skipped its check but is well-typed passes, which is
+  harmless: it is then exactly what a check would have accepted. That is its whole claim. It does not authenticate the
   *meaning* of the statement: a module that defines its own, well-typed `Certified` or `Implements`
   under the expected name would replay without complaint in an empty environment. So replay
   starts from the pinned trusted modules instead of from nothing.
@@ -669,8 +683,11 @@ manifest reader (§8.2) uses the same `unreifyProgram` on the certificate's type
      requires that the only axioms are `propext`, `Classical.choice` and `Quot.sound`, as declared
      in the base environment.
   5. It writes a replay record: the inventory's certificate names, the hash of each certificate's
-     type, and the module's `.olean` part hashes. Replay-checked status (§1) belongs to an image
-     only when the image check finds that record for exactly that image's inventory (PR 1f).
+     type, and the hashes of every `.olean` part it imported, transitively, including the pinned
+     modules'. Replay-checked status (§1) belongs to an image only when the image check (PR 1f)
+     finds a record whose inventory is exactly that image's, whose `.olean` hashes are exactly
+     those of the build that produced the image's facet objects, and it then records the final
+     ELF's digest with the record.
 
   It runs in CI for every test module, and downstream as `lake run asm_extern_replay`.
 - **Evidence so far.** [elaborated, as scratch scripts, one process per root: the closure of a
@@ -1020,8 +1037,8 @@ end IntProfile
 ```
 
 **What is proved** (in the scratch project, no `sorry`):
-- the closed form `Quiet` for every admitted non-`ret` row except `div`/`idiv`, `shld`/`shrd` and
-  `btc`, each under exactly the operand premises `admits` imposes: `mov` and the binary operations
+- the closed form `Quiet` for every admitted non-`ret` row except `div`/`idiv`, `shld`/`shrd`,
+  `btc` and the full-width immediate `mov`, each under exactly the operand premises `admits` imposes: `mov` and the binary operations
   `add`, `sub`, `adc`, `sbb`, `and`, `or`, `xor` (reg destination, reg or imm source, any width),
   `cmp`, `test`, `setcc`, `inc`, `dec`, `neg`, `not`, `cmovcc`, `movzx`, `movsx`, `lea` (any
   width), `jmp` (the admitted form), `jcc`, `jrcxz`, `cld`, `nop 1`, `mul`, `imul1`, `shl`, `shr`,
@@ -1040,6 +1057,9 @@ end IntProfile
 - `div`/`idiv` (the kernel reports "deep recursion detected" on the direct `simp` proof; the plan
   is to split on the divide-error branch first), `shld`/`shrd` (`simp` leaves goals open) and
   `btc` (not attempted);
+- the full-width immediate `mov` at 64 bits (`movq $2147483648, %rax`, emitted as `movabsq`).
+  `admits` accepts it through its first `mov` clause, but the proved binary-operation lemma
+  assumes `src`, which limits a 64-bit immediate to imm32, so this case is not yet covered;
 - lifting the closed-form lemmas to steps. `Implements` runs `step1`, and Kraken's
   `eventually_of_interp` (`X64/OmniSemantics.lean:67-90`) already reduces a `step1` at a
   positive-size instruction, after its zero-size prefix of labels, to exactly the closed tree
@@ -1364,8 +1384,8 @@ relocation. `movq $-1, %rdx` became `48 c7 c2 ff ff ff ff`, and `$81985529216486
 
 `asm_extern_imagecheck <elf> <inventory…>` is an executable of this package. It runs as a build
 step wherever the final-image guarantee is claimed: on every test executable and shared library
-in CI, and downstream through `lake run asm_extern_imagecheck <target>…`, which rebuilds the
-contributing C objects (§3.4), builds the named executables and shared libraries, and checks them.
+in CI, and downstream through `lake run asm_extern_imagecheck <target>…`, which performs the
+checked link invocation of §3.4 for the named executables and shared libraries, and checks them.
 A build that did not run it is *object-checked* (§1), and the manual says so. Inputs are the ELF,
 the inventories, expected-object records and evidence files of every library linked in (§8.3),
 and the link map (`-Wl,-Map`, which the script adds). The image must have a `.symtab`; a stripped
@@ -1719,7 +1739,7 @@ check"):
 | configuration | *(build)* `backend := .llvm` | `asm_extern: the LLVM backend is not supported (C backend only)` |
 | | *(build)* `weakLeancArgs := #["-mabi=ms"]` | `asm_extern: `weakLeancArgs` must be empty (package `P` has `-mabi=ms`)` |
 | | *(build)* `moreLeancArgs := #["-Dasm_extern_foo=other"]`; `moreLinkArgs := #["-Wl,--wrap=asm_extern_foo"]` | `asm_extern: C compiler option `-D…` is not allowed` / `asm_extern: `moreLinkArgs` must be empty` |
-| | *(build)* incompatible→clean: build a caller with `weakLeancArgs := #["-mabi=ms"]`, remove the option, run `lake run asm_extern_imagecheck` | the caller's `.c.o` is rebuilt, its hash is recorded, and the program's output is correct |
+| | *(build, PR 1f)* incompatible→clean: build a caller with `weakLeancArgs := #["-mabi=ms"]`, remove the option, keep the stale `.c.o`, run `lake run asm_extern_imagecheck` | `imagecheck: caller object `Foo.c.o` does not match its checked recompilation`; after `lake build` recompiles it, the check passes and the output is correct |
 | | *(build)* a cross-target configuration (`LEAN_CC` targeting `aarch64-linux-gnu`) | `asm_extern: target `aarch64-unknown-linux-gnu` is not supported (x86-64 Linux LP64 SysV, C backend only)` |
 | facet | *(build)* private and public declarations, cache hit, transitive import, shared library | build and run, image check passes |
 | non-vacuity | every accepted fixture | `Certified.exists_run foo._asm_verified ra` elaborates, giving the `Eventually` run, not just the precondition |
@@ -1737,11 +1757,11 @@ The rows of PLAN.md's table that milestone 1 makes true, and the rows it adds or
 | The Lean kernel | checks every generated declaration (forced, §5.1), and, for replay-checked builds, re-checks the non-pinned part of each certificate's closure against the pinned modules (§5.5) |
 | Lean's compiler, including its call-site substitutions | **stated explicitly.** Which source-level calls of `foo` compile to a transfer to `S` (`@[csimp]`, `@[implemented_by]` and `@[extern]` anywhere, specialisation, inlining) is trusted, exactly as for all compiled Lean code. The guarantee is about transfers to `S` (§1) |
 | Provenance of `.olean` files, native plugins and compiler extensions | **new.** For object- and image-checked builds: every contributing `.olean` was produced by an unmodified Lean with kernel checking on, and no plugin, `--load-dynlib` library or compiler extension loaded during elaboration altered the environment or the elaborator. For replay-checked builds, the first part is reduced to the pinned modules (`Init`, `Std`, `Lean`, `Kraken`, `AsmExternal` as built from their pinned revisions); for every other module in a certificate's closure, a skipped kernel check is detected. The second part remains, insofar as it could change what the reader or the replay reads |
-| Process integrity during `evalExpr` | **new.** Compiled code that the freeze evaluates (§5.1, step 2) does not corrupt the elaborating process. A wrong *value* is caught by the kernel; a corrupted process could store a declaration that was never checked, which replay detects |
+| Process integrity during `evalExpr` | **new.** Compiled code that the freeze evaluates (§5.1, step 2) does not corrupt the elaborating process. A wrong *value* is caught by the kernel; a corrupted process could store a declaration that was never checked; replay re-runs the check, and rejects it if it is ill-typed |
 | Compiled code of Init, Std, Lean and Kraken | only evaluates `prog` once. The kernel checks `prog = literal`, so a wrong value fails the build |
 | Our emitter and GNU `as` agree with Kraken's reading | the emitter covers only §6.2. The object check decodes with LLVM and compares the comparison representation of §9.2 with the certified literal. The representation's immediate rule is proved against Kraken (`imm_interp_congr`) |
 | The assembler, linker and loader place code as laid out | one section per routine, hidden binding, the image check (§9.3, §9.4) |
-| Our own checkers | the attribute, `Freeze.lean`'s `unreifyProgram`, the facet, `asm_extern_read` (its certificate-type reconstruction, axiom walk and decoding), `asm_extern_objcheck`, `asm_extern_imagecheck` (including the link-map and C-object rebuild of §3.4), `asm_extern_replay`. The subset check is *not* in this row: it is kernel-checked, and its meaning is tied to Kraken by §7's lemmas |
+| Our own checkers | the attribute, `Freeze.lean`'s `unreifyProgram`, the facet, `asm_extern_read` (its certificate-type reconstruction, axiom walk and decoding), `asm_extern_objcheck`, `asm_extern_imagecheck` (including the checked link invocation and caller-object recompilation of §3.4), `asm_extern_replay`. The subset check is *not* in this row: it is kernel-checked, and its meaning is tied to Kraken by §7's lemmas |
 | LLVM's decoder and the ISA documentation agree with hardware for the admitted rows | the per-row citations of §6.2 |
 | A native transfer to `S` meets `SysV.Call` | B1–B13 of §3.3, within the supported configuration of §3.4 |
 | The stack budget `d ≤ 128` lies in the red zone | B4a, B4b |
@@ -1761,7 +1781,7 @@ must discharge it (§17). None is left to "later".
 | the existing attribute's `Implements` matcher | update it for the new `stack` argument | 1a |
 | hand-written reifier and decoder (§5.2) | write them, with the `unreify ∘ reify = id` test; the full freeze, with the `entry` conjunct, against this repository's `AsmExternal` | 1b |
 | replay (§5.5) | base environment of pinned modules, conflict check, closure axiom walk, replay record, multi-module CI fixture with one subprocess per module | 1b (logical replay); binding the record to an image's inventory: 1f |
-| access rule (§7) | `div`/`idiv`, `shld`/`shrd`, `btc`; lifting through `eventually_of_interp`; the dispatcher; the stuttering lemma; the induction to the first `ret`; the external-`ra` boundary (§2.2) | 1c |
+| access rule (§7) | `div`/`idiv`, `shld`/`shrd`, `btc`; the full-width immediate `mov`; lifting through `eventually_of_interp`; the dispatcher; the stuttering lemma; the induction to the first `ret`; the external-`ra` boundary (§2.2) | 1c |
 | per-row ISA citations and the edge-case corpus (§6.2) | write them | 1c (citations); the difftest corpus, with milestone 4's difftest |
 | Q16: 32-bit zero-count shifts | if a citation settles the destination write in Kraken's favour, return `%cl` counts at 32 bits; otherwise they stay out | 1c |
 | Q17: `xchg` | stays out of milestone 1; returning it needs a Kraken operand-order lemma | a later profile revision |
@@ -1770,7 +1790,9 @@ must discharge it (§17). None is left to "later".
 | reader (§8.2–8.3) | the correspondence, proof-policy and prototype checks; module-format part selection; the private-declaration fixture; the forbidden-axiom triple | 1e |
 | Q19: reader cost | measure the per-library import on the test library and the examples; record it in the manual | 1e |
 | Q8: tracking granularity | keep library `needs`; no per-module mechanism exists in rc2 | 1e (documented in the manual) |
-| configuration (§3.4) | the exact allowlists, the C-object rebuild, the incompatible→clean fixture | 1e (checks), 1f (rebuild in the image check) |
+| configuration (§3.4) | the exact allowlists and their fixtures | 1e |
+| checked link invocation (§3.4) | the link performed by the image check, input hashes, recompiled caller objects, the incompatible→clean fixture | 1f |
+| replay binding (§5.5) | match the record's inventory and transitive `.olean` hashes to the image's build; record the ELF digest | 1f |
 | image check, binding, CET (§9.3–9.5) | all of it, including the SHSTK note | 1f |
 | Q18: an independent kernel for replay | not part of milestone 1 | — |
 
@@ -1827,5 +1849,5 @@ column. The milestone-1 guarantee of §1 is claimed only after 1f.
 | **1b. Freeze, subset, certificate, logical replay** | the hand-written reifier and decoder (§5.2); `_asm_frozen`, `_asm_subset`, `_asm_layout`; `Certified` and `_asm_verified` with forced kernel checking and the certificate axiom audit; the `IntProfile` subset (§6) and its fixtures, including 2a and 2b (this PR is where a duplicate label is rejected); the freeze unit tests (§5.6); `asm_extern_replay` against the pinned modules, with its CI job | `_asm_verified` is a kernel-checked theorem about the literal (a model theorem), and its closure replays against the pinned modules. The old emitter and facet still produce the native artifact, so no object-checked status |
 | **1c. Access and first-return proofs** | every `Quiet` lemma including `div`/`idiv`, `shld`/`shrd`, `btc`; `ret_of_call`; the dispatcher; lifting through `eventually_of_interp`; the stuttering lemma; the induction to the first `ret` and the external-`ra` boundary (§2.2, §7); the per-row ISA citations; Q16 | In the model, every execution of an admitted, certified routine from `SysV.Call` with an external `ra` issues no data request before its first `ret`, reads exactly the slot there, and ends in the postcondition. Still no claim about bytes. The SHSTK note is deferred to 1f |
 | **1d. Emitter and standalone object check** | `Emit.lean` with `.hidden` and `.L` labels; `asm_extern_objcheck` with the comparison representation and the physical layout, tested on unit inputs; `imm_interp_congr`; Q13; the source-only emitter-fault fixture and the alias fixtures | The object checker accepts exactly the objects that match a given literal, on unit inputs. No public status: nothing yet ties its input to an audited certificate |
-| **1e. Reader integration, correspondence, configuration** | `asm_extern_read` (§8.2–8.3) replacing the cast, with the proof-policy and prototype checks; module-format part selection; the expected-object records, evidence produced by objcheck after comparison, and the `ld -r` member records; signature checks (§10, all three parts); the configuration checks of §3.4; `include_asm`'s directive table, `inputs`, `extraDepTrace` and the `needs` setup; fixtures 7, 8a–8c, 9a–9b, the correspondence rows (joint fault, prototype mismatch, missing pair, reserved prefix, forbidden-axiom triple), the reader rows and the configuration rows | **Object-checked**: the facet's object for each routine matches the literal of a certificate that passed the reader's audit, built in the supported configuration |
-| **1f. Image, binding, CET, replay binding** | `asm_extern_imagecheck` and `lake run asm_extern_imagecheck`, with the C-object rebuild, link-map provenance and the ELF checks of §9.3; binding (§9.4) and its fixtures; the SHSTK note with the empty-object, `ld -r` and forced-link tests (§9.5); binding the replay record to an image's inventory; the end-to-end fixture against this repository's `AsmExternal`; the manual's account of the three build levels | **Image-checked**: the guarantee of §1, for images that pass. **Replay-checked** for an image whose exact inventory was replayed against the pinned modules |
+| **1e. Reader integration, correspondence, configuration** | `asm_extern_read` (§8.2–8.3) replacing the cast, with the proof-policy and prototype checks; module-format part selection; the expected-object records, evidence produced by objcheck after comparison, and the `ld -r` member records; signature checks (§10, all three parts); the configuration checks of §3.4; `include_asm`'s directive table, `inputs`, `extraDepTrace` and the `needs` setup; fixtures 7, 8a–8c, 9a–9b, the correspondence rows (joint fault, prototype mismatch, missing pair, reserved prefix, forbidden-axiom triple), the reader rows and the configuration rows other than incompatible→clean | **Object-checked**: the facet's object for each routine matches the literal of a certificate that passed the reader's audit, built in the supported configuration |
+| **1f. Image, binding, CET, replay binding** | `asm_extern_imagecheck` and `lake run asm_extern_imagecheck`, with the checked link invocation (input hashes, recompiled caller objects, the incompatible→clean fixture), link-map provenance and the ELF checks of §9.3; binding (§9.4) and its fixtures; the SHSTK note with the empty-object, `ld -r` and forced-link tests (§9.5); binding the replay record to an image's inventory, transitive `.olean` hashes and ELF digest; the end-to-end fixture against this repository's `AsmExternal`; the manual's account of the three build levels | **Image-checked**: the guarantee of §1, for images that pass. **Replay-checked** for an image whose exact inventory and `.olean` inputs were replayed against the pinned modules |
