@@ -10,8 +10,10 @@ package asm_external where
   testDriver := "asm_extern_demo"
   leanOptions := #[⟨`warningAsError, true⟩]
 
--- TRACKING: AeneasVerif/kraken#359; switch to AeneasVerif main once merged (see DEPENDENCIES.md)
-require Kraken from git "https://github.com/kim-em/kraken" @ "75260379d082e8ceb7d87a13bfc7427e9c615609"
+-- TRACKING: AeneasVerif/kraken#359, #360, #361 and the SSE scalar branch (combined in
+-- `kim-em/kraken` `combined/asm-external-m5`); switch to AeneasVerif main once merged (see
+-- DEPENDENCIES.md)
+require Kraken from git "https://github.com/kim-em/kraken" @ "232d7afc99670d62e124346fbc5650803789fac4"
 
 @[default_target] lean_lib AsmExternal
 
@@ -1173,7 +1175,7 @@ input_dir siphash_sources where
 @[default_target] lean_lib SipHash where
   srcDir := "examples/SipHash"
   roots := #[`SipHash]
-  globs := #[.andSubmodules `SipHash]
+  globs := #[.one `SipHash]
   needs := #[siphash_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]

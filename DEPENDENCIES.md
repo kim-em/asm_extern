@@ -14,15 +14,16 @@ mode, which also fails if the table and the breadcrumbs disagree.
 
 | Dependency | Pinned to | Waiting on | Switch to | Status |
 |---|---|---|---|---|
-| Kraken | `kim-em/kraken` `bump/v4.37.0-rc2` @ `75260379d082e8ceb7d87a13bfc7427e9c615609` | [AeneasVerif/kraken#359](https://github.com/AeneasVerif/kraken/pull/359) | AeneasVerif `main` at the merge commit | in use (`lakefile.lean`) |
-| Kraken SSE scalar | `kim-em/kraken` `x64-sse-scalar` (to be pushed) | upstream PR, to be opened | AeneasVerif `main` | not yet required (milestone 5) |
-| X86Float, module system | `kim-em/lean-x86-float` branch (to be pushed) | PR, to be opened | `main` / a tag | not yet required (milestone 5) |
+| Kraken | `kim-em/kraken` `combined/asm-external-m5` @ `232d7afc99670d62e124346fbc5650803789fac4` | [AeneasVerif/kraken#359](https://github.com/AeneasVerif/kraken/pull/359) (toolchain bump to `v4.37.0-rc2`), [#360](https://github.com/AeneasVerif/kraken/pull/360) (`kstep` on immediate shift counts), [#361](https://github.com/AeneasVerif/kraken/pull/361) (tabs in assembly sources), and the SSE scalar branch `kim-em/kraken` `x64-sse-scalar` @ `c47a25407` (scalar SSE/SSE2 moves, arithmetic, comparisons and conversions; no upstream PR yet) | AeneasVerif `main` at a commit containing all four | in use (`lakefile.lean`) |
+| hardwarefloat (formerly X86Float) | `kim-em/lean-hardware-float` @ `6e4f0bc525ceb0993ae1547918fce7fba4172388` (on `main`; module system, `v4.37.0-rc2`), required by Kraken under its old package name `x86float` | Kraken's SSE scalar branch upstream; then a bump past the rename to `hardwarefloat` (`7af43c2`), in Kraken and here together | a tag of `kim-em/lean-hardware-float` | in use, through Kraken (not required directly: requiring it under both names would install two copies) |
 | Mathlib (`mathlib/`, `examples/`) | `v4.37.0-rc2` tag | — | next toolchain tag | not yet required (milestone 6) |
 | Kraken `kstep` on let-bound literals (immediate shift counts) | `kim-em/kraken` `x64-kstep-shift-count` @ `15a0438e3cf339793ca2367e34a0191f13d76ea9` | [AeneasVerif/kraken#360](https://github.com/AeneasVerif/kraken/pull/360) (draft) | AeneasVerif `main` | not yet depended on |
 | Kraken parser: tabs as spaces | `kim-em/kraken` `x64-parser-tabs` @ `802f4d8ca7708067f79b8123737fc0f9bb849248` | [AeneasVerif/kraken#361](https://github.com/AeneasVerif/kraken/pull/361) (draft) | AeneasVerif `main` | not yet depended on |
 | Kraken parser: `stripDirectivesStrict` | `kim-em/kraken` `parser-strict-directives` @ `5fbc04adc56a0d754cbd4d04fcfb25ae780780cd` | [AeneasVerif/kraken#362](https://github.com/AeneasVerif/kraken/pull/362) (draft) | AeneasVerif `main` | not yet depended on |
 
-Note: the pinned Kraken#359 revision predates some SIMD instruction support that is present in
-AeneasVerif `main` (for example, `vpxor` does not parse). This has no effect on the scalar examples.
+The combined branch is `x64-sse-scalar` (which is based on #359) with #360 and #361 merged in,
+plus one commit that points the `x86float` requirement at the repository's new URL. Note: #359
+predates some SIMD instruction support that is present in AeneasVerif `main` (for example, `vpxor`
+does not parse). This has no effect on the scalar examples.
 
 The Lean toolchain is pinned in `lean-toolchain` to `leanprover/lean4:v4.37.0-rc2`.

@@ -1030,6 +1030,36 @@ def rAvxOperation {w : AvxWidth} : AvxOperation w → Expr
   | .vpermi2q a1 a2 a3 => mkAppN (mkConst ``AvxOperation.vpermi2q) #[(rAvxWidth w), (rAvxRegOrMem a1), (rAvxRegOrMem a2), (rAvxRegOrMem a3)]
   | .vpermi2d a1 a2 a3 => mkAppN (mkConst ``AvxOperation.vpermi2d) #[(rAvxWidth w), (rAvxRegOrMem a1), (rAvxRegOrMem a2), (rAvxRegOrMem a3)]
   | .vinserti64x4 a1 a2 a3 a4 => mkAppN (mkConst ``AvxOperation.vinserti64x4) #[(rAvxWidth w), (rAvxRegOrMem a1), (rAvxRegOrMem a2), (rAvxRegOrMem a3), (rConstExpr a4)]
+  | .movapd a1 a2 => mkAppN (mkConst ``AvxOperation.movapd) #[(rAvxWidth w), (rAvxRegOrMem a1), (rAvxRegOrMem a2)]
+  | .movIn a1 a2 a3 => mkAppN (mkConst ``AvxOperation.movIn) #[(rAvxWidth w), (rWidth a1), (rAvxReg a2), (rRegOrMem a3)]
+  | .movOut a1 a2 a3 => mkAppN (mkConst ``AvxOperation.movOut) #[(rAvxWidth w), (rWidth a1), (rRegOrMem a2), (rAvxReg a3)]
+  | .movq a1 a2 => mkAppN (mkConst ``AvxOperation.movq) #[(rAvxWidth w), (rAvxReg a1), (rAvxReg a2)]
+  | .movss a1 a2 => mkAppN (mkConst ``AvxOperation.movss) #[(rAvxWidth w), (rAvxRegOrMem a1), (rAvxRegOrMem a2)]
+  | .movsd a1 a2 => mkAppN (mkConst ``AvxOperation.movsd) #[(rAvxWidth w), (rAvxRegOrMem a1), (rAvxRegOrMem a2)]
+  | .addss a1 a2 => mkAppN (mkConst ``AvxOperation.addss) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .addsd a1 a2 => mkAppN (mkConst ``AvxOperation.addsd) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .subss a1 a2 => mkAppN (mkConst ``AvxOperation.subss) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .subsd a1 a2 => mkAppN (mkConst ``AvxOperation.subsd) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .mulss a1 a2 => mkAppN (mkConst ``AvxOperation.mulss) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .mulsd a1 a2 => mkAppN (mkConst ``AvxOperation.mulsd) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .divss a1 a2 => mkAppN (mkConst ``AvxOperation.divss) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .divsd a1 a2 => mkAppN (mkConst ``AvxOperation.divsd) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .sqrtss a1 a2 => mkAppN (mkConst ``AvxOperation.sqrtss) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .sqrtsd a1 a2 => mkAppN (mkConst ``AvxOperation.sqrtsd) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .minss a1 a2 => mkAppN (mkConst ``AvxOperation.minss) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .minsd a1 a2 => mkAppN (mkConst ``AvxOperation.minsd) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .maxss a1 a2 => mkAppN (mkConst ``AvxOperation.maxss) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .maxsd a1 a2 => mkAppN (mkConst ``AvxOperation.maxsd) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .cvtss2sd a1 a2 => mkAppN (mkConst ``AvxOperation.cvtss2sd) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .cvtsd2ss a1 a2 => mkAppN (mkConst ``AvxOperation.cvtsd2ss) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .ucomiss a1 a2 => mkAppN (mkConst ``AvxOperation.ucomiss) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .ucomisd a1 a2 => mkAppN (mkConst ``AvxOperation.ucomisd) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .comiss a1 a2 => mkAppN (mkConst ``AvxOperation.comiss) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .comisd a1 a2 => mkAppN (mkConst ``AvxOperation.comisd) #[(rAvxWidth w), (rAvxReg a1), (rAvxRegOrMem a2)]
+  | .cvtsi2ss a1 a2 a3 => mkAppN (mkConst ``AvxOperation.cvtsi2ss) #[(rAvxWidth w), (rWidth a1), (rAvxReg a2), (rRegOrMem a3)]
+  | .cvtsi2sd a1 a2 a3 => mkAppN (mkConst ``AvxOperation.cvtsi2sd) #[(rAvxWidth w), (rWidth a1), (rAvxReg a2), (rRegOrMem a3)]
+  | .cvttss2si a1 a2 a3 => mkAppN (mkConst ``AvxOperation.cvttss2si) #[(rAvxWidth w), (rWidth a1), (rReg a2), (rAvxRegOrMem a3)]
+  | .cvttsd2si a1 a2 a3 => mkAppN (mkConst ``AvxOperation.cvttsd2si) #[(rAvxWidth w), (rWidth a1), (rReg a2), (rAvxRegOrMem a3)]
 
 /-- Decode an `AvxOperation w`, the inverse of `rAvxOperation`. -/
 def uAvxOperation (w : AvxWidth) (e : Expr) : Except String (AvxOperation w) := do
@@ -1247,6 +1277,192 @@ def uAvxOperation (w : AvxWidth) (e : Expr) : Except String (AvxOperation w) := 
     let a3 ← uAvxRegOrMem .W256 e2
     let a4 ← uConstExpr e3
     return .vinserti64x4 a1 a2 a3 a4
+  if c == ``AvxOperation.movapd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.movapd"
+    let a1 ← uAvxRegOrMem w e0
+    let a2 ← uAvxRegOrMem w e1
+    return .movapd a1 a2
+  if c == ``AvxOperation.movIn then
+    let #[ew, e0, e1, e2] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.movIn"
+    let a1 ← uWidth e0
+    let a2 ← uAvxReg w e1
+    let a3 ← uRegOrMem a1 e2
+    return .movIn a1 a2 a3
+  if c == ``AvxOperation.movOut then
+    let #[ew, e0, e1, e2] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.movOut"
+    let a1 ← uWidth e0
+    let a2 ← uRegOrMem a1 e1
+    let a3 ← uAvxReg w e2
+    return .movOut a1 a2 a3
+  if c == ``AvxOperation.movq then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.movq"
+    let a1 ← uAvxReg w e0
+    let a2 ← uAvxReg w e1
+    return .movq a1 a2
+  if c == ``AvxOperation.movss then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.movss"
+    let a1 ← uAvxRegOrMem .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .movss a1 a2
+  if c == ``AvxOperation.movsd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.movsd"
+    let a1 ← uAvxRegOrMem .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .movsd a1 a2
+  if c == ``AvxOperation.addss then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.addss"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .addss a1 a2
+  if c == ``AvxOperation.addsd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.addsd"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .addsd a1 a2
+  if c == ``AvxOperation.subss then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.subss"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .subss a1 a2
+  if c == ``AvxOperation.subsd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.subsd"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .subsd a1 a2
+  if c == ``AvxOperation.mulss then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.mulss"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .mulss a1 a2
+  if c == ``AvxOperation.mulsd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.mulsd"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .mulsd a1 a2
+  if c == ``AvxOperation.divss then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.divss"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .divss a1 a2
+  if c == ``AvxOperation.divsd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.divsd"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .divsd a1 a2
+  if c == ``AvxOperation.sqrtss then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.sqrtss"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .sqrtss a1 a2
+  if c == ``AvxOperation.sqrtsd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.sqrtsd"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .sqrtsd a1 a2
+  if c == ``AvxOperation.minss then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.minss"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .minss a1 a2
+  if c == ``AvxOperation.minsd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.minsd"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .minsd a1 a2
+  if c == ``AvxOperation.maxss then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.maxss"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .maxss a1 a2
+  if c == ``AvxOperation.maxsd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.maxsd"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .maxsd a1 a2
+  if c == ``AvxOperation.cvtss2sd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.cvtss2sd"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .cvtss2sd a1 a2
+  if c == ``AvxOperation.cvtsd2ss then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.cvtsd2ss"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .cvtsd2ss a1 a2
+  if c == ``AvxOperation.ucomiss then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.ucomiss"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .ucomiss a1 a2
+  if c == ``AvxOperation.ucomisd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.ucomisd"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .ucomisd a1 a2
+  if c == ``AvxOperation.comiss then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.comiss"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .comiss a1 a2
+  if c == ``AvxOperation.comisd then
+    let #[ew, e0, e1] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.comisd"
+    let a1 ← uAvxReg .W128 e0
+    let a2 ← uAvxRegOrMem .W128 e1
+    return .comisd a1 a2
+  if c == ``AvxOperation.cvtsi2ss then
+    let #[ew, e0, e1, e2] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.cvtsi2ss"
+    let a1 ← uWidth e0
+    let a2 ← uAvxReg .W128 e1
+    let a3 ← uRegOrMem a1 e2
+    return .cvtsi2ss a1 a2 a3
+  if c == ``AvxOperation.cvtsi2sd then
+    let #[ew, e0, e1, e2] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.cvtsi2sd"
+    let a1 ← uWidth e0
+    let a2 ← uAvxReg .W128 e1
+    let a3 ← uRegOrMem a1 e2
+    return .cvtsi2sd a1 a2 a3
+  if c == ``AvxOperation.cvttss2si then
+    let #[ew, e0, e1, e2] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.cvttss2si"
+    let a1 ← uWidth e0
+    let a2 ← uReg a1 e1
+    let a3 ← uAvxRegOrMem .W128 e2
+    return .cvttss2si a1 a2 a3
+  if c == ``AvxOperation.cvttsd2si then
+    let #[ew, e0, e1, e2] := args | arity c args.size
+    checkEq ew (rAvxWidth w) "AvxOperation.cvttsd2si"
+    let a1 ← uWidth e0
+    let a2 ← uReg a1 e1
+    let a3 ← uAvxRegOrMem .W128 e2
+    return .cvttsd2si a1 a2 a3
   throw s!"expected an `AvxOperation` constructor, found `{c}`"
 
 
