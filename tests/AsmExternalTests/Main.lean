@@ -11,6 +11,9 @@ import AsmExternalTests.Errors
 import AsmExternalTests.Stack
 import AsmExternalTests.Access
 import AsmExternalTests.ObjCheck
+import AsmExternalTests.Subset
+import AsmExternalTests.Freeze
+import AsmExternalTests.RoundTrip
 
 /-! # Runs the linked assembly and checks its results
 
@@ -47,6 +50,10 @@ def main : IO UInt32 := do
   check "inc128 0xFFFFFFFFFFFFFFFF" (Stack.inc128 0xFFFFFFFFFFFFFFFF) 0
   let objFailures ← AsmExternalTests.ObjCheck.run
   failures.modify (· + objFailures)
+  check "ident 0x8000000000000001" (Subset.ident 0x8000000000000001) 0x8000000000000001
+  check "clangIdent 7" (Subset.clangIdent 7) 7
+  check "computedIdent 0xFFFFFFFFFFFFFFFF" (Subset.computedIdent 0xFFFFFFFFFFFFFFFF)
+    0xFFFFFFFFFFFFFFFF
   let n ← failures.get
   if n == 0 then
     IO.println "all checks passed"

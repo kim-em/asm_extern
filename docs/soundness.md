@@ -828,13 +828,25 @@ def isRet : Directive → Bool | .instr (.regular .W64 .W64 .ret) => true | _ =>
 def trailingLabels (p : Program) : List Kraken.Label :=
   Kraken.Program.labels (p.reverse.takeWhile isLabel)
 
+/-- Labels are printed into assembler source verbatim, so they must be plain identifiers:
+`[A-Za-z_][A-Za-z0-9_]*`, or `.L[A-Za-z0-9_]+` (as clang emits). -/
+def labelChar (c : Char) : Bool :=
+  ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z') || ('0' ≤ c && c ≤ '9') || c == '_'
+
+def labelOk (l : Kraken.Label) : Bool :=
+  match l.toList with
+  | '.' :: 'L' :: c :: cs => (c :: cs).all labelChar
+  | c :: cs => (labelChar c && !('0' ≤ c && c ≤ '9')) && cs.all labelChar
+  | [] => false
+
 def admits (p : Program) (entry : Kraken.Label) : Bool :=
   p.head? == some (.label entry) &&                              -- entry is the first directive
   ((p.reverse.dropWhile isLabel).head?.map isRet).getD false &&  -- the last instruction is `ret`
   (trailingLabels p).all (· ∉ p.usedLabels) &&                    -- nothing jumps past it
   p.all directive &&
   p.usedLabels.all (· ∈ Kraken.Program.labels p) &&               -- closed
-  (Kraken.Program.labels p).Nodup
+  ((Kraken.Program.labels p).Nodup &&
+    (Kraken.Program.labels p).all labelOk)                        -- printable as identifiers
 
 end IntProfile
 ```
