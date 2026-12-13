@@ -124,7 +124,7 @@ it against `lit`. -/
 def wrap (sym body : String) : String :=
   s!"\t.section\t.text.{sym},\"ax\",@progbits\n\t.p2align\t4\n\t.globl\t{sym}\n\t.hidden\t{sym}\n\
     \t.type\t{sym},@function\n{sym}:\n{body}.L{sym}_end:\n\t.size\t{sym}, .L{sym}_end-{sym}\n\
-    \t.section\t.note.GNU-stack,\"\",@progbits\n"
+    \t.section\t.note.GNU-stack,\"\",@progbits\n" ++ Emit.shstkNote
 
 def caseSource (c : Ctx) (name : String) (body : String) (lit : Program) (v : Verdict) :
     IO Unit := do
@@ -340,8 +340,18 @@ def runCases (c : Ctx) : IO Unit := do
     (edit := replace "\tret\n" "\t.globl\tother\nother:\n\tret\n")
   caseEmit c "extra_section" nopRet (.reject "unexpected section `.data.x`")
     (edit := replace "\t.section\t.note.GNU-stack" "\t.section\t.data.x,\"aw\"\n\t.byte\t1\n\t.section\t.note.GNU-stack")
-  caseEmit c "property_note" nopRet (.reject "unexpected section `.note.gnu.property`")
+  -- The SHSTK property note (§9.5): exactly the emitter's 32 bytes. `as` would add its own
+  -- `ISA_1_USED` property under `-mx86-used-note=yes`; an IBT bit, or no note at all, is rejected.
+  caseEmit c "property_note" nopRet
+    (.reject "section `.note.gnu.property` is not exactly the SHSTK property note")
     (flags := #["--64", "-mx86-used-note=yes", "--fatal-warnings"])
+  caseEmit c "property_note_ibt" nopRet
+    (.reject "section `.note.gnu.property` is not exactly the SHSTK property note")
+    (edit := replace "\t.long\t0xc0000002\n\t.long\t4\n\t.long\t2\n"
+      "\t.long\t0xc0000002\n\t.long\t4\n\t.long\t3\n")
+  caseEmit c "property_note_missing" nopRet
+    (.reject "the object must have exactly one section `.note.gnu.property`")
+    (edit := replace Emit.shstkNote "")
   caseEmit c "alignment_8" nopRet (.reject "is 8, not 16")
     (edit := replace ".p2align\t4" ".p2align\t3")
   caseEmit c "section_flags" nopRet (.reject "section `.text.asm_extern_section_flags` does not have the expected type, flags")

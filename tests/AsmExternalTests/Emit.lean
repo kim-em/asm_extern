@@ -36,7 +36,7 @@ l1:
 .Lfunc_end0:⸩
 
 /--
-info: # asm_extern emitter 1: `double` in module `Demo.Double`. Generated; do not edit.
+info: # asm_extern emitter 2: `double` in module `Demo.Double`. Generated; do not edit.
 	.section	.text.asm_extern_double,"ax",@progbits
 	.p2align	4
 	.globl	asm_extern_double
@@ -60,6 +60,16 @@ asm_extern_double:
 .Lasm_extern_double_end:
 	.size	asm_extern_double, .Lasm_extern_double_end-asm_extern_double
 	.section	.note.GNU-stack,"",@progbits
+	.section	.note.gnu.property,"a",@note
+	.p2align	3
+	.long	4
+	.long	16
+	.long	5
+	.asciz	"GNU"
+	.long	0xc0000002
+	.long	4
+	.long	2
+	.p2align	3
 -/
 #guard_msgs in
 #eval display (emit "asm_extern_double" "double" "Demo.Double" double "double")
@@ -72,7 +82,7 @@ memcpy:
   ret⸩
 
 /--
-info: # asm_extern emitter 1: `f` in module `M`. Generated; do not edit.
+info: # asm_extern emitter 2: `f` in module `M`. Generated; do not edit.
 	.section	.text.asm_extern_f,"ax",@progbits
 	.p2align	4
 	.globl	asm_extern_f
@@ -86,13 +96,23 @@ asm_extern_f:
 .Lasm_extern_f_end:
 	.size	asm_extern_f, .Lasm_extern_f_end-asm_extern_f
 	.section	.note.GNU-stack,"",@progbits
+	.section	.note.gnu.property,"a",@note
+	.p2align	3
+	.long	4
+	.long	16
+	.long	5
+	.asciz	"GNU"
+	.long	0xc0000002
+	.long	4
+	.long	2
+	.p2align	3
 -/
 #guard_msgs in
 #eval display (emit "asm_extern_f" "f" "M" memcpyLabel "f")
 
 -- Names in the header cannot end the comment line.
 /--
-info: # asm_extern emitter 1: `a?.section evil` in module `M`. Generated; do not edit.
+info: # asm_extern emitter 2: `a?.section evil` in module `M`. Generated; do not edit.
 -/
 #guard_msgs in
 #eval display ((emit "asm_extern_f" "a\n.section evil" "M" memcpyLabel "f").map

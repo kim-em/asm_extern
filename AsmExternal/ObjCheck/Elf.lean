@@ -19,11 +19,12 @@ for the object of routine `S`, and checks:
    info, entry size): the null section at index 0; `.text.S` (`SHT_PROGBITS`, flags exactly
    `SHF_ALLOC | SHF_EXECINSTR`, alignment 16); empty `.text` (`SHT_PROGBITS`, `AX`), `.data`
    (`SHT_PROGBITS`, `WA`) and `.bss` (`SHT_NOBITS`, `WA`), which `as` always creates;
-   `.note.GNU-stack` (empty, no flags); `.symtab` (`SHT_SYMTAB`, no flags, linked to `.strtab`, two
+   `.note.GNU-stack` (empty, no flags); `.note.gnu.property` (`SHT_NOTE`, `SHF_ALLOC`, alignment 8),
+   whose 32 bytes are exactly the SHSTK property note of §9.5 (`shstkNoteBytes`); `.symtab` (`SHT_SYMTAB`, no flags, linked to `.strtab`, two
    24-byte entries, one local); `.strtab` and `.shstrtab` (`SHT_STRTAB`, no flags), with
    `.shstrtab` the header's section-name table. The header's section count matches, and there are
-   no program headers. In particular there is no relocation section, no `.eh_frame` and no
-   `.note.gnu.property`;
+   no program headers. In particular there is no relocation section, no `.eh_frame`, and no
+   other property than SHSTK (no IBT, no `ISA_1_USED`);
 3. besides the null symbol, the only symbol is `S`: `STB_GLOBAL`, `STT_FUNC`, `STV_HIDDEN`, in
    `.text.S`, value 0, size equal to the section's;
 4. there are no relocations: an ELF object keeps relocations only in `SHT_REL`/`SHT_RELA` sections,
@@ -39,6 +40,14 @@ open Lean
 public section
 
 namespace AsmExternal.ObjCheck
+
+/-- The bytes of the `.note.gnu.property` section that the emitter writes (`Emit.shstkNote`): an
+`NT_GNU_PROPERTY_TYPE_0` note (`namesz` 4, `descsz` 16, type 5, `GNU\0`) holding one property,
+`GNU_PROPERTY_X86_FEATURE_1_AND` (`0xc0000002`, size 4) with value `SHSTK` (2), and 4 bytes of
+padding to the 8-byte alignment. -/
+def shstkNoteBytes : ByteArray :=
+  ⟨#[4, 0, 0, 0, 16, 0, 0, 0, 5, 0, 0, 0, 0x47, 0x4e, 0x55, 0,
+     2, 0, 0, 0xc0, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]⟩
 
 private def field (j : Json) (k : String) : Except String Json :=
   (j.getObjVal? k).mapError fun _ => s!"llvm-readobj output has no field `{k}`"
@@ -147,8 +156,8 @@ def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := d
   let some null := secs[0]? | throw "the object has no sections"
   need (null.type == 0 && null.name == "") "section 0 is not the null section"
   let text := s!".text.{sym}"
-  let expected := ["", ".text", ".data", ".bss", text, ".note.GNU-stack", ".symtab", ".strtab",
-    ".shstrtab"]
+  let expected := ["", ".text", ".data", ".bss", text, ".note.GNU-stack", ".note.gnu.property",
+    ".symtab", ".strtab", ".shstrtab"]
   for s in secs do
     unless expected.contains s.name do
       throw s!"the object has an unexpected section `{s.name}`"
@@ -176,6 +185,11 @@ def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := d
   role (← get ".data") 1 3 0 0 0
   role (← get ".bss") 8 3 0 0 0
   role (← get ".note.GNU-stack") 1 0 0 0 0
+  -- The SHSTK note (§9.5): `SHT_NOTE = 7`, `SHF_ALLOC = 2`.
+  let note ← get ".note.gnu.property"
+  role note 7 2 0 0 0
+  need (note.align == 8 && note.size == shstkNoteBytes.size && note.data == shstkNoteBytes.data)
+    "section `.note.gnu.property` is not exactly the SHSTK property note"
   -- `.symtab` links to `.strtab`; `info` is the index of the first global symbol (after the null
   -- symbol); each entry is 24 bytes, and there are two.
   role symtab 2 0 strtab.index 1 24
@@ -216,8 +230,8 @@ def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := d
 
 /-- The checks on the `ld -r` aggregate of a module's routine objects, `members` (each routine's
 symbol and the bytes of its `.text.S`, from its evidence): ELF64 x86-64 `ET_REL`; the sections
-are the null section, empty `.text`, `.data`, `.bss` and `.note.GNU-stack`, `.symtab`, `.strtab`,
-`.shstrtab`, and one `.text.S` per routine (`SHT_PROGBITS`, `AX`, alignment 16) whose contents are
+are the null section, empty `.text`, `.data`, `.bss` and `.note.GNU-stack`, the SHSTK property
+note `.note.gnu.property` (§9.5), `.symtab`, `.strtab`, `.shstrtab`, and one `.text.S` per routine (`SHT_PROGBITS`, `AX`, alignment 16) whose contents are
 exactly the routine's checked bytes, and nothing else (in particular no relocation section); the
 symbols are the null symbol, local section symbols, and for each routine `S`: `STB_GLOBAL`,
 `STT_FUNC`, `STV_HIDDEN`, at offset 0 of `.text.S`, covering it. -/
@@ -235,7 +249,8 @@ def checkAggregate (path : String) (readobj : Json) (members : Array (String × 
   for h : i in [:secs.size] do
     need (secs[i].index == i) "llvm-readobj lists the sections out of order"
   let texts := members.map fun (sym, _) => s!".text.{sym}"
-  let fixed := ["", ".text", ".data", ".bss", ".note.GNU-stack", ".symtab", ".strtab", ".shstrtab"]
+  let fixed := ["", ".text", ".data", ".bss", ".note.GNU-stack", ".note.gnu.property", ".symtab",
+    ".strtab", ".shstrtab"]
   for s in secs do
     unless fixed.contains s.name || texts.contains s.name do
       throw s!"the aggregate has an unexpected section `{s.name}`"
@@ -257,6 +272,11 @@ def checkAggregate (path : String) (readobj : Json) (members : Array (String × 
   role (← get ".note.GNU-stack") 1 0
   for n in [".text", ".data", ".bss", ".note.GNU-stack"] do
     need ((← get n).size == 0) s!"section `{n}` of the aggregate must be empty"
+  -- The SHSTK note (§9.5), which `ld -r` keeps when every member has it.
+  let note ← get ".note.gnu.property"
+  need (note.type == 7 && note.flags == 2 && note.link == 0 && note.info == 0 &&
+      note.align == 8 && note.data == shstkNoteBytes.data)
+    "section `.note.gnu.property` of the aggregate is not exactly the SHSTK property note"
   need ((← get ".shstrtab").type == 3) "`.shstrtab` is not SHT_STRTAB"
   if secs.any (·.name == ".symtab") || secs.any (·.name == ".strtab") then
     let strtab ← get ".strtab"

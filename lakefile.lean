@@ -92,6 +92,14 @@ def probeSource : String :=
    #error \"asm_extern: the target must be x86-64 Linux\"\n\
    #endif\n"
 
+/-- The source of a module's object when it has no routines (`AsmExternal.Emit.emptySource`, which
+a lakefile cannot import): the stack note and the SHSTK property note of §9.5. -/
+def emptySource : String :=
+  "\t.section\t.note.GNU-stack,\"\",@progbits\n\
+   \t.section\t.note.gnu.property,\"a\",@note\n\t.p2align\t3\n\
+   \t.long\t4\n\t.long\t16\n\t.long\t5\n\t.asciz\t\"GNU\"\n\
+   \t.long\t0xc0000002\n\t.long\t4\n\t.long\t2\n\t.p2align\t3\n"
+
 /-- Run a command and return its standard output, failing the job with `what` otherwise. -/
 def runOut (cmd : String) (args : Array String) : JobM String := do
   let out ← IO.Process.output { cmd, args } |>.toBaseIO
@@ -444,7 +452,9 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
       return oFile
     if recs.isEmpty then
       let sFile := dir / "empty.s"
-      IO.FS.writeFile sFile ".section .note.GNU-stack,\"\",@progbits\n"
+      -- `AsmExternal.Emit.emptySource`: the stack note and the SHSTK note (§9.5), so that the
+      -- empty object does not clear the SHSTK property of a link. The aggregate check requires it.
+      IO.FS.writeFile sFile emptySource
       assemble oFile sFile
       return ← aggregate #[]
     let mut objs := #[]
