@@ -327,36 +327,6 @@ theorem shrd_rotl16 (x : BitVec 64) :
       show 48 + i - 64 = i - 16 by omega, BitVec.getLsbD_eq_getElem, show i - 16 < 64 by omega]
 ```
 
-```lean -show
--- A copy of `ksteps` from `examples/SipHash/SipHash/ShiftCounts.lean` (see the last section). The
--- manual cannot import that module: it would link the example library's checked objects.
-open Lean Meta Elab Tactic in
-elab "zeta_counts" : tactic => do
-  let g ← getMainGoal
-  g.withContext do
-    let fvs := (← getLCtx).foldl (init := #[]) fun acc d =>
-      if d.isLet && (d.value.nat?.isSome || d.value.rawNatLit?.isSome) then acc.push d.fvarId
-      else acc
-    if fvs.isEmpty then throwError "zeta_counts: no literal counts left"
-    let t ← instantiateMVars (← g.getType)
-    replaceMainGoal [← g.replaceTargetDefEq (← zetaDeltaFVars t fvs)]
-
-syntax "ksteps" " => " tacticSeq : tactic
-
-syntax "ksteps_resume" " => " tacticSeq : tactic
-
-macro_rules
-  | `(tactic| ksteps => $k) => `(tactic| sym => kstep; tactic => ksteps_resume => $k)
-
-macro_rules
-  | `(tactic| ksteps_resume => $k) =>
-    `(tactic| first
-        | (zeta_counts
-           simp (config := { zeta := false }) only [Nat.reduceBEq, Bool.false_eq_true, ↓reduceIte]
-           sym => kstep; tactic => ksteps_resume => $k)
-        | ($k))
-```
-
 Here is the whole proof:
 
 ```lean
@@ -369,7 +339,7 @@ theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   -- Run all 86 instructions.
-  ksteps =>
+  sym => kstep; tactic =>
   -- The calling convention: return address, stack, direction flag, callee-saved registers.
   refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
   · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
@@ -391,7 +361,7 @@ Step by step:
 
  1. The first three lines are those of `double` ({ref "specs"}[Writing specs and proofs]): fix the
     stack budget at 0, unfold the call specification, and introduce the entry state.
- 2. `ksteps` runs all 86 instructions in Kraken's x86-64 semantics, one `kstep` at a time, and
+ 2. `sym => kstep` runs all 86 instructions in Kraken's x86-64 semantics, and
     leaves the final state, whose `rax` is one large term in the three arguments.
  3. The calling-convention obligations close exactly as for `double`: nothing touched the stack or
     a callee-saved register, and `ret` returned to `ra`.
@@ -451,13 +421,3 @@ The first builds and checks the proof and the object file, the second runs the d
 checks that the linked executable calls exactly the certified bytes, and the fourth re-checks the
 certificate in the kernel, bound to that executable.
 {ref "trust"}[What is checked, and what you trust] explains what each of these guarantees.
-
-## A workaround, for now
-
-`ksteps` is not part of Kraken or of `asm_external`.
-Kraken's `kstep` currently stops at every rotate by an immediate count, such as `rolq $13, %rax`:
-the count becomes a local `let` that its simp set does not substitute.
-`ksteps`, in
-[`SipHash/ShiftCounts.lean`](https://github.com/kim-em/asm_external/blob/main/examples/SipHash/SipHash/ShiftCounts.lean),
-is `sym => kstep` repeated, inlining the count each time it stops.
-It can be deleted once Kraken steps through these rotates itself.
