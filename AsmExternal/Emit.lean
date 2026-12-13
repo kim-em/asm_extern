@@ -151,8 +151,7 @@ def src {w} : Operand w → Except String Unit
   | .imm c => do let _ ← imm w c
 
 def count (w : Width) : ShiftCountExpr → Except String Unit
-  | .cl => if w == .W32 then throw "a possibly-zero shift count is not supported at 32 bits"
-      else pure ()
+  | .cl => pure ()
   | .imm8 (.int64 i) =>
       if !(0 ≤ i.toInt && i.toInt < 256) then throw s!"shift count {i.toInt} is not in 0..255"
       else if (i.toInt.toNat &&& (if w == .W64 then 63 else 31)) == 0 then
@@ -232,14 +231,7 @@ def admitOp {w} (o : Operation w) : Except String Unit :=
       need (wide w) "double shifts need a 16-, 32- or 64-bit operand"
       rmWr d; rd s; count w c
   | .bswap d => do wr d; need (w == .W32 || w == .W64) "`bswap` needs a 32- or 64-bit operand"
-  | .btc d s => do
-      rmWr d
-      need (wide w) "`btc` needs a 16-, 32- or 64-bit operand"
-      match s with
-      | .regOrMem m => rmRd m
-      | .imm (.int64 i) =>
-          need (0 ≤ i.toInt && i.toInt < 256) s!"bit index {i.toInt} is not in 0..255"
-      | _ => throw "immediates must be integers"
+  | .btc .. => throw "`btc` is not supported in the integer profile (the AMD APM leaves ZF undefined after it, but Kraken keeps ZF)"
   | .cld | .jcc _ _ | .jrcxz _ | .ret => need (w == .W64) "this instruction takes no width"
   | .nop n => do
       need (n == 1) "only the one-byte `nop` is supported"

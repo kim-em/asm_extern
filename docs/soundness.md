@@ -981,10 +981,10 @@ def src {w} : Operand w → Bool
   | .regOrMem m => rmRd m
   | .imm c => imm w c
 
-/-- The masked count (`count & 31`, or `& 63` at 64 bits) of an immediate must be non-zero, and a
-`%cl` count is not allowed at 32 bits (see the table). -/
+/-- The masked count (`count & 31`, or `& 63` at 64 bits) of an immediate must be non-zero. A
+`%cl` count is allowed at every width (Q16, settled by the citations of §6.2). -/
 def count (w : Width) : ShiftCountExpr → Bool
-  | .cl => w != .W32
+  | .cl => true
   | .imm8 (.int64 i) => 0 ≤ i.toInt && i.toInt < 256 &&
       (i.toInt.toNat &&& (if w == .W64 then 63 else 31)) != 0
   | .imm8 _ => false
@@ -1018,12 +1018,10 @@ def op {w} : Operation w → Bool
   | .shl d c | .shr d c | .sar d c | .rol d c | .ror d c | .rcl d c | .rcr d c => rmWr d && count w c
   | .shld d s c | .shrd d s c => wide w && rmWr d && rd s && count w c
   | .bswap d => wr d && (w == .W32 || w == .W64)
-  | .btc d s => rmWr d && wide w &&
-      (match s with | .regOrMem m => rmRd m | .imm (.int64 i) => 0 ≤ i.toInt && i.toInt < 256 | _ => false)
   -- operation width fixed at W64 for the forms whose width index Kraken ignores
   | .cld | .jcc _ _ | .jrcxz _ | .ret | .nop 1 => w == .W64
   | .jmp (.rel (.sub (.label _) .after_current_instruction)) => w == .W64
-  | _ => false                                  -- includes `xchg` (see the table)
+  | _ => false                                  -- includes `xchg` and `btc` (see the table)
 
 def instr : Instr → Bool
   | .regular .W64 _ o => op o        -- 64-bit addressing only (no `addr32` prefix)
@@ -1085,10 +1083,17 @@ the Kraken lines that model it. A row whose architectural result is unresolved f
 operands is narrowed until it is resolved. The kernel proves the chosen `admits` predicate. Its
 correspondence to hardware, and to LLVM's decoder, stays in the trusted base (§14).
 
-*Status after PR 1c:* the citation table is in `AsmExternal/Access/Rows.lean`, but it is
-**unverified**: it was written without consulting the manuals, and must be checked against the
-Intel SDM and AMD APM, with edition-specific references, before it is relied on. The same holds
-for its reading of Q16. That check is an open obligation (§15).
+*Status after PR 2c:* the citation table is in `AsmExternal/Access/Rows.lean` and is
+**verified**: every row was checked against the Intel SDM (order number 325462-093US, September
+2026) and the AMD APM (Volume 3, publication 24594 revision 3.39, October 2026; Volume 1,
+24592 revision 3.25, May 2026), with page references per row. The audit found one disagreement
+with Kraken, on an admitted row: after `btc`, the APM leaves ZF undefined while the SDM leaves it
+unaffected, and Kraken keeps it. `btc` is therefore removed from `int-v1` (below). It also settled
+Q16 in Kraken's favour (the SDM's shift and rotate pseudocode writes the destination at every
+count, and the APM's count-0 exception covers only the flags), so a `%cl` count is now admitted at
+32 bits. PR 1c's table had been written without consulting the manuals; the rest of it was
+confirmed, with its claims made more precise (for example, the count masking of `rol`/`ror`, and
+the CF of `sar` at large counts).
 
 | Constructor | Verdict | Restrictions / reason |
 |---|---|---|
@@ -1108,14 +1113,14 @@ for its reading of Q16. That check is an open obligation (§15).
 | `imul` | admitted | `w ≥ 16`. Two-operand form reg, reg. Three-operand form reg, reg, imm |
 | `div`, `idiv` | admitted | reg. `#DE` is `divide_error`, which is `False` in `Effects.All`, so the proof must exclude it |
 | `and`, `or`, `xor` | admitted | reg dst, reg/imm src |
-| `shl`, `shr`, `sar`, `rol`, `ror`, `rcl`, `rcr` | admitted | reg. Count: an immediate whose masked value is non-zero, or `%cl` at widths 8, 16 and 64. Kraken preserves the flags for a masked count of zero, and makes `rcl`/`rcr` OF nondeterministic for masked counts other than 0 and 1 (`Semantics.lean:642-728`). At 32 bits, Kraken's zero-count path writes the destination, zero-extended. One CPU (AMD Zen 4) was observed to clear the upper half for all nine shift and rotate families at `%cl = 0` and `32`, but until a citation settles it, a possibly-zero count at 32 bits is outside `int-v1` |
+| `shl`, `shr`, `sar`, `rol`, `ror`, `rcl`, `rcr` | admitted | reg. Count: an immediate whose masked value is non-zero, or `%cl` at any width. Kraken preserves the flags for a masked count of zero, and makes `rcl`/`rcr` OF nondeterministic for masked counts other than 0 and 1 (`Semantics.lean:642-728`). At 32 bits, Kraken's zero-count path writes the destination, zero-extended, and both manuals agree (Q16, settled in PR 2c: the SDM's pseudocode assigns the destination unconditionally, and the APM exempts only the flags at a zero count). One CPU (AMD Zen 4) was observed to clear the upper half for all nine shift and rotate families at `%cl = 0` and `32` |
 | `shld`, `shrd` | admitted | `w ≥ 16`, reg, reg, count as above. For counts greater than the width, Kraken makes both the result and the flags nondeterministic (`Semantics.lean:670-696`) |
-| `bswap` | admitted | `w ∈ {32, 64}` (16-bit `bswap` is undefined in the SDM) |
+| `bswap` | admitted | `w ∈ {32, 64}` (16-bit `bswap` is undefined in the SDM and the APM) |
 | `tzcnt` | rejected | BMI1. On older CPUs the encoding executes as `bsf`, with different results |
 | `lzcnt` | rejected | LZCNT. Executes as `bsr` on older CPUs |
 | `popcnt` | rejected | POPCNT, x86-64-v2 |
 | `bsf`, `bsr` | rejected | Kraken leaves the destination unchanged for a zero source (`Semantics.lean:754-765`), which the SDM documents as undefined. A proof could rely on behaviour that is not architectural |
-| `btc` | admitted | `w ≥ 16`, reg dst, reg or imm8 bit index. Only the register form, which has no memory access |
+| `btc` | rejected (PR 2c) | the SDM leaves ZF unaffected, the APM leaves it undefined (APM 3 pp. 128-129, Table F-1), and Kraken keeps it (`Semantics.lean:771-786`), so a proof could rely on a ZF that AMD processors need not produce. Its quiet lemma stays proved, for when Kraken makes ZF nondeterministic |
 | `xchg` | rejected in milestone 1 | GNU `as` encodes `xchgl %eax,%ecx` and `xchgl %ecx,%eax` identically (`91`), and LLVM prints both as `xchgl %ecx, %eax`. `xchgq %rax,%rax` assembles to `90`, which decodes as `nop`. Admitting `xchg` needs a Kraken lemma that the operand order does not matter, and the exclusion of equal registers. Until then, an exact comparison would reject some correct objects, and an unproved alias would be a gap |
 | `rorx`, `shlx`, `shrx`, `sarx` | rejected | BMI2 |
 | `cld` | admitted | DF is already clear |
@@ -2246,9 +2251,9 @@ check"):
 | | *(build)* a module that adds `s` with kernel checking skipped (a false `Implements` proof), then a clean `@[asm_extern s]` in another module | the attribute accepts (it cannot tell). `lake run asm_extern_replay` fails: `(kernel) declaration type mismatch` in the closure of `foo._asm_verified` |
 | instances | a bogus `SysVFn` instance, with a clean spec proof | `asm_extern: the SysVFn instance in `s` is not the canonical one for `UInt64 → UInt64`` |
 | subset | memory operand (`movq (%rdi), %rax`) | `asm_extern: directive 1 (`movq (%rdi), %rax`) is outside the integer profile: memory operands are not allowed (the only memory access is the final `ret`)` |
-| | `push`, `pop`, `call`, indirect `jmp`, `movs`, `stos`, `prefetch`, `xchg` | the same form, with reasons from §6.2 |
+| | `push`, `pop`, `call`, indirect `jmp`, `movs`, `stos`, `prefetch`, `xchg`, `btc` | the same form, with reasons from §6.2 |
 | | write to `rsp` (`addq $8, %rsp`) | `…: `rsp` may not be written` |
-| | `shll %cl, %eax`; `shlq $64, %rax` (masked count 0) | `…: a possibly-zero shift count is not supported at 32 bits` / `…: shift count 64 is 0 after masking` |
+| | `shlq $64, %rax` (masked count 0) | `…: shift count 64 is 0 after masking`. (`shll %cl, %eax` was rejected until PR 2c settled Q16; it is now an accepted fixture, with every other 32-bit `%cl` form) |
 | | `popcnt`, `tzcnt`, `lzcnt`, BMI2, ADX | `…: `popcnt` is not in the x86-64-v1 baseline` |
 | | `bsf`/`bsr` | `…: `bsf` is not supported (its result for a zero input is undefined in the SDM, but defined in Kraken)` |
 | | any `Instr.avx` | `…: vector instructions are not in the integer profile` |
@@ -2338,9 +2343,10 @@ must discharge it (§17). None is left to "later".
 | hand-written reifier and decoder (§5.2) | write them, with the `unreify ∘ reify = id` test; the full freeze, with the `entry` conjunct, against this repository's `AsmExternal` | 1b |
 | replay (§5.5) | base environment of pinned modules, conflict check, closure axiom walk, replay record, multi-module CI fixture with one subprocess per module | 1b (logical replay); binding the record to an image's inventory: 1f (done) |
 | access rule (§7) | `div`/`idiv`, `shld`/`shrd`, `btc`; the full-width immediate `mov`; lifting through `eventually_of_interp`; the dispatcher; the stuttering lemma; the induction to the first `ret`; the external-`ra` boundary (§2.2) | 1c |
-| per-row ISA citations and the edge-case corpus (§6.2) | write them | 1c (citations, written but unverified); the difftest corpus, with milestone 4's difftest |
-| verifying the per-row ISA citations (§6.2) | check every row of the table in `Rows.lean`, and the Q16 reading, against the Intel SDM and AMD APM, recording edition-specific references; fix or narrow any row that disagrees | milestone 2's audit |
-| Q16: 32-bit zero-count shifts | if a citation settles the destination write in Kraken's favour, return `%cl` counts at 32 bits; otherwise they stay out | 1c (unverified reading: not settled, so they stay out); re-checked by the citation verification above |
+| per-row ISA citations and the edge-case corpus (§6.2) | write them | 1c (citations; verified in 2c); the difftest corpus, with milestone 4's difftest |
+| verifying the per-row ISA citations (§6.2) | check every row of the table in `Rows.lean`, and the Q16 reading, against the Intel SDM and AMD APM, recording edition-specific references; fix or narrow any row that disagrees | 2c (done: SDM 325462-093US, APM 24594 rev. 3.39 and 24592 rev. 3.25; `btc` removed for its ZF, §6.2) |
+| Q16: 32-bit zero-count shifts | if a citation settles the destination write in Kraken's favour, return `%cl` counts at 32 bits; otherwise they stay out | 2c (done: settled in Kraken's favour, `%cl` admitted at 32 bits, `Rows.lean`) |
+| Kraken's ZF after `btc` | report upstream that Kraken keeps ZF, which the APM leaves undefined; return `btc` once Kraken makes it nondeterministic | a later profile revision |
 | Q17: `xchg` | stays out of milestone 1; returning it needs a Kraken operand-order lemma | a later profile revision |
 | Q13: `as` acceptance vs. `immFits` | measure GNU `as` on every admitted immediate range; tighten only where it refuses | 1d |
 | comparison-representation congruence lemmas for the other immediate positions (§9.2) | prove them, or compare those positions exactly | 1d |
@@ -2416,7 +2422,7 @@ is the one the confirmation review proposed. Each PR keeps CI green, lands with 
 the checks it adds (no fixture lands before its check), and earns exactly the claim in its last
 column. The milestone-1 guarantee of §1 is claimed only after 1f, and for `USize` only after 1g; milestone 1
 is complete after 1g. *1g supplies the last listed deliverable: milestone 1 is complete once 1g
-lands with CI green. The ISA citation audit stays with milestone 2 (§15).*
+lands with CI green. The ISA citation audit stays with milestone 2 (§15); PR 2c did it.*
 
 | PR | Content | Claim it earns |
 |---|---|---|

@@ -49,6 +49,11 @@
   shldq $3, %rsi, %rax
   shrdw %cl, %si, %ax
   shldl $31, %esi, %eax
+  shll %cl, %eax
+  sarl %cl, %r9d
+  rorl %cl, %eax
+  rcrl %cl, %edx
+  shrdl %cl, %esi, %eax
   cmovneq %rsi, %rax
   cmovow %si, %ax
   cmovbl %edi, %r10d
@@ -66,9 +71,6 @@
   movswq %r8w, %r8
   bswapl %eax
   bswapq %r15
-  btcq $63, %rax
-  btcw %si, %ax
-  btcl $255, %eax
   testb $-128, %al
   testq %rax, %rax
   testw $-1, %r14w

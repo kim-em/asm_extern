@@ -49,6 +49,7 @@ def addlEsi : Program := ⸨prog| f: addl %esi, %eax; ret⸩
 def leaProg : Program := ⸨prog| f: leaq 8(%rdi,%rsi,4), %rax; ret⸩
 def extraNop : Program := ⸨prog| f: nop; nop; ret⸩
 def shlCl32 : Program := ⸨prog| f: shll %cl, %eax; ret⸩
+def btcProg : Program := ⸨prog| f: btcq $5, %rax; ret⸩
 def memLoad : Program := ⸨prog| f: movq (%rdi), %rax; ret⸩
 def rspWrite : Program := ⸨prog| f: addq $8, %rsp; ret⸩
 def undefinedLabel : Program := ⸨prog| f: jmp nowhere; ret⸩
@@ -196,10 +197,7 @@ def boundaryPrograms : List (String × Program) := Id.run do
   for w in [Width.W16, .W32, .W64] do
     let imul (v : Int) : Directive := .instr (.regular .W64 w
       (.imul (some (.reg (.low .rax w))) (.reg (.low .rsi w)) (.imm (.int64 (Int64.ofInt v)))))
-    let btc (v : Int) : Directive := .instr (.regular .W64 w
-      (.btc (.reg (.low .rax w)) (.imm (.int64 (Int64.ofInt v)))))
-    out := out ++ [(s!"q13_imul{suffix w}", [.label "f", imul (immLo w), imul (immHi w), retI]),
-      (s!"q13_btc{suffix w}", [.label "f", btc 0, btc 255, retI])]
+    out := out ++ [(s!"q13_imul{suffix w}", [.label "f", imul (immLo w), imul (immHi w), retI])]
   -- The same immediates with a non-accumulator destination (no short accumulator encoding).
   for (n, mk) in ops do
     for (w, _) in widthRegs do
@@ -262,7 +260,6 @@ def runCases (c : Ctx) : IO Unit := do
   for op in ["shld", "shrd"] do
     pinAs c s!"{op}q $255, %rsi, %rax" true
     pinAs c s!"{op}q $256, %rsi, %rax" false
-  pinAs c "btcw $256, %ax" false
   pinAs c "imulw $65535, %si, %ax" true
   pinAs c "imull $4294967295, %esi, %eax" true
   pinAs c "imulq $-2147483648, %rsi, %rax" true
@@ -270,7 +267,6 @@ def runCases (c : Ctx) : IO Unit := do
   pinAs c "leaq 2147483648(%rax), %rax" false
   pinAs c "imulw $65536, %si, %ax" false
   pinAs c "imulq $2147483648, %rsi, %rax" false
-  pinAs c "btcq $256, %rax" false
   pinAs c "shlq $256, %rax" false
   -- Below the range, `as` is more permissive than `immFits`: it silently truncates
   -- `addb $-129, %al` to `addb $127, %al`. `immFits` keeps such values out.
@@ -460,11 +456,14 @@ def runCases (c : Ctx) : IO Unit := do
     (lit := undefinedLabel)
   caseEmitRejects c "undefined_label_emit" undefinedLabel "refers to label `nowhere`"
   caseEmitRejects c "entry_not_first" entryNotFirst "must be the first directive"
-  caseEmitRejects c "shl_cl_32" shlCl32 "a possibly-zero shift count is not supported at 32 bits"
+  caseEmitRejects c "btc" btcProg "`btc` is not supported in the integer profile"
   caseEmitRejects c "memory_operand" memLoad "memory operands are not allowed"
   caseEmitRejects c "rsp_write" rspWrite "`rsp` may not be written"
-  caseSource c "shl_cl_32_literal" "\tshll\t%cl, %eax\n\tret\n" shlCl32
-    (.reject "a possibly-zero shift count is not supported at 32 bits")
+  caseSource c "btc_literal" "\tbtcq\t$5, %rax\n\tret\n" btcProg
+    (.reject "`btc` is not supported in the integer profile")
+  -- Q16: a `%cl` count at 32 bits is admitted.
+  caseEmit c "shl_cl_32" shlCl32 .accept
+  caseSource c "shl_cl_32_literal" "\tshll\t%cl, %eax\n\tret\n" shlCl32 .accept
 
 /-- The listing grammar, on crafted text. -/
 def listingCases (c : Ctx) : IO Unit := do
