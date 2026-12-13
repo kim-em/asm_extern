@@ -32,9 +32,9 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
   prefixes, read from the raw bytes, are exactly the ones its form needs (`checkEncoding`: no
   address-size override, so every `lea` has 64-bit addressing, and `nop` is the byte `90`).
 
-This is a standalone check on unit inputs: its input is a literal supplied by the caller, and
-nothing yet ties that literal to a certificate. The reader (PR 1e) will supply it from the
-certificate's type, and run the check in the build.
+In the build, its input is the certified literal: the reader `asm_extern_read` takes it from the
+certificate's type, and the `asm_extern.o` facet runs the check (`asm_extern_objcheck`) on each
+routine's object, which writes the evidence only after the comparison succeeds.
 -/
 
 open Lean Kraken
