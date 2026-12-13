@@ -1,0 +1,443 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Kim Morrison
+-/
+module
+
+public import Kraken.X64.Syntax
+public import AsmExternal.Subset
+
+/-!
+# The emitter (`docs/soundness.md` §9.1)
+
+`emit` prints a Kraken program as a GNU assembler source file defining the symbol `S`. It prints
+exactly the instruction forms of the integer profile `int-v1` (§6.2), and only for programs that
+`IntProfile.admits`; anything else is an error. It is meant to replace `Kraken.X64.toATT` for
+`@[asm_extern]`, but is not yet wired into the attribute or the facet (PR 1e).
+
+The emitter is not meant to be trusted: the object check (`AsmExternal.ObjCheck`, also standalone
+in this PR) decodes an assembled object and compares it with the program, so an emitter fault is
+detected rather than linked, once the two are wired into the build. Its output layout is:
+
+```
+# asm_extern emitter 1: `decl` in module `Mod`. Generated; do not edit.
+	.section	.text.S,"ax",@progbits
+	.p2align	4
+	.globl	S
+	.hidden	S
+	.type	S,@function
+S:
+.LS_0:
+	<instructions and labels>
+.LS_end:
+	.size	S, .LS_end-S
+	.section	.note.GNU-stack,"",@progbits
+```
+
+Labels are numbered in order of definition (the entry label, which must be the first directive, is
+number 0), and every reference uses the local `.LS_k` name, so no label of the program can name, or
+be captured by, a symbol outside the routine.
+-/
+
+public section
+
+namespace AsmExternal.Emit
+
+/-- Recorded in the manifest and the build trace. Bump it whenever the output changes. -/
+def emitterVersion : Nat := 1
+
+/-- The flags the object is assembled with (§9.1). -/
+def asFlags : Array String := #["--64", "-mx86-used-note=no", "--fatal-warnings"]
+
+/-! ## Names -/
+
+def suffix : Width → String
+  | .W8 => "b" | .W16 => "w" | .W32 => "l" | .W64 => "q"
+
+def reg64Name : Reg64 → String
+  | .rax => "rax" | .rbx => "rbx" | .rcx => "rcx" | .rdx => "rdx"
+  | .rsi => "rsi" | .rdi => "rdi" | .rsp => "rsp" | .rbp => "rbp"
+  | .r8 => "r8" | .r9 => "r9" | .r10 => "r10" | .r11 => "r11"
+  | .r12 => "r12" | .r13 => "r13" | .r14 => "r14" | .r15 => "r15"
+
+/-- The AT&T name (without `%`) of the low `w` bits of a general-purpose register. -/
+def regName (r : Reg64) (w : Width) : String :=
+  match w, r with
+  | .W64, r => reg64Name r
+  | .W32, .rax => "eax" | .W32, .rbx => "ebx" | .W32, .rcx => "ecx" | .W32, .rdx => "edx"
+  | .W32, .rsi => "esi" | .W32, .rdi => "edi" | .W32, .rsp => "esp" | .W32, .rbp => "ebp"
+  | .W32, r => reg64Name r ++ "d"
+  | .W16, .rax => "ax" | .W16, .rbx => "bx" | .W16, .rcx => "cx" | .W16, .rdx => "dx"
+  | .W16, .rsi => "si" | .W16, .rdi => "di" | .W16, .rsp => "sp" | .W16, .rbp => "bp"
+  | .W16, r => reg64Name r ++ "w"
+  | .W8, .rax => "al" | .W8, .rbx => "bl" | .W8, .rcx => "cl" | .W8, .rdx => "dl"
+  | .W8, .rsi => "sil" | .W8, .rdi => "dil" | .W8, .rsp => "spl" | .W8, .rbp => "bpl"
+  | .W8, r => reg64Name r ++ "b"
+
+/-- Kraken's condition-code names, which GNU `as` accepts in `j`, `set` and `cmov`. -/
+def condName : CondCode → String
+  | .o => "o" | .no => "no" | .c => "c" | .nc => "nc" | .z => "z" | .nz => "nz"
+  | .be => "be" | .a => "a" | .s => "s" | .ns => "ns" | .p => "p" | .np => "np"
+  | .l => "l" | .ge => "ge" | .le => "le" | .g => "g"
+
+/-! ## The admitted forms
+
+These mirror the operand rules of §6.1. They decide which instructions the emitter prints, and the
+object check accepts a literal instruction only if the emitter could have printed it. -/
+
+/-- A register operand that may be read: any low register (high-byte registers are rejected). -/
+def rd {w} : Reg w → Except String Unit
+  | .low _ _ => pure ()
+  | _ => throw "`%ah`, `%bh`, `%ch` and `%dh` are not supported"
+
+/-- A register operand that may be written: a low register other than `rsp`. -/
+def wr {w} : Reg w → Except String Unit
+  | .low .rsp _ => throw "`rsp` may not be written"
+  | .low _ _ => pure ()
+  | _ => throw "`%ah`, `%bh`, `%ch` and `%dh` are not supported"
+
+/-- The immediates of an operation of width `w` (§6.1): any 8-, 16- or 32-bit value, read as
+signed or unsigned, and a sign-extended 32-bit value at 64 bits.
+
+Measured against GNU `as` 2.41 with `--fatal-warnings` (Q13, pinned in
+`tests/AsmExternalTests/ObjCheck.lean`): `as` accepts both ends of every range, for every immediate
+position the emitter prints, and refuses the value above the upper end. Below the lower end it is
+more permissive (`addb $-129, %al` assembles, silently, as `addb $127, %al`), so the lower bounds
+are this function's, not the assembler's. No range needed tightening. -/
+def immFits (w : Width) (i : Int64) : Bool :=
+  let v := i.toInt
+  match w with
+  | .W8 => -128 ≤ v && v < 256
+  | .W16 => -32768 ≤ v && v < 65536
+  | .W32 => -2147483648 ≤ v && v < 4294967296
+  | .W64 => -2147483648 ≤ v && v < 2147483648
+
+def imm (w : Width) : ConstExpr → Except String Int64
+  | .int64 i => if immFits w i then pure i else
+      throw s!"immediate {i.toInt} does not fit in {w.bits} bits"
+  | _ => throw "immediates must be integers"
+
+def rmRd {w} : RegOrMem w → Except String Unit
+  | .reg r => rd r
+  | .mem _ => throw "memory operands are not allowed"
+
+def rmWr {w} : RegOrMem w → Except String Unit
+  | .reg r => wr r
+  | .mem _ => throw "memory operands are not allowed"
+
+def src {w} : Operand w → Except String Unit
+  | .regOrMem m => rmRd m
+  | .imm c => do let _ ← imm w c
+
+def count (w : Width) : ShiftCountExpr → Except String Unit
+  | .cl => if w == .W32 then throw "a possibly-zero shift count is not supported at 32 bits"
+      else pure ()
+  | .imm8 (.int64 i) =>
+      if !(0 ≤ i.toInt && i.toInt < 256) then throw s!"shift count {i.toInt} is not in 0..255"
+      else if (i.toInt.toNat &&& (if w == .W64 then 63 else 31)) == 0 then
+        throw s!"shift count {i.toInt} is 0 after masking"
+      else pure ()
+  | .imm8 _ => throw "shift counts must be integers"
+
+def leaAddr (a : AddrExpr) : Except String Unit := do
+  match a.base with
+  | some .rip => throw "`%rip`-relative addresses are not allowed"
+  | _ => pure ()
+  match a.idx with
+  | some ⟨.rsp, _⟩ => throw "`rsp` cannot be an index register"
+  | _ => pure ()
+  match a.disp with
+  | .int64 i => unless immFits .W64 i do throw s!"displacement {i.toInt} does not fit in 32 bits"
+  | _ => throw "displacements must be integers"
+
+def wide (w : Width) : Bool := w == .W16 || w == .W32 || w == .W64
+
+def need (b : Bool) (msg : String) : Except String Unit :=
+  if b then pure () else throw msg
+
+/-- The name of an operation's constructor, for messages. -/
+def opName {w} : Operation w → String
+  | .mov .. => "mov" | .movsx .. => "movsx" | .movzx .. => "movzx" | .push .. => "push"
+  | .pop .. => "pop" | .setcc .. => "setcc" | .cmovcc .. => "cmovcc" | .movs .. => "movs"
+  | .stos .. => "stos" | .lea .. => "lea" | .add .. => "add" | .adc .. => "adc"
+  | .adcx .. => "adcx" | .adox .. => "adox" | .inc .. => "inc" | .dec .. => "dec"
+  | .neg .. => "neg" | .sub .. => "sub" | .sbb .. => "sbb" | .cmp .. => "cmp"
+  | .mul .. => "mul" | .mulx .. => "mulx" | .imul1 .. => "imul" | .imul .. => "imul"
+  | .div .. => "div" | .idiv .. => "idiv" | .test .. => "test" | .and .. => "and"
+  | .not .. => "not" | .or .. => "or" | .xor .. => "xor" | .shl .. => "shl" | .shr .. => "shr"
+  | .sar .. => "sar" | .shld .. => "shld" | .shrd .. => "shrd" | .rol .. => "rol"
+  | .ror .. => "ror" | .rcl .. => "rcl" | .rcr .. => "rcr" | .bswap .. => "bswap"
+  | .tzcnt .. => "tzcnt" | .lzcnt .. => "lzcnt" | .bsf .. => "bsf" | .bsr .. => "bsr"
+  | .popcnt .. => "popcnt" | .btc .. => "btc" | .xchg .. => "xchg" | .rorx .. => "rorx"
+  | .shlx .. => "shlx" | .shrx .. => "shrx" | .sarx .. => "sarx" | .cld => "cld" | .std => "std"
+  | .jcc .. => "jcc" | .jrcxz .. => "jrcxz" | .jmp .. => "jmp" | .call .. => "call"
+  | .ret => "ret" | .nop .. => "nop" | .nopalign .. => "nopalign" | .prefetch .. => "prefetch"
+
+/-- Accepts exactly the operations of §6.1's `IntProfile.op`, with a reason otherwise. -/
+def admitOp {w} (o : Operation w) : Except String Unit :=
+  match o with
+  | .mov d (.imm (.int64 i)) => do
+      rmWr d
+      need (w == .W64 || immFits w i) s!"immediate {i.toInt} does not fit in {w.bits} bits"
+  | .mov d s => do rmWr d; src s
+  | .movsx (w' := w') d s | .movzx (w' := w') d s => do
+      rmWr d; rmRd s
+      need (w' == .W8 && wide w || w' == .W16 && (w == .W32 || w == .W64))
+        "the source must be narrower than the destination (8 or 16 bits)"
+  | .cmovcc _ d s => do wr d; rmRd s; need (wide w) "`cmov` needs a 16-, 32- or 64-bit operand"
+  | .setcc _ d => do rmWr d; need (w == .W8) "`set` writes an 8-bit register"
+  | .lea d a => do wr d; need (w == .W32 || w == .W64) "`lea` needs a 32- or 64-bit destination"; leaAddr a
+  | .add d s | .adc d s | .sub d s | .sbb d s => do rmWr d; src s
+  | .cmp a b | .test a b => do rmRd a; src b
+  | .inc d | .dec d | .neg d => rmWr d
+  | .mul s | .imul1 s | .div s | .idiv s => rmRd s
+  | .imul none a b => do
+      need (wide w) "`imul` needs a 16-, 32- or 64-bit operand"
+      rmWr a
+      match b with
+      | .regOrMem m => rmRd m
+      | .imm _ => throw "two-operand `imul` takes a register source"
+  | .imul (some d) a b => do
+      need (wide w) "`imul` needs a 16-, 32- or 64-bit operand"
+      rmWr d; rmRd a
+      match b with
+      | .imm c => do let _ ← imm w c
+      | _ => throw "three-operand `imul` takes an immediate"
+  | .and d s | .or d s | .xor d s => do rmWr d; src s
+  | .not d => rmWr d
+  | .shl d c | .shr d c | .sar d c | .rol d c | .ror d c | .rcl d c | .rcr d c => do
+      rmWr d; count w c
+  | .shld d s c | .shrd d s c => do
+      need (wide w) "double shifts need a 16-, 32- or 64-bit operand"
+      rmWr d; rd s; count w c
+  | .bswap d => do wr d; need (w == .W32 || w == .W64) "`bswap` needs a 32- or 64-bit operand"
+  | .btc d s => do
+      rmWr d
+      need (wide w) "`btc` needs a 16-, 32- or 64-bit operand"
+      match s with
+      | .regOrMem m => rmRd m
+      | .imm (.int64 i) =>
+          need (0 ≤ i.toInt && i.toInt < 256) s!"bit index {i.toInt} is not in 0..255"
+      | _ => throw "immediates must be integers"
+  | .cld | .jcc _ _ | .jrcxz _ | .ret => need (w == .W64) "this instruction takes no width"
+  | .nop n => do
+      need (n == 1) "only the one-byte `nop` is supported"
+      need (w == .W64) "this instruction takes no width"
+  | .jmp (.rel (.sub (.label _) .after_current_instruction)) =>
+      need (w == .W64) "this instruction takes no width"
+  | .jmp _ => throw "indirect jumps are not allowed"
+  | .nopalign .. =>
+      throw "alignment directives are not allowed inside a routine: GNU as may emit any number of padding bytes for them"
+  | .xchg .. => throw "`xchg` is outside the integer profile (its encoding does not determine its operand order)"
+  | .push .. | .pop .. => throw s!"`{opName o}` accesses memory and moves `rsp`"
+  | .call .. => throw "`call` is not allowed (leaf routines only)"
+  | .movs .. | .stos .. | .prefetch .. => throw s!"`{opName o}` accesses memory"
+  | .std => throw "`std` is not allowed"
+  | .bsf .. | .bsr .. => throw s!"`{opName o}` is not supported (its result for a zero input is undefined in the SDM, but defined in Kraken)"
+  | .adcx .. | .adox .. | .mulx .. | .tzcnt .. | .lzcnt .. | .popcnt .. | .rorx .. | .shlx ..
+  | .shrx .. | .sarx .. => throw s!"`{opName o}` is not in the x86-64-v1 baseline"
+
+def admitInstr : Instr → Except String Unit
+  | .regular .W64 _ o => admitOp o
+  | .regular .. => throw "only 64-bit addressing is supported"
+  | .avx .. => throw "vector instructions are not in the integer profile"
+
+/-! ## Printing instructions -/
+
+def regText {w} : Reg w → String
+  | .low r w => "%" ++ regName r w
+  | .ah => "%ah" | .bh => "%bh" | .ch => "%ch" | .dh => "%dh"
+
+def immText (i : Int64) : String := s!"${i.toInt}"
+
+def addrText (a : AddrExpr) : Except String String := do
+  let disp ← match a.disp with
+    | .int64 i => pure i.toInt
+    | _ => throw "displacements must be integers"
+  let dispText := if disp == 0 then "" else toString disp
+  let base ← match a.base with
+    | none => pure ""
+    | some (.reg r) => pure ("%" ++ reg64Name r)
+    | some .rip => throw "`%rip`-relative addresses are not allowed"
+  match a.idx with
+  | some ⟨r, sc⟩ => pure s!"{dispText}({base},%{reg64Name r},{sc.bytes})"
+  | none =>
+    if a.base.isNone then pure (toString disp) else pure s!"{dispText}({base})"
+
+def rmText {w} : RegOrMem w → Except String String
+  | .reg r => pure (regText r)
+  | .mem _ => throw "memory operands are not allowed"
+
+def operandText {w} : Operand w → Except String String
+  | .regOrMem m => rmText m
+  | .imm (.int64 i) => pure (immText i)
+  | .imm _ => throw "immediates must be integers"
+
+def countText : ShiftCountExpr → Except String String
+  | .cl => pure "%cl"
+  | .imm8 (.int64 i) => pure (immText i)
+  | .imm8 _ => throw "shift counts must be integers"
+
+/-- The instruction text, mnemonic and operands separated by a tab, with each label printed by
+`lbl`. Assumes `admitOp`. -/
+def opText {w} (lbl : Label → String) (o : Operation w) : Except String String := do
+  let s := suffix w
+  let bin (m : String) (a b : String) := pure s!"{m}{s}\t{a}, {b}"
+  match o with
+  | .mov d (.imm (.int64 i)) =>
+      if w == .W64 && !immFits .W64 i then pure s!"movabsq\t{immText i}, {← rmText d}"
+      else bin "mov" (immText i) (← rmText d)
+  | .mov d src => bin "mov" (← operandText src) (← rmText d)
+  | .movsx (w' := w') d src => pure s!"movs{suffix w'}{s}\t{← rmText src}, {← rmText d}"
+  | .movzx (w' := w') d src => pure s!"movz{suffix w'}{s}\t{← rmText src}, {← rmText d}"
+  | .cmovcc cc d src => pure s!"cmov{condName cc}{s}\t{← rmText src}, {regText d}"
+  | .setcc cc d => pure s!"set{condName cc}\t{← rmText d}"
+  | .lea d a => bin "lea" (← addrText a) (regText d)
+  | .add d src => bin "add" (← operandText src) (← rmText d)
+  | .adc d src => bin "adc" (← operandText src) (← rmText d)
+  | .sub d src => bin "sub" (← operandText src) (← rmText d)
+  | .sbb d src => bin "sbb" (← operandText src) (← rmText d)
+  | .and d src => bin "and" (← operandText src) (← rmText d)
+  | .or d src => bin "or" (← operandText src) (← rmText d)
+  | .xor d src => bin "xor" (← operandText src) (← rmText d)
+  | .cmp a b => bin "cmp" (← operandText b) (← rmText a)
+  | .test a b => bin "test" (← operandText b) (← rmText a)
+  | .inc d => pure s!"inc{s}\t{← rmText d}"
+  | .dec d => pure s!"dec{s}\t{← rmText d}"
+  | .neg d => pure s!"neg{s}\t{← rmText d}"
+  | .not d => pure s!"not{s}\t{← rmText d}"
+  | .mul src => pure s!"mul{s}\t{← rmText src}"
+  | .imul1 src => pure s!"imul{s}\t{← rmText src}"
+  | .div src => pure s!"div{s}\t{← rmText src}"
+  | .idiv src => pure s!"idiv{s}\t{← rmText src}"
+  | .imul none a b => bin "imul" (← operandText b) (← rmText a)
+  | .imul (some d) a b => pure s!"imul{s}\t{← operandText b}, {← rmText a}, {← rmText d}"
+  | .shl d c => bin "shl" (← countText c) (← rmText d)
+  | .shr d c => bin "shr" (← countText c) (← rmText d)
+  | .sar d c => bin "sar" (← countText c) (← rmText d)
+  | .rol d c => bin "rol" (← countText c) (← rmText d)
+  | .ror d c => bin "ror" (← countText c) (← rmText d)
+  | .rcl d c => bin "rcl" (← countText c) (← rmText d)
+  | .rcr d c => bin "rcr" (← countText c) (← rmText d)
+  | .shld d r c => pure s!"shld{s}\t{← countText c}, {regText r}, {← rmText d}"
+  | .shrd d r c => pure s!"shrd{s}\t{← countText c}, {regText r}, {← rmText d}"
+  | .bswap d => pure s!"bswap{s}\t{regText d}"
+  | .btc d src => bin "btc" (← operandText src) (← rmText d)
+  | .cld => pure "cld"
+  | .nop _ => pure "nop"
+  | .ret => pure "ret"
+  | .jcc cc l => pure s!"j{condName cc}\t{lbl l}"
+  | .jrcxz l => pure s!"jrcxz\t{lbl l}"
+  | .jmp (.rel (.sub (.label l) .after_current_instruction)) => pure s!"jmp\t{lbl l}"
+  | o => throw s!"`{opName o}` is not emitted"
+
+/-- The text of an admitted instruction (checked with `admitInstr` first). -/
+def instrText (lbl : Label → String) (i : Instr) : Except String String := do
+  admitInstr i
+  match i with
+  | .regular _ _ o => opText lbl o
+  | .avx .. => throw "vector instructions are not in the integer profile"
+
+/-! ## The file -/
+
+/-- The label a branch refers to. -/
+def branchLabel? : Instr → Option Label
+  | .regular _ _ (.jcc _ l) | .regular _ _ (.jrcxz l)
+  | .regular _ _ (.jmp (.rel (.sub (.label l) _))) => some l
+  | _ => none
+
+/-- `as` symbol names that need no quoting, and so cannot inject anything into the source. -/
+def validSymbol (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | c :: cs => (c.isAlpha || c == '_') && cs.all (fun c => c.isAlphanum || c == '_')
+
+/-- Text safe to put in a `#` comment line: printable ASCII only, so no line break can end the
+comment. -/
+def commentSafe (s : String) : String :=
+  String.map (fun c => if c.toNat < 0x20 || c.toNat > 0x7e then '?' else c) s
+
+/-- The label grammar, `[A-Za-z_.][A-Za-z0-9_.]*` in ASCII. The emitter never prints a label
+string (it prints `.LS_k`), so this is defence in depth: no label can carry a line break, a
+quote or a separator into the source, the record or a message. -/
+def validLabel (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | c :: cs =>
+    let ok (c : Char) := c.isAlphanum || c == '_' || c == '.'
+    (c.isAlpha || c == '_' || c == '.') && cs.all ok
+
+/-- The labels of `p` in order of definition, or an error for a duplicate. -/
+def labelNumbers (p : Program) : Except String (List (Label × Nat)) := do
+  let mut acc : List (Label × Nat) := []
+  for d in p do
+    if let .label l := d then
+      if acc.any (·.1 == l) then throw s!"label `{l}` is defined more than once"
+      acc := acc ++ [(l, acc.length)]
+  return acc
+
+/-- Whole-program admission: `IntProfile.admits p entry` (§6.1), with a reason for the first
+clause that fails. The reasons come from `admitInstr` and the checks below; the gate is
+`IntProfile.admits` itself, so a disagreement between the two is an error, never an acceptance. -/
+def admitProgram (p : Program) (entry : Label) : Except String Unit := do
+  for l in Kraken.Program.labels p ++ Program.usedLabels p ++ [entry] do
+    unless validLabel l do
+      throw s!"label `{commentSafe l}` is not of the form [A-Za-z_.][A-Za-z0-9_.]*"
+  unless p.head? == some (.label entry) do
+    throw s!"the entry label `{entry}` must be the first directive of the program"
+  for (d, idx) in p.zipIdx do
+    match d with
+    | .instr i =>
+      (admitInstr i).mapError (s!"directive {idx}: " ++ ·)
+      unless IntProfile.instr i do
+        throw s!"directive {idx}: internal error: `IntProfile.instr` rejects an instruction the emitter admits"
+    | .byteArray _ | .word _ _ =>
+      throw s!"directive {idx}: data directives are not supported in the integer profile"
+    | .label _ => pure ()
+  let _ ← labelNumbers p
+  for l in Program.usedLabels p do
+    unless l ∈ Kraken.Program.labels p do
+      throw s!"the program refers to label `{l}`, which it does not define"
+  unless ((p.reverse.dropWhile IntProfile.isLabel).head?.map IntProfile.isRet).getD false do
+    throw "the program must end in `ret`"
+  for l in IntProfile.trailingLabels p do
+    if l ∈ Program.usedLabels p then
+      throw s!"label `{l}` follows the last instruction, so jumping to it falls off the end of the routine"
+  unless IntProfile.admits p entry do
+    throw "internal error: `IntProfile.admits` rejects a program the emitter admits"
+
+/-- Emit the source for `p` as the routine `sym`. `p` must be admitted (`admitProgram`, which is
+`IntProfile.admits p entry`). `decl` and `module` only appear in the header comment. -/
+def emit (sym : String) (decl module : String) (p : Program) (entry : Label) :
+    Except String String := do
+  unless validSymbol sym do throw s!"`{sym}` is not a valid symbol name"
+  admitProgram p entry
+  let nums ← labelNumbers p
+  let lname (l : Label) : Except String String :=
+    match nums.lookup l with
+    | some k => pure s!".L{sym}_{k}"
+    | none => throw s!"the program refers to label `{l}`, which it does not define"
+  let mut out := s!"# asm_extern emitter {emitterVersion}: `{commentSafe decl}` in module \
+    `{commentSafe module}`. Generated; do not edit.\n"
+  out := out ++ s!"\t.section\t.text.{sym},\"ax\",@progbits\n\t.p2align\t4\n\t.globl\t{sym}\n\
+    \t.hidden\t{sym}\n\t.type\t{sym},@function\n{sym}:\n"
+  let mut idx := 0
+  for d in p do
+    match d with
+    | .label l => out := out ++ s!"{← lname l}:\n"
+    | .instr i =>
+      -- Resolve the branch target first, so that an undefined label is an error.
+      if let some l := branchLabel? i then
+        let _ ← lname l
+      let text ← (instrText (fun l => (lname l).toOption.getD "") i).mapError
+        (s!"directive {idx}: " ++ ·)
+      out := out ++ s!"\t{text}\n"
+    | .byteArray _ | .word _ _ =>
+      throw s!"directive {idx}: data directives are not supported in the integer profile"
+    idx := idx + 1
+  out := out ++ s!".L{sym}_end:\n\t.size\t{sym}, .L{sym}_end-{sym}\n\
+    \t.section\t.note.GNU-stack,\"\",@progbits\n"
+  return out
+
+end AsmExternal.Emit

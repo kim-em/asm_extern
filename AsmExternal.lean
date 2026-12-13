@@ -11,3 +11,5 @@ public import AsmExternal.Attr
 public import AsmExternal.Include
 public import AsmExternal.Subset
 public import AsmExternal.Access
+public import AsmExternal.Emit
+public import AsmExternal.ObjCheck

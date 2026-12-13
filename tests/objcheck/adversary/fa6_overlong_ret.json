@@ -1,0 +1,32 @@
+{
+ "version": 1,
+ "symbol": "asm_extern_t",
+ "schema": "asm_extern.expected-object",
+ "program": [
+  [
+   "Kraken.Directive.label",
+   {
+    "str": "e"
+   }
+  ],
+  [
+   "Kraken.Directive.instr",
+   [
+    "Instr.regular",
+    [
+     "Width.W64"
+    ],
+    [
+     "Width.W64"
+    ],
+    [
+     "Operation.ret",
+     [
+      "Width.W64"
+     ]
+    ]
+   ]
+  ]
+ ],
+ "entry": "e"
+}

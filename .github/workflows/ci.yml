@@ -13,7 +13,8 @@ defaults:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Pinned for its `llvm-15` package (see "Install LLVM 15"); `ubuntu-latest` (26.04) has none.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -31,6 +32,23 @@ jobs:
           path: .lake/packages
           key: lake-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'tests/downstream/lean-toolchain', 'tests/downstream/lake-manifest.json') }}
 
+      # The object check (`asm_extern_objcheck`, docs/soundness.md §9.2) reads the disassembly syntax
+      # of LLVM 15 (`AsmExternal.ObjCheck.llvmMajor`) and refuses any other version, so CI pins
+      # Ubuntu's `llvm-15` package and puts it first on `PATH`. The object-check tests also run GNU
+      # `as` (binutils from the runner image); the versions are printed below and by the tests.
+      - name: Install LLVM 15
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm-15
+          echo "/usr/lib/llvm-15/bin" >> "$GITHUB_PATH"
+
+      - name: Tool versions
+        run: |
+          command -v as llvm-objdump llvm-readobj
+          as --version | head -n 1
+          llvm-objdump --version | grep 'LLVM version'
+          llvm-readobj --version | grep 'LLVM version'
+
       # Our own modules build with `warningAsError`. Any other warning (from Lake, such as an
       # out-of-date manifest) also fails the build; only warnings inside Kraken's sources are allowed.
       - name: Build library and tests
@@ -41,8 +59,15 @@ jobs:
             exit 1
           fi
 
+      # Includes the emitter and object-check unit tests (tests/AsmExternalTests/ObjCheck.lean).
       - name: Run tests
         run: lake test
+
+      - name: Object checker executable
+        run: tests/objcheck/cli.sh
+
+      - name: Object checker adversarial regressions
+        run: tests/objcheck/adversary.sh
 
       - name: Build and run the downstream fixture
         working-directory: tests/downstream

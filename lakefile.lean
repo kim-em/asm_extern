@@ -15,6 +15,10 @@ require Kraken from git "https://github.com/kim-em/kraken" @ "75260379d082e8ceb7
 
 @[default_target] lean_lib AsmExternal
 
+/-- The object check of `docs/soundness.md` §9.2: `asm_extern_objcheck <expected.json> <S.o>`. -/
+@[default_target] lean_exe asm_extern_objcheck where
+  root := `AsmExternal.ObjCheck.Main
+
 /-!
 ## The `asm_extern.o` module facet
 
