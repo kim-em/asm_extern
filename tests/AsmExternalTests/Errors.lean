@@ -5,11 +5,14 @@ Authors: Kim Morrison
 -/
 module
 
+import Kraken.Tactics
+import Kraken.X64.Sep
 public import AsmExternalTests.Inc
+import all AsmExternalTests.Inc
 
 /-! # `@[asm_extern]` rejects specs that do not prove the right thing -/
 
-open AsmExternal AsmExternalTests
+open Kraken.X64 Kraken.X64.Stack AsmExternal AsmExternalTests
 
 public section
 
@@ -85,10 +88,16 @@ axiom axiom_spec : Implements Inc.prog "inc" Inc.inc_prototype
 /-- A calling-convention instance that says nothing about the result. -/
 abbrev bogus : SysVFn (UInt64 → UInt64) := ⟨fun _ _ _ => True⟩
 
-/-- warning: declaration uses `sorry` -/
-#guard_msgs in
-set_option warningAsError false in
-theorem bogus_spec : @Implements _ bogus Inc.prog "inc" Inc.inc_prototype 0 := sorry
+/-- With that instance, `Implements` says nothing about the result, so it has a clean proof. -/
+theorem bogus_spec : @Implements _ bogus Inc.prog "inc" Inc.inc_prototype 0 := by
+  refine ⟨by decide, by decide, fun R ra => ?_⟩
+  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
+  rintro t ⟨-, hdf, hmem⟩
+  sym => kstep; tactic =>
+  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, trivial⟩
+  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
+  · simp (config := { zetaDelta := true })
+  · exact Owned.intro hmem (Int.toBytes_length _ _)
 
 -- A spec using that instance.
 /--
@@ -107,9 +116,79 @@ theorem sneaky_spec : Implements sneakyProg "inc" Inc.inc_prototype := Inc.inc_s
 
 -- A spec whose program would evaluate to different assembly.
 /--
-error: asm_extern: the program in `AsmExternalTests.Errors.sneaky_spec` depends on `AsmExternalTests.Errors.sneakyProg`, whose compiled code may differ from its definition (`@[implemented_by]` or `@[extern]`)
+error: asm_extern: the program in `AsmExternalTests.Errors.sneaky_spec` depends on `AsmExternalTests.Errors.sneakyProg`, whose compiled code may differ from its definition (`@[implemented_by AsmExternalTests.Errors.evilProg]`)
 -/
 #guard_msgs in
 @[asm_extern sneaky_spec] def inc6 := Inc.inc_prototype
+
+-- Fixture 4b: with the early check disabled, the kernel rejects the evaluated program.
+/--
+error: asm_extern: the kernel rejected `sneakyProg = <literal>`: compiled evaluation of the program disagrees with its definition
+-/
+#guard_msgs in
+set_option asm_extern.testing.skipOverrideCheck true in
+@[asm_extern sneaky_spec] def inc6b := Inc.inc_prototype
+
+/-- An `@[extern]` helper whose C implementation computes something else than its definition. -/
+@[extern "lean_nat_add"] def mulExtern (a b : Nat) : Nat := a * b
+
+/-- `Inc.prog`, computed with the help of `mulExtern`. -/
+def externProg : Program := Inc.prog.take (mulExtern 1 4)
+
+theorem extern_spec : Implements externProg "inc" Inc.inc_prototype := Inc.inc_spec
+
+-- Fixture 4c: an `@[extern]` function in the computation of the program.
+/--
+error: asm_extern: the program in `AsmExternalTests.Errors.extern_spec` depends on `AsmExternalTests.Errors.mulExtern`, whose compiled code may differ from its definition (`@[extern]`)
+-/
+#guard_msgs in
+@[asm_extern extern_spec] def inc6c := Inc.inc_prototype
+
+-- With the early check disabled, the interpreter has no native code for `mulExtern`, so the freeze
+-- fails at evaluation, before the kernel is asked.
+/--
+error: asm_extern: could not evaluate the program `externProg`:
+  Could not find native implementation of external declaration
+-/
+#guard_msgs (substring := true) in
+set_option asm_extern.testing.skipOverrideCheck true in
+@[asm_extern extern_spec] def inc6d := Inc.inc_prototype
+
+/-! ## Axioms and kernel checking -/
+
+axiom myAxiom : True
+
+/-- A clean proof, except that it also uses an axiom. -/
+theorem axiom_dep_spec : Implements Inc.prog "inc" Inc.inc_prototype :=
+  have _ := myAxiom
+  Inc.inc_spec
+
+-- Non-standard axioms are an error, not a warning.
+/--
+error: asm_extern: `AsmExternalTests.Errors.axiom_dep_spec` depends on the axiom `AsmExternalTests.Errors.myAxiom`. Specs may use only `propext`, `Classical.choice` and `Quot.sound`.
+-/
+#guard_msgs in
+@[asm_extern axiom_dep_spec] def inc7 := Inc.inc_prototype
+
+/-- The spec is clean, but `inc9` itself depends on an axiom, so the certificate's audit fails. -/
+def leaky (x : UInt64) : UInt64 :=
+  have _ : True := myAxiom
+  Inc.inc_prototype x
+
+/-- error: asm_extern: `AsmExternalTests.Errors.inc9._asm_verified` depends on the axiom `AsmExternalTests.Errors.myAxiom` -/
+#guard_msgs (substring := true) in
+@[asm_extern Inc.inc_spec] def inc9 := leaky
+
+-- A rejected declaration leaves nothing behind: no certificate, and no generated declaration.
+run_meta do
+  for s in [`_asm_frozen, `_asm_subset, `_asm_layout, `_asm_verified] do
+    if (← Lean.getEnv).contains (`AsmExternalTests.Errors.inc9 ++ s) then
+      Lean.throwError m!"{s} of inc9 survived a rejected attribute"
+
+-- Kernel checking may not be disabled.
+/-- error: asm_extern: kernel checking is disabled (`debug.skipKernelTC`) -/
+#guard_msgs in
+set_option debug.skipKernelTC true in
+@[asm_extern Inc.inc_spec] def inc8 := Inc.inc_prototype
 
 end AsmExternalTests.Errors

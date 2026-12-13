@@ -13,8 +13,8 @@ public import AsmExternal.Subset
 
 `emit` prints a Kraken program as a GNU assembler source file defining the symbol `S`. It prints
 exactly the instruction forms of the integer profile `int-v1` (§6.2), and only for programs that
-`IntProfile.admits`; anything else is an error. It is meant to replace `Kraken.X64.toATT` for
-`@[asm_extern]`, but is not yet wired into the attribute or the facet (PR 1e).
+`IntProfile.admits`; anything else is an error. `@[asm_extern]` prints its certified literal with
+it (since PR 1b); the object check is not yet run on the result (PR 1e).
 
 The emitter is not meant to be trusted: the object check (`AsmExternal.ObjCheck`, also standalone
 in this PR) decodes an assembled object and compares it with the program, so an emitter fault is
@@ -358,15 +358,11 @@ comment. -/
 def commentSafe (s : String) : String :=
   String.map (fun c => if c.toNat < 0x20 || c.toNat > 0x7e then '?' else c) s
 
-/-- The label grammar, `[A-Za-z_.][A-Za-z0-9_.]*` in ASCII. The emitter never prints a label
-string (it prints `.LS_k`), so this is defence in depth: no label can carry a line break, a
-quote or a separator into the source, the record or a message. -/
-def validLabel (s : String) : Bool :=
-  match s.toList with
-  | [] => false
-  | c :: cs =>
-    let ok (c : Char) := c.isAlphanum || c == '_' || c == '.'
-    (c.isAlpha || c == '_' || c == '.') && cs.all ok
+/-- The label grammar, `IntProfile.labelOk`: `[A-Za-z_][A-Za-z0-9_]*` or `.L[A-Za-z0-9_]+`, in
+ASCII. It is part of `IntProfile.admits`, so the kernel checks it on the certified literal. The
+emitter never prints a label string (it prints `.LS_k`), so here it is defence in depth: no label
+can carry a line break, a quote or a separator into the source, the record or a message. -/
+abbrev validLabel (s : String) : Bool := IntProfile.labelOk s
 
 /-- The labels of `p` in order of definition, or an error for a duplicate. -/
 def labelNumbers (p : Program) : Except String (List (Label × Nat)) := do
@@ -383,7 +379,7 @@ clause that fails. The reasons come from `admitInstr` and the checks below; the 
 def admitProgram (p : Program) (entry : Label) : Except String Unit := do
   for l in Kraken.Program.labels p ++ Program.usedLabels p ++ [entry] do
     unless validLabel l do
-      throw s!"label `{commentSafe l}` is not of the form [A-Za-z_.][A-Za-z0-9_.]*"
+      throw s!"label `{commentSafe l}` is not of the form [A-Za-z_][A-Za-z0-9_]* or .L[A-Za-z0-9_]+"
   unless p.head? == some (.label entry) do
     throw s!"the entry label `{entry}` must be the first directive of the program"
   for (d, idx) in p.zipIdx do

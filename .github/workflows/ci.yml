@@ -30,7 +30,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .lake/packages
-          key: lake-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'tests/downstream/lean-toolchain', 'tests/downstream/lake-manifest.json') }}
+          key: lake-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'tests/downstream/lean-toolchain', 'tests/downstream/lake-manifest.json', 'tests/replay-fixture/lake-manifest.json') }}
 
       # The object check (`asm_extern_objcheck`, docs/soundness.md §9.2) reads the disassembly syntax
       # of LLVM 15 (`AsmExternal.ObjCheck.llvmMajor`) and refuses any other version, so CI pins
@@ -69,6 +69,29 @@ jobs:
       - name: Object checker adversarial regressions
         run: tests/objcheck/adversary.sh
 
+      # One process per test module: each certificate's closure is re-checked by the kernel
+      # against the pinned modules (Init, Std, Lean, Kraken, AsmExternal).
+      - name: Replay certificates
+        run: lake run asm_extern_replay
+
+      # The pinned modules are loaded from explicit locations: a copy of `AsmExternal` earlier in
+      # `LEAN_PATH` must be rejected, not used as the base.
+      - name: Replay rejects a shadowed pinned module
+        run: |
+          shadow="$RUNNER_TEMP/shadow"
+          mkdir -p "$shadow"
+          cp -r .lake/build/lib/lean/AsmExternal .lake/build/lib/lean/AsmExternal.olean* "$shadow"
+          kraken="$(lake env printenv LEAN_PATH | tr ':' '\n' | grep -m1 '/Kraken/')"
+          if lake env sh -c "LEAN_PATH=$shadow:\$LEAN_PATH .lake/build/bin/asm_extern_replay \
+              --sysroot $(lean --print-prefix) --base $kraken --base $PWD/.lake/build/lib/lean \
+              AsmExternalTests.Inc" > shadow.log 2>&1; then
+            cat shadow.log
+            echo "::error::replay accepted a shadowed copy of a pinned module"
+            exit 1
+          fi
+          cat shadow.log
+          grep -F "but the pinned module is" shadow.log
+
       - name: Build and run the downstream fixture
         working-directory: tests/downstream
         run: |
@@ -78,3 +101,18 @@ jobs:
             exit 1
           fi
           lake exe downstream
+          lake run asm_extern_replay
+
+      # A spec added with kernel checking skipped is accepted by the attribute, and replay must
+      # reject the certificate that depends on it.
+      - name: Replay rejects an unchecked spec
+        working-directory: tests/replay-fixture
+        run: |
+          lake build
+          if lake run asm_extern_replay > replay.log 2>&1; then
+            cat replay.log
+            echo "::error::replay accepted a certificate whose spec skipped kernel checking"
+            exit 1
+          fi
+          cat replay.log
+          grep -F "(kernel) declaration type mismatch, 'ReplayFixtures.bad_spec'" replay.log

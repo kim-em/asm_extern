@@ -24,8 +24,8 @@ pure function of its argument registers. `AsmExternal.NonVacuity` shows that the
 satisfiable for every budget `d ≤ 128`. So, for a program that has a well-formed layout (for
 example one built by `AsmExternal.mkLayout`), a proof of `Implements` is about at least one
 execution (`Implements.exists_run`). A program with no well-formed layout, such as one that
-defines a label twice, still satisfies `Implements` vacuously; the attribute does not reject such
-programs yet.
+defines a label twice, still satisfies `Implements` vacuously; the attribute rejects such programs,
+since its certificate (`AsmExternal.Certified`) includes a layout of the frozen program.
 
 The argument and result types are `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` and `USize`, all of
 which Lean passes unboxed in general-purpose registers. Arguments narrower than 64 bits only
