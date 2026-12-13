@@ -115,6 +115,12 @@ jobs:
             fi
           done
 
+      # A root package that is itself named `asm_external` is rejected, and its same-named
+      # executables are never used as checkers.
+      - name: Root package named asm_external
+        working-directory: tests/samename
+        run: ./run.sh
+
       # The reader, facet, signature and configuration fixtures of docs/soundness.md §13: each
       # case is a library whose `asm_extern.o` facet must build, or fail with a given message.
       - name: Reader, facet and configuration fixtures

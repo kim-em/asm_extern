@@ -35,7 +35,8 @@ artifact cache) is trusted. For a library, `asm_extern.read`:
    (`LEAN_CC`, `CCC_OVERRIDE_OPTIONS`, …); the C backend; the toolchain's C compiler targets
    `x86_64-*-linux-gnu`, and a probe compiled with the library's flags is LP64 x86-64 Linux;
    `moreLeancArgs` within an exact allowlist; `weakLeancArgs`, `moreLinkArgs` and `weakLinkArgs`
-   empty, on the package, the library and the package's executables; GNU `as` and `ld`, and
+   empty, on the library and every package, library and executable of its package and of the
+   root package; no `bootstrap` package; GNU `as` and `ld`, and
    LLVM 15's `llvm-objdump` and `llvm-readobj`;
 2. runs the reader `asm_extern_read` of the `asm_external` package (not any executable of that
    name elsewhere in the workspace) on the exact `.olean` parts of every module of the library
@@ -117,10 +118,25 @@ def sha256Bytes (b : ByteArray) : JobM String := do
   unless code == 0 do error "asm_extern: sha256sum failed"
   return (out.splitOn " ").headD ""
 
-/-- The `asm_external` package, which provides the facets and their executables. -/
+/-- The `asm_external` package, which provides the facets and their executables: the package
+whose directory is this lakefile's (`__dir__`). It is not found by name, because a root package may
+itself be named `asm_external`, and Lake resolves that name to the root package. -/
+def findAsmPackage (ws : Workspace) : IO Package := do
+  let here ← IO.FS.realPath __dir__
+  for pkg in ws.packages do
+    if (← IO.FS.realPath pkg.dir) == here then return pkg
+  throw <| IO.userError s!"asm_extern: no package of the workspace is in {here}, the directory \
+    of the package that defines the `asm_extern` facets"
+
 def asmPackage : FetchM Package := do
-  let some pkg ← findPackageByName? `asm_external
-    | error "asm_extern: the package `asm_external` is not in the workspace"
+  let ws ← getWorkspace
+  let pkg ← findAsmPackage ws
+  -- Another package with this package's name would make every name-based lookup ambiguous (Lake
+  -- resolves it to the root package), so it is rejected outright.
+  for other in ws.packages do
+    if other.baseName == pkg.baseName && (← IO.FS.realPath other.dir) != (← IO.FS.realPath pkg.dir) then
+      error s!"asm_extern: the workspace has another package named `{pkg.baseName}` (in \
+        {other.dir}); rename it, so that the package of the `asm_extern` facets is unambiguous"
   return pkg
 
 /-- The executable `name` of the `asm_external` package. A target of the same name in another
@@ -174,14 +190,22 @@ def checkConfig (lib : LeanLib) : JobM String := do
     error s!"asm_extern: package `{pkg.baseName}` sets `bootstrap := true`, so Lake compiles its C \
       against the headers in `{pkg.bootstrapIncludeDir}` rather than the toolchain's \
       (`{lean.includeDir}`)"
-  let sources : Array (String × Lean.Name × Array String × Array String × Array String × Array String) :=
-    #[("package", pkg.baseName, pkg.moreLeancArgs, pkg.weakLeancArgs, pkg.moreLinkArgs,
-        pkg.weakLinkArgs),
-      ("library", lib.name, lib.config.moreLeancArgs, lib.config.weakLeancArgs,
-        lib.config.moreLinkArgs, lib.config.weakLinkArgs)] ++
-    pkg.leanExes.map fun exe =>
+  -- The options of the library, then of its package (the package itself, every library and every
+  -- executable), then of the root package if that is another one. A sibling library's flags reach
+  -- objects linked with the routine (a `-D` can rename the symbol in its callers), so they are
+  -- checked too. The other packages of the workspace are the image check's (PR 1f).
+  let ofLib (l : LeanLib) := ("library", l.name, l.config.moreLeancArgs, l.config.weakLeancArgs,
+    l.config.moreLinkArgs, l.config.weakLinkArgs)
+  let ofPkg (p : Package) :=
+    #[("package", p.baseName, p.moreLeancArgs, p.weakLeancArgs, p.moreLinkArgs,
+        p.weakLinkArgs)] ++
+    (p.leanLibs.filter (fun l => !(p == pkg && l.name == lib.name))).map ofLib ++
+    p.leanExes.map fun exe =>
       ("executable", exe.name, exe.config.moreLeancArgs, exe.config.weakLeancArgs,
         exe.config.moreLinkArgs, exe.config.weakLinkArgs)
+  let root := (← getWorkspace).root
+  let sources : Array (String × Lean.Name × Array String × Array String × Array String × Array String) :=
+    #[ofLib lib] ++ ofPkg pkg ++ (if root == pkg then #[] else ofPkg root)
   for (kind, name, more, weak, link, weakLink) in sources do
     for a in more do
       unless leancAllowlist.contains a do
@@ -480,8 +504,7 @@ lean_exe asm_extern_replay_exe where
 package) against the pinned modules, one process per module. -/
 script asm_extern_replay (args) do
   let ws ← getWorkspace
-  let some pkg := ws.findPackageByName? `asm_external
-    | error "asm_extern_replay: the package `asm_external` is not in the workspace"
+  let pkg ← findAsmPackage ws
   let some exe := pkg.findLeanExe? `asm_extern_replay_exe
     | error "asm_extern_replay: the package `asm_external` has no `asm_extern_replay` executable"
   let mods ← if args.isEmpty then do
@@ -509,10 +532,10 @@ script asm_extern_replay (args) do
     return exeJob.mix (Job.mixArray artJobs) |>.map fun _ => exe.file
   -- The pinned modules are loaded from these locations only, not through `LEAN_PATH`.
   let mut base := #[]
-  for p in [`Kraken, `asm_external] do
-    let some pkg := ws.findPackageByName? p
-      | error s!"asm_extern_replay: the package `{p}` is not in the workspace"
-    base := base ++ #["--base", pkg.leanLibDir.toString]
+  let some kraken := ws.findPackageByName? `Kraken
+    | error "asm_extern_replay: the package `Kraken` is not in the workspace"
+  for p in [kraken, pkg] do
+    base := base ++ #["--base", p.leanLibDir.toString]
   let sysroot := ws.lakeEnv.lean.sysroot
   let env ← getAugmentedEnv
   let mut failed := #[]
