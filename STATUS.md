@@ -11,7 +11,7 @@ See [PLAN.md](PLAN.md) for the full description and acceptance criteria of each 
 | 4 | Example 2, release 0.1 | example 2 (SipHash-1-3, [`examples/SipHash`](examples/SipHash/README.md)) in review; release 0.1 not started |
 | 5 | Float ABI | not started |
 | 6 | Float reals (Mathlib) | not started |
-| 7 | Example 3 | not started |
+| 7 | Example 3 | the contract definitions, in exact rational form ([`Challenge/`](Challenge/README.md)), in review; `Frugal` is a placeholder until milestone 5 |
 | 8 | Lean objects | not started |
 | 9 | Ergonomics | not started |
 | 10 | Release 1.0 | not started |

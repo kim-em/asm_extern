@@ -1177,3 +1177,9 @@ input_dir siphash_sources where
 @[default_target] lean_exe siphash_demo where
   srcDir := "examples/SipHash"
   root := `SipHashDemo
+
+/-! ## Example 3: the frozen contract definitions (`Challenge/README.md`) -/
+
+@[default_target] lean_lib Challenge where
+  roots := #[`Challenge]
+  globs := #[.andSubmodules `Challenge]
