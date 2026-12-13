@@ -12,6 +12,7 @@ declaration and the `asm_extern.o` native facet on its library. -/
 package asm_external_downstream where
   -- Share the parent package's dependency checkouts, so that Kraken is built only once.
   packagesDir := "../../.lake/packages"
+  leanOptions := #[⟨`warningAsError, true⟩]
 
 require asm_external from ".." / ".."
 

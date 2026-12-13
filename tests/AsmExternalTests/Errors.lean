@@ -67,6 +67,7 @@ error: asm_extern: `AsmExternalTests.Errors.trivial_spec` must state `AsmExterna
 
 /-- warning: declaration uses `sorry` -/
 #guard_msgs in
+set_option warningAsError false in
 theorem sorry_spec : Implements Inc.prog "inc" Inc.inc_prototype := sorry
 
 -- A theorem that is not proved.
@@ -86,6 +87,7 @@ abbrev bogus : SysVFn (UInt64 → UInt64) := ⟨fun _ _ _ => True⟩
 
 /-- warning: declaration uses `sorry` -/
 #guard_msgs in
+set_option warningAsError false in
 theorem bogus_spec : @Implements _ bogus Inc.prog "inc" Inc.inc_prototype := sorry
 
 -- A spec using that instance.

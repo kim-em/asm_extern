@@ -8,12 +8,12 @@ open Lake DSL System
 
 package asm_external where
   testDriver := "asm_extern_demo"
+  leanOptions := #[⟨`warningAsError, true⟩]
 
 -- TRACKING: AeneasVerif/kraken#359; switch to AeneasVerif main once merged (see DEPENDENCIES.md)
 require Kraken from git "https://github.com/kim-em/kraken" @ "75260379d082e8ceb7d87a13bfc7427e9c615609"
 
-@[default_target] lean_lib AsmExternal where
-  leanOptions := #[⟨`warningAsError, true⟩]
+@[default_target] lean_lib AsmExternal
 
 /-!
 ## The `asm_extern.o` module facet
