@@ -310,6 +310,23 @@ jobs:
         working-directory: mathlib
         run: lake env lean scripts/Lint.lean
 
+      # The float bridge over the reals (docs/floats.md §13.1), which requires both the root package
+      # and `mathlib/`. Besides Kraken's, the warnings of hardwarefloat's sources (`X86Float/`), which
+      # this package builds for the bridge, are allowed.
+      - name: Build the float bridge over the reals
+        working-directory: floatreal
+        run: |
+          lake build 2>&1 | tee build.log
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|X86Float)/'; then
+            echo "::error::unexpected warnings in the floatreal build"
+            exit 1
+          fi
+
+      # The axioms of every declaration of `FloatReal` and `MathlibFloat`.
+      - name: Axioms of FloatReal and MathlibFloat
+        working-directory: floatreal
+        run: lake env lean scripts/Axioms.lean
+
       # ---- Example 3: the challenge (Challenge/README.md) --------------------------------------
       - name: "Example 3: build the package"
         working-directory: Challenge

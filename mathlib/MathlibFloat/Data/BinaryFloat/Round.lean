@@ -33,6 +33,9 @@ sign of `r` (§7.4). Here the result is an encoding.
 * `Float.Model.Format.not_isNaN_toNearest`: rounding never gives a NaN.
 * `Real.toNearestAbs_lt_infEnc_iff`: the overflow threshold is the midpoint between the largest
   finite value and `2 ^ (emax + 1)`.
+* `Real.toNearestAbs_eq_of_forall`: below the overflow threshold, the rounding is the finite
+  encoding whose value is nearest, the even one on a tie; `Real.toNearestAbs_of_le_of_lt`
+  computes it between two consecutive values.
 
 The rounding functions are in the namespace `Real`, so that `r.toNearest F` works with dot
 notation; the lemmas whose subject is a rounding are there too, the others in
@@ -115,6 +118,19 @@ theorem floorEnc_absValue {n : ℕ} (hn : n < F.infEnc) : F.floorEnc (F.absValue
   have := absValue_strictMonoOn (F := F) (infEnc_lt.trans' hn) hlt (not_le.1 h)
   exact absurd (absValue_floorEnc_le (absValue_nonneg n)) (not_le.2 this)
 
+/-- If `r` lies between the values of two consecutive finite encodings `n` and `n + 1`, then
+`floorEnc r = n`. -/
+theorem floorEnc_eq_of_le_of_lt {r : ℝ} {n : ℕ} (hn : n + 1 < F.infEnc)
+    (h₁ : F.absValue n ≤ r) (h₂ : r < F.absValue (n + 1)) : F.floorEnc r = n := by
+  refine le_antisymm ?_ (le_floorEnc (by omega) h₁)
+  by_contra h
+  have hk := floorEnc_lt_infEnc (F := F) r
+  have hI := infEnc_lt (F := F)
+  have := (absValue_le_absValue_iff (F := F) (m := n + 1) (n := F.floorEnc r) (by omega)
+    (by omega)).2 (by omega)
+  have := absValue_floorEnc_le (F := F) ((absValue_nonneg n).trans h₁)
+  linarith
+
 /-! ### Rounding nonnegative reals -/
 
 theorem _root_.Real.toNearestAbs_eq_or (r : ℝ) :
@@ -189,6 +205,71 @@ theorem _root_.Real.toNearestAbs_lt_infEnc_iff {r : ℝ} :
       unfold Real.toNearestAbs
       rw [hk', Nat.sub_add_cancel h1, ite_eq_right (by linarith), ite_eq_left hr]
       omega
+
+/-- Between the values of two consecutive finite encodings `n` and `n + 1`, rounding chooses by
+comparing with their midpoint. -/
+theorem _root_.Real.toNearestAbs_of_le_of_lt {r : ℝ} {n : ℕ} (hn : n + 1 < F.infEnc)
+    (h₁ : F.absValue n ≤ r) (h₂ : r < F.absValue (n + 1)) :
+    Real.toNearestAbs F r =
+      if (F.absValue n + F.absValue (n + 1)) / 2 < r then n + 1
+      else if r < (F.absValue n + F.absValue (n + 1)) / 2 then n
+      else if Even n then n else n + 1 := by
+  rw [Real.toNearestAbs, floorEnc_eq_of_le_of_lt hn h₁ h₂]
+
+/-- Rounding to nearest, ties to even, is characterized by its properties: if `r ≥ 0` is below
+the overflow threshold, `n` is a finite nonnegative encoding whose value is at least as near to `r`
+as that of any other, and `n` is even whenever another one is as near, then `n` is the rounding of
+`r`. -/
+theorem _root_.Real.toNearestAbs_eq_of_forall {r : ℝ} {n : ℕ} (hr₀ : 0 ≤ r)
+    (hr : r < (F.absValue (F.infEnc - 1) + F.absValue F.infEnc) / 2) (hn : n < F.infEnc)
+    (hnear : ∀ k < F.infEnc, |F.absValue n - r| ≤ |F.absValue k - r|)
+    (htie : ∀ k < F.infEnc, k ≠ n → |F.absValue k - r| = |F.absValue n - r| → Even n) :
+    Real.toNearestAbs F r = n := by
+  have hk := floorEnc_lt_infEnc (F := F) r
+  have hAk := absValue_floorEnc_le (F := F) hr₀
+  have hI := infEnc_lt (F := F)
+  have hfin := Real.toNearestAbs_lt_infEnc_iff.2 hr
+  have e₁ : |F.absValue (F.floorEnc r) - r| = r - F.absValue (F.floorEnc r) := by
+    rw [abs_of_nonpos (by linarith)]; ring
+  have hle : F.floorEnc r ≤ n := by
+    by_contra h
+    have := (absValue_lt_absValue_iff (F := F) (by omega) (by omega)).2 (not_le.1 h)
+    have h' := hnear _ hk
+    rw [e₁, abs_of_nonpos (by linarith)] at h'
+    linarith
+  rcases Nat.lt_or_ge (F.floorEnc r + 1) F.infEnc with h | h
+  · have hAk1 := lt_absValue_floorEnc_add_one r h
+    have e₂ : |F.absValue (F.floorEnc r + 1) - r| = F.absValue (F.floorEnc r + 1) - r :=
+      abs_of_pos (by linarith)
+    have hge : n ≤ F.floorEnc r + 1 := by
+      by_contra h'
+      have := (absValue_lt_absValue_iff (F := F) (by omega) (by omega)).2 (not_le.1 h')
+      have h'' := hnear _ h
+      rw [e₂, abs_of_pos (by linarith)] at h''
+      linarith
+    have h₁ := hnear _ hk
+    have h₂ := hnear _ h
+    unfold Real.toNearestAbs
+    rcases (show n = F.floorEnc r ∨ n = F.floorEnc r + 1 by omega) with rfl | rfl
+    · rw [e₁, e₂] at h₂
+      have htie' := htie _ h (by omega)
+      rw [e₁, e₂] at htie'
+      split_ifs with h₃ h₄ h₅
+      · linarith
+      · rfl
+      · rfl
+      · exact absurd (htie' (by linarith)) h₅
+    · rw [e₁, e₂] at h₁
+      have htie' := htie _ hk (by omega)
+      rw [e₁, e₂] at htie'
+      split_ifs with h₃ h₄ h₅
+      · rfl
+      · linarith
+      · exact absurd h₅ (Nat.even_add_one.1 (htie' (by linarith)))
+      · rfl
+  · have hn' : n = F.floorEnc r := by omega
+    have := floorEnc_le_toNearestAbs (F := F) r
+    omega
 
 /-! ### Rounding signed reals -/
 
