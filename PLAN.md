@@ -485,6 +485,11 @@ The prompt, in full, is the same for both setup files:
 > also need to write, and then prove (analytically, using Mathlib) the theorem saying it takes
 > the right values on all floats.
 
+For the first runs (decided 2026-12-14), with the contracts in exact rational arithmetic and no
+Mathlib in the snapshot, the prompt names its file in place of "this Lean file" and drops ", using
+Mathlib". When the contracts switch to `toReal` (milestone 6, as soon as it is ready), the runs are
+redone with "using Mathlib" restored.
+
 The rules live in the file's header comment, not in the prompt, so the prompt stays a single
 friendly paragraph and the file is self-describing. The prompt shown in the manual is exactly the
 one the agent received.
