@@ -124,6 +124,12 @@ jobs:
       - name: "Example 3: the checker on the completed fixture"
         run: lake exe check --fixture
 
+      # One tier at a time: the other setup file is left unsolved and is not built.
+      - name: "Example 3: the checker on each tier of the completed fixture"
+        run: |
+          lake exe check --fixture --tier rsqrt
+          lake exe check --fixture --tier cbrt
+
       - name: "Example 3: the benchmark on the completed fixture"
         working-directory: .lake/check
         run: |
