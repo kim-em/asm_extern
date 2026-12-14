@@ -157,6 +157,40 @@ error: asm_extern: argument `b` is a structure over `Float`; only structures ove
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def floatBox := floatBox_prototype
 
+-- A `ctorIdx` defined by hand, which is not the constructor index, is refused.
+set_option genCtorIdx false in
+inductive Coin | heads | tails
+
+def Coin.ctorIdx : Coin → Nat := fun _ => 0
+
+instance : SysVScalar Coin := .enum Coin 8 Coin.ctorIdx
+
+def coin_prototype (c : Coin) : UInt64 := match c with | .heads => 0 | .tails => 1
+/--
+error: asm_extern: `AsmExternalTests.Errors.Coin.ctorIdx` is not the constructor index of the enumeration `AsmExternalTests.Errors.Coin`: on each constructor it must be that constructor's index
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def coin := coin_prototype
+
+-- Structure metadata that names a function other than the projection is refused.
+inductive Wrapped | mk (v : UInt64)
+
+def Wrapped.zero : Wrapped → UInt64 := fun _ => 0
+
+run_cmd do
+  let field : Lean.StructureFieldInfo :=
+    { fieldName := `v, projFn := ``Wrapped.zero, subobject? := none, binderInfo := .default }
+  Lean.modifyEnv (Lean.registerStructure · { structName := ``Wrapped, fields := #[field] })
+
+instance : SysVScalar Wrapped := .ofField Wrapped.zero
+
+def wrapped_prototype (w : Wrapped) : UInt64 := w.zero
+/--
+error: asm_extern: `AsmExternalTests.Errors.Wrapped.zero` is not the projection of field 0 of `AsmExternalTests.Errors.Wrapped`
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def wrapped := wrapped_prototype
+
 -- `USize` is refused when the elaborating platform is not 64-bit (`docs/soundness.md` §2.4),
 -- simulated by a testing option; `AsmExternalTests.USizeRoutines` accepts the same spec.
 /--

@@ -91,6 +91,34 @@ def enumScalar? (n : Nat) : Option (Scalar × Nat) :=
   else if n < 2 ^ 32 then some (.uint32, 32)
   else none
 
+/-- `idx` is the constructor index of the enumeration `ty` (head `n`): it has type `ty → Nat`,
+and on each constructor, applied to proofs of its fields, it is the index the compiler passes
+(`ConstructorVal.cidx`). A `ctorIdx` that the user defined (with `genCtorIdx` off) and that
+differs from this is refused. Every value of `ty` is a constructor, so this fixes `idx`. -/
+def checkCtorIdx (ty : Expr) (n idx : Name) (lvls : List Level) (ctors : List Name) :
+    MetaM Unit := do
+  let f := mkConst idx lvls
+  let bad : MetaM Unit :=
+    throwError "asm_extern: `{idx}` is not the constructor index of the enumeration `{n}`: on each \
+      constructor it must be that constructor's index"
+  unless ← isDefEq (← inferType f) (← mkArrow ty (mkConst ``Nat)) do bad
+  for c in ctors do
+    let some (.ctorInfo cv) := (← getEnv).find? c | bad
+    let ok ← forallTelescopeReducing cv.type fun xs _ =>
+      withTransparency .all <| isDefEq (mkApp f (mkAppN (mkConst c lvls) xs)) (mkNatLit cv.cidx)
+    unless ok do bad
+
+/-- `projFn` is the projection of field `i` of the structure `n`: its value is `fun ps s => s.i`
+(`Expr.proj`). The structure metadata that names it is not trusted on its own. -/
+def checkProjFn (n projFn : Name) (i : Nat) : MetaM Unit := do
+  let bad : MetaM Unit :=
+    throwError "asm_extern: `{projFn}` is not the projection of field {i} of `{n}`"
+  let some (.defnInfo d) := (← getEnv).find? projFn | bad
+  let ok ← lambdaTelescope d.value fun xs b => do
+    let some s := xs.back? | return false
+    return b == .proj n i s
+  unless ok do bad
+
 /-- Classify a value type `ty` (an argument that is not a proof, or the result): its parameter
 record (not borrowed), its canonical type and its canonical `SysVScalar` or `SysVSSE` instance.
 `what` names it in messages. -/
@@ -137,6 +165,7 @@ partial def classifyValue (ty : Expr) (what : MessageData) : MetaM (Param × Exp
       let idx := n ++ `ctorIdx
       unless env.contains idx do
         throwError "asm_extern: internal error: the enumeration `{n}` has no `{idx}`"
+      checkCtorIdx ty' n idx lvls info.ctors
       let inst := mkApp3 (mkConst ``SysVScalar.enum) ty' (mkNatLit w) (mkConst idx lvls)
       return ({ ty := s, borrow := false, kind := .enum, type := n }, ty', inst)
   let some ts ← Compiler.LCNF.hasTrivialImpureStructure? n | unsupported
@@ -153,6 +182,7 @@ partial def classifyValue (ty : Expr) (what : MessageData) : MetaM (Param × Exp
   if fp.ty.isSSE then
     throwError "asm_extern: {what} is a structure over `{fp.ty.leanName}`; only structures \
       over integer types are supported"
+  checkProjFn n projFn ts.fieldIdx
   let proj := mkAppN (mkConst projFn lvls) args
   let inst := mkAppN (mkConst ``SysVScalar.ofField) #[ty', fcanon, finst, proj]
   return ({ ty := fp.ty, borrow := false, kind := .struct, type := n }, ty', inst)
