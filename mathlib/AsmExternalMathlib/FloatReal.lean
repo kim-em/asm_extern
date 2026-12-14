@@ -61,10 +61,10 @@ theorem expField_eq (x : Float32) : x.expField = Format.binary32.biasedExp x.toB
 theorem fracField_eq (x : Float32) : x.fracField = Format.binary32.trailingSig x.toBits.toNat :=
   rfl
 
-theorem signBit_eq_true_iff (x : Float32) :
-    x.signBit = true ↔ Format.binary32.sign x.toBits.toNat = 1 := by
+theorem signField_eq_true_iff (x : Float32) :
+    x.signField = true ↔ Format.binary32.sign x.toBits.toNat = 1 := by
   have := x.toBits.toNat_lt
-  simp only [signBit, decide_eq_true_eq, Format.sign]
+  simp only [signField, decide_eq_true_eq, Format.sign]
   norm_num
   omega
 
@@ -76,7 +76,7 @@ theorem isPositiveNormal_eq_true_iff (x : Float32) :
   have := Format.sign_le_one (F := Format.binary32) x.toBits.toNat
   simp only [isPositiveNormal, Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne, ne_eq,
     IsPositiveNormal, Format.IsNormal, ← expField_eq]
-  rw [← Bool.not_eq_true, signBit_eq_true_iff]
+  rw [← Bool.not_eq_true, signField_eq_true_iff]
   norm_num
   omega
 
@@ -86,17 +86,18 @@ theorem toRat?_eq_some_iff (x : Float32) (v : ℚ) :
   have hf : x.IsFinite ↔ ¬ x.expField = 255 := by
     simp [IsFinite, Format.IsFinite, expField_eq]
   have hval : ∀ hfin : x.IsFinite, x.toReal =
-      ((if x.signBit then -Challenge.finiteValue x.expField x.fracField else
+      ((if x.signField then -Challenge.finiteValue x.expField x.fracField else
         Challenge.finiteValue x.expField x.fracField : ℚ) : ℝ) := by
     intro hfin
     rw [expField_eq, fracField_eq]
-    by_cases hs : x.signBit = true
-    · rw [toReal, Format.toReal_of_sign_eq_one hfin ((signBit_eq_true_iff x).1 hs), ite_eq_left hs]
+    by_cases hs : x.signField = true
+    · rw [toReal, Format.toReal_of_sign_eq_one hfin ((signField_eq_true_iff x).1 hs),
+        ite_eq_left hs]
       push_cast
       rw [Challenge.finiteValue_eq_absValue]
     · have : Format.binary32.sign x.toBits.toNat = 0 := by
         have := Format.sign_le_one (F := Format.binary32) x.toBits.toNat
-        rw [signBit_eq_true_iff] at hs
+        rw [signField_eq_true_iff] at hs
         omega
       rw [toReal, Format.toReal_of_sign_eq_zero hfin this, ite_eq_right hs,
         Challenge.finiteValue_eq_absValue]
