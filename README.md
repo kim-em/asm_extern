@@ -229,12 +229,12 @@ Known limitations:
   transfers to the routine's symbol. A `@[csimp]` lemma or `@[implemented_by]` added in a later
   module can redirect source-level calls; the attribute's override check is hygiene only.
 - `include_asm` files are tracked per library, not per module (see the manual below).
-- **`USize` proofs hold at both platform widths.** `USize` is encoded as its zero extension to
-  64 bits, and the kernel cannot reduce `System.Platform.numBits`, so a `USize` spec must be true
-  at 32 bits too. Bitwise operations, comparisons, `toUInt64` and constants can be proved.
-  Wrapping arithmetic whose result depends on the width, such as `x + y`, cannot. A sound
-  extension, with specs under `numBits = 64`, is planned for milestone 9
-  (`docs/soundness.md` §2.4, §15). A `USize` signature is accepted only where
+- **`USize` specs may assume a 64-bit platform, and only that.** `USize` is encoded as its zero
+  extension to 64 bits. A spec may be stated as `System.Platform.numBits = 64 → Implements …`, and
+  then wrapping arithmetic such as `x + y` can be proved (`usize_toUInt64_add`); a spec without
+  the premise must be true at 32 bits too. The certificate of a `USize` or `ISize` signature is
+  always under the premise, which the configuration check discharges for the image
+  (`docs/soundness.md` §2.4). A `USize` signature is accepted only where
   `System.Platform.numBits = 64`, and the configuration check requires a 64-bit `size_t`.
 - **A checked `LIB:shared` links only its own modules.** Lake's own link of a shared library also
   links the shared libraries of the libraries it imports. The checked link does not, so calls
@@ -347,8 +347,8 @@ executable prototype: a constant `P` (or its eta-expansion), of a type with at l
 argument that is not a proof, of the types listed above (optionally borrowed, `@&`), and a result
 of one of these types (the manual's "Supported signatures" has the table). `USize` and `ISize` are
 accepted only when `System.Platform.numBits` is 64, and
-its spec is about the zero extension to 64 bits (`Holds r x` is `r = x.toUInt64`), so it must hold
-at both platform widths (see the limitations above). The certificate is about `foo`, and so about
+its spec is about the zero extension to 64 bits (`Holds r x` is `r = x.toUInt64`), optionally
+under the premise `System.Platform.numBits = 64` (see the limitations above). The certificate is about `foo`, and so about
 `P`.
 
 **`include_asm`.** `include_asm "f.s"` reads a file relative to the Lean file. It accepts what C

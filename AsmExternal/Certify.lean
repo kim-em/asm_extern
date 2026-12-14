@@ -12,6 +12,7 @@ public meta import AsmExternal.Certificate
 public meta import AsmExternal.CertifiedFloat
 public meta import AsmExternal.Emit
 public meta import AsmExternal.Freeze
+public meta import AsmExternal.Manifest
 public meta import Lean.Compiler.ExternAttr
 public meta import Lean.Compiler.ImplementedByAttr
 public meta import Lean.Util.CollectAxioms
@@ -36,7 +37,9 @@ These are the steps of `@[asm_extern]` that produce the declarations the build s
    fails here.
 5. **Subset and layout**: `foo._asm_subset : IntProfile.admits lit elit = true` and
    `foo._asm_layout : WellFormedLayout lit`, both by kernel evaluation.
-6. **Certificate**: `foo._asm_verified : Certified lit elit foo n`.
+6. **Certificate**: `foo._asm_verified : Certified lit elit foo n`, or
+   `System.Platform.numBits = 64 → Certified lit elit foo n` for a signature with `USize` or
+   `ISize` (§2.4).
 
 Every declaration is added with kernel checking forced on and synchronous (`Elab.async := false`,
 `debug.skipKernelTC := false`), and the attribute refuses to run when `debug.skipKernelTC` is set.
@@ -260,23 +263,35 @@ syntax (name := asmExternFreeze) "#asm_extern_freeze " ident : command
 
 /-- The certificate's type, `@Certified α inst lit elit (foo) n`, or
 `@CertifiedFloat α inst lit elit (foo) n k` for the float profile, with `k` stack argument
-words. -/
+words; under the premise `System.Platform.numBits = 64` when `premised`
+(`Manifest.withPlatformPremise`). -/
 meta def certifiedType (α inst lit elit : Expr) (decl : Name) (stack : Nat) (float := false)
-    (stackArgs : Nat := 0) : Expr :=
-  if float then
+    (stackArgs : Nat := 0) (premised := false) : Expr :=
+  Manifest.withPlatformPremise premised <| if float then
     mkAppN (mkConst ``CertifiedFloat)
       #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
   else
     mkAppN (mkConst ``Certified) #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack]
+
+/-- The certificate's value: `mk h`, or `fun h => mk h` when `premised`, where `h` is the
+premise `System.Platform.numBits = 64`. The spec is applied to `h` when `specPremised`. -/
+meta def underPremise (premised specPremised : Bool) (spec : Name)
+    (mk : Expr → MetaM Expr) : MetaM Expr := do
+  unless premised do return ← mk (mkConst spec)
+  withLocalDeclD `h Manifest.platformPremise fun h => do
+    let s := if specPremised then mkApp (mkConst spec) h else mkConst spec
+    mkLambdaFVars #[h] (← mk s)
 
 /-- Steps 4–6: freeze `prog` and `entry`, check the subset and build the layout in the kernel,
 and add the certificate `decl._asm_verified : Certified lit elit decl stack` (for the float
 profile, `CertifiedFloat lit elit decl stack stackArgs`). The canonical type `α` and instance
 `inst` must be definitionally equal to the ones in `spec`'s type, `f` to `decl`, and the spec's
 budget and stack argument count to `stack` and `stackArgs`; the kernel checks all of this.
+When `premised`, the certificate is under the premise `System.Platform.numBits = 64`, and when
+`specPremised` the spec is too (it is then applied to the certificate's hypothesis).
 Returns the certificate's name and the evaluated program. -/
 meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (float := false)
-    (stackArgs : Nat := 0) : MetaM (Name × Program) := do
+    (stackArgs : Nat := 0) (premised specPremised : Bool := false) : MetaM (Name × Program) := do
   let frozen := decl ++ `_asm_frozen
   let fz ← freeze frozen m!"the program in `{spec}`" prog (some entry)
   let some (entryStr, elit) := fz.entry | throwError "asm_extern: internal error: no entry"
@@ -323,10 +338,11 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (f
         mkLambdaFVars #[x, y]
           (mkAppN (mkConst ``ImplementsFloat) #[α, inst, x, y, f, stackE, stackArgsE])
     let heq ← mkCongr (← mkCongrArg motive h1) h2
-    let impl ← mkEqMP heq (mkConst spec)
-    let certType := certifiedType α inst lit elit decl stack (float := true) stackArgs
-    let certValue := mkAppN (mkConst ``CertifiedFloat.mk)
-      #[α, inst, lit, elit, f, stackE, stackArgsE, impl, mkConst subsetName, mkConst layoutName]
+    let certType := certifiedType α inst lit elit decl stack (float := true) stackArgs premised
+    let certValue ← underPremise premised specPremised spec fun s => do
+      let impl ← mkEqMP heq s
+      return mkAppN (mkConst ``CertifiedFloat.mk)
+        #[α, inst, lit, elit, f, stackE, stackArgsE, impl, mkConst subsetName, mkConst layoutName]
     let certDecl : TheoremVal :=
       { name := certName, levelParams := [], type := certType, value := certValue }
     addCheckedDecl (.thmDecl certDecl)
@@ -350,11 +366,12 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (f
     withLocalDeclD `y (mkConst ``String) fun y =>
       mkLambdaFVars #[x, y] (mkAppN (mkConst ``Implements) #[α, inst, x, y, f, stackE])
   let heq ← mkCongr (← mkCongrArg motive h1) h2
-  let impl ← mkEqMP heq (mkConst spec)
-  let certType := certifiedType α inst lit elit decl stack
-  let certValue := mkAppN (mkConst ``Certified.mk) #[α, inst, lit, elit, f, stackE, impl,
-    mkConst subsetName,
-    mkApp2 (mkConst ``Nonempty.intro [1]) wfType (mkConst layoutName)]
+  let certType := certifiedType α inst lit elit decl stack (premised := premised)
+  let certValue ← underPremise premised specPremised spec fun s => do
+    let impl ← mkEqMP heq s
+    return mkAppN (mkConst ``Certified.mk) #[α, inst, lit, elit, f, stackE, impl,
+      mkConst subsetName,
+      mkApp2 (mkConst ``Nonempty.intro [1]) wfType (mkConst layoutName)]
   let certDecl : TheoremVal :=
     { name := certName, levelParams := [], type := certType, value := certValue }
   addCheckedDecl (.thmDecl certDecl)
@@ -366,7 +383,7 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (f
 meta def readCertificate (certName : Name) : MetaM (Program × String) := do
   let some info := (← getEnv).find? certName
     | throwError "asm_extern: internal error: no certificate `{certName}`"
-  let ty := info.type
+  let ty := Manifest.certifiedBody info.type
   let (lit, elit) ← match ty.getAppFn, ty.getAppArgs with
     | .const n [], #[_, _, lit, elit, _, _] =>
       if n == ``Certified then pure (lit, elit)

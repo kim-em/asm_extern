@@ -8,6 +8,8 @@ module
 public import AsmExternal
 public import AsmExternalTests.Max
 import all AsmExternalTests.Max
+public import AsmExternalTests.USizeRoutines
+import all AsmExternalTests.USizeRoutines
 
 /-! # The manifest and its digests (`docs/soundness.md` §8.1) -/
 
@@ -60,6 +62,33 @@ run_meta do
   let some t := (m.render).toOption | throwError "cannot render"
   let some m' := (Manifest.parse t).toOption | throwError "cannot parse"
   unless m'.render.toOption == m.render.toOption do throwError "the manifest does not round-trip"
+
+/-! ## The premise of a `USize` certificate (`docs/soundness.md` §2.4)
+
+A routine with `USize` in its signature has the certificate
+`System.Platform.numBits = 64 → Certified …`, whether its spec has the premise (`usizeAdd`) or
+not (`usizeXor`); `umax` has none. -/
+
+/-- The manifest that `@[asm_extern]` stored for `decl`. -/
+def manifestOf (decl : Name) : MetaM Manifest.Manifest := do
+  let some (.defnInfo d) := (← getEnv).find? (decl ++ `_asm_manifest) | throwError "no manifest"
+  let .lit (.strVal t) := d.value | throwError "the manifest is not a string literal"
+  match Manifest.parse t with
+  | .ok m => return m
+  | .error e => throwError e
+
+run_meta do
+  for (decl, premised) in [(`AsmExternalTests.USizeRoutines.usizeXor, true),
+      (`AsmExternalTests.USizeRoutines.usizeAdd, true), (`AsmExternalTests.Max.umax, false)] do
+    let m ← manifestOf decl
+    let some cert := (← getEnv).find? m.certificate | throwError "no certificate"
+    unless m.signature.hasPlatformWidth == premised do throwError "{decl}: hasPlatformWidth"
+    unless cert.type == certifiedType m.signature (reifyProgram m.program) m.entry m.decl m.stack do
+      throwError "{decl}: the certificate's type is not the one rebuilt from the manifest"
+    unless (certifiedBody cert.type != cert.type) == premised do
+      throwError "{decl}: the certificate's premise"
+    unless (certifiedBody cert.type).isAppOf ``Certified do
+      throwError "{decl}: the certificate does not state `Certified`"
 
 /-! ## Strict decoding -/
 

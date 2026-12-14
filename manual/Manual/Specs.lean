@@ -227,6 +227,31 @@ and need the float profile: the spec states `ImplementsFloat` instead of `Implem
 `Float32` or `Float` result is in `xmm0`. There must be at least one argument that is not a
 `Prop`. `USize` and `ISize` are accepted only when `System.Platform.numBits` is 64.
 
+A `USize` is passed as its zero extension to 64 bits. The kernel does not know the platform's
+width, so a spec about `USize` addition, which wraps at `2^32` on a 32-bit platform and at `2^64`
+on a 64-bit one, can only be proved under the premise `System.Platform.numBits = 64`. The spec may
+state it; `asm_vcgen` introduces it as `h_bits`, and `usize_toUInt64_add`, `usize_toUInt64_sub`
+and `usize_toUInt64_mul` use it:
+
+```lean
+def usizeAdd_prototype (x y : USize) : USize := x + y
+
+def usizeAddProg : Program := ⸨prog|
+usize_add:
+  leaq (%rdi,%rsi), %rax
+  ret⸩
+
+theorem usizeAdd_spec :
+    System.Platform.numBits = 64 → Implements usizeAddProg "usize_add" usizeAdd_prototype := by
+  asm_vcgen
+  rw [usizeAdd_prototype, usize_toUInt64_add h_bits, UInt64.toBitVec_add]
+```
+
+The certificate of a routine with `USize` or `ISize` in its signature is under the premise
+whether or not the spec has it, and the build's configuration check establishes it for the
+runtime that the image links. A spec without the premise must hold at both widths, which bitwise
+operations, comparisons and constants do.
+
 A borrowed `@& ByteArray` argument is a pointer to the Lean object, and needs the float profile.
 The routine may read the object's size (eight bytes at offset 8) and its bytes (from offset 24),
 and nothing else of it: not the header, whose reference count other threads may change. It may

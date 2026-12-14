@@ -48,7 +48,9 @@ for a `module`). The request carries no digests. The reader:
      rebuilt from the manifest and the classification, `@Certified α inst lit elit X n`
      (`@CertifiedFloat α inst lit elit X n k` for the profile `float-v1`, with `k` the
      signature's stack argument words, `Signature.stackWords`), with the canonical `α` and
-     `inst` (`Manifest.certifiedTypeOf`) and `lit = reifyProgram` of the manifest's program;
+     `inst` (`Manifest.certifiedTypeOf`) and `lit = reifyProgram` of the manifest's program,
+     under the premise `System.Platform.numBits = 64` exactly when the signature has `USize` or
+     `ISize` (`docs/soundness.md` §2.4);
    - walks the certificate's dependency closure in the imported environment (no precomputed
      summaries) and requires that its only axioms are `propext`, `Classical.choice` and
      `Quot.sound`;
@@ -323,9 +325,10 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   unless cert.levelParams.isEmpty do fail s!"the certificate `{cname}` is universe polymorphic"
   let expectedType :=
     Manifest.certifiedTypeOf α inst (reifyProgram m.program) m.entry x m.stack m.profile
-      cls.sig.stackWords
+      cls.sig.stackWords cls.sig.hasPlatformWidth
+  let body := Manifest.certifiedBody cert.type
   unless cert.type == expectedType do
-    let where_ := match cert.type.getAppFn, cert.type.getAppArgs with
+    let where_ := match body.getAppFn, body.getAppArgs with
       | .const n [], #[_, _, lit, _, _, _] | .const n [], #[_, _, lit, _, _, _, _] =>
         if n != m.profile.certified then
           s!"it states `{n}`, but the manifest's profile `{m.profile.name}` needs \
@@ -333,13 +336,19 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
         else match unreifyProgram lit with
         | .ok p =>
           if decide (p = m.program) then
-            "its signature, entry, declaration, stack budget or stack argument count"
+            if (body != cert.type) != cls.sig.hasPlatformWidth then
+              if cls.sig.hasPlatformWidth then
+                "the signature has `USize` or `ISize`, but it is not under \
+                  `System.Platform.numBits = 64`"
+              else "it is under `System.Platform.numBits = 64`, but the signature has no \
+                `USize` or `ISize`"
+            else "its signature, entry, declaration, stack budget or stack argument count"
           else s!"directive {firstDifference p m.program}"
         | .error e => s!"the literal is not canonical: {e}"
       | _, _ => "it does not state `AsmExternal.Certified` or `AsmExternal.CertifiedFloat`"
     fail s!"the certificate type of `{x}` does not match its manifest ({where_})"
   -- The literal the object check compares with: the certificate's, decoded.
-  let lit := cert.type.getAppArgs[2]!
+  let lit := body.getAppArgs[2]!
   let program ← match unreifyProgram lit with
     | .ok p => pure p
     | .error e => fail s!"cannot decode the literal of `{cname}`: {e}"

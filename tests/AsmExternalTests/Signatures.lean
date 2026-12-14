@@ -199,8 +199,8 @@ theorem sar1_spec : Implements sar1Prog "sar1" sar1_prototype := by
 @[asm_extern sar1_spec] def sar1 := sar1_prototype
 
 /-- `ISize` is encoded through its sign extension to 64 bits, so, as for `USize`
-(`USizeRoutines`), a proof holds at both platform widths; the routines must mean the same at
-both. The sign extension itself does. -/
+(`USizeRoutines`), a proof without the premise `System.Platform.numBits = 64` holds at both
+platform widths; the routines must mean the same at both. The sign extension itself does. -/
 def isizeToInt64_prototype (x : ISize) : Int64 := x.toInt64
 
 def movqProg : Program := ⸨prog|

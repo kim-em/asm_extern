@@ -170,6 +170,9 @@ expect_fail ExternBackend \
 expect_fail NonTheorem \
   'asm_extern: the certificate `Cases.NonTheorem.f._asm_verified` is not a theorem' \
   "$(facet NonTheorem)"
+expect_fail USizeNoPremise \
+  'asm_extern: the certificate type of `Cases.USizeNoPremise.f` does not match its manifest (the signature has `USize` or `ISize`, but it is not under `System.Platform.numBits = 64`)' \
+  "$(facet USizeNoPremise)"
 expect_fail ForbiddenAxiom \
   'asm_extern: the certificate `Cases.ForbiddenAxiom.f._asm_verified` depends on the axiom `Cases.ForbiddenAxiom.cheat`' \
   "$(facet ForbiddenAxiom)"

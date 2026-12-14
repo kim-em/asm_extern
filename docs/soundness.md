@@ -328,8 +328,9 @@ manifest's scalar types (`AsmExternal/Manifest.lean`) include `USize`: Lean type
 `size_t`, final type `USize`, and canonical instance `instSysVScalarUSize`. The canonical instance
 builder (`Signature.fnInst`, shared by the attribute and the reader) passes that instance as the
 `SysVScalar` argument of `instSysVFnArg` or `instSysVFnRet`. Its width is the literal `64`
-(`SysVScalar.width USize = 64` holds by `rfl`), so neither the certificate's type (§5.1) nor the
-reader's rebuilt type mentions `numBits`. The attribute refuses a signature that contains `USize`
+(`SysVScalar.width USize = 64` holds by `rfl`), so the encoding in the certificate's type (§5.1)
+and in the reader's rebuilt type does not mention `numBits` (the premise of milestone 9, below,
+does). The attribute refuses a signature that contains `USize`
 unless `System.Platform.numBits` is 64 in the elaborating process. The testing option
 `asm_extern.testing.assume32Bit` simulates a 32-bit platform for the fixture, and can only make
 the check stricter. The configuration check (§3.4) requires that the probe's `size_t` is 64 bits,
@@ -337,21 +338,46 @@ and that the runtime of the running Lake process reports `numBits = 64` (under t
 assumption of §3.4, that is the runtime images link). The toolchain's runtime's `lean_system_platform_nbits` returns the constant 64 [observed,
 disassembled, `v4.37.0-rc2`].
 
-A consequence of the encoding, which the design intends: a proof about a `USize` routine must
-hold at both widths, since `Implements` has no `numBits = 64` hypothesis. So a function can be
-proved only if its result, zero-extended, does not depend on the width. The bitwise operations,
-comparisons, `toUInt64` and constants qualify. Wrapping arithmetic whose result depends on the
-width does not: for the encoded inputs `0xFFFFFFFF` and `1`, `x + y` is `0` at 32 bits and
-`0x100000000` at 64 bits, so no routine implements it at both. Arithmetic that cannot wrap at
-either width is not affected. The fixtures (`tests/AsmExternalTests/USizeRoutines.lean`) prove
-`x ^^^ y`, `x.toUInt64` and a constant.
+A consequence of the encoding: a spec stated without a premise must hold at both widths. So such
+a spec can be proved only if the function's result, zero-extended, does not depend on the width.
+The bitwise operations, comparisons, `toUInt64` and constants qualify. Wrapping arithmetic whose
+result depends on the width does not: for the encoded inputs `0xFFFFFFFF` and `1`, `x + y` is `0`
+at 32 bits and `0x100000000` at 64 bits, so no routine implements it at both. Arithmetic that
+cannot wrap at either width is not affected.
 
-A sound extension, not part of milestone 1 (§15, milestone 9): the canonical statement for a
-`USize` signature becomes `System.Platform.numBits = 64 → Implements …`. The kernel, and replay,
-check the implication as they check `Implements` now, and the build's runtime ABI check (§3.4,
-which already requires `numBits = 64` for the runtime the image links) discharges the premise for
-the image. Under the premise, `(x + y).toUInt64 = x.toUInt64 + y.toUInt64`, so `addq` implements
-`USize` addition.
+*As implemented (milestone 9), the premise.* The certificate of a signature with `USize` or
+`ISize` (`Signature.hasPlatformWidth`) is
+
+```lean
+theorem foo._asm_verified : System.Platform.numBits = 64 → AsmExternal.Certified lit elit foo n
+```
+
+(`CertifiedFloat` for the float profile), with the premise `Manifest.platformPremise`, `64` as
+`OfNat.ofNat` elaborates it. The type is still a function of the manifest and the classification
+alone: the reader rebuilds it with the premise exactly when the signature has `USize` or `ISize`
+and requires equality (§8.2), and replay requires each certificate to state `Certified` or
+`CertifiedFloat`, under exactly this premise or none (`AsmExternalTools/Replay.lean`). A spec may state
+`System.Platform.numBits = 64 → Implements …` (or `ImplementsFloat`); a spec without it is
+accepted as before, and its certificate does not use the hypothesis. The attribute refuses the
+premise on a signature without `USize` or `ISize`, and any other premise is not recognized (the
+spec does not state `Implements`). `asm_vcgen` introduces the premise as `h_bits` and keeps it in
+the functional goals. Under it, `usize_toUInt64_add`, `usize_toUInt64_sub` and
+`usize_toUInt64_mul` (`AsmExternal/Spec.lean`) give `(x + y).toUInt64 = x.toUInt64 + y.toUInt64`
+and the same for `-` and `*`, so `leaq (%rdi,%rsi), %rax` implements `USize` addition.
+
+The kernel never assumes the premise: a certificate under it says nothing about a 32-bit runtime.
+For an image-checked build, the configuration check (§3.4) has established that the runtime the
+image links reports `numBits = 64` and that `size_t` is 64 bits, so the premise holds for the
+calls the guarantee of §1 is about, and the certificate's conclusion applies to them. The premise
+adds no row to the trusted base: B7 and the co-location assumption of §3.4 already contain it.
+
+The fixtures (`tests/AsmExternalTests/USizeRoutines.lean`) prove `x ^^^ y`, `x.toUInt64` and a
+constant without the premise, and `x + y` and `x * y` under it; `asm_extern_demo` calls the latter
+with carries out of bit 31 and out of bit 63. `tests/AsmExternalTests/Manifest.lean` checks that
+the certificates of `usizeXor` and `usizeAdd` are under the premise and that of `umax` is not, and
+`tests/AsmExternalTests/Errors.lean` the refusals. In `tests/reader-fixture`, `USizeNoPremise`
+builds a `USize` certificate without the premise (the testing option
+`asm_extern.testing.dropPremise`), which the reader rejects.
 
 ---
 
@@ -717,7 +743,9 @@ Given `spec : Implements prog entry f d`, after the type checks of §12:
    ```
 
    Its type mentions only `Certified`, the canonical `SysVFn` instance for `foo`'s type, the
-   literal, the entry string literal, the constant `foo` and the raw numeral `n`. The build reads
+   literal, the entry string literal, the constant `foo` and the raw numeral `n`; for a
+   signature with `USize` or `ISize`, it is under the premise `System.Platform.numBits = 64`
+   (§2.4). The build reads
    this type, not the manifest's copy of it (§8.3), and the object check's input is the literal
    decoded from this type (§9.2).
 7. **Decode the literal, not the value.** `w ← unreifyProgram lit`, a pattern match over the
@@ -2104,7 +2132,8 @@ parameters. Version 1 manifests are rejected. Version 3 (milestone 8) adds the k
 
 **Reader.** The reader classifies `X`'s type with the same code, in the imported environment, and
 requires the manifest's signature to be the result. The certificate's expected type is built from
-that classification (`certifiedTypeOf`), not from the manifest. The final-signature comparison
+that classification (`certifiedTypeOf`), not from the manifest; it is under the premise
+`System.Platform.numBits = 64` exactly when the classified signature has `USize` or `ISize` (§2.4). The final-signature comparison
 expects `lcErased` at an erased position, and the derived C prototype drops those positions. So the
 attribute's classification is checked against the compiler's own lowering in every build: an
 enumeration or structure that the compiler did not lower to the expected scalar fails the build.
@@ -2491,7 +2520,7 @@ must discharge it (§17). None is left to "later".
 | replay binding (§5.5) | match the record's inventory and transitive `.olean` hashes to the image's build; record the ELF digest | 1f (done, §5.5) |
 | image check, binding, CET (§9.3–9.5) | all of it, including the SHSTK note | 1f (done, §9.3–9.5) |
 | `USize` (§2.4, §10) | accept `USize` arguments and results (the width argument in the canonical instance builder, the `size_t` probe) with the bit-63 fixture of §13 | 1g (done, §2.4, §3.4, §10, §13). Milestone 1 is complete once 1g lands with CI green |
-| `USize` under `numBits = 64` (§2.4) | let canonical `USize` signatures carry `System.Platform.numBits = 64 → Implements …`, checked by the kernel and replay, with the premise discharged for the image by the runtime ABI check (§3.4), so that width-dependent wrapping arithmetic can be proved | milestone 9 (ergonomics) |
+| `USize` under `numBits = 64` (§2.4) | let canonical `USize` signatures carry `System.Platform.numBits = 64 → Implements …`, checked by the kernel and replay, with the premise discharged for the image by the runtime ABI check (§3.4), so that width-dependent wrapping arithmetic can be proved | milestone 9 (done, §2.4: the certificate of a `USize` or `ISize` signature is under the premise; `usizeAdd` and `usizeMul` proved) |
 | Q18: an independent kernel for replay | not part of milestone 1 | — |
 
 **Milestone-5 backlog** (`docs/floats.md`). Hardening ideas, recorded and not chased:
@@ -2545,6 +2574,7 @@ not "elaborated" until it passes.
 |---|---|
 | `maxStack`, `ImplementsWith`, `Implements`, `Implements.intro`, the two named-argument `example`s (§2.1) | elaborated |
 | `usize_toUInt64_surj`, `usize_toUInt64_inj` (§2.4) | elaborated and proved |
+| `usize_toUInt64_add`, `usize_toUInt64_sub`, `usize_toUInt64_mul` under `numBits = 64` (§2.4) | elaborated and proved |
 | `entryState`, `call_satisfiable` (§3.1), `Implements.exists_run` (§3.2) | elaborated and proved |
 | `call_satisfiable_frame` (§3.1), in the strengthened form | statement elaborated (`sorry`); proof is PR 1a's |
 | `unitLayout`, `Directive.isData`, `size_unitLayout_le`, `mkLayout`, `Closed`, the `dup` lemma (§4) | elaborated and proved. Layout for 502 directives: 58 ms; direct `decide` on `size`: 16 s |

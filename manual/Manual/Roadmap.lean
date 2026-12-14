@@ -33,9 +33,9 @@ acceptance criteria for each milestone, in
  * *Leaf routines*: no calls, no indirect jumps, no stack frame beyond the 128-byte red zone.
    Memory operands are the float profile's constants, its stack slots at `disp(%rsp)`, and loads
    from borrowed objects.
- * *`USize` proofs must hold at both widths.* The kernel cannot reduce `System.Platform.numBits`,
-   so a `USize` spec must also be true for 32-bit `USize`. Bitwise operations, comparisons and
-   constants work; wrapping arithmetic such as `x + y` cannot be proved yet.
+ * *`USize` specs may assume a 64-bit platform, and nothing more.* A spec stated as
+   `System.Platform.numBits = 64 → Implements …` can use the premise, so wrapping arithmetic such
+   as `x + y` can be proved; a spec without it must also be true for 32-bit `USize`.
  * *Only checked images carry the guarantee.* Lake's own link (`lake build`, `lake exe`) is
    object-checked only. Calls across shared libraries, indirect entry under CET's indirect-branch
    tracking, the interpreter (so `#eval` runs the prototype, not the assembly) and the LLVM backend
@@ -56,6 +56,6 @@ acceptance criteria for each milestone, in
    NaNs, and a bridge to real-number reasoning through Mathlib.
  * *Owned Lean objects and object results*, which need a contract for the allocator and the
    reference counts.
- * *`#eval` support*, and `USize` specs that may assume a 64-bit platform.
+ * *`#eval` support*.
  * *AArch64*, as a stretch goal: Kraken has a model of the AAPCS64 calling convention, so one
    declaration could carry an implementation and proof per architecture.
