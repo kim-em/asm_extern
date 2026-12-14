@@ -4,8 +4,10 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import VersoManual
+import Manual.Imports
 
 open Verso.Genre Manual
+open Verso.Genre.Manual.InlineLean
 
 -- The longest lines are proofs copied from the tests.
 set_option verso.code.warnLineLength 100
@@ -95,7 +97,12 @@ step, and what the command adds: `myXor.prototype`, `myXor.prog`, the theorem `m
 `myXor` itself, marked `@[asm_extern myXor.spec]`.
 The same four declarations can be written out by hand:
 
+```lean -show
+namespace Manual.QuickStart
+open Kraken.X64 AsmExternal
 ```
+
+```lean
 def xor_prototype (a b : UInt64) : UInt64 := a ^^^ b
 
 def xorProg : Program := ⸨prog|
@@ -107,6 +114,10 @@ xor_entry:
 theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_vcgen
 
 @[asm_extern xor_spec] def myXor := xor_prototype
+```
+
+```lean -show
+end Manual.QuickStart
 ```
 
 Then create a `Main.lean` that calls it:
