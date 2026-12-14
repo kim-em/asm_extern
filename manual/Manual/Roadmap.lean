@@ -35,8 +35,10 @@ acceptance criteria for each milestone, in
    are outside the guarantee.
  * *`include_asm` files are tracked per library*, so editing one `.s` file rebuilds every module
    of its library.
- * *`asm_vcgen` handles leaf routines without memory access.* A routine that writes its stack
-   reservation, or has a loop, needs a proof by hand.
+ * *`asm_vcgen` handles leaf routines without memory access*, other than loads of a float-profile
+   routine's own constants (at `L(%rip)` or through a table index), whose bounds it states as
+   arithmetic goals. A routine that writes its stack reservation, or has a loop, needs a proof by
+   hand.
 
 # What is coming
 

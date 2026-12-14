@@ -30,11 +30,13 @@ The steps are those of a proof by hand (`tests/AsmExternalTests/Double.lean` kee
    `BitVec`. The machine state is cleared where the goal no longer mentions it.
 
 For a goal `ImplementsFloat prog entry f` (`docs/floats.md`), the steps are the same, with the
-routine's constants in the frame, and with loads from memory: at a load that `kstep` stops at
-(`MachineData.load`, or `movss`/`movsd` from memory), `asm_vcgen` rewrites it with
-`FloatStep.load_consts` against the constants, which reads the bytes at the load's offset from the
-start of the constants. Its side condition, that the access lies inside the constants, is the
-bounds goal of the load: `asm_vcgen` normalizes it to arithmetic on the registers that form the
+routine's constants in the frame (`h_consts`), and with loads from memory. At an SSE load
+(`movss`/`movsd`/`movd` from memory), where `kstep` stops, `asm_vcgen` rewrites it with
+`FloatStep.load_consts`, which reads the bytes at the load's offset from the start of the
+constants. At an integer `mov` from memory, `kstep` applies its own load lemma and stops at its
+premise, the bytes at the address, which `asm_vcgen` proves with `FloatStep.consts_slice`. In
+both cases the side condition, that the access lies inside the constants, is the bounds goal of
+the load: `asm_vcgen` normalizes it to arithmetic on the registers that form the
 address, tries `omega` and `bv_omega`, and leaves it, tagged `bound`, if they do not close it. The
 functional goal of a `Float32` result is an equation on the low 32 bits of `xmm0`.
 
@@ -448,8 +450,8 @@ meta def frame (g : MVarId) : TacticM MVarId := do
   let ty ← instantiateMVars (← g.getType)
   unless ty.isAppOf ``Eventually do
     throwError "asm_vcgen: symbolic execution left a side condition it could not prove, most \
-      likely from a memory access. asm_vcgen handles routines whose only memory access is the \
-      `ret`. The side condition:{indentExpr ty}"
+      likely from a memory access. asm_vcgen handles routines whose only memory accesses are the \
+      `ret` and, in the float profile, loads from the routine's constants. The side condition:{indentExpr ty}"
   let (hdf, hmem) := (mkIdent `h_df, mkIdent `h_mem)
   withMsg m!"symbolic execution stopped before the `ret`. asm_vcgen handles leaf routines that \
       Kraken's `kstep` runs to completion: no loops, calls, or memory accesses. The goal where \
@@ -644,12 +646,19 @@ argument register by its argument, and states what remains as an equation in `Bi
 computed `rax` on the left, `f` applied to the arguments on the right. For a `UInt64` result the
 goal is `e = (f x).toBitVec`. A branch condition is a hypothesis `hb₁`, `hb₂`, ….
 
+For `ImplementsFloat prog entry f`, the routine's constants are a hypothesis `h_consts` (their
+bytes at the address after the code), and each load from memory reads its bytes from there. Its
+bounds goal (the offset of the address from the constants, plus the width, at most their length)
+is closed by `omega` when it can be, and otherwise left first, tagged `bound`. For a `Float32`
+result the functional goal is about the low 32 bits of `xmm0`.
+
 If `simp` (unfolding `f`), `simp_all` or `decide` closes an equation quickly, `asm_vcgen` closes
 it. Otherwise the equation is left for `grind`, `bv_omega` or a short `simp` proof.
 
-`asm_vcgen` handles leaf routines that make no memory access other than the `ret`, with the stack
-budget of the goal (`Implements prog entry f` has budget `0`; `Implements (stack := n) …` is
-accepted for a routine that does not use its reservation). -/
+`asm_vcgen` handles leaf routines that make no memory access other than the `ret` and, for
+`ImplementsFloat`, loads from the routine's constants, with the stack budget of the goal
+(`Implements prog entry f` has budget `0`; `Implements (stack := n) …` is accepted for a routine
+that does not use its reservation). -/
 syntax (name := asmVcgen) "asm_vcgen" : tactic
 
 open AsmExternal AsmExternal.VCGen in

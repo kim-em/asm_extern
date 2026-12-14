@@ -753,6 +753,10 @@ Each milestone lists its acceptance criteria.
 | 9 | **Ergonomics.** `asm_extern def`; `#asm_extern_info`, a pretty-printer for a declaration's manifest and build level; `#eval` via the upstream Kraken fix; `USize` specs under `System.Platform.numBits = 64 → Implements …`, with the premise discharged by the runtime ABI check, so width-dependent `USize` arithmetic can be proved (`docs/soundness.md` §2.4, §15) | the examples are rewritten in the command form where it reads better |
 | 10 | **Release 1.0.** Manual complete, Pages live, README | a newcomer can follow the manual from `lake new` to a verified extern |
 
+Note (milestone 5): `float-v1` also admits indexed loads from read-only data
+(`docs/floats.md` §6.2), a general capability for lookup tables, and the read path that borrowed
+arrays will use in milestone 8.
+
 Release 0.1 and the integer profile do not depend on the float or challenge milestones. Each
 capability that depends on a branch (floats, objects) is claimed only once that branch is
 public at an immutable commit and builds from an empty cache.
