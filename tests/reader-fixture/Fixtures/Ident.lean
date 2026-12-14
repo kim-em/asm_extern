@@ -23,15 +23,6 @@ namespace Fixtures
 
 /-- Proves `Implements p "f" ident_prototype` for a program whose entry `f` copies `rdi` to `rax`
 through registers other than `rsp` and the callee-saved ones, and returns. -/
-macro "ident_proof" : tactic => `(tactic| (
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, ident_prototype]))
+macro "ident_proof" : tactic => `(tactic| asm_vcgen)
 
 end Fixtures

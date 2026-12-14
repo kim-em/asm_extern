@@ -34,18 +34,7 @@ double:
   leaq (%rdi,%rdi), %rax
   ret⸩
 
-theorem double_spec : Implements prog "double" double_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, double_prototype, ← UInt64.toBitVec_inj]
-    intro x hx
-    rw [hx]
+theorem double_spec : Implements prog "double" double_prototype := by asm_vcgen
 
 @[asm_extern double_spec] def double := double_prototype
 ```
@@ -53,14 +42,19 @@ theorem double_spec : Implements prog "double" double_prototype := by
 The kernel and every proof see `double = double_prototype`. The compiled program calls the two
 instructions above. `@[asm_extern]` refuses to do this unless `double_spec` proves, against Kraken's
 x86-64 semantics, that those instructions compute `double_prototype` under the System V calling
-convention. The proof runs the program symbolically (`kstep`), discharges the calling convention
-(return address, stack, direction flag, callee-saved registers) and then the result.
+convention. The tactic `asm_vcgen` runs the program symbolically with Kraken's `kstep`, proves
+the calling convention (return address, stack, direction flag, callee-saved registers, the
+caller's memory), and reduces the rest to an equation in `BitVec` about the arguments, here
+`x.toBitVec + x.toBitVec = (double_prototype x).toBitVec`. It closes that equation with `simp`;
+when `simp` cannot, the equation is left for a closing tactic such as `grind`. The same proof
+written out step by step is in [the manual](https://kim-em.github.io/asm_external/specs/) and in
+`double_spec'` in the test file.
 
 **A larger example: [SipHash-1-3](examples/SipHash/README.md)** (walked through in
 [the manual](https://kim-em.github.io/asm_external/examples/#siphash)). It applies the same method
 to the 86 instructions clang writes for the keyed hash that Rust's hash maps use, read unedited
-from clang's `.s` file. The prototype is the algorithm from the paper; the proof is 21 lines that
-run the program and call `grind`, and checks in about 7 seconds. Clang reorders operations, fuses
+from clang's `.s` file. The prototype is the algorithm from the paper; the proof is `asm_vcgen`, one
+`simp` and `grind`, and checks in about 6 seconds. Clang reorders operations, fuses
 a rotate and an xor into `shrd`, and drops an update that cancels; the proof does not depend on
 these details. The demo then runs the verified
 assembly next to Lean's own compiled code:

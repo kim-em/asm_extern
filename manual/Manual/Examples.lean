@@ -40,9 +40,9 @@ double:
   ret
 ```
 
-Its proof is walked through line by line in {ref "specs"}[Writing specs and proofs].
-The functional goal at the end is `rdi + rdi = x + x` for every `x` held in `rdi`, which a
-rewrite closes.
+It is proved `by asm_vcgen`, which is explained in {ref "specs"}[Writing specs and proofs].
+The functional goal is `x.toBitVec + x.toBitVec = (double_prototype x).toBitVec`, which `simp`
+closes.
 
 # `umax`: a branch-free maximum
 
@@ -68,29 +68,14 @@ In the repository the assembly lives in a file,
 [`Max.S`](https://github.com/kim-em/asm_external/blob/main/tests/AsmExternalTests/Max.S), read with
 `include_asm "Max.S"`; here it is inline, with the same instructions.
 
-The frame bookkeeping is the same as for `double`.
-In the functional goal, after `cmpq` the carry flag records whether `a - b` borrowed, which is
-whether `a < b` as unsigned numbers, and `cmovb` moves `b` exactly in that case.
-The proof splits on that comparison and lets `bv_omega` settle the flag in each case:
+After `cmpq`, the carry flag records whether `a - b` borrowed, that is whether `a < b` as
+unsigned numbers, and `cmovb` moves `b` exactly then. `asm_vcgen` rewrites Kraken's carry flag to
+that comparison, so the functional goal is
+`(if a.toBitVec < b.toBitVec then b.toBitVec else a.toBitVec) = (umax_prototype a b).toBitVec`,
+and `asm_vcgen` closes it with `simp`:
 
 ```lean
-theorem umax_spec : Implements prog "umax" umax_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, umax_prototype]
-    generalize t.regs.rdi = a, t.regs.rsi = b
-    rw [← UInt64.toBitVec_inj]
-    simp only [UInt64.lt_iff_toBitVec_lt, apply_ite UInt64.toBitVec]
-    -- `cmovb` tests the carry flag, i.e. whether `a - b` borrowed.
-    by_cases h : a.toBitVec < b.toBitVec <;> simp only [h, ite_true, ite_false]
-    · rw [ite_eq_right (by simp only [BitVec.unsigned]; bv_omega)]
-    · rw [ite_eq_left (by simp only [BitVec.unsigned]; bv_omega)]
+theorem umax_spec : Implements prog "umax" umax_prototype := by asm_vcgen
 ```
 
 ```lean -keep
@@ -124,37 +109,13 @@ is_zero:
 `testl %edi, %edi` sets the zero flag from the low 32 bits only, and `sete %al` writes that flag
 to the low byte of `rax`, leaving the rest of `rax` alone.
 This meets the spec, because `Implements` does not constrain the upper bits of a narrow result.
-The proof needs one small lemma about writing the low byte of a register:
+The argument hypothesis says only that the low 32 bits of `rdi` are `x`, and `asm_vcgen` rewrites
+those bits to `x.toBitVec`. Reading the low byte back after `sete` gives the byte `sete` wrote. The
+functional goal is `(x.toBitVec == 0#32) = isZero_prototype x`, which `asm_vcgen` closes with
+`simp`:
 
 ```lean
-theorem setWidth_replaceLow (r : BitVec 64) (b : BitVec 8) :
-    (r.replaceLow b).setWidth 8 = b := by
-  ext i hi
-  simp only [BitVec.replaceLow, BitVec.getElem_setWidth, BitVec.getLsbD_setWidth]
-  rw [show (r.drop 8).append b = r.drop 8 ++ b from rfl, BitVec.getLsbD_append]
-  simp [hi]
-  omega
-```
-
-The proof of the spec has the same shape as before, with a functional goal about the low bits:
-
-```lean
-theorem isZero_spec : Implements prog "is_zero" isZero_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, isZero_prototype]
-    simp only [Holds, SysVScalar.width, SysVScalar.encode, setWidth_replaceLow]
-    -- `sete` stores the zero flag of `testl`, which only looks at the low 32 bits of `rdi`.
-    rw [show BitVec.ofNat 32 t.regs.rdi.toNat = t.regs.rdi.toUInt32.toBitVec by
-          simp [UInt64.toBitVec_toUInt32]; rfl,
-        show (t.regs.rdi.toUInt32.toBitVec == 0#32) = (t.regs.rdi.toUInt32 == 0) from rfl]
-    cases t.regs.rdi.toUInt32 == 0 <;> rfl
+theorem isZero_spec : Implements prog "is_zero" isZero_prototype := by asm_vcgen
 ```
 
 ```lean -keep
@@ -334,40 +295,22 @@ set_option maxRecDepth 2000 in
 -- `kstep` logs every step it takes; the log is dropped.
 #guard_msgs (drop info) in
 theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  -- Run all 86 instructions.
-  sym => kstep; tactic =>
-  -- The calling convention: return address, stack, direction flag, callee-saved registers.
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  -- The result: unfold the prototype, and let `grind` match clang's expression against it.
-  · simp only [argRegs, spec_arg, holds_uint64, spec_ret]
-    rintro _ rfl _ rfl _ rfl
-    rw [← UInt64.toBitVec_inj]
-    simp (disch := decide) only [siphash13_prototype, sipHash, sipRounds, sipRound,
-      toBitVec_rotl, UInt64.reduceToNat, UInt64.toBitVec_xor, UInt64.toBitVec_add,
-      UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat]
-    simp (config := { zetaDelta := true }) only [Nat.shiftRight_zero, BitVec.ofNat_toNat,
-      BitVec.setWidth_eq, shrd_rotl16]
-    grind -lia -linarith
+  asm_vcgen
+  simp (disch := decide) only [siphash13_prototype, sipHash, sipRounds, sipRound,
+    toBitVec_rotl, UInt64.reduceToNat, UInt64.toBitVec_xor, UInt64.toBitVec_add,
+    UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat, shrd_rotl16]
+  grind -lia -linarith
 ```
 
 The proof has these steps:
 
- 1. The first three lines are those of `double` ({ref "specs"}[Writing specs and proofs]): fix the
-    stack budget at 0, unfold the call specification, and introduce the entry state.
- 2. `sym => kstep` runs all 86 instructions in Kraken's x86-64 semantics, and
-    leaves the final state, whose `rax` is one large term in the three arguments.
- 3. The calling-convention obligations close exactly as for `double`: nothing touched the stack or
-    a callee-saved register, and `ret` returned to `ra`.
- 4. In the functional goal, the arguments become the values in `rdi`, `rsi` and `rdx`, and the two
-    `simp` calls unfold the prototype into `BitVec` additions, xors and rotates, using the two
-    lemmas for `rotl` and for the `shrdq`.
- 5. Both sides are now 64-bit expressions that differ in the order of operations and in one update
+ 1. `asm_vcgen` runs all 86 instructions in Kraken's x86-64 semantics and proves the calling
+    convention: nothing touched the stack or a callee-saved register, and `ret` returned to `ra`.
+    It leaves one goal, `e = (siphash13_prototype k0 k1 m).toBitVec`, where `e` is the final `rax`
+    as a `BitVec` term in the three arguments.
+ 2. `simp` unfolds the prototype into `BitVec` additions, xors and rotates, using the two lemmas
+    for `rotl` and for the `shrdq`.
+ 3. Both sides are now 64-bit expressions that differ in the order of operations and in one update
     that cancels.
     `grind`, with its commutative-ring and associative-commutative reasoning (and its linear
     arithmetic switched off, since nothing here needs it), proves them equal.
@@ -389,9 +332,8 @@ end Manual.Examples.SipHash
 
 ## The numbers
 
-The proof of `siphash13_spec` elaborates in about 7 s at the default heartbeats, about 4 s of it
-symbolic execution and 3 s `grind`.
-The whole module, with the test vectors, the subset check and the attribute, builds in about 9 s.
+The proof of `siphash13_spec` elaborates in about 6 s at the default heartbeats, as fast as the
+same proof written out without `asm_vcgen`.
 
 The demo executable,
 [`SipHashDemo.lean`](https://github.com/kim-em/asm_external/blob/main/examples/SipHash/SipHashDemo.lean),

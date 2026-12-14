@@ -28,16 +28,7 @@ def id_prototype (x : UInt64) : UInt64 := x
 
 /-- Proves `Implements p "f" id_prototype` for a program whose entry `f` runs
 `movq %rdi, %rax; ret`. -/
-macro "id_proof" : tactic => `(tactic| (
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, id_prototype]))
+macro "id_proof" : tactic => `(tactic| asm_vcgen)
 
 /-! ## Accepted -/
 

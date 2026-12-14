@@ -5,8 +5,6 @@ Authors: Kim Morrison
 -/
 module
 
-import Kraken.Tactics
-import Kraken.X64.Sep
 public import AsmExternal
 
 /-!
@@ -151,26 +149,15 @@ set_option maxRecDepth 2000 in
 #guard_msgs (drop info) in
 /-- `prog`, entered at `siphash13`, computes `siphash13_prototype` (with no stack use). -/
 theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  -- Run all 86 instructions.
-  sym => kstep; tactic =>
-  -- The calling convention: return address, stack, direction flag, callee-saved registers.
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  -- The result: unfold the prototype, and let `grind` match clang's expression against it.
-  · simp only [argRegs, spec_arg, holds_uint64, spec_ret]
-    rintro _ rfl _ rfl _ rfl
-    rw [← UInt64.toBitVec_inj]
-    simp (disch := decide) only [siphash13_prototype, sipHash, sipRounds, sipRound,
-      toBitVec_rotl, UInt64.reduceToNat, UInt64.toBitVec_xor, UInt64.toBitVec_add,
-      UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat]
-    simp (config := { zetaDelta := true }) only [Nat.shiftRight_zero, BitVec.ofNat_toNat,
-      BitVec.setWidth_eq, shrd_rotl16]
-    grind -lia -linarith
+  -- Run all 86 instructions and discharge the calling convention. What is left is
+  -- `e = (siphash13_prototype k0 k1 m).toBitVec`, with `e` the final `rax` in `BitVec`.
+  asm_vcgen
+  -- Unfold the prototype into `BitVec` operations, and let `grind` match clang's expression
+  -- against it.
+  simp (disch := decide) only [siphash13_prototype, sipHash, sipRounds, sipRound,
+    toBitVec_rotl, UInt64.reduceToNat, UInt64.toBitVec_xor, UInt64.toBitVec_add,
+    UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat, shrd_rotl16]
+  grind -lia -linarith
 
 /-- The program is in the integer profile (also checked by `@[asm_extern]`). -/
 theorem siphash13_admits : IntProfile.admits prog "siphash13" = true := by decide +kernel

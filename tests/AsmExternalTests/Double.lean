@@ -10,7 +10,9 @@ import Kraken.X64.Parser
 import Kraken.X64.Sep
 public import AsmExternal
 
-/-! # The smallest example: `double`, one `leaq` and a `ret` -/
+/-! # The smallest example: `double`, one `leaq` and a `ret`
+
+`double_spec` is proved by `asm_vcgen`; `double_spec'` is the same proof written out by hand. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExternal
 
@@ -25,7 +27,10 @@ double:
   leaq (%rdi,%rdi), %rax
   ret⸩
 
-theorem double_spec : Implements prog "double" double_prototype := by
+theorem double_spec : Implements prog "double" double_prototype := by asm_vcgen
+
+/-- The same theorem, proved by the steps `asm_vcgen` takes, with `Implements.intro` directly. -/
+theorem double_spec' : Implements prog "double" double_prototype := by
   refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩

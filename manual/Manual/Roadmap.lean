@@ -35,15 +35,14 @@ acceptance criteria for each milestone, in
    are outside the guarantee.
  * *`include_asm` files are tracked per library*, so editing one `.s` file rebuilds every module
    of its library.
- * *Proofs are manual.* Each proof repeats about eight lines of frame bookkeeping before the
-   part that is specific to the routine.
+ * *`asm_vcgen` handles leaf routines without memory access.* A routine that writes its stack
+   reservation, or has a loop, needs a proof by hand.
 
 # What is coming
 
  * *Adversarial ABI tests*: differential tests that call every routine and its compiled prototype
    on edge cases, with garbage in the unused register bits and canaries in the callee-saved ones.
- * *`asm_vcgen`*, a tactic that does the frame bookkeeping, so that a straight-line routine is
-   proved `by asm_vcgen`, perhaps followed by one closing tactic.
+ * *`asm_vcgen` for loops*, over Kraken's `tailrec_loop` with a user-supplied invariant.
  * *Floats*: `Float32` and `Float` arguments and results in `xmm` registers, with precise rules for
    NaNs, and a bridge to real-number reasoning through Mathlib.
  * *Lean objects*: borrowed `ByteArray`, `FloatArray` and `String` arguments, read-only, with a

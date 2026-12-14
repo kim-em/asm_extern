@@ -5,8 +5,6 @@ Authors: Kim Morrison
 -/
 module
 
-import Kraken.Tactics
-import Kraken.X64.Sep
 public import AsmExternal
 
 open Kraken.X64 Kraken.X64.Stack AsmExternal
@@ -25,18 +23,7 @@ xor_entry:
   xorq %rsi, %rax
   ret⸩
 
-theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, xor_prototype, ← UInt64.toBitVec_inj]
-    intro x hx y hy
-    rw [hx, hy]
+theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_vcgen
 
 @[asm_extern xor_spec] def myXor := xor_prototype
 
@@ -51,18 +38,7 @@ and_entry:
   andq %rsi, %rax
   ret⸩
 
-private theorem and_spec : Implements andProg "and_entry" and_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, and_prototype, ← UInt64.toBitVec_inj]
-    intro x hx y hy
-    rw [hx, hy]
+private theorem and_spec : Implements andProg "and_entry" and_prototype := by asm_vcgen
 
 @[asm_extern and_spec] private def myAndPriv := and_prototype
 

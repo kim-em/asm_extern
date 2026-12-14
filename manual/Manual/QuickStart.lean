@@ -66,12 +66,9 @@ Create `MyLib/Xor.lean`:
 ```
 module
 
-import Kraken.Tactics
-import Kraken.X64.Parser
-import Kraken.X64.Sep
 public import AsmExternal
 
-open Kraken.X64 Kraken.X64.Stack AsmExternal
+open Kraken.X64 AsmExternal
 
 public section
 
@@ -88,18 +85,7 @@ xor_entry:
   ret⸩
 
 -- 3. The spec: the procedure at `xor_entry` implements the prototype.
-theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, xor_prototype, ← UInt64.toBitVec_inj]
-    intro x hx y hy
-    rw [hx, hy]
+theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_vcgen
 
 -- 4. The attribute: `myXor` is `xor_prototype`, compiled to the assembly above.
 @[asm_extern xor_spec] def myXor := xor_prototype
@@ -107,8 +93,9 @@ theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by
 end MyLib
 ```
 
-{ref "specs"}[The next chapter] explains the proof line by line.
-Most of it is the same in every straight-line routine.
+`asm_vcgen` runs the program symbolically, proves the calling convention, and closes the
+remaining equation `rax = xor_prototype a b`. {ref "specs"}[The next chapter] shows what it does
+step by step.
 
 Then create a `Main.lean` that calls it:
 

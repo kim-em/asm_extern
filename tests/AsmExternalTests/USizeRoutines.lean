@@ -5,9 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-import Kraken.Tactics
 import Kraken.X64.Parser
-import Kraken.X64.Sep
 public import AsmExternal
 
 /-! # `USize` arguments and results (`docs/soundness.md` §2.4, §10)
@@ -28,10 +26,8 @@ namespace AsmExternalTests.USizeRoutines
 /-- The canonical encoding of `USize` reads 64 bits, by definition, not through `numBits`. -/
 example : SysVScalar.width USize = 64 := rfl
 
-/-- A register holds a `USize` exactly when it is its zero extension. -/
-theorem holds_usize (r : UInt64) (x : USize) : Holds r x ↔ r = x.toUInt64 := by
-  show r.toBitVec.setWidth 64 = x.toUInt64.toBitVec ↔ _
-  rw [BitVec.setWidth_eq, UInt64.toBitVec_inj]
+/-- A register holds a `USize` exactly when it is its zero extension (`AsmExternal.holds_usize`). -/
+example (r : UInt64) (x : USize) : Holds r x ↔ r = x.toUInt64 := holds_usize r x
 
 def xor_prototype (x y : USize) : USize := x ^^^ y
 
@@ -41,19 +37,7 @@ usize_xor:
   xorq %rsi, %rax
   ret⸩
 
-theorem xor_spec : Implements xorProg "usize_xor" xor_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp only [spec_arg, spec_ret, holds_usize, argRegs]
-    intro x hx y hy
-    rw [xor_prototype, USize.toUInt64_xor, ← hx, ← hy, ← UInt64.toBitVec_inj]
-    simp (config := { zetaDelta := true })
+theorem xor_spec : Implements xorProg "usize_xor" xor_prototype := by asm_vcgen
 
 /-- The program is in the integer profile (checked by the kernel). -/
 theorem xor_admits : IntProfile.admits xorProg "usize_xor" = true := by decide +kernel
@@ -67,18 +51,7 @@ usize_to_uint64:
   movq %rdi, %rax
   ret⸩
 
-theorem toUInt64_spec : Implements toUInt64Prog "usize_to_uint64" toUInt64_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp only [spec_arg, spec_ret, holds_usize, argRegs]
-    intro x hx
-    rw [holds_uint64, toUInt64_prototype, ← hx]
+theorem toUInt64_spec : Implements toUInt64Prog "usize_to_uint64" toUInt64_prototype := by asm_vcgen
 
 @[asm_extern toUInt64_spec] def usizeToUInt64 := toUInt64_prototype
 
@@ -90,18 +63,7 @@ usize_zero:
   movq $0, %rax
   ret⸩
 
-theorem zero_spec : Implements zeroProg "usize_zero" zero_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp only [spec_arg, spec_ret, holds_usize, argRegs]
-    intro x _
-    rfl
+theorem zero_spec : Implements zeroProg "usize_zero" zero_prototype := by asm_vcgen
 
 @[asm_extern zero_spec] def usizeZero := zero_prototype
 

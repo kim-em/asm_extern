@@ -26,3 +26,4 @@ public import AsmExternal.ObjCheck
 public import AsmExternal.ImageCheck
 public import AsmExternal.Sha256
 public import AsmExternal.Manifest
+public import AsmExternal.VCGen

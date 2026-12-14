@@ -5,8 +5,6 @@ Authors: Kim Morrison
 -/
 module
 
-import Kraken.Tactics
-import Kraken.X64.Sep
 public import AsmExternalTests.Inc
 import all AsmExternalTests.Inc
 public import AsmExternalTests.USizeRoutines
@@ -111,16 +109,7 @@ c:
   movq $7, %rax
   ret⸩
 
-theorem c_spec : Implements cProg "c" c_prototype := by
-  refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  rintro t ⟨-, hdf, hmem⟩
-  sym => kstep; tactic =>
-  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, c_prototype]
+theorem c_spec : Implements cProg "c" c_prototype := by asm_vcgen
 
 -- Fixture 7: a nullary extern.
 /--
