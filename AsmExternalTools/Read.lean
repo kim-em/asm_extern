@@ -238,6 +238,7 @@ def impureCType? : Expr → Option String
   | .const ``USize [] => some "size_t"
   | .const ``Float32 [] => some "float"
   | .const ``Float [] => some "double"
+  | .const `obj [] => some Manifest.objectCType
   | _ => none
 
 /-- The first directive at which two programs differ. -/
@@ -388,8 +389,7 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   -- The final signature (§10, part 2).
   let some fs ← impureSignature env x
     | fail s!"`{x}` has no final signature (it was not compiled)"
-  let impure (p : Manifest.Param) : Expr :=
-    if p.kind == .erased then mkConst ``lcErased else mkConst p.ty.impureName
+  let impure (p : Manifest.Param) : Expr := mkConst p.impureName
   let ok := fs.params.size == m.signature.params.size &&
     (fs.params.zip m.signature.params).all (fun (q, p) =>
       q.type.consumeMData == impure p && q.borrow == p.borrow) &&

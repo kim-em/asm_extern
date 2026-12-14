@@ -248,6 +248,7 @@ meta def checkLowering (decl : Name) (sym : String) (sig : Manifest.Signature)
       | .enum => q.type.consumeMData == mkConst p.type
       | .struct => q.type.consumeMData.getAppFn.constName? == some p.type
       | .erased => q.type.consumeMData == mkConst ``lcErased
+      | .object => q.type.consumeMData == mkConst p.type
     unless ok do
       throwError "asm_extern: the compiler lowers parameter `{name}` of `{decl}` to the type\
         {indentExpr q.type}\nbut its type is `{p.leanText}`"
@@ -335,6 +336,9 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     throwError "asm_extern: `{decl}` has `Float32` or `Float` in its signature, which the integer \
       profile does not support: state the spec as \
       `AsmExternal.ImplementsFloat prog entry f (stack := d)`"
+  if !float && sig.hasObject then
+    throwError "asm_extern: `{decl}` has an object argument, which the integer profile does not \
+      support: state the spec as `AsmExternal.ImplementsFloat prog entry f (stack := d)`"
   let (nInt, _) := sig.counts
   if !float && nInt > 6 then
     throwError "asm_extern: `{decl}` takes {nInt} integer arguments; the integer profile passes \
@@ -402,7 +406,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     else sig
   let cProto := if asm_extern.testing.perturbPrototype.get opts then
       let wrong := if sig.result == .uint32 then "uint64_t" else "uint32_t"
-      s!"{wrong} {sym}({", ".intercalate (sig.passed.toList.map (·.ty.cType))});"
+      s!"{wrong} {sym}({", ".intercalate (sig.passed.toList.map (·.cType))});"
     else sig.cPrototype sym
   let protoRecorded := match asm_extern.testing.recordPrototype.get opts with
     | "" => proto

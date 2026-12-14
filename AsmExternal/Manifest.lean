@@ -10,6 +10,7 @@ public import Lean.Data.Json
 public import AsmExternal.Spec
 public import AsmExternal.Certificate
 public import AsmExternal.CertifiedFloat
+public import AsmExternal.ABI.Object
 public import AsmExternal.Emit
 public import AsmExternal.ObjCheck.Json
 public import AsmExternal.Sha256
@@ -17,7 +18,7 @@ public import AsmExternal.Sha256
 /-!
 # The manifest (`docs/soundness.md` §8.1)
 
-For every accepted `@[asm_extern spec] def foo`, the attribute stores one JSON document, version 2,
+For every accepted `@[asm_extern spec] def foo`, the attribute stores one JSON document, version 3,
 as the declaration `foo._asm_manifest : String`. It records the symbol, the literal program (as the
 constructor tree of `AsmExternal.ObjCheck.Json`), the expected signature and C prototype, the
 prototype, spec and certificate names, the `include_asm` inputs, and the emitted source.
@@ -31,7 +32,9 @@ attribute and for the reader; the reader also requires the manifest's signature 
 `Classify` computes.
 
 Version 2 (milestone 5c) records each parameter's kind (`scalar`, `enum`, `struct` or `erased`),
-the name of an enumeration or structure type, and the scalar row it is passed as.
+the name of an enumeration or structure type, and the scalar row it is passed as. Version 3
+(milestone 8) adds the kind `object`: a borrowed Lean object (`docs/objects.md`), with the name of
+its type and the C type `lean_object*`.
 
 Decoding is strict: unknown fields, a different schema or version, and malformed values are errors.
 -/
@@ -116,21 +119,37 @@ end Scalar
   `uint32`);
 * `struct`: a structure with one relevant field, passed as that field (`ty` is the field's row,
   after unwrapping nested structures);
-* `erased`: a `Prop` argument, for which nothing is passed. -/
+* `erased`: a `Prop` argument, for which nothing is passed;
+* `object`: a borrowed Lean object of one of the types of `objectTypes` (`docs/objects.md`),
+  passed as a `lean_object*` in an INTEGER register (`ty` is `uint64`, the pointer's class). Only
+  a parameter, and only in the float profile. -/
 inductive Kind
-  | scalar | enum | struct | erased
+  | scalar | enum | struct | erased | object
   deriving DecidableEq, Repr, Inhabited
 
 def Kind.name : Kind → String
   | .scalar => "scalar" | .enum => "enum" | .struct => "struct" | .erased => "erased"
+  | .object => "object"
 
 def Kind.ofName? : String → Option Kind
   | "scalar" => some .scalar | "enum" => some .enum | "struct" => some .struct
-  | "erased" => some .erased | _ => none
+  | "erased" => some .erased | "object" => some .object | _ => none
+
+/-- The object types an `@&` parameter may have (`docs/objects.md`), with the canonical `SysVObj`
+instance of each. A type is added here only once its runtime-to-model fixtures pass. -/
+def objectTypes : List (Name × Name) :=
+  [(``ByteArray, ``instSysVObjByteArray)]
+
+/-- The C type of an object parameter (`lean_object*`, `b_lean_obj_arg` in lean.h). -/
+def objectCType : String := "lean_object*"
+
+/-- The type of an object in the compiler's final (impure) signature: a pointer to a heap object
+(`ImpureType.object`). -/
+def objectImpure : Name := `obj
 
 /-- A parameter of the expected lowered signature: the scalar row it is passed as, whether it is
-borrowed (`@&`), its kind, and for an enumeration or a structure the name of its type. For an
-erased parameter, `ty` is `uint8` and has no meaning. -/
+borrowed (`@&`), its kind, and for an enumeration, a structure or an object the name of its type.
+For an erased parameter, `ty` is `uint8` and has no meaning; for an object, it is `uint64`. -/
 structure Param where
   ty : Scalar
   borrow : Bool
@@ -143,8 +162,19 @@ enumeration or a structure, `Prop` for an erased parameter. -/
 def Param.leanText (p : Param) : String :=
   match p.kind with
   | .scalar => toString p.ty.leanName
-  | .enum | .struct => toString p.type
+  | .enum | .struct | .object => toString p.type
   | .erased => "Prop"
+
+/-- The C type of a parameter that is passed. -/
+def Param.cType (p : Param) : String :=
+  if p.kind == .object then objectCType else p.ty.cType
+
+/-- The type of a parameter in the compiler's final signature. -/
+def Param.impureName (p : Param) : Name :=
+  match p.kind with
+  | .erased => ``lcErased
+  | .object => objectImpure
+  | _ => p.ty.impureName
 
 /-- The expected signature, computed from the declaration's type alone. The result is a
 parameter that is never borrowed or erased. -/
@@ -186,6 +216,9 @@ where
 it. -/
 def hasSSE (s : Signature) : Bool := s.result.isSSE || s.passed.any (·.ty.isSSE)
 
+/-- Whether the signature has an object parameter, so that only the float profile admits it. -/
+def hasObject (s : Signature) : Bool := s.params.any (·.kind == .object)
+
 /-- Whether the signature has a `USize` or an `ISize`. -/
 def hasPlatformWidth (s : Signature) : Bool :=
   s.result.isPlatformWidth || s.passed.any (·.ty.isPlatformWidth)
@@ -217,13 +250,13 @@ where
 /-- The C prototype that Lean's C backend writes for the extern symbol `sym`: erased parameters
 have no C parameter. -/
 def cPrototype (s : Signature) (sym : String) : String :=
-  s!"{s.result.cType} {sym}({", ".intercalate (s.passed.toList.map (·.ty.cType))});"
+  s!"{s.result.cType} {sym}({", ".intercalate (s.passed.toList.map (·.cType))});"
 
 /-- `(UInt64, borrowed) → UInt64`, for messages. `impure` prints the final signature's types
 (`◾` for an erased parameter). -/
 def text (s : Signature) (impure : Bool := false) : String :=
   let ty (p : Param) : String :=
-    if impure then (if p.kind == .erased then "◾" else toString p.ty.impureName)
+    if impure then (if p.kind == .erased then "◾" else toString p.impureName)
     else p.leanText
   let ps := s.params.toList.map fun p =>
     s!"{ty p}, {if p.borrow then "borrowed" else "owned"}"
@@ -234,8 +267,8 @@ end Signature
 /-- A parameter or the result with its canonical type and instance, as `AsmExternal.Classify`
 builds them from a declaration's type. In `type` and `inst`, the earlier parameters are loose
 bound variables (the innermost is `#0`), as in the function type. `inst` is the `SysVScalar` or
-`SysVSSE` instance of `type`; for an erased parameter, `type` is the proposition and `inst` is
-unused. -/
+`SysVSSE` instance of `type` (the `SysVObj` instance for an object); for an erased parameter,
+`type` is the proposition and `inst` is unused. -/
 structure Canon where
   param : Param
   type : Expr
@@ -244,9 +277,9 @@ structure Canon where
 
 /-- The canonical function type and calling-convention instance of a classified signature, for
 the integer profile (`SysVFn`) and the float profile (`SysVFnF`). A parameter on which the rest
-does not depend uses `instSysVFnArg` (`…FArgInt`, `…FArgSSE`), one on which it does
-`instSysVFnPi` (`…FArgIntPi`, `…FArgSSEPi`), and an erased one `instSysVFnProp`
-(`…FProp`). For a signature of `scalar` parameters and result this is `Signature.fnType` and
+does not depend uses `instSysVFnArg` (`…FArgInt`, `…FArgSSE`, `…FArgObj`), one on which it does
+`instSysVFnPi` (`…FArgIntPi`, `…FArgSSEPi`, `…FArgObjPi`), and an erased one `instSysVFnProp`
+(`…FProp`). Object parameters exist only in the float profile. For a signature of `scalar` parameters and result this is `Signature.fnType` and
 `Signature.fnInst`/`fnInstF`, exactly. -/
 def canonFn (float : Bool) (params : List Canon) (result : Canon) : Expr × Expr :=
   match params with
@@ -264,12 +297,15 @@ def canonFn (float : Bool) (params : List Canon) (result : Canon) : Expr × Expr
         (lam bTy) (lam bInst))
     else
       let sse := float && p.param.ty.isSSE
+      let obj := p.param.kind == .object
       if bTy.hasLooseBVar 0 || bInst.hasLooseBVar 0 then
         let n := if !float then ``instSysVFnPi
+          else if obj then ``instSysVFnFArgObjPi
           else if sse then ``instSysVFnFArgSSEPi else ``instSysVFnFArgIntPi
         (ty, mkApp4 (mkConst n) p.type (lam bTy) p.inst (lam bInst))
       else
         let n := if !float then ``instSysVFnArg
+          else if obj then ``instSysVFnFArgObj
           else if sse then ``instSysVFnFArgSSE else ``instSysVFnFArgInt
         (ty, mkApp4 (mkConst n) p.type (bTy.lowerLooseBVars 1 1) p.inst
           (bInst.lowerLooseBVars 1 1))
@@ -327,7 +363,7 @@ structure Input where
   sha256 : String
   deriving DecidableEq, Repr, Inhabited
 
-/-- One manifest, version 2. -/
+/-- One manifest, version 3. -/
 structure Manifest where
   profile : Profile := .int
   module : Name
@@ -346,7 +382,7 @@ structure Manifest where
   sourceSha256 : String
 
 def schema : String := "asm_extern.manifest"
-def version : Nat := 2
+def version : Nat := 3
 def isa : String := "x86-64-v1"
 
 /-! ## Encoding -/
@@ -368,15 +404,16 @@ def decName (j : Json) : Except String Name := do
     | .obj _ => pure (.num acc (← ObjCheck.Json.decNat (← ObjCheck.Json.unleaf "num" c)))
     | _ => throw s!"bad name component {c.compress}"
 
-/-- The fields of a parameter or the result: `kind`; `type`, the name of an enumeration or
-structure type (`null` otherwise); `lean`, the scalar row it is passed as, and `c`, its C type
-(both `""` for an erased parameter). -/
+/-- The fields of a parameter or the result: `kind`; `type`, the name of an enumeration, structure
+or object type (`null` otherwise); `lean`, the scalar row it is passed as (`""` for an erased
+parameter or an object), and `c`, its C type (`""` for an erased parameter). -/
 def paramFields (p : Param) : List (String × Json) :=
   let erased := p.kind == .erased
+  let object := p.kind == .object
   [("kind", p.kind.name),
-   ("type", if p.kind == .enum || p.kind == .struct then encName p.type else Json.null),
-   ("lean", if erased then "" else toString p.ty.leanName),
-   ("c", if erased then "" else p.ty.cType)]
+   ("type", if p.kind == .enum || p.kind == .struct || object then encName p.type else Json.null),
+   ("lean", if erased || object then "" else toString p.ty.leanName),
+   ("c", if erased then "" else p.cType)]
 
 def Input.toJson (i : Input) : Json :=
   .mkObj [("module", encName i.module), ("path", i.path), ("sha256", i.sha256)]
@@ -433,9 +470,15 @@ def param (what : String) (f : String → Json) : Except String Param := do
   let k ← str what (f "kind")
   let some kind := Kind.ofName? k | throw s!"{what}: unknown kind `{k}`"
   let type ← match kind, f "type" with
-    | .enum, t | .struct, t => decName t
+    | .enum, t | .struct, t | .object, t => decName t
     | _, .null => pure .anonymous
-    | _, _ => throw s!"{what}: only an enumeration or a structure records a `type`"
+    | _, _ => throw s!"{what}: only an enumeration, a structure or an object records a `type`"
+  if kind == .object then
+    unless objectTypes.any (·.1 == type) do
+      throw s!"{what}: `{type}` is not a supported object type"
+    unless (← str what (f "lean")) == "" && (← str what (f "c")) == objectCType do
+      throw s!"{what}: an object is passed as `{objectCType}`"
+    return { ty := .uint64, borrow := false, kind, type }
   if kind == .erased then
     unless (← str what (f "lean")) == "" && (← str what (f "c")) == "" do
       throw s!"{what}: an erased parameter has no type to pass"
@@ -470,9 +513,14 @@ def Manifest.fromJson (j : Json) : Except String Manifest := do
     return { q with borrow := ← boolField "borrow" (pf "borrow") }
   let r ← param "the result" (← fields "the result" (s "result") ["kind", "type", "lean", "c"])
   if r.kind == .erased then throw "the result cannot be erased"
+  if r.kind == .object then throw "the result cannot be an object"
+  if params.any (fun p => p.kind == .object && !p.borrow) then
+    throw "an object parameter must be borrowed"
   let sig : Signature := { params, result := r.ty, resultKind := r.kind, resultType := r.type }
   if profile == .int && sig.hasSSE then
     throw "a signature with `Float32` or `Float` requires the profile `float-v1`"
+  if profile == .int && sig.hasObject then
+    throw "a signature with an object parameter requires the profile `float-v1`"
   let inputs ← (← arrField "inputs" (f "inputs")).mapM Input.fromJson
   return {
     profile, module := ← decName (f "module"), decl := ← decName (f "decl"),

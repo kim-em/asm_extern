@@ -74,7 +74,7 @@ run_meta do
   let r ← edited (·.setObjVal! "version" (1 : Nat))
   unless r matches .error _ do throwError "a different version was accepted"
   let r ← edited (·.setObjVal! "constants" (Json.arr #[(1 : Nat)]))
-  unless r matches .error "`constants` must be empty in version 2" do throwError "constants"
+  unless r matches .error "`constants` must be empty in version 3" do throwError "constants"
   let r ← edited (·.setObjVal! "profile" "int-v2")
   unless r matches .error _ do throwError "a different profile was accepted"
 

@@ -312,15 +312,14 @@ theorem stepOKA_cvtsi2sd {n d s} (h : gsrc s = true) :
 
 /-! ### The integer rows that read data -/
 
-/-- `mov` into a writable register: of 4 or 8 bytes from a constant or an indexed load, or of
-any width from a stack load. -/
+/-- `mov` of any width into a writable register from a constant, an indexed or a stack load. -/
 theorem stepOKA_movLoad {w d a} (h : movLoad t S K w d a = true) :
     StepOKA t base G r S K (.regular .W64 w (.mov d (.regOrMem (.mem a)))) := by
   intro hC hG s0 p next jmp P Q hs hn hall
   simp only [movLoad, Bool.and_eq_true, Bool.or_eq_true] at h
   obtain ⟨hd, hm⟩ := h
   have hm : memOkS t S K w.bytes a = true := by
-    rcases hm with ⟨-, hm⟩ | hm <;> simp [memOkS, hm]
+    rcases hm with hm | hm <;> simp [memOkS, hm]
   cases d with
   | mem _ => simp [gdst] at hd
   | reg q =>

@@ -95,7 +95,8 @@ entry memory has them and `Keep` preserves them.
 
 Because every stack access is at a fixed offset from the entry `rsp`, and `rsp` does not change
 before the `ret`, the accessed spans do not depend on the contents of memory. So the question that
-the locality lemma answers for indexed loads (S§15, F§6.3) does not arise for stack accesses:
+the locality lemma answers for indexed loads (S§15, F§6.3, proved in milestone 8 as
+`CertifiedFloat.firstReturn_frame`) does not arise for stack accesses:
 their spans are inside the reservation or the stack arguments for every frame `R`, not only the
 empty one. No locality lemma is needed for this milestone.
 

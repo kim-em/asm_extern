@@ -26,8 +26,8 @@ Each example here is elaborated, proved and accepted by `@[asm_extern]` when thi
 built.
 The first three are also among the repository's tests
 ([`tests/AsmExternalTests`](https://github.com/kim-em/asm_external/tree/main/tests/AsmExternalTests)),
-where the test executable calls the linked assembly and checks its results; the last, SipHash-1-3,
-has its own demo executable.
+where the test executable calls the linked assembly and checks its results; SipHash-1-3 and
+FNV-1a have their own demo executables.
 
 # `double`: one instruction
 
@@ -362,3 +362,285 @@ The first builds and checks the proof and the object file, the second runs the d
 checks that the linked executable calls exactly the certified bytes, and the fourth re-checks the
 certificate in the kernel, bound to that executable.
 {ref "trust"}[What is checked, and what you trust] explains what each of these guarantees.
+
+# FNV-1a: a loop over a `ByteArray`
+%%%
+tag := "fnv1a"
+%%%
+
+```lean -show
+namespace Manual.Examples.FNV1a
+open Kraken (WellFormedLayout)
+```
+
+This example reads a Lean object. `ByteArray.fnv1a` takes a borrowed `@& ByteArray`, which Lean
+passes as a `lean_object*`, and the routine reads the array's size and bytes from the object
+directly, one byte per iteration of a loop.
+The example's files are in
+[`examples/FNV1a`](https://github.com/kim-em/asm_external/tree/main/examples/FNV1a), and the
+object model in
+[`docs/objects.md`](https://github.com/kim-em/asm_external/blob/main/docs/objects.md).
+
+## The prototype
+
+FNV-1a is a simple non-cryptographic hash: for each byte, xor it into the state and multiply by a
+prime.
+
+```lean
+/-- The FNV-1a 64-bit offset basis. -/
+def offsetBasis : UInt64 := 14695981039346656037
+
+/-- The FNV 64-bit prime, `2^40 + 2^8 + 0xb3`. -/
+def prime : UInt64 := 1099511628211
+
+/-- One step of FNV-1a: xor in the byte, then multiply by the prime. -/
+def fnvStep (h : UInt64) (x : UInt8) : UInt64 := (h ^^^ x.toUInt64) * prime
+
+/-- FNV-1a, 64-bit, over the bytes of `b`. -/
+def fnv1a_prototype (b : @& ByteArray) : UInt64 := b.data.foldl fnvStep offsetBasis
+
+-- The published test vectors (Fowler, Noll, Vo).
+#guard fnv1a_prototype ByteArray.empty == 0xcbf29ce484222325
+#guard fnv1a_prototype "a".toUTF8 == 0xaf63dc4c8601ec8c
+#guard fnv1a_prototype "foobar".toUTF8 == 0x85944171f73967e8
+```
+
+## The assembly
+
+A `ByteArray` object has its size, `m_size`, eight bytes at offset 8, and its bytes from offset
+24. The routine loads the size into `rcx`, keeps the index in `rdx` and the hash in `rax`, and
+loads each byte with an indexed `movb`:
+
+```lean
+/-- `rdi` is the object; `rcx` its size, `rdx` the index, `rax` the hash and `r8` the prime. -/
+def prog : Program := ⸨prog|
+fnv1a:
+  movq 8(%rdi), %rcx
+  movabsq $0xcbf29ce484222325, %rax
+  movabsq $0x100000001b3, %r8
+  xorl %edx, %edx
+loop:
+  cmpq %rcx, %rdx
+  je done
+  movb 24(%rdi,%rdx), %r9b
+  xorb %r9b, %al
+  imulq %r8, %rax
+  incq %rdx
+  jmp loop
+done:
+  ret
+⸩
+```
+
+## The proof
+
+In the spec, the object is a read-only fact about memory, `leanByteArray p bs`: the size field
+at `p + 8` holds `bs.length`, and the bytes `bs` are at `p + 24`. Nothing is said about the
+object's header, so a proof cannot read it (its reference count may change while the routine
+runs), and nothing about the bytes after the last one. Each load from the object leaves a goal
+that the loaded byte lies inside `bs`.
+
+`asm_vcgen` does not handle loops, so the proof is written out with Kraken's `tailrec_loop` and
+an invariant: at `loop:`, `rdx` is an index `i ≤ bs.length` and `rax` is the hash of the first `i`
+bytes.
+
+```lean
+/-- The hash of the first `i` bytes: the loop invariant. -/
+def hashTake (bs : List UInt8) (i : Nat) : UInt64 := (bs.take i).foldl fnvStep offsetBasis
+
+theorem hashTake_succ (bs : List UInt8) (i : Nat) (h : i < bs.length) :
+    hashTake bs (i + 1) = fnvStep (hashTake bs i) bs[i] := by
+  simp only [hashTake, List.take_add_one, List.getElem?_eq_getElem h, Option.toList_some,
+    List.foldl_append, List.foldl_cons, List.foldl_nil]
+```
+
+The loop body, from `loop:` to `loop:` or to `done:`, is a lemma, `loop_body`, proved by running
+its instructions with `kstep`; the bounds goal of the byte load follows from the loop condition
+`rdx < rcx`. The routine's proof reads the object from the call precondition, runs the prologue,
+applies `tailrec_loop` with the invariant and the measure `bs.length - i`, and returns:
+
+```lean -show
+-- `kstep` logs every step it takes; the log is dropped.
+#guard_msgs (drop info) in
+/-- One iteration, from `loop:` back to `loop:` or on to `done:`. At index `i = rdx` it either
+leaves (when `i` is the size) or hashes the byte `bs[i]`, read from the object's data. -/
+theorem loop_body [WellFormedLayout prog] (s : MachineData) (bs : List UInt8) (i : Nat)
+    {R0 : Mem 64 → Prop} (h : s.dmem =⋆ Eq (bs.At (s.regs.rdi.toBitVec + 24)) ⋆ R0) (hn : bs.length < 2 ^ 64)
+    (hrcx : s.regs.rcx.toNat = bs.length) (hrdx : s.regs.rdx.toNat = i)
+    (hr8 : s.regs.r8 = 1099511628211) (hi : i ≤ bs.length) :
+    Eventually (step1 prog.toExecutable)
+      (fun st => st.data.regs.rdi = s.regs.rdi ∧ st.data.regs.rcx = s.regs.rcx ∧
+        st.data.regs.r8 = s.regs.r8 ∧ st.data.regs.rsp = s.regs.rsp ∧ st.data.df = s.df ∧
+        SysV.SavedRegs s st.data ∧ st.data.dmem = s.dmem ∧
+        ((i = bs.length ∧ st.pc = prog.toExecutable.addrOf 13 ∧ st.data.regs.rax = s.regs.rax) ∨
+         (∃ hlt : i < bs.length, st.pc = prog.toExecutable.addrOf 5 ∧
+           st.data.regs.rdx = s.regs.rdx + 1 ∧
+           st.data.regs.rax = fnvStep s.regs.rax bs[i])))
+      ⟨s, prog.toExecutable.addrOf 5⟩ := by
+  sym =>
+  kstep 2
+  tactic =>
+  rename_i v status
+  have hv : v = s.regs.rdx.toBitVec - s.regs.rcx.toBitVec := by grind
+  by_cases hin : i = bs.length
+  · have hc : (v == BitVec.zero 64) = true := by
+      have e : s.regs.rdx.toBitVec = s.regs.rcx.toBitVec :=
+        BitVec.eq_of_toNat_eq (show s.regs.rdx.toNat = s.regs.rcx.toNat by omega)
+      rw [hv, e]; simp [BitVec.zero]
+    simp only [hc, ↓reduceIte]
+    sym => kstep 0; tactic =>
+    exact .done _ ⟨rfl, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, .inl ⟨hin, rfl, rfl⟩⟩
+  · have hc : (v == BitVec.zero 64) = false := by
+      rw [hv]; simp only [BitVec.zero, beq_eq_false_iff_ne]
+      intro h0
+      have := congrArg BitVec.toNat h0
+      have h1 : s.regs.rdx.toBitVec.toNat = i := hrdx
+      have h2 : s.regs.rcx.toBitVec.toNat = bs.length := hrcx
+      rw [BitVec.toNat_sub, h1, h2] at this
+      simp at this
+      omega
+    simp only [hc, Bool.false_eq_true, ↓reduceIte]
+    sym => kstep 0; tactic =>
+    have hlt : i < bs.length := by omega
+    have hin' : ((s.regs.rdi.toBitVec + s.regs.rdx.toBitVec + 24#64) -
+        (s.regs.rdi.toBitVec + 24)).toNat + 1 ≤ bs.length := by
+      have e : s.regs.rdi.toBitVec + s.regs.rdx.toBitVec + 24#64 - (s.regs.rdi.toBitVec + 24) =
+          s.regs.rdx.toBitVec := by bv_omega
+      rw [e]; show s.regs.rdx.toNat + 1 ≤ _; omega
+    have hidx : (s.regs.rdi.toBitVec + s.regs.rdx.toBitVec + 24#64 -
+        (s.regs.rdi.toBitVec + 24)).toNat = i := by
+      have e : s.regs.rdi.toBitVec + s.regs.rdx.toBitVec + 24#64 - (s.regs.rdi.toBitVec + 24) =
+          s.regs.rdx.toBitVec := by bv_omega
+      rw [e]; exact hrdx
+    sym =>
+    kstep 1
+    case h_mem => tactic =>
+      simp (config := { zetaDelta := true })
+      exact AsmExternal.FloatStep.consts_slice h (by omega) hin'
+    case h_len => exact AsmExternal.FloatStep.slice_length hin'
+    kstep 4
+    tactic =>
+    refine .done _ ⟨rfl, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, .inr ⟨hlt, rfl, ?_, ?_⟩⟩
+    · simp (config := { zetaDelta := true })
+    · simp (config := { zetaDelta := true }) only [hidx, List.drop_eq_getElem_cons hlt,
+        List.take_succ_cons, List.take_zero, Nat.shiftRight_zero, BitVec.ofNat_toNat,
+        BitVec.setWidth_eq, setWidth_replaceLow8, replaceLow_xor8, Int.ofBytes_cons]
+      rw [hr8]
+      apply UInt64.toBitVec_inj.mp
+      simp [fnvStep, prime, Int.ofBytes]
+```
+
+```lean
+-- `kstep` logs every step it takes; the log is dropped.
+#guard_msgs (drop info) in
+theorem fnv1a_spec : ImplementsFloat prog "fnv1a" fnv1a_prototype := by
+  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+  intro _ R ra sa hsa
+  obtain rfl := List.eq_nil_of_length_eq_zero hsa
+  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
+  intro t hcall
+  obtain ⟨m0, ⟨⟨b0, hb0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
+  have hb := hb0.part hpart
+  obtain ⟨hal, hdf, hmem⟩ := hcall
+  simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
+  generalize hbs : b0.data.toList = bs at hb
+  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, ⟨R0, hdat⟩⟩ := hb
+  have hn : bs.length < 2 ^ 64 := by have := t.regs.rdi.toBitVec.isLt; omega
+  let Q (st : MachineState) : Prop :=
+    st.pc = prog.toExecutable.addrOf 13 ∧ st.data.regs.rax = hashTake bs bs.length ∧
+    st.data.regs.rsp = t.regs.rsp ∧ st.data.df = false ∧ SysV.SavedRegs t st.data ∧
+    st.data.dmem = t.dmem
+  refine eventually_trans _ Q _ _ ?_ ?_
+  · sym =>
+    kstep 1
+    case h_mem => tactic => simp (config := { zetaDelta := true }); exact hsz
+    case h_len => exact Int.toBytes_length _ _
+    kstep 3
+    tactic =>
+    rename_i v32 _
+    have hv32 : v32 = 0 := by grind
+    refine tailrec_loop
+      (onLoop := fun (i : Nat) st =>
+        st.pc = prog.toExecutable.addrOf 5 ∧ i ≤ bs.length ∧
+        st.data.regs.rdi = t.regs.rdi ∧ st.data.regs.rcx.toNat = bs.length ∧
+        st.data.regs.rdx.toNat = i ∧ st.data.regs.rax = hashTake bs i ∧
+        st.data.regs.r8 = 1099511628211 ∧ st.data.regs.rsp = t.regs.rsp ∧
+        st.data.df = false ∧ SysV.SavedRegs t st.data ∧ st.data.dmem = t.dmem)
+      (onExit := fun _ => Q)
+      (fun i' i => bs.length - i' < bs.length - i)
+      (InvImage.wf (fun i => bs.length - i) Nat.lt_wfRel.wf) 0
+      ⟨rfl, Nat.zero_le _, rfl, ?_, ?_, rfl, rfl, rfl, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+      ?_ (fun _ h => h)
+    · show (BitVec.ofInt 64 (Int.ofBytes (Int.toBytes 8 ↑bs.length))).toNat = bs.length
+      rw [ofBytes_toBytes]
+      simp only [Int.take, BitVec.toNat_ofInt]
+      omega
+    · simp (config := { zetaDelta := true }) [hv32]
+    · rintro i ⟨s, pc⟩ ⟨hpc, hi, hrdi, hrcx, hrdx, hrax, hr8, hrsp, hdf', hsaved, hdm⟩
+      dsimp only at hpc hi hrdi hrcx hrdx hrax hr8 hrsp hdf' hsaved hdm
+      subst hpc
+      have h : s.dmem =⋆ Eq (bs.At (s.regs.rdi.toBitVec + 24)) ⋆ R0 := by rw [hdm, hrdi]; exact hdat
+      refine eventually_weaken _ _ _ _ ?_ (loop_body s bs i h hn hrcx hrdx hr8 hi)
+      rintro st ⟨hrdi', hrcx', hr8', hrsp', hdf'', hsaved', hdm', hcase⟩
+      have hsaved_t : SysV.SavedRegs t st.data :=
+        ⟨hsaved'.1.trans hsaved.1, hsaved'.2.1.trans hsaved.2.1,
+         hsaved'.2.2.1.trans hsaved.2.2.1, hsaved'.2.2.2.1.trans hsaved.2.2.2.1,
+         hsaved'.2.2.2.2.1.trans hsaved.2.2.2.2.1, hsaved'.2.2.2.2.2.trans hsaved.2.2.2.2.2⟩
+      rcases hcase with ⟨rfl, hpc', hrax'⟩ | ⟨hlt, hpc', hrdx', hrax'⟩
+      · exact .break ⟨hpc', hrax'.trans hrax, hrsp'.trans hrsp, hdf''.trans hdf', hsaved_t,
+          hdm'.trans hdm⟩
+      · refine .loop (i + 1) ⟨hpc', hlt, hrdi'.trans hrdi, by rw [hrcx']; exact hrcx, ?_,
+          ?_, hr8'.trans hr8, hrsp'.trans hrsp, hdf''.trans hdf', hsaved_t, hdm'.trans hdm⟩
+          (by omega) (fun _ h => h)
+        · rw [hrdx', UInt64.toNat_add, hrdx]; simp; omega
+        · rw [hrax', hrax, hashTake_succ bs i hlt]
+  · rintro ⟨s, pc⟩ ⟨hpc, hrax, hrsp, hdf', hsaved, hdm⟩
+    dsimp only at hpc hrax hrsp hdf' hsaved hdm
+    subst hpc
+    have h_ret : s.dmem =⋆ RetCell ra s.regs.rsp.toBitVec ⋆
+        (Owned 0 (s.regs.rsp.toBitVec - 0#64) ⋆ (Consts prog ⋆ R)) := by
+      rw [hdm, hrsp]
+      exact Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono
+        (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono (fun _ h => h)
+          (fun _ (h : WithPre R _ _) => h.1) h) h) hmem
+    sym => kstep; tactic =>
+    refine .done _ ⟨?_, ⟨?_, hdf', hsaved, ?_⟩, ?_⟩
+    · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
+    · simp (config := { zetaDelta := true }) [hrsp]
+    · simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
+      rw [← hrsp]
+      exact Owned.intro h_ret (Int.toBytes_length _ _)
+    · intro x hx
+      have hxb : x.data.toList = bs := (hx.unique (hbs ▸ hb0.part hpart))
+      change Holds _ _
+      rw [holds_uint64]
+      show s.regs.rax = _
+      rw [hrax, fnv1a_prototype, ← Array.foldl_toList, hxb, hashTake, List.take_length]
+```
+
+## The binding
+
+```lean -keep
+@[asm_extern fnv1a_spec] def fnv1a := fnv1a_prototype
+```
+
+```lean -show
+end Manual.Examples.FNV1a
+```
+
+## Running it
+
+The demo executable,
+[`FNV1aDemo.lean`](https://github.com/kim-em/asm_external/blob/main/examples/FNV1a/FNV1aDemo.lean),
+checks the published test vectors and compares the assembly with the compiled prototype on arrays
+of every length up to 5000 bytes and on larger ones (so from each of the runtime's allocation
+paths), on slices, and on arrays in a compacted region, the form of `.olean` data, mapped
+read-only from a file. On the development machine the assembly takes about 1.1 ns per byte and
+the compiled Lean about 1.7 ns.
+
+```
+lake build FNV1a fnv1a_demo                    # proof, subset check, object check
+lake exe fnv1a_demo                            # test vectors, comparisons, timing
+lake run asm_extern_imagecheck fnv1a_demo      # image check of the linked executable
+lake run asm_extern_replay --image fnv1a_demo  # kernel replay, bound to the checked image
+```

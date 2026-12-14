@@ -79,6 +79,12 @@ jobs:
       - name: Signatures from C
         run: tests/signatures/run.sh
 
+      # Borrowed `ByteArray`s from C (docs/objects.md §7): objects from the runtime's allocators
+      # match the model `leanByteArray`, and the verified routines run on objects in a read-only
+      # mapping next to inaccessible pages.
+      - name: Objects from C
+        run: tests/objects/run.sh
+
       - name: Object checker executable
         run: tests/objcheck/cli.sh
 
@@ -120,6 +126,19 @@ jobs:
           CLANG=clang-15 examples/SipHash/regenerate.sh
           git diff --exit-code examples/SipHash/siphash13.s
       # ---- end of example 2 -------------------------------------------------------------------
+
+      # ---- Example 4: FNV-1a over a borrowed ByteArray (examples/FNV1a) -------------------------
+      # Built, proved and object-checked by `lake build`, replayed by "Replay certificates". Here:
+      # the demo (including arrays in a compacted region), the image check and the replay bound to
+      # the image, and the checked copy run.
+      - name: "Example 4: FNV-1a"
+        run: |
+          lake exe fnv1a_demo
+          lake run asm_extern_imagecheck fnv1a_demo
+          lake run asm_extern_replay --image fnv1a_demo
+          grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_external/fnv1a_demo/replay.json
+          .lake/build/asm_extern/image/exe/asm_external/fnv1a_demo/elf/fnv1a_demo
+      # ---- end of example 4 -------------------------------------------------------------------
 
 
       # The `USize` routines of the checked test executable (docs/soundness.md §13): retained in

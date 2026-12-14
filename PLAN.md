@@ -89,6 +89,7 @@ A working prototype (about 400 lines) exists and seeds milestone 0. It runs on L
 | The supported CPU profile | an instruction Kraken models may still be missing on a given CPU | a named ISA baseline per profile (x86-64-v1, optionally v3), checked by the attribute |
 | The stack budget `d ≤ 128` lies in the red zone | leaf routines don't move `rsp`; `float-v1` routines spill there and reload what they spilled (`docs/stack.md`) | the psABI protects the red zone from signal handlers; Lean's runtime handles stack overflow on an alternate signal stack |
 | Stack arguments are where the psABI puts them | `float-v1` routines with more than six INTEGER or eight SSE arguments read the rest at `rsp + 8 + 8i` (`docs/stack.md`) | the number of words is checked against the signature by the attribute and the reader; a C and a Lean fixture call a routine with integer and `double` arguments on the stack |
+| The layout of borrowed objects, and that each is live, 8-byte aligned and unchanged in its footprint during the call | `float-v1` routines read the fields of `@&` objects (`docs/objects.md`) | offsets asserted against lean.h by `static_assert`; runtime-to-model fixtures for each allocation path and the compacted form; the header (with `m_rc`) is outside the footprint, and the locality theorem `CertifiedFloat.firstReturn_frame` shows a real run reads only the footprint |
 
 The README carries this table, and every PR that changes the trusted base must update it.
 

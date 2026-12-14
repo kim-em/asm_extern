@@ -432,7 +432,6 @@ def admitInstrF (t : Program) (stack args : Nat) (i : Instr) : Except String Uni
       if a.base matches some (.reg .rsp) then
         stackLoad stack args w.bytes a
       else
-        w3264 w
         memAddr t stack args w.bytes a
       return
     | .mov (.mem a) s =>

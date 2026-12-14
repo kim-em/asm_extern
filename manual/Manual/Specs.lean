@@ -174,6 +174,7 @@ be borrowed (`@&`).
 | a `Prop` | nothing: the argument is erased | none |
 | `Float32` | `float` | `xmm`, low 32 bits |
 | `Float` | `double` | `xmm`, low 64 bits |
+| `@& ByteArray` (borrowed) | `lean_object*` | general-purpose (a pointer) |
 
 Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, at most six of them, and an
 integer result in `rax`. In the float profile, the arguments for which no register of their class
@@ -183,6 +184,15 @@ it against the signature. `Float32` and `Float` arguments go in `xmm0`–`xmm7`,
 and need the float profile: the spec states `ImplementsFloat` instead of `Implements`, and a
 `Float32` or `Float` result is in `xmm0`. There must be at least one argument that is not a
 `Prop`. `USize` and `ISize` are accepted only when `System.Platform.numBits` is 64.
+
+A borrowed `@& ByteArray` argument is a pointer to the Lean object, and needs the float profile.
+The routine may read the object's size (eight bytes at offset 8) and its bytes (from offset 24),
+and nothing else of it: not the header, whose reference count other threads may change. It may
+not write the object. In the spec, the object is a read-only fact about the memory at entry,
+`leanByteArray p bs`, which a proof obtains from the call precondition; each load from it leaves
+a goal that the loaded bytes lie inside the array. An owned `ByteArray` (the routine would have to
+release it) and a `ByteArray` result (an allocation) are refused. The example
+{ref "fnv1a"}[FNV-1a] reads a `ByteArray` in a loop.
 
 An *enumeration* is an inductive type with at least two constructors, none of which takes an
 argument other than a proof. A *structure with one relevant field* has exactly one field that is
@@ -242,7 +252,8 @@ Some types are refused, with an error that says why:
  * A type argument such as `(α : Type)`: it is erased, but it moves the function's type into
    `Type 1`, which `Implements` does not support.
  * Any other type, such as `Nat`, `Option UInt64` or a structure with two fields, is passed as a
-   `lean_object*`. Lean objects are on {ref "roadmap"}[the roadmap].
+   `lean_object*`. Borrowed `ByteArray` arguments are supported (above); other Lean objects are
+   on {ref "roadmap"}[the roadmap].
 
 The program must be in the _integer profile_: register operands only, no writes to `rsp`, no
 calls or indirect jumps, x86-64-v1 instructions, unique labels, and a final `ret`.
