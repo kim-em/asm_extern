@@ -115,6 +115,7 @@ def PT_NOTE := 4
 def PT_GNU_PROPERTY := 0x6474e553
 def PF_X := 1
 def PF_W := 2
+def PF_R := 4
 def SHT_SYMTAB := 2
 def SHT_DYNSYM := 11
 def SHN_UNDEF := 0

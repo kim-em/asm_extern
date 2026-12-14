@@ -17,6 +17,8 @@ import AsmExternalTests.RoundTrip
 import AsmExternalTests.Include
 import AsmExternalTests.Manifest
 import AsmExternalTests.USizeRoutines
+import AsmExternalTests.Float
+import AsmExternalTests.FloatSubset
 
 /-! # Runs the linked assembly and checks its results
 
@@ -69,6 +71,24 @@ def main : IO UInt32 := do
   check "usizeToUInt64 0x8000000000000001" (USizeRoutines.usizeToUInt64 0x8000000000000001)
     0x8000000000000001
   check "usizeZero 0x8000000000000000" (USizeRoutines.usizeZero 0x8000000000000000) 0
+  -- The `Float32` routines (`docs/floats.md` §9), against their prototypes, by `toBits`. Compiled
+  -- `Float32.ofBits` canonicalizes NaNs, so raw NaN patterns are tested from C
+  -- (`tests/floats/rawnan.c`); here a NaN is Lean's NaN.
+  let pats : List UInt32 := [0x00000000, 0x80000000, 0x3f800000, 0xbf800000, 0x40490fdb,
+    0xc0490fdb, 0x00000001, 0x80000001, 0x7f7fffff, 0x7f800000, 0xff800000, 0x7fc00000,
+    0x3f7fffff, 0x3f800001]
+  for a in pats do
+    let x := Float32.ofBits a
+    check s!"fabs 0x{String.ofList (Nat.toDigits 16 a.toNat)}" (Float.fabs x).toBits (Float32.abs x).toBits
+    check s!"fminOne 0x{String.ofList (Nat.toDigits 16 a.toNat)}" (Float.fminOne x).toBits
+      (Float32.minimum x (Float32.ofBits 0x3f800000)).toBits
+    for b in pats do
+      let y := Float32.ofBits b
+      check s!"fmin 0x{String.ofList (Nat.toDigits 16 a.toNat)} 0x{String.ofList (Nat.toDigits 16 b.toNat)}"
+        (Float.fmin x y).toBits (Float32.minimum x y).toBits
+  check "fabs (-0.5)" (Float.fabs (-0.5)).toBits 0x3f000000
+  check "fmin 2 (-3)" (Float.fmin 2 (-3)).toBits (-3 : Float32).toBits
+  check "fmin nan 1" (Float.fmin (0 / 0) 1).toBits 0x7fc00000
   let n ← failures.get
   if n == 0 then
     IO.println "all checks passed"

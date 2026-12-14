@@ -42,7 +42,7 @@ re-checks, in the kernel, the certificates that the reader's inventory `FILE` li
    into the base environment with `Environment.replay`, the kernel replay of the toolchain's
    `leanchecker`.
 5. On the resulting kernel environment, it walks each theorem's closure again (no precomputed
-   summaries), checks that the theorem states `AsmExternal.Certified`, and requires that the only
+   summaries), checks that the theorem states `AsmExternal.Certified` (or `CertifiedFloat`), and requires that the only
    axioms are `propext`, `Classical.choice` and `Quot.sound`.
 6. With `--record FILE`, it writes a replay record: the inventory and its SHA-256, the
    certificate names, a hash of each certificate's type (`Expr.hash`), the toolchain's version and
@@ -309,8 +309,10 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
   for c in certs do
     match kenv.find? c with
     | some (.thmInfo t) =>
-      unless t.type.getAppFn.constName? == some `AsmExternal.Certified do
-        IO.eprintln s!"asm_extern_replay: `{c}` does not state `AsmExternal.Certified`"
+      unless [some `AsmExternal.Certified, some `AsmExternal.CertifiedFloat].contains
+          t.type.getAppFn.constName? do
+        IO.eprintln s!"asm_extern_replay: `{c}` does not state `AsmExternal.Certified` or \
+          `AsmExternal.CertifiedFloat`"
         failures := failures + 1
     | _ =>
       IO.eprintln s!"asm_extern_replay: `{c}` is not a theorem in the replayed environment"

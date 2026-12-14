@@ -14,6 +14,13 @@ public import AsmExternal.Certify
 public import AsmExternal.Attr
 public import AsmExternal.Include
 public import AsmExternal.Access
+public import AsmExternal.ABI.Float
+public import AsmExternal.ABI.Float32Bits
+public import AsmExternal.ABI.FloatStep
+public import AsmExternal.FloatProfile
+public import AsmExternal.CertifiedFloat
+public import AsmExternal.NonVacuityFloat
+public import AsmExternal.Access.Float
 public import AsmExternal.Emit
 public import AsmExternal.ObjCheck
 public import AsmExternal.ImageCheck

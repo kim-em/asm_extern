@@ -82,7 +82,7 @@ theorem vacuous_spec :
 
 -- Fixture 1a: only `Implements` is accepted.
 /--
-error: asm_extern: `AsmExternalTests.Stack.vacuous_spec` must state `AsmExternal.Implements prog entry f (stack := d)`, but its type is
+error: asm_extern: `AsmExternalTests.Stack.vacuous_spec` must state `AsmExternal.Implements prog entry f (stack := d)` or `AsmExternal.ImplementsFloat prog entry f (stack := d)`, but its type is
   ImplementsWith (2 ^ 64) Inc.prog "inc" fun x => x + 2
 -/
 #guard_msgs in

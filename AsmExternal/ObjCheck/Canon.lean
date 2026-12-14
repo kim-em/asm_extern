@@ -23,6 +23,14 @@ profile, and differs from it exactly here:
 - **Widthless forms** (`ret`, `jcc`, `jmp`, `jrcxz`, `cld`, `nop`) carry no width: the profile fixes
   their width index to `W64`.
 - **Branch targets** are offsets in the section, under the physical layout.
+- **`float-v1` rows** (`docs/floats.md` §5) are `NInstr.sse op d s`: the AT&T mnemonic (`movd`
+  or `movq` for `movIn`/`movOut` by width, and the `cvtsi2ss`/`cvtsi2sd` mnemonic without its
+  suffix), the destination and the source in Kraken's order, each an xmm register, a
+  general-purpose register at its width, or a constant `L(%rip)` given by its target: the offset
+  of `L` in the physical layout (in the object, `next + disp`). The mnemonic and the operand kinds
+  together determine the Kraken constructor: `movq` is `movq` (xmm, xmm), `movIn .W64` (xmm,
+  64-bit register or constant) or `movOut .W64` (64-bit register, xmm), and likewise `movd` at 32
+  bits.
 
 Everything else compares exactly, including the register widths, the `lea` displacement and the
 `movsx`/`movzx` source width.
@@ -67,6 +75,15 @@ inductive UnOp | inc | dec | neg | not | mul | imul1 | div | idiv
 inductive ShOp | shl | shr | sar | rol | ror | rcl | rcr
   deriving DecidableEq, Repr
 
+/-- An operand of a `float-v1` row. -/
+inductive NX
+  /-- `%xmm<n>`. -/
+  | xmm (n : Nat)
+  | gpr (r : NReg)
+  /-- A RIP-relative constant, by its target offset in the section. -/
+  | rip (target : Nat)
+  deriving DecidableEq, Repr
+
 /-- Normalised instructions. Operands are in Kraken's order (destination first). -/
 inductive NInstr
   | mov (w : Width) (d : NReg) (s : NSrc)
@@ -87,6 +104,7 @@ inductive NInstr
   | jcc (cc : CondCode) (target : Nat)
   | jrcxz (target : Nat)
   | jmp (target : Nat)
+  | sse (op : String) (d s : NX)
   deriving DecidableEq, Repr
 
 /-- The effective bits of an integer at width `w`. -/
@@ -175,8 +193,62 @@ def canonOp {w} (addr : Label → Except String Nat) (o : Operation w) : Except 
   | .jmp (.rel (.sub (.label l) .after_current_instruction)) => return .jmp (← addr l)
   | o => throw s!"`{opName o}` is not in the integer profile"
 
+/-- The number of a vector register, written out independently of the emitter's `mmIndex`. -/
+private def mmNum (r : RegMm) : Nat :=
+  [RegMm.mm0, .mm1, .mm2, .mm3, .mm4, .mm5, .mm6, .mm7, .mm8, .mm9, .mm10, .mm11, .mm12, .mm13,
+    .mm14, .mm15].idxOf r
+
+private def nx : AvxReg .W128 → Except String NX
+  | .xmm r => if mmNum r < 16 then pure (.xmm (mmNum r)) else
+      throw "`%xmm16`–`%xmm31` are not in the float profile"
+
+private def nconst (addr : Label → Except String Nat) (a : AddrExpr) : Except String NX :=
+  match a with
+  | ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩ => .rip <$> addr l
+  | _ => throw "the only memory operand allowed is a constant `L(%rip)`"
+
+private def nxm (addr : Label → Except String Nat) : AvxRegOrMem .W128 → Except String NX
+  | .avx r => nx r
+  | .mem a => nconst addr a
+
+private def ngm (addr : Label → Except String Nat) {n : Width} : RegOrMem n → Except String NX
+  | .reg r => .gpr <$> nreg r
+  | .mem a => nconst addr a
+
+/-- Translate a `float-v1` row of the literal (the literal is admitted, `Emit.admitProgram`, before
+any instruction is translated). -/
+def canonSse (addr : Label → Except String Nat) (o : AvxOperation .W128) :
+    Except String NInstr := do
+  let xx (m : String) (d : AvxReg .W128) (s : AvxRegOrMem .W128) : Except String NInstr := do
+    return .sse m (← nx d) (← nxm addr s)
+  let mv (n : Width) : String := if n == .W64 then "movq" else "movd"
+  match o with
+  | .movss (.avx d) s => xx "movss" d s
+  | .movsd (.avx d) s => xx "movsd" d s
+  | .movaps (.avx d) (.avx s) => return .sse "movaps" (← nx d) (← nx s)
+  | .movapd (.avx d) (.avx s) => return .sse "movapd" (← nx d) (← nx s)
+  | .movq d s => return .sse "movq" (← nx d) (← nx s)
+  | .movIn n d s => return .sse (mv n) (← nx d) (← ngm addr s)
+  | .movOut n (.reg d) s => return .sse (mv n) (.gpr (← nreg d)) (← nx s)
+  | .addss d s => xx "addss" d s | .addsd d s => xx "addsd" d s
+  | .subss d s => xx "subss" d s | .subsd d s => xx "subsd" d s
+  | .mulss d s => xx "mulss" d s | .mulsd d s => xx "mulsd" d s
+  | .divss d s => xx "divss" d s | .divsd d s => xx "divsd" d s
+  | .sqrtss d s => xx "sqrtss" d s | .sqrtsd d s => xx "sqrtsd" d s
+  | .minss d s => xx "minss" d s | .minsd d s => xx "minsd" d s
+  | .maxss d s => xx "maxss" d s | .maxsd d s => xx "maxsd" d s
+  | .cvtss2sd d s => xx "cvtss2sd" d s | .cvtsd2ss d s => xx "cvtsd2ss" d s
+  | .ucomiss a b => xx "ucomiss" a b | .ucomisd a b => xx "ucomisd" a b
+  | .comiss a b => xx "comiss" a b | .comisd a b => xx "comisd" a b
+  | .cvtsi2ss _ d (.reg s) => return .sse "cvtsi2ss" (← nx d) (.gpr (← nreg s))
+  | .cvtsi2sd _ d (.reg s) => return .sse "cvtsi2sd" (← nx d) (.gpr (← nreg s))
+  | .cvttss2si _ d s => return .sse "cvttss2si" (.gpr (← nreg d)) (← nxm addr s)
+  | .cvttsd2si _ d s => return .sse "cvttsd2si" (.gpr (← nreg d)) (← nxm addr s)
+  | o => throw s!"`{avxName o}` is outside the float profile"
+
 def canonInstr (addr : Label → Except String Nat) : Instr → Except String NInstr
   | .regular .W64 _ o => canonOp addr o
+  | .avx .W64 .W128 o => canonSse addr o
   | i => do admitInstr i; throw "unsupported instruction"
 
 end
