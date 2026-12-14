@@ -62,6 +62,12 @@ CHALLENGE_EXPECTED_MESSAGES=(
   tests/challenge/Fast.expected
   tests/challenge/Exact.expected
 )
+# Drafts of the setup files with the contracts over the reals (milestone 6), kept under `docs/`
+# until the switch; nothing builds them.
+CHALLENGE_DRAFT_SETUP_FILES=(
+  docs/example3-real/RSqrt/Fast.lean
+  docs/example3-real/Cbrt/Exact.lean
+)
 # The manual's agent-challenge chapter, whose prose names `sorry` (the Lean code it elaborates
 # builds with `warningAsError`, so a real `sorry` there fails the build), and the placeholder
 # stand-in solution file it shows until the runs are done (never built).
@@ -93,7 +99,7 @@ if [ "$only" != "lean" ]; then
   echo "== audit: sources (sorry, native, override) in $root"
   allow=()
   for f in "${REJECTION_FIXTURES[@]}" ${CHALLENGE_SETUP_FILES[@]+"${CHALLENGE_SETUP_FILES[@]}"} \
-      "${CHALLENGE_EXPECTED_MESSAGES[@]}" "${MANUAL_FILES[@]}"; do
+      "${CHALLENGE_DRAFT_SETUP_FILES[@]}" "${CHALLENGE_EXPECTED_MESSAGES[@]}" "${MANUAL_FILES[@]}"; do
     allow+=(--allow-sorry "$f")
   done
   if ! list_files | while read -r f; do
