@@ -84,7 +84,7 @@ TODO: add `(transcript := "…")`, the address of the full, unedited transcript,
 
 # The file again, solved
 
-_Results to come._ The runs have not been done yet.
+The runs have not been done yet.
 
 When a run finishes, this section shows its solution, which is the setup file with each `sorry`
 replaced.

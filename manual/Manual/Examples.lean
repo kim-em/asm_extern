@@ -178,8 +178,8 @@ The first three examples are written by hand.
 This one is the unedited assembly output of a C compiler.
 
 [SipHash](https://www.aumasson.jp/siphash/siphash.pdf) is a keyed hash by Aumasson and Bernstein.
-It is a pseudorandom function from short messages to 64-bit values, so someone who does not know the
-key cannot construct collisions, which lets a hash table resist flooding.
+It is a pseudorandom function from short messages to 64-bit values, so someone who does not know
+the key cannot construct collisions, which lets a hash table resist flooding.
 SipHash-1-3, with one round per message block and three to finish, is the variant Rust's standard
 library uses for its hash maps.
 The example's files are in
@@ -271,8 +271,8 @@ siphash13:                              # @siphash13
 	xorq	%rsi, %rax
 ```
 
-It continues for 86 instructions in all: `movabsq`, `movq`, `addq`, `xorq`, `rolq`, one `shrdq` and the
-`retq`.
+It continues for 86 instructions in all: `movabsq`, `movq`, `addq`, `xorq`, `rolq`, one `shrdq`
+and the `retq`.
 The whole file is
 [`siphash13.s`](https://github.com/kim-em/asm_external/blob/main/examples/SipHash/siphash13.s).
 `include_asm` reads it as clang wrote it, comments and directives included, and rejects any
