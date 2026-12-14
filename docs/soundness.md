@@ -1908,8 +1908,16 @@ outside, and how it fails:
   evidence of direct entry. The review showed that `lea S(%rip), %rax` produces the same
   `R_X86_64_PC32` relocation as a call, so that check proved nothing. It is dropped.) Indirect
   entry matters only under IBT, which is out of scope (§9.5).
-- **The interpreter.** `#eval` of a declaration that calls `foo` has no native implementation for
-  the hidden symbol and fails with Lean's "could not find native implementation" error.
+- **The interpreter.** The interpreter has no native implementation for the hidden symbol.
+  `#eval` of a term that names `foo` warns that the assembly is not run and uses the prototype in
+  its place (`AsmExternal/Eval.lean`; the attribute records the prototype in `prototypeExt`);
+  `#reduce` warns likewise. `#eval` of a term that calls `foo` through another definition is
+  refused when the definition's body is visible (the same module), and otherwise fails with Lean's
+  "could not find native implementation" error. None of this is covered by the guarantee: the
+  interpreter runs Lean code only. Running the checked assembly under `#eval` was tried and not
+  adopted: a shared object combining the module's C and its checked `asm_extern.o`, loaded through
+  Lake's `dynlibs`, works, but the image check would run at every editor file setup, and it works
+  only outside the defining library.
 
 Fixtures *(build)*:
 - a provider shared library with a routine and its Lean callers, and a consumer executable that

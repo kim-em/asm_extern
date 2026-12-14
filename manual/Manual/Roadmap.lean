@@ -38,8 +38,12 @@ acceptance criteria for each milestone, in
    as `x + y` can be proved; a spec without it must also be true for 32-bit `USize`.
  * *Only checked images carry the guarantee.* Lake's own link (`lake build`, `lake exe`) is
    object-checked only. Calls across shared libraries, indirect entry under CET's indirect-branch
-   tracking, the interpreter (so `#eval` runs the prototype, not the assembly) and the LLVM backend
-   are outside the guarantee.
+   tracking, the interpreter and the LLVM backend are outside the guarantee.
+ * *`#eval` runs the Lean prototype, not the assembly*, with a warning that says so (`#reduce`
+   warns likewise); only compiled executables run the assembly. `#eval` of a term that calls an `@[asm_extern]`
+   declaration through another definition of the same module is refused, since the interpreter
+   has no code for it; through a definition imported from another module it fails with Lean's
+   "could not find native implementation" error.
  * *`include_asm` files are tracked per library*, so editing one `.s` file rebuilds every module
    of its library.
  * *`asm_vcgen` handles leaf routines without memory access*, other than loads of a float-profile
@@ -56,6 +60,5 @@ acceptance criteria for each milestone, in
    NaNs, and a bridge to real-number reasoning through Mathlib.
  * *Owned Lean objects and object results*, which need a contract for the allocator and the
    reference counts.
- * *`#eval` support*.
  * *AArch64*, as a stretch goal: Kraken has a model of the AAPCS64 calling convention, so one
    declaration could carry an implementation and proof per architecture.

@@ -220,6 +220,12 @@ Known limitations:
   libraries (including the dynlibs of `precompileModules`), indirect entry under IBT, the
   interpreter and the LLVM backend are outside the guarantee; the first two are rejected by the
   image check.
+- **`#eval` runs the prototype.** `#eval` and `#eval!` of a term that names an
+  `@[asm_extern]` declaration warn that the verified assembly is not run, and use the Lean
+  prototype in its place (`AsmExternal/Eval.lean`; in a `module`, the prototype's module needs a
+  `meta import`); `#reduce` warns likewise. Only compiled executables run the assembly. A call
+  through another definition is refused when that definition is in the same module, and otherwise
+  fails with Lean's "could not find native implementation" error.
 - **The ISA documentation is trusted.** The table that ties each admitted instruction row to the
   Intel SDM and AMD APM was checked against named editions (`AsmExternal/Access/Rows.lean`,
   `docs/soundness.md` §6.2); that the manuals describe the hardware, and that Kraken matches them
