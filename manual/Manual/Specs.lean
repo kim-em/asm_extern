@@ -151,6 +151,8 @@ literal. The build emits assembly from the literal alone.
 eta-expansion), with 1 to 6 arguments of type `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` or
 `USize` (optionally borrowed, `@&`), and a result of one of these types.
 Arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, and the result in `rax`.
+We hope to support many more signatures in future, including floating-point values and Lean
+objects (see {ref "roadmap"}[the roadmap]).
 
 The program must be in the _integer profile_: register operands only, no writes to `rsp`, no
 calls or indirect jumps, x86-64-v1 instructions, unique labels, and a final `ret`.
