@@ -14,8 +14,9 @@ scalars (`docs/objects.md` §7), linked by `run.sh` with the object-checked aggr
    each of the runtime's allocation paths, the bytes in memory are those of the model
    `leanByteArray p bs` or `leanFloatArray p xs`: a nonzero 8-aligned `p`, `m_size` as eight
    little-endian bytes at `p + 8` and the data at `p + 24` (for a `FloatArray`, the bit pattern
-   of each element as eight little-endian bytes); and `fnv1a`, `sizeSum` (with an aliased pair)
-   and `xorBits` agree with reference implementations in C.
+   of each element as eight little-endian bytes); and `fnv1a`, `sizeSum` (with an aliased pair),
+   `byteAt` (at each index and past the end) and `xorBits` agree with reference implementations
+   in C.
 2. Strings from the runtime's constructors and string operations, checked against the model
    `leanString p s` from the bytes alone: well-formed UTF-8, `m_size` one more than their number,
    `m_length` their number of code points; and `byteSize`, `length64` and `leadBytes` against
@@ -57,6 +58,7 @@ void lean_initialize_runtime_module(void);
 
 uint64_t asm_extern_ByteArray_fnv1a(lean_object*);
 uint64_t asm_extern_AsmExternalTests_Objects_sizeSum(lean_object*, lean_object*);
+uint8_t asm_extern_AsmExternalTests_Objects_byteAt(lean_object*, uint64_t);
 uint64_t asm_extern_AsmExternalTests_Objects_xorBits(lean_object*);
 uint64_t asm_extern_AsmExternalTests_Objects_byteSize(lean_object*);
 uint64_t asm_extern_AsmExternalTests_Objects_length64(lean_object*);
@@ -147,6 +149,14 @@ static void run_routines(const unsigned char *p, size_t elem, const uint8_t *bs,
     check(asm_extern_ByteArray_fnv1a(o) == fnv1a_ref(bs, n), what);
     snprintf(what, sizeof what, "%zu-byte array %s: sizeSum of an aliased pair", n, where);
     check(asm_extern_AsmExternalTests_Objects_sizeSum(o, o) == 2 * (uint64_t)n, what);
+    snprintf(what, sizeof what, "%zu-byte array %s: byteAt at each index and past the end", n,
+             where);
+    int ok = 1;
+    for (size_t i = 0; i < n; i++)
+      ok &= asm_extern_AsmExternalTests_Objects_byteAt(o, i) == bs[i];
+    ok &= asm_extern_AsmExternalTests_Objects_byteAt(o, n) == 0;
+    ok &= asm_extern_AsmExternalTests_Objects_byteAt(o, UINT64_MAX) == 0;
+    check(ok, what);
   } else {
     snprintf(what, sizeof what, "%zu-element FloatArray %s: xorBits", n, where);
     check(asm_extern_AsmExternalTests_Objects_xorBits(o) == xor_ref(bits, n), what);

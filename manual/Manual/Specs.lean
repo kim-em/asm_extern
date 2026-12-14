@@ -258,7 +258,10 @@ The routine may read the object's size (eight bytes at offset 8) and its bytes (
 and nothing else of it: not the header, whose reference count other threads may change. It may
 not write the object. In the spec, the object is a read-only fact about the memory at entry,
 `leanByteArray p bs`, which a proof obtains from the call precondition; each load from it leaves
-a goal that the loaded bytes lie inside the array. An owned `ByteArray` (the routine would have to
+a goal that the loaded bytes lie inside the array. `asm_vcgen` does this: it introduces the
+array under the argument's name, with its facts `h_a_mem₁` (the size) and `h_a_mem₂` (the
+bytes), reads each load from the one whose address it falls in, and closes the bounds goal with
+`omega` when it can, using the branch conditions; otherwise it leaves it, tagged `bound`. An owned `ByteArray` (the routine would have to
 release it) and a `ByteArray` result (an allocation) are refused. The example
 {ref "fnv1a"}[FNV-1a] reads a `ByteArray` in a loop.
 
