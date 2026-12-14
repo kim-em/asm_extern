@@ -389,7 +389,8 @@ theorem firstReturn {α : Type} [SysVFnF α] {p : Program} {entry : Kraken.Label
     {d k : Nat} (hadm : admits p entry d k = true) (himpl : ImplementsFloat p entry f d k)
     [L : WellFormedLayout p] (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr p ra) (sa : List UInt64) (hsa : sa.length = k)
-    (t : MachineData) (ht : SysV.Call d (Consts p ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t) :
+    (t : MachineData) (ht : SysV.Call d (Consts p ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
+      WithPre R (SysVFnF.Pre α (entryArgs t sa)))) ra t) :
     FirstReturnF p.toExecutable (readSpan p t.dmem t.regs.rsp.toBitVec d k)
       (InRes t.regs.rsp.toBitVec d) (Keep t.regs.rsp.toBitVec d t.dmem) ra t ht.1
       (AtInstr p (· = retI))
@@ -414,7 +415,8 @@ theorem CertifiedFloat.firstReturn {α : Type} [SysVFnF α] {lit : Program} {ent
     [L : WellFormedLayout lit] (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr lit ra) (sa : List UInt64) (hsa : sa.length = stackArgs)
     (t : MachineData)
-    (ht : SysV.Call stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t) :
+    (ht : SysV.Call stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
+      WithPre R (SysVFnF.Pre α (entryArgs t sa)))) ra t) :
     FloatProfile.FirstReturnF lit.toExecutable
       (FloatProfile.readSpan lit t.dmem t.regs.rsp.toBitVec stack stackArgs)
       (FloatProfile.InRes t.regs.rsp.toBitVec stack)

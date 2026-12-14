@@ -14,8 +14,11 @@ Today these are the scalar types of the integer profile (`docs/soundness.md` §1
 requires every routine's final signature to consist of unboxed scalars, and the image check
 compares each caller's prototype with the one derived from it, so a call through a closure or a
 partial application goes through the `_boxed` wrapper that Lean's C backend writes, which unboxes
-each argument and boxes the result with the primitives below. No object layout (offsets of
-`lean_object` fields) is relied on yet; milestone 8 adds those here.
+each argument and boxes the result with the primitives below. Since milestone 8 it also holds
+the layout of the borrowed objects that `float-v1` routines read (`docs/objects.md` §2): the
+offsets of the fields in the footprint of each admitted object type. The header's bit-fields
+(`m_rc`, `m_cs_sz`, `m_other`, `m_tag`) are outside every footprint and nothing relies on them,
+beyond the header's size.
 
 Each assertion has a number. `run.sh` also compiles this file once per number `N` with
 `-DABI_NEGATE=N`, which negates assertion `N` only, and requires that compilation to fail with
@@ -88,6 +91,28 @@ ABI_ASSERT(19, ABI_HAS_TYPE(&lean_box_usize, lean_obj_res (*)(size_t)),
 ABI_ASSERT(20, ABI_HAS_TYPE(&lean_unbox_usize, size_t (*)(b_lean_obj_arg)),
            "lean_unbox_usize returns a size_t");
 
+/* --- The layout of borrowed objects (milestone 8, `docs/objects.md` §2). --- */
+
+/* The header is eight bytes, so the fields of every object start at offset 8. */
+ABI_ASSERT(21, sizeof(lean_object) == 8, "the object header is 8 bytes");
+ABI_ASSERT(22, _Alignof(lean_object) <= 8, "the object header needs at most 8-byte alignment");
+/* `ByteArray` is a `lean_sarray_object` with one-byte elements (`leanByteArray`): `m_size` at
+   offset 8, eight bytes, unsigned; the elements from offset 24. */
+ABI_ASSERT(23, offsetof(lean_sarray_object, m_size) == 8, "lean_sarray_object.m_size is at offset 8");
+ABI_ASSERT(24, ABI_HAS_TYPE(((lean_sarray_object *)0)->m_size, size_t),
+           "lean_sarray_object.m_size is a size_t");
+ABI_ASSERT(25, offsetof(lean_sarray_object, m_capacity) == 16,
+           "lean_sarray_object.m_capacity is at offset 16");
+ABI_ASSERT(26, offsetof(lean_sarray_object, m_data) == 24,
+           "lean_sarray_object.m_data is at offset 24");
+ABI_ASSERT(27, ABI_HAS_TYPE(((lean_sarray_object *)0)->m_data[0], uint8_t),
+           "lean_sarray_object.m_data has byte elements");
+/* lean.h reads a `ByteArray`'s size and bytes through these fields. */
+ABI_ASSERT(28, ABI_HAS_TYPE(&lean_sarray_size, size_t (*)(b_lean_obj_arg)),
+           "lean_sarray_size returns a size_t");
+ABI_ASSERT(29, ABI_HAS_TYPE(&lean_sarray_cptr, uint8_t *(*)(lean_object *)),
+           "lean_sarray_cptr returns a pointer to bytes");
+
 /* The number of assertions, for `run.sh`. */
-#define ABI_ASSERTIONS 20
+#define ABI_ASSERTIONS 29
 _Static_assert(ABI_NEGATE >= 0 && ABI_NEGATE <= ABI_ASSERTIONS, "abi: ABI_NEGATE names no assertion");

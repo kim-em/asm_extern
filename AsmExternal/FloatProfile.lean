@@ -19,7 +19,7 @@ An admitted program is `code ++ tail`:
   instructions (`IntProfile.instr`) and the SSE/SSE2 scalar rows of `sseOp`;
 - `tail` contains only labels and `byteArray` directives: the routine's read-only constants,
   one contiguous block right after the code;
-- a memory operand is a source of an SSE row or of a 32- or 64-bit `mov` to a register, and is
+- a memory operand is a source of an SSE row or of a `mov` to a register, and is
   either a constant `L(%rip)`, with `L` a label of the tail whose access span lies inside the data
   block (`constOk`), or an indexed address `disp(%base,%index,scale)` (`indexedOk`), whose value is
   not known here: that its span lies in the data is proved with the routine (`docs/floats.md` §6.2);
@@ -27,7 +27,7 @@ An admitted program is `code ++ tail`:
 - with a stack budget `stack` and `args` stack argument words (`docs/stack.md`), a memory operand
   may also be `disp(%rsp)`: a load of `n` bytes inside the reservation `[rsp - stack, rsp)` or the
   stack arguments `[rsp + 8, rsp + 8 + 8 * args)` (`stackRead`), as a source wherever a load is
-  admitted and as the source of a `mov` of any width into a register; or a store of `n` bytes
+  admitted; or a store of `n` bytes
   inside the reservation (`stackWrite`), from a general-purpose register (`mov`, any width) or an
   xmm register (`movss`, `movsd`). `rsp` itself is still written only by `ret`, so these spans are
   fixed offsets from the entry `rsp`;
@@ -219,10 +219,10 @@ def indexed (p : Program) : Bool :=
     | .instr i => instrIndexed i
     | _ => false
 
-/-- The `float-v1` integer rows that read data: `mov` of 4 or 8 bytes into a writable register
-from a constant or an indexed address, and `mov` of any width from a stack load. -/
+/-- The `float-v1` integer rows that read data: `mov` of any width into a writable register from a
+constant, an indexed address or a stack load. -/
 def movLoad (t : Program) (stack args : Nat) (w : Width) (d : RegOrMem w) (a : AddrExpr) : Bool :=
-  gdst d && ((w32or64 w && memOk t w.bytes a) || stackRead stack args w.bytes a)
+  gdst d && (memOk t w.bytes a || stackRead stack args w.bytes a)
 
 /-- The integer store: `mov` of any width from a general-purpose register into the reservation. -/
 def movStore (stack : Nat) (w : Width) (a : AddrExpr) (s : Operand w) : Bool :=

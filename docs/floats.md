@@ -211,7 +211,8 @@ unchanged during the call (§6.3).
 `FloatProfile.admits p entry` is a Boolean function checked by the kernel, as S§6. It admits:
 
 - every `int-v1` row of S§6.2, unchanged (register operands, no stores), plus two integer forms
-  that read the constants: a 32- or 64-bit `mov` from memory into a register, and
+  that read the constants: a `mov` of any width from memory into a register (8- and 16-bit
+  since milestone 8, for the bytes of a borrowed object, `docs/objects.md`), and
   `leaq L(%rip), %reg` with `L` a label of the data (§6.2);
 - the SSE/SSE2 scalar rows below, on `xmm0`–`xmm15` only (`AvxReg.xmm r` with `r ∈ mm0…mm15`;
   `xmm16`–`31` need EVEX), always as `Instr.avx .W64 .W128 op` (64-bit addressing, operation
@@ -223,7 +224,7 @@ unchanged during the call (§6.3).
 | Kraken constructor | Verdict | Operands |
 |---|---|---|
 | `movss`, `movsd` | admitted | xmm ← xmm; xmm ← constant (§6). No store form |
-| `mov` (`movl`, `movq`) | admitted | GPR ← constant (§6.2), destination other than `rsp`/`esp`. The register forms are `int-v1`'s |
+| `mov` (`movb`, `movw`, `movl`, `movq`) | admitted | GPR ← constant (§6.2), destination other than `rsp`/`esp`. The register forms are `int-v1`'s |
 | `lea` (`leaq`) | admitted | GPR ← `L(%rip)` with `L` a data label (§6.2), destination other than `rsp`. The other forms are `int-v1`'s |
 | `movaps`, `movapd` | admitted | xmm ← xmm only (the memory forms check 16-byte alignment) |
 | `movq` (xmm, xmm) | admitted | xmm ← xmm (zeroes bits 64–127) |
@@ -357,10 +358,11 @@ What this gives depends on the frame. `ImplementsFloat` quantifies over every fr
 empty frame (`R = emp`), the entry memory is exactly the call's footprint (the reservation, the
 return slot and the constants), so every read of a proved routine lies in the footprint, and the
 bounds goal of each load is exactly the statement that the load reads inside the constants (the
-proof cannot use any other memory). For a frame with more memory, the theorem says that each
-read is of memory that exists, not that it stays in the footprint: that a run in a larger memory
-reads what the run in the footprint reads (a locality lemma for Kraken's semantics) is not
-proved, and is a §15 backlog item. The bridge (§10) relies on it for indexed loads.
+proof cannot use any other memory). For a frame with more memory, the theorem by itself says
+only that each read is of memory that exists. That a run in a larger memory reads what the run in
+the footprint reads is `CertifiedFloat.firstReturn_frame` (milestone 8, `docs/objects.md` §4): the
+run from the footprint state with any memory added reads only through the footprint run's spans.
+So the reads of an indexed load stay inside the constants for every frame.
 
 The step lemma a proof uses is `FloatStep.load_consts`: if memory holds the constants `bs` at
 `base`, a `w`-byte load at `addr` with `(addr - base).toNat + w.bytes ≤ bs.length` reads
@@ -513,7 +515,7 @@ unit cases in `tests/AsmExternalTests/ObjCheck.lean`):
 |---|---|
 | store | `movss %xmm0, .LC(%rip)`; `movd %xmm0, (%rdi)` |
 | load outside the constants | `.LC(%rip)` with `.LC` a code label; a 4-byte load at the last 2 data bytes; `movss (%rsp), %xmm0` (`rsp` as a base); an absolute address `16(,%rcx,4)`; a label displacement `.LC(%rax,%rcx,4)`; `%rip` with an index; `leaq f(%rip)` of a code label; `leal` of a data label. An indexed load such as `movss (%rdi), %xmm0` is admitted, and unprovable unless the proof bounds `rdi`: `FloatTable.lean` has an unmasked index whose bounds goal `asm_vcgen` leaves, with `omega`'s counterexample |
-| other memory forms | `movl %eax, (%r10,%rcx,4)` (store); `addq (%r10,%rcx,8), %rax` (an ALU memory source); `movw (%rax), %ax`; `movq (%rax), %rsp` |
+| other memory forms | `movl %eax, (%r10,%rcx,4)` (store); `addq (%r10,%rcx,8), %rax` (an ALU memory source); `movq (%rax), %rsp` |
 | constants not after the code | a `byteArray` before the last instruction; a jump to a tail label |
 | other vector instructions | `addps`, `vmovdqu`; `xmm16` |
 | signature | 7 integer arguments (`Errors.lean`). `Float32` with `Implements` and a ninth `Float32` argument are refused by the attribute too, but a spec of either kind cannot be proved with the canonical instances (there is no `SysVScalar Float32`, and a ninth SSE argument makes `Spec` `False`), so they have no fixture |
@@ -527,7 +529,7 @@ unit cases in `tests/AsmExternalTests/ObjCheck.lean`):
 | MXCSR in the default mode | **an explicit per-call assumption** (B14), with B8′ for preservation; syntactically no MXCSR or x87/MMX instruction in `float-v1` |
 | No alignment checking | **an explicit per-call assumption** (B15) |
 | A real call meets `SysV.Call` | B1–B15 with B7′, B8′, B9′; for constants, B6 extended to reads |
-| Indexed loads | the result and the absence of faults do not depend on the frame: a real call meets `SysV.Call` with `R` the rest of the process's readable memory, and every read is of a byte of that memory (§6.3). That the reads stay inside the constants is proved for the empty frame; for a real call it relies also on the locality of Kraken's semantics (a run in a larger memory reads what the run in the footprint reads), which is not proved (S§15) |
+| Indexed loads | the result and the absence of faults do not depend on the frame: a real call meets `SysV.Call` with `R` the rest of the process's readable memory, and every read is of a byte of that memory (§6.3). That the reads stay inside the constants is proved for the empty frame, and carried to every larger memory by `CertifiedFloat.firstReturn_frame` (milestone 8, `docs/objects.md` §4) |
 | The assembler, linker and loader place code and constants as laid out | constants in `.text.S` after the code; object check compares the data bytes; image check covers them and requires `PF_R` |
 | Kraken's x86-64 semantics | now including the SSE scalar rows and hardwarefloat's binary32/binary64 specification (fuzzed against hardware in hardwarefloat; our differential tests) |
 | LLVM's decoder and the ISA documentation agree with hardware | the `float-v1` rows' citations (§5) |

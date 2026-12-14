@@ -125,10 +125,12 @@ theorem floatCall_satisfiable (p : Program) (hl : floatLayoutOk p = true) (d k :
 /-- **Non-vacuity of the float statement.** A proof of `ImplementsFloat`, for a program meeting
 `floatLayoutOk`, yields a well-formed layout, `k` stack argument words and an entry state
 satisfying the call precondition (with the empty frame), from which every execution reaches the
-return address in a state satisfying the postcondition. -/
+return address in a state satisfying the postcondition. This is for a signature whose arguments
+require nothing of memory (`hpre`, which `trivial` proves for every signature without object
+arguments); for borrowed objects, see `ImplementsFloat.exists_run_byteArray`. -/
 theorem ImplementsFloat.exists_run {α : Type} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
     {f : α} {d k : Nat} (h : ImplementsFloat prog entry f d k) (hl : floatLayoutOk prog = true)
-    (ra : Int64) :
+    (ra : Int64) (hpre : ∀ t sa, SysVFnF.Pre α (entryArgs t sa) ∅ := by intros; trivial) :
     ∃ (_ : WellFormedLayout prog) (hm : entry ∈ Kraken.Program.labels prog) (t : MachineData)
       (sa : List UInt64), sa.length = k ∧
       SysV.Call d (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ emp)) ra t ∧
@@ -140,12 +142,18 @@ theorem ImplementsFloat.exists_run {α : Type} [SysVFnF α] {prog : Program} {en
   obtain ⟨hd, hk, hm, hspec⟩ := h
   letI := mkFloatLayout prog hl
   have ht := floatCall_satisfiable prog hl d k hd hk ra
-  exact ⟨mkFloatLayout prog hl, hm, _, _, by simp, ht,
-    hspec emp ra (List.replicate k 0) (by simp) _ ht⟩
+  refine ⟨mkFloatLayout prog hl, hm, _, _, by simp, ht,
+    hspec emp ra (List.replicate k 0) (by simp) _ ⟨ht.1, ht.2.1, ?_⟩⟩
+  refine sep_mono (fun _ h => h) (fun _ h => sep_mono (fun _ h => h) (fun _ h => sep_mono
+    (fun _ h => h) (fun _ h => sep_mono (fun _ h => h) (fun m hm => ⟨hm, ?_⟩) h) h) h) ht.2.2
+  have hm' : m = ∅ := hm
+  subst hm'
+  exact hpre _ _
 
 /-- Non-vacuity of the certificate. -/
 theorem CertifiedFloat.exists_run {α : Type} [SysVFnF α] {lit : Program} {entry : Kraken.Label}
-    {f : α} {stack stackArgs : Nat} (c : CertifiedFloat lit entry f stack stackArgs) (ra : Int64) :
+    {f : α} {stack stackArgs : Nat} (c : CertifiedFloat lit entry f stack stackArgs) (ra : Int64)
+    (hpre : ∀ t sa, SysVFnF.Pre α (entryArgs t sa) ∅ := by intros; trivial) :
     ∃ (_ : WellFormedLayout lit) (hm : entry ∈ Kraken.Program.labels lit) (t : MachineData)
       (sa : List UInt64), sa.length = stackArgs ∧
       SysV.Call stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ emp)) ra t ∧
@@ -154,6 +162,6 @@ theorem CertifiedFloat.exists_run {α : Type} [SysVFnF α] {lit : Program} {entr
           SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ emp)) ra t st.data ∧
           SysVFnF.Spec f (entryArgs t sa) st.data)
         ⟨t, (lit.toExecutable.labels.label? entry).get (Kraken.label?_isSome_of_mem hm)⟩ :=
-  c.implements.exists_run c.layout ra
+  c.implements.exists_run c.layout ra hpre
 
 end AsmExternal

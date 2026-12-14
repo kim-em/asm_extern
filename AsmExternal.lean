@@ -15,6 +15,7 @@ public import AsmExternal.Attr
 public import AsmExternal.Include
 public import AsmExternal.Access
 public import AsmExternal.ABI.Float
+public import AsmExternal.ABI.Object
 public import AsmExternal.ABI.Float32Bits
 public import AsmExternal.ABI.FloatBits
 public import AsmExternal.ABI.FloatStep
@@ -22,7 +23,9 @@ public import AsmExternal.FloatBridge
 public import AsmExternal.FloatProfile
 public import AsmExternal.CertifiedFloat
 public import AsmExternal.NonVacuityFloat
+public import AsmExternal.NonVacuityObject
 public import AsmExternal.Access.Float
+public import AsmExternal.Access.Frame
 public import AsmExternal.Emit
 public import AsmExternal.ObjCheck
 public import AsmExternal.ImageCheck

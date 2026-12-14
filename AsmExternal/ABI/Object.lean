@@ -1,0 +1,243 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Kim Morrison
+-/
+module
+
+public import AsmExternal.ABI.Float
+public import AsmExternal.Access.Float.Defs
+import all Kraken.Separation
+import all Kraken.Mem
+import all Kraken.X64.Semantics
+import all Kraken.X64.BitVec
+
+/-!
+# Borrowed Lean objects (`docs/objects.md`)
+
+An `@&` argument of a type that Lean passes as an object (`ByteArray`, …) is a pointer
+`p : lean_object*`, in the next INTEGER register (or stack word). The callee may only read the
+object, so the model is a read-only permission, not owned memory:
+
+* `Readable bs a m`: the memory `m` holds the bytes `bs` at `a`. It does not separate: two
+  `Readable` facts about the same memory may overlap, so two arguments may be the same object.
+* `leanByteArray p bs m`: a `ByteArray` holding `bs` at `p` (`lean_sarray_object`, lean.h): its
+  `m_size` at `p + 8` is `bs.length`, as a little-endian `size_t`, and its bytes are at `p + 24`.
+  That is the *readable footprint*: not the header at `p` (in particular not the reference count
+  `m_rc`, which other threads may change), not `m_capacity` at `p + 16`, and not the bytes after
+  the last element. The pointer is 8-byte aligned, not null, and the footprint does not wrap
+  around the address space.
+* `SysVObj α`: the representation of an object type, `At p x m`. For `ByteArray` it is
+  `leanByteArray p x.data.toList m`.
+
+An object argument contributes to both parts of `SysVFnF`: `Pre` asks that the caller's frame
+holds some value of the type at the pointer, and `Spec` holds for every value the entry memory
+holds there.
+-/
+
+open Kraken.X64
+
+@[expose] public section
+
+namespace AsmExternal
+
+/-- The memory `m` holds the bytes `bs` at `a` (addresses modulo `2^64`). A read-only fact: it
+does not separate from anything. -/
+def Readable (bs : List UInt8) (a : BitVec 64) (m : Mem 64) : Prop :=
+  ∃ R : Mem 64 → Prop, m =⋆ Eq (bs.At a) ⋆ R
+
+/-- `p` is a plausible object address for a footprint that ends `n` bytes after it: not null,
+8-byte aligned (Lean's allocators and the compactor align every object to 8 bytes), and the
+footprint does not wrap around the address space. -/
+def ObjAddr (p : BitVec 64) (n : Nat) : Prop :=
+  p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + n ≤ 2 ^ 64
+
+/-- The memory holds a Lean `ByteArray` at `p` whose bytes are `bs` (`lean_sarray_object` with
+element size 1): `m_size = bs.length` at `p + 8` and the bytes at `p + 24`. -/
+def leanByteArray (p : BitVec 64) (bs : List UInt8) (m : Mem 64) : Prop :=
+  ObjAddr p (24 + bs.length) ∧ Readable (Int.toBytes 8 bs.length) (p + 8) m ∧
+    Readable bs (p + 24) m
+
+/-- The representation of a Lean type that is passed as a borrowed object: `At p x m` says that
+the memory `m` holds, readable, an object at `p` representing `x`. -/
+class SysVObj (α : Type) where
+  At : BitVec 64 → α → Mem 64 → Prop
+
+/-- A `ByteArray` is a `lean_sarray_object` of bytes. -/
+instance instSysVObjByteArray : SysVObj ByteArray := ⟨fun p b => leanByteArray p b.data.toList⟩
+
+/-- A borrowed object argument: the pointer in the next general-purpose argument register, or,
+when none is left, the next stack word. The caller's frame holds an object at it (`Pre`), and the
+result is `f` applied to the value the entry memory holds there (`Spec`). -/
+instance instSysVFnFArgObj {α β : Type} [SysVObj α] [SysVFnF β] : SysVFnF (α → β) :=
+  ⟨fun f a s => match a.gpr, a.stk with
+    | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFnF.Spec (f x) { a with gpr := rs } s
+    | [], w :: ws => ∀ x : α, SysVObj.At w.toBitVec x a.mem → SysVFnF.Spec (f x) { a with stk := ws } s
+    | [], [] => False,
+   fun a m => match a.gpr, a.stk with
+    | r :: rs, _ => (∃ x : α, SysVObj.At r.toBitVec x m) ∧ SysVFnF.Pre β { a with gpr := rs } m
+    | [], w :: ws => (∃ x : α, SysVObj.At w.toBitVec x m) ∧ SysVFnF.Pre β { a with stk := ws } m
+    | [], [] => True⟩
+
+/-- A borrowed object argument on which the rest of the type depends: as `instSysVFnFArgObj`. -/
+instance (priority := low) instSysVFnFArgObjPi {α : Type} {β : α → Type} [SysVObj α]
+    [∀ x, SysVFnF (β x)] : SysVFnF ((x : α) → β x) :=
+  ⟨fun f a s => match a.gpr, a.stk with
+    | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFnF.Spec (f x) { a with gpr := rs } s
+    | [], w :: ws => ∀ x : α, SysVObj.At w.toBitVec x a.mem → SysVFnF.Spec (f x) { a with stk := ws } s
+    | [], [] => False,
+   fun a m => match a.gpr, a.stk with
+    | r :: rs, _ => (∃ x : α, SysVObj.At r.toBitVec x m) ∧
+        ∀ x : α, SysVObj.At r.toBitVec x m → SysVFnF.Pre (β x) { a with gpr := rs } m
+    | [], w :: ws => (∃ x : α, SysVObj.At w.toBitVec x m) ∧
+        ∀ x : α, SysVObj.At w.toBitVec x m → SysVFnF.Pre (β x) { a with stk := ws } m
+    | [], [] => True⟩
+
+/-! ### Lemmas -/
+
+theorem Readable.of_sep {bs : List UInt8} {a : BitVec 64} {m : Mem 64} {R : Mem 64 → Prop}
+    (h : m =⋆ Eq (bs.At a) ⋆ R) : Readable bs a m := ⟨R, h⟩
+
+/-- Every memory that contains `m` as a part also holds what `m` holds. -/
+theorem Readable.mono {bs : List UInt8} {a : BitVec 64} {m m' : Mem 64} {P Q : Mem 64 → Prop}
+    (h : Readable bs a m) (hm : m' =⋆ P ⋆ Q) (hP : P = Eq m) : Readable bs a m' := by
+  obtain ⟨R, hR⟩ := h
+  subst hP
+  refine ⟨R ⋆ Q, ?_⟩
+  rw [← Std.ExtHashMap.sep_assoc]
+  exact Std.ExtHashMap.sep_mono (fun m0 (h : m = m0) => h ▸ hR) (fun _ h => h) hm
+
+theorem leanByteArray.mono {p : BitVec 64} {bs : List UInt8} {m m' : Mem 64}
+    {Q : Mem 64 → Prop} (h : leanByteArray p bs m) (hm : m' =⋆ Eq m ⋆ Q) :
+    leanByteArray p bs m' :=
+  ⟨h.1, h.2.1.mono hm rfl, h.2.2.mono hm rfl⟩
+
+/-- A memory holds what one of its parts holds. -/
+theorem Readable.of_sep_right {bs : List UInt8} {a : BitVec 64} {m : Mem 64}
+    {P Q : Mem 64 → Prop} (hm : m =⋆ P ⋆ Q) (hq : ∀ m', Q m' → Readable bs a m') :
+    Readable bs a m := by
+  obtain ⟨x, y, hu, hd, hx, hy⟩ := hm
+  obtain ⟨R, hR⟩ := hq y hy
+  refine ⟨P ⋆ R, ?_⟩
+  have h1 : m =⋆ P ⋆ (Eq (bs.At a) ⋆ R) :=
+    Std.ExtHashMap.sep_mono (fun _ h => h) (fun m0 (h : y = m0) => h ▸ hR) ⟨x, y, hu, hd, hx, rfl⟩
+  rwa [Std.ExtHashMap.sep_comm_l] at h1
+
+/-- A sub-span of a `Readable` fact. -/
+theorem Readable.slice {bs : List UInt8} {a : BitVec 64} {m : Mem 64} (h : Readable bs a m)
+    (hbs : bs.length ≤ 2 ^ 64) (o k : Nat) (hk : o + k ≤ bs.length) :
+    Readable ((bs.drop o).take k) (a + .ofNat 64 o) m :=
+  FloatProfile.hasConsts_sub h hbs o k hk
+
+/-- The bytes of a `Readable` fact, at one address. -/
+theorem Readable.get? {bs : List UInt8} {a : BitVec 64} {m : Mem 64} (h : Readable bs a m)
+    (hbs : bs.length ≤ 2 ^ 64) {i : Nat} (hi : i < bs.length) :
+    m.get? (a + .ofNat 64 i) = some bs[i] := by
+  obtain ⟨R, x, y, hu, hd, rfl, -⟩ := h
+  subst hu
+  have hx := get?_At_idx bs a i (by omega) hbs
+  rw [List.getElem?_eq_getElem hi, Std.ExtHashMap.get?_eq_getElem?] at hx
+  have hmem : a + BitVec.ofNat 64 i ∈ bs.At a := by
+    rw [Std.ExtHashMap.mem_iff_isSome_getElem?, hx]; rfl
+  have hy : y[a + BitVec.ofNat 64 i]? = none := by
+    apply Std.ExtHashMap.getElem?_eq_none
+    intro hy
+    have := Std.ExtHashMap.eq_empty_iff_forall_not_mem.mp hd (a + BitVec.ofNat 64 i)
+    exact this (by rw [Std.ExtHashMap.inter_eq, Std.ExtHashMap.mem_inter_iff]; exact ⟨hmem, hy⟩)
+  rw [Std.ExtHashMap.get?_eq_getElem?, Std.ExtHashMap.union_eq, Std.ExtHashMap.getElem?_union, hy,
+    hx]
+  rfl
+
+/-- Two `Readable` facts of the same length at the same address in the same memory hold the same
+bytes. -/
+theorem Readable.unique {bs bs' : List UInt8} {a : BitVec 64} {m : Mem 64} (h : Readable bs a m)
+    (h' : Readable bs' a m) (hl : bs.length = bs'.length) (hbs : bs.length ≤ 2 ^ 64) :
+    bs = bs' := by
+  apply List.ext_getElem hl
+  intro i hi hi'
+  have e1 := h.get? hbs hi
+  have e2 := h'.get? (hl ▸ hbs) hi'
+  rw [e1] at e2
+  exact Option.some.inj e2
+
+/-- The memory `m'` is a part of `m`. -/
+def Part (m' m : Mem 64) : Prop := ∃ F : Mem 64 → Prop, m =⋆ Eq m' ⋆ F
+
+theorem Part.right {P Q : Mem 64 → Prop} {m : Mem 64} (h : m =⋆ P ⋆ Q) :
+    ∃ m', Q m' ∧ Part m' m := by
+  obtain ⟨x, y, hu, hd, hx, hy⟩ := h
+  refine ⟨y, hy, P, ?_⟩
+  rw [Std.ExtHashMap.sep_comm]
+  exact ⟨x, y, hu, hd, hx, rfl⟩
+
+theorem Part.trans {a b c : Mem 64} (h1 : Part a b) (h2 : Part b c) : Part a c := by
+  obtain ⟨F, hF⟩ := h1
+  obtain ⟨G, hG⟩ := h2
+  refine ⟨F ⋆ G, ?_⟩
+  rw [← Std.ExtHashMap.sep_assoc]
+  exact Std.ExtHashMap.sep_mono (fun m0 (h : b = m0) => h ▸ hF) (fun _ h => h) hG
+
+theorem Readable.part {bs : List UInt8} {a : BitVec 64} {m m' : Mem 64} (h : Readable bs a m')
+    (hp : Part m' m) : Readable bs a m :=
+  let ⟨_, hF⟩ := hp; h.mono hF rfl
+
+theorem leanByteArray.part {p : BitVec 64} {bs : List UInt8} {m m' : Mem 64}
+    (h : leanByteArray p bs m') (hp : Part m' m) : leanByteArray p bs m :=
+  let ⟨_, hF⟩ := hp; h.mono hF
+
+/-- The size field of a `leanByteArray` determines its length, and then the bytes are determined:
+the memory holds at most one `ByteArray` at `p`. -/
+theorem leanByteArray.unique {p : BitVec 64} {bs bs' : List UInt8} {m : Mem 64}
+    (h : leanByteArray p bs m) (h' : leanByteArray p bs' m) : bs = bs' := by
+  have hn := h.1.2.2
+  have hn' := h'.1.2.2
+  have hl : bs.length = bs'.length := by
+    have e := h.2.1.unique h'.2.1 (by simp [Int.toBytes_length]) (by simp [Int.toBytes_length])
+    have e2 := congrArg Int.ofBytes e
+    rw [ofBytes_toBytes, ofBytes_toBytes] at e2
+    simp only [Int.take] at e2
+    have p1 := p.isLt
+    omega
+  exact h.2.2.unique h'.2.2 hl (by have := p.isLt; omega)
+
+/-- What the arguments require of the caller's frame (`SysVFnF.Pre`) holds in a part of the entry
+memory. -/
+theorem SysV.Call.pre {d : Nat} {C S R P : Mem 64 → Prop} {ra : Int64} {t : MachineData}
+    (h : SysV.Call d (C ⋆ (S ⋆ WithPre R P)) ra t) : ∃ m', P m' ∧ Part m' t.dmem := by
+  obtain ⟨m1, h1, p1⟩ := Part.right h.2.2
+  obtain ⟨m2, h2, p2⟩ := Part.right h1
+  obtain ⟨m3, h3, p3⟩ := Part.right h2
+  obtain ⟨m4, h4, p4⟩ := Part.right h3
+  exact ⟨m4, h4.2, p4.trans (p3.trans (p2.trans p1))⟩
+
+/-! ### Byte registers
+
+A byte load `movb …, %r8b` replaces the low byte of the register (`BitVec.replaceLow`), and an
+8-bit ALU row such as `xorb` combines the low bytes and replaces the low byte of the destination. -/
+
+/-- The low byte of a register after a byte write is the byte written. -/
+theorem setWidth_replaceLow8 (r : BitVec 64) (b : BitVec 8) :
+    BitVec.setWidth 8 (r.replaceLow b) = b := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  simp only [BitVec.replaceLow, BitVec.getLsbD_setWidth, show j < 64 by omega,
+    decide_true, Bool.true_and]
+  rw [show (r.drop 8).append b = r.drop 8 ++ b from rfl, BitVec.getLsbD_append]
+  simp [hj]
+
+/-- `xorb` of a byte into the low byte of a register: the register xor the zero-extended byte. -/
+theorem replaceLow_xor8 (r : BitVec 64) (b : BitVec 8) :
+    r.replaceLow (r.setWidth 8 ^^^ b) = r ^^^ b.setWidth 64 := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  simp only [BitVec.replaceLow, BitVec.getLsbD_setWidth, BitVec.getLsbD_xor,
+    show j < 64 from hj, decide_true, Bool.true_and]
+  rw [show (r.drop 8).append (r.setWidth 8 ^^^ b) =
+    r.drop 8 ++ (r.setWidth 8 ^^^ b) from rfl, BitVec.getLsbD_append]
+  by_cases h8 : j < 8
+  · simp [h8]
+  · simp [h8, BitVec.drop, BitVec.getLsbD_extractLsb']
+    rw [show 8 + (j - 8) = j by omega, BitVec.getLsbD_of_ge b j (by omega)]
+    simp only [Bool.xor_false, show j - 8 < 56 by omega, decide_true, Bool.true_and]
+
+end AsmExternal

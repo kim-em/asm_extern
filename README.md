@@ -64,6 +64,14 @@ ok   assembly and Lean agree on 1000000 random inputs (0 mismatches)
 time per call (10000000 calls): assembly 11.5 ns, Lean 32.6 ns
 ```
 
+**A loop over a Lean object: [FNV-1a](examples/FNV1a/README.md).** `ByteArray.fnv1a` takes a
+borrowed `@& ByteArray`, which the routine receives as a `lean_object*` and reads directly: the
+size field, then the bytes, one per iteration of a nine-instruction loop. The proof is a loop
+invariant (`tailrec_loop`), and each byte load's bounds goal comes from the loop condition. The
+object is a read-only fact about memory, which only names the size field and the data
+(`docs/objects.md`), and a locality theorem shows that a real run, in the whole process's memory,
+reads nothing else, not even the reference count in the object's header.
+
 ### How to run
 
 On x86-64 Linux, with [elan](https://github.com/leanprover/elan), GNU binutils, and LLVM 15's
@@ -74,6 +82,7 @@ On x86-64 Linux, with [elan](https://github.com/leanprover/elan), GNU binutils, 
 git clone https://github.com/kim-em/asm_external && cd asm_external
 lake build                                       # every proof, subset check and object check
 lake exe siphash_demo                            # SipHash: test vectors, comparison, timing
+lake exe fnv1a_demo                              # FNV-1a over ByteArrays: vectors, allocators, timing
 lake run asm_extern_imagecheck siphash_demo      # check the linked executable's bytes
 lake run asm_extern_replay --image siphash_demo  # re-check the certificate in the kernel
 lake test                                        # the test suite, `double` included
@@ -236,7 +245,9 @@ Only x86-64 Linux (ELF) is supported. Arguments (at most six integer and eight f
 ones in the integer profile; in the float profile, up to 16 more on the stack, stated as
 `ImplementsFloat … (stackArgs := k)`, `docs/stack.md`) and results are scalars: `UInt8`–`UInt64`, `Bool`, `USize`, `Int8`–`Int64`, `ISize`, `Char`,
 enumerations, structures with one relevant field (such as `Subtype`), and `Float32` and `Float`;
-`Prop` arguments are erased (`docs/soundness.md` §10.1).
+`Prop` arguments are erased (`docs/soundness.md` §10.1). In the float profile, an argument may
+also be a borrowed `@& ByteArray`, which the routine may read but not write (`docs/objects.md`);
+owned objects and object results are not supported.
 
 ## Trusted base (milestone 1)
 
@@ -253,12 +264,12 @@ enumerations, structures with one relevant field (such as `Subtype`), and `Float
 | LLVM's disassembler (`llvm-objdump`, `llvm-readobj` 15) | decodes each routine's object for the object check |
 | The `@[asm_extern]` attribute, the `asm_extern.read` and `asm_extern.o` facets, `asm_extern_read`, `asm_extern_objcheck`, `lake run asm_extern_imagecheck` and `asm_extern_imagecheck`, `lake run asm_extern_replay` and `asm_extern_replay` | each could wrongly accept. (The subset check is not in this row: the kernel evaluates it on the literal) |
 | Lean's compiler, including its call-site substitutions | which Lean calls of `foo` compile to a call of the assembly |
-| Lean's C ABI for `UInt8`–`UInt64`, `Bool`, `USize` (as `size_t`), `Float32` (as `float`) and `Float` (as `double`) | maps arguments and results to registers (`Float32` and `Float` in the low 32 or 64 bits of `xmm0`–`xmm7`, counted independently of the integer registers, the result in `xmm0`; `docs/floats.md` §4). For `USize` and `ISize`, that the runtime's `System.Platform.numBits` is 64 (the attribute and the configuration check test it, and the probe tests that `size_t` is 64 bits) |
+| Lean's C ABI for `UInt8`–`UInt64`, `Bool`, `USize` (as `size_t`), `Float32` (as `float`), `Float` (as `double`) and borrowed `ByteArray` (as `lean_object*`) | maps arguments and results to registers (`Float32` and `Float` in the low 32 or 64 bits of `xmm0`–`xmm7`, counted independently of the integer registers, the result in `xmm0`; `docs/floats.md` §4; an object pointer as an integer argument, `docs/objects.md` §1). For `USize` and `ISize`, that the runtime's `System.Platform.numBits` is 64 (the attribute and the configuration check test it, and the probe tests that `size_t` is 64 bits) |
 | Lean's representation of the types of `docs/soundness.md` §10.1 | a structure with one relevant field (`Int8`–`Int64`, `ISize`, `Char`, `Subtype`, user structures) is passed as that field, an enumeration as its constructor index, and a `Prop` argument not at all. The reader checks the C type against the compiler's final signature for every routine; the value is what the fixtures test |
 | No other code in the image writes the routine's bytes, or what reaches it, at run time | the image check shows what the file maps, not what the process does later: any FFI or C linked into the image could patch the routine (with `mprotect`, say), and so could a function that an inline extern pattern calls. The reader's inline guard is a token and parenthesis filter, not a C parser: it rejects braces, `;`, string and character literals, `#` other than `#N`, preprocessor and attribute keywords, `asm`, `typeof` and unbalanced parentheses, so a pattern cannot add file-scope C or name a routine in pieces; an expression it allows can still call functions with side effects (`docs/soundness.md` §8.3) |
 | A real call meets Kraken's `SysV.Call`, including that the `d ≤ 128` bytes below `rsp` (the red zone) are usable by the callee | the call precondition assumes it. A `float-v1` routine may store there and reload what it stored, so this includes that no signal handler or other code of the thread writes there during the call (the psABI's red zone; `docs/stack.md` §5) |
 | For `float-v1` routines with stack arguments: the arguments beyond the registers of their class are in the eightbytes `rsp + 8 + 8i`, in argument order, as the psABI places them (`docs/stack.md` §5, B16) | the precondition describes them there (`StackArgs`). The attribute and the reader check their number against the signature; the placement is what the C and Lean fixtures test |
-| For `float-v1` routines with indexed loads: that their reads stay inside the constants for a real call's memory, not only for the call's footprint (`docs/floats.md` §6.3, §10) | the first-return theorem places each read in the constants or in the memory at entry, and the proof's bounds goals in the constants when memory is just the footprint; a locality lemma for Kraken's semantics, which would carry this to any larger memory, is not proved. The result and the absence of faults do not depend on it |
+| For `float-v1` routines with borrowed objects: the layout of `lean.h`'s objects (for `ByteArray`, `m_size` at offset 8 and the bytes at offset 24), and that each object is live, 8-byte aligned and unchanged in its footprint (`m_size` and the data) during the call (`docs/objects.md` §2, §9) | the precondition describes the footprint as part of the caller's memory. The offsets are asserted against the toolchain's `lean.h`, and the runtime's objects (each allocation path, the compacted form) are compared with the model by the fixtures. The header, whose reference count other threads may change, is outside the footprint, and `CertifiedFloat.firstReturn_frame` proves that a run in any larger memory reads only what the run in the footprint reads |
 | For `float-v1` routines: at every call, MXCSR's control bits are the default (round to nearest, exceptions masked, no FTZ or DAZ), and alignment checking is off (`docs/floats.md` §4, B14 and B15) | Kraken's SSE semantics is hardwarefloat's default environment, and has no MXCSR; no `float-v1` instruction writes MXCSR's control bits or touches x87/MMX state (arithmetic rows set its status flags, which are caller-saved and not part of the guarantee) |
 
 ## Using it from another package

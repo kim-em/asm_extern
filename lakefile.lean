@@ -1197,6 +1197,21 @@ input_dir siphash_sources where
   srcDir := "examples/SipHash"
   root := `SipHashDemo
 
+/-! ## Example 4: FNV-1a over a borrowed `ByteArray` (`examples/FNV1a/README.md`) -/
+
+@[default_target] lean_lib FNV1a where
+  srcDir := "examples/FNV1a"
+  roots := #[`FNV1a]
+  globs := #[.one `FNV1a]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-- `lake exe fnv1a_demo`: the test vectors, a comparison with the Lean prototype on arrays from
+both allocators, timings. -/
+@[default_target] lean_exe fnv1a_demo where
+  srcDir := "examples/FNV1a"
+  root := `FNV1aDemo
+
 /-! ## Example 3 (`Challenge/README.md`)
 
 Example 3 needs Mathlib, which this package does not require, so all of it (the frozen contracts,

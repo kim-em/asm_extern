@@ -183,8 +183,17 @@ The guarantee rests on the following trusted components and assumptions (§14):
   * Lean's compiler, including its call-site substitutions
   * It decides which Lean calls of `foo` become calls of the assembly.
 *
-  * Lean's C ABI for `UInt8`–`UInt64`, `Bool` and `USize`
-  * It maps arguments and results to registers.
+  * Lean's C ABI for the supported types
+  * It maps arguments and results to registers, and a borrowed `ByteArray` to a pointer to an
+    object laid out as in `lean.h`: its size at offset 8 and its bytes at offset 24. The offsets
+    are asserted against the toolchain's `lean.h`, and the runtime's objects are compared with the
+    model by fixtures.
+*
+  * A borrowed object is live and unchanged during the call
+  * The call precondition describes the object's size field and bytes, not its header, as part
+    of the caller's memory, and the postcondition requires them unchanged. The header's reference
+    count may change during the call; a theorem shows that a run in the whole process's memory
+    reads only what the run in the object's bytes reads, so it is never read.
 *
   * No other code in the image writes the routine's bytes at run time
   * The image check shows what the file maps, not what the process does later: any FFI or C linked

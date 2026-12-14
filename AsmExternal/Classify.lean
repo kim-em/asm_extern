@@ -26,11 +26,14 @@ and for the result, how Lean's C backend passes it:
   `uint8_t` (fewer than 2^8 constructors), `uint16_t` or `uint32_t`;
 * a structure with exactly one relevant field (the compiler's `hasTrivialImpureStructure?`):
   passed as that field, which must itself be classified, and not be `Float32` or `Float`;
-* a `Prop` argument: erased, with no C parameter.
+* a `Prop` argument: erased, with no C parameter;
+* a borrowed (`@&`) argument of an object type of `Manifest.objectTypes` (`ByteArray`), passed as
+  a `lean_object*` (`docs/objects.md`). An owned one is refused, and so is an object result: both
+  need the runtime (`lean_dec`, an allocator).
 
 It builds the canonical type and instance of each (`Manifest.Canon`): the scalar's constant and
 instance; `SysVScalar.enum E w E.ctorIdx`; `SysVScalar.ofField proj` with the field's canonical
-instance. `Manifest.canonFn` assembles them into the function type and the `SysVFn` or `SysVFnF`
+instance; the `SysVObj` instance of an object type. `Manifest.canonFn` assembles them into the function type and the `SysVFn` or `SysVFnF`
 instance. The attribute and the reader run this same code, on the declaration's type, so the
 certificate's type is checked against the declaration, not against the manifest.
 
@@ -51,8 +54,9 @@ open Manifest
 
 def supported : String :=
   "UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, \
-  enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, and \
-  Float32 and Float (with `ImplementsFloat`)"
+  enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, \
+  Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray` arguments (with \
+  `ImplementsFloat`)"
 
 /-- A classified declaration type: the expected signature, the binder names, and the canonical
 entries (with earlier parameters as loose bound variables). -/
@@ -144,6 +148,8 @@ partial def classifyValue (ty : Expr) (what : MessageData) : MetaM (Param × Exp
   if args.isEmpty && lvls.isEmpty then
     if let some s := Scalar.ofLeanName? n then
       return ({ ty := s, borrow := false }, ty', mkConst s.inst)
+    if let some (_, inst) := objectTypes.find? (·.1 == n) then
+      return ({ ty := .uint64, borrow := false, kind := .object, type := n }, ty', mkConst inst)
   if n == ``Thunk || n == ``Task then
     throwError "asm_extern: {what} has type{indentExpr ty}\nForcing a `Thunk` or waiting for a \
       `Task` is a call into the runtime, which a leaf routine cannot make."
@@ -182,6 +188,9 @@ partial def classifyValue (ty : Expr) (what : MessageData) : MetaM (Param × Exp
   if fp.ty.isSSE then
     throwError "asm_extern: {what} is a structure over `{fp.ty.leanName}`; only structures \
       over integer types are supported"
+  if fp.kind == .object then
+    throwError "asm_extern: {what} is a structure over the object type `{fp.type}`; only \
+      structures over integer types are supported"
   checkProjFn n projFn ts.fieldIdx
   let proj := mkAppN (mkConst projFn lvls) args
   let inst := mkAppN (mkConst ``SysVScalar.ofField) #[ty', fcanon, finst, proj]
@@ -202,6 +211,10 @@ partial def classify (ty : Expr) : MetaM Classified := do
           pure ({ ty := .uint8, borrow, kind := .erased }, a.consumeMData, mkConst ``Unit)
         else
           let (p, t, i) ← classifyValue a what
+          if p.kind == .object && !borrow then
+            throwError "asm_extern: {what} is an owned `{p.type}`. An object argument must be \
+              borrowed, `({n} : @& {p.type})`: the callee of an owned object must release it \
+              (`lean_dec`), a call into the runtime, which a leaf routine cannot make."
           pure ({ p with borrow }, t, i)
       withLocalDecl n bi a fun x =>
         go (b.instantiate1 x) (xs.push x) (ps.push entry) (names.push n)
@@ -209,6 +222,9 @@ partial def classify (ty : Expr) : MetaM Classified := do
       if ← isProp r then
         throwError "asm_extern: the result is a proof{indentExpr r}\nwhich Lean erases."
       let (p, t, i) ← classifyValue ty m!"the result"
+      if p.kind == .object then
+        throwError "asm_extern: the result has the object type `{p.type}`. Returning an object \
+          needs an allocation, a call into the runtime, which a leaf routine cannot make."
       let params := ps.toList.zipIdx.map fun ((p, t, i), k) =>
         let ys := xs.extract 0 k
         ({ param := p, type := t.abstract ys, inst := i.abstract ys } : Canon)

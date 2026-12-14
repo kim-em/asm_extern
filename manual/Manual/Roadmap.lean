@@ -22,13 +22,16 @@ acceptance criteria for each milestone, in
 # Limitations today
 
  * *x86-64 Linux only*, ELF images, with the toolchain `v4.37.0-rc2`.
- * *Scalar signatures only*: the unsigned and signed integer types, `Bool`, `Char`, `Float32`,
-   `Float`, enumerations, single-field structures and `Subtype` over these, and erased `Prop`
-   arguments; at most six integer and eight floating-point arguments in registers (the float
+ * *Scalar signatures, and borrowed `ByteArray`s*: the unsigned and signed integer types, `Bool`,
+   `Char`, `Float32`, `Float`, enumerations, single-field structures and `Subtype` over these,
+   and erased `Prop` arguments; in the float profile, borrowed `@& ByteArray` arguments, read
+   only; at most six integer and eight floating-point arguments in registers (the float
    profile takes up to 16 more on the stack), and one result. Type arguments,
-   `Unit`, closures, monadic types and boxed values are rejected.
+   `Unit`, closures, monadic types, owned objects, object results and other boxed values are
+   rejected.
  * *Leaf routines*: no calls, no indirect jumps, no stack frame beyond the 128-byte red zone.
-   Memory operands are the float profile's constants, and its stack slots at `disp(%rsp)`.
+   Memory operands are the float profile's constants, its stack slots at `disp(%rsp)`, and loads
+   from borrowed objects.
  * *`USize` proofs must hold at both widths.* The kernel cannot reduce `System.Platform.numBits`,
    so a `USize` spec must also be true for 32-bit `USize`. Bitwise operations, comparisons and
    constants work; wrapping arithmetic such as `x + y` cannot be proved yet.
@@ -50,8 +53,8 @@ acceptance criteria for each milestone, in
  * *`asm_vcgen` for loops*, over Kraken's `tailrec_loop` with a user-supplied invariant.
  * *Floats*: `Float32` and `Float` arguments and results in `xmm` registers, with precise rules for
    NaNs, and a bridge to real-number reasoning through Mathlib.
- * *Lean objects*: borrowed `ByteArray`, `FloatArray` and `String` arguments, read-only, with a
-   per-step rule that every memory access stays inside the object.
+ * *Lean objects*: borrowed `FloatArray` and `String` arguments and arrays of scalars,
+   read-only, as borrowed `ByteArray` arguments are now.
  * *`asm_extern def`*, a single command that takes the declaration, the assembly and the proof
    together.
  * *`#eval` support*, and `USize` specs that may assume a 64-bit platform.

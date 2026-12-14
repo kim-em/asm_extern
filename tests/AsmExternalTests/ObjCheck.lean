@@ -155,7 +155,8 @@ def addssProg : Program := ⸨prog| f: addss %xmm1, %xmm0; ret⸩ ++ nanConst
 def table : Program := [.label "T", .byteArray ⟨(List.range 16).toArray.map (·.toUInt8)⟩]
 
 /-- The indexed loads and `lea` of a data label (`docs/floats.md` §6.2), with high registers as
-base and index (REX.X, REX.B), every scale, and both displacement sizes. -/
+base and index (REX.X, REX.B), every scale, both displacement sizes, and every load width
+(`movb` into `r9b` and `sil` need a REX prefix). -/
 def indexedForms : Program := ⸨prog|
 f:
   leaq T(%rip), %r10
@@ -180,6 +181,10 @@ f:
   cvtss2sd 4(%rax), %xmm2
   movl 2147483647(%rax), %eax
   movl -2147483648(%rax), %eax
+  movb 24(%rdi,%rdx), %r9b
+  movb (%rsi), %sil
+  movw 2(%r10,%rcx,2), %ax
+  movb T(%rip), %al
   ret⸩ ++ table
 
 /-- An integer routine with a table: `lea` of the data, then a 4-byte indexed load. -/
@@ -728,8 +733,6 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "idx_lea_code" (⸨prog| f: leaq f(%rip), %rax; ret⸩ ++ table)
     "`%rip`-relative addresses are not allowed"
   caseEmitRejects c "idx_lea_32" (⸨prog| f: leal T(%rip), %eax; ret⸩ ++ table) "must be 64-bit"
-  caseEmitRejects c "idx_movw" (⸨prog| f: movw (%rax), %ax; ret⸩ ++ table)
-    "only the 32- and 64-bit forms"
   caseEmitRejects c "idx_rsp_dest" (⸨prog| f: movq (%rax), %rsp; ret⸩ ++ table)
     "`rsp` may not be written"
   -- `Emit.admitInstrF` agrees with `FloatProfile.instr` (the subset check) on these instructions.

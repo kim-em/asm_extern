@@ -24,6 +24,7 @@ import AsmExternalTests.VCGen
 import AsmExternalTests.Float64
 import AsmExternalTests.Signatures
 import AsmExternalTests.StackMem
+import AsmExternalTests.Objects
 
 /-! # Runs the linked assembly and checks its results
 
@@ -150,6 +151,14 @@ def main : IO UInt32 := do
   check "charVal 'A'" (Signatures.charVal 'A') 65
   check "charVal 'é'" (Signatures.charVal 'é') 0xE9
   check "charVal max" (Signatures.charVal (Char.ofNat 0x10FFFF)) 0x10FFFF
+  -- Borrowed `ByteArray`s (docs/objects.md): small and large ones, and an aliased pair (the same
+  -- object passed twice).
+  let small : ByteArray := ⟨#[1, 2, 3]⟩
+  let large : ByteArray := ⟨Array.replicate 100000 7⟩
+  check "sizeSum small large" (Objects.sizeSum small large) 100003
+  check "sizeSum small small" (Objects.sizeSum small small) 6
+  check "sizeSum large large" (Objects.sizeSum large large) 200000
+  check "sizeSum empty empty" (Objects.sizeSum .empty .empty) 0
   let n ← failures.get
   if n == 0 then
     IO.println "all checks passed"

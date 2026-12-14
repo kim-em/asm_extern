@@ -11,7 +11,7 @@ an obligation of a named PR (§15).
 Scope: the **integer profile** only. Its arguments and results are `UInt8`, `UInt16`, `UInt32`,
 `UInt64`, `Bool` and `USize`, all in general-purpose registers. Its routines are leaf routines with
 no memory operands. Floats (milestone 5) and borrowed objects (milestone 8) change this note
-where marked, and get their own design notes.
+where marked, and get their own design notes (`docs/floats.md`, `docs/objects.md`).
 
 Sources. Line numbers refer to:
 - this repository at `8cc9d42` (`main` after milestone 0);
@@ -2099,7 +2099,8 @@ rejected case of each.
 **Manifest.** Version 2. Each parameter and the result records its `kind` (`scalar`, `enum`,
 `struct`, `erased`), the name of the enumeration or structure type, the scalar row it is passed
 as (`lean`) and its C type (`""` for an erased parameter). The expected C prototype omits erased
-parameters. Version 1 manifests are rejected.
+parameters. Version 1 manifests are rejected. Version 3 (milestone 8) adds the kind `object`
+(§10.2); manifests of earlier versions are rejected.
 
 **Reader.** The reader classifies `X`'s type with the same code, in the imported environment, and
 requires the manifest's signature to be the result. The certificate's expected type is built from
@@ -2119,6 +2120,14 @@ and image-checked, and the reader checks its final signature. `Main` calls each 
 (every constructor of the enumerations, signed edge values), and `tests/signatures/run.sh` calls
 each from C, after checking that its declarations are exactly the prototypes in the module's
 generated C. `tests/AsmExternalTests/Errors.lean` has one rejection per refused kind.
+
+### 10.2 Borrowed objects (milestone 8)
+
+A borrowed (`@&`) argument of a type of `Manifest.objectTypes` (today `ByteArray`) is a
+`lean_object*`, an INTEGER argument, in the float profile only. Owned object arguments and object
+results are refused. The model, the statement (`SysVFnF.Pre`, `WithPre`), the manifest's kind
+`object` (version 3), the lowering and prototype checks and the fixtures are in
+`docs/objects.md`.
 
 ---
 
@@ -2444,6 +2453,8 @@ The rows of PLAN.md's table that milestone 1 makes true, and the rows it adds or
 | No other code of the image writes the routine's bytes, or the relocations and pointers that reach `S`, at run time | §1. The image's own code is trusted not to patch it (any FFI or linked C could, for example with `mprotect`); inline extern patterns cannot add such code (§8.3) |
 | The stack budget `d ≤ 128` lies in the red zone | B4a, B4b. Since milestone 8a, `float-v1` routines store into the reservation and reload what they stored, so these also cover that its contents survive between the routine's own instructions (no signal handler or other code of the thread writes there; `docs/stack.md` §5) |
 | Stack arguments are where the psABI puts them (milestone 8a) | **new.** B16: the arguments beyond the registers of their class are in the eightbytes above the return slot, in argument order. The count `k` is checked against the signature by the attribute and the reader; the placement is checked from C and from Lean by the fixtures (`docs/stack.md` §5, §8) |
+| The layout of borrowed objects (milestone 8) | **new.** The offsets and field types of `lean.h`'s `lean_sarray_object` for `ByteArray` (`docs/objects.md` §2), asserted against the toolchain's `lean.h` by `tests/abi`; the runtime's objects (each allocation path, the compacted form) are compared with the model by `tests/objects` and the FNV-1a demo |
+| A borrowed object is live, 8-byte aligned, and its footprint does not change during the call (milestone 8) | **new.** The precondition describes the footprint (`m_size` and the data, not the header) as part of the caller's memory at entry, and the postcondition requires it unchanged (`docs/objects.md` §9). The header's `m_rc` may change, and is never read: `CertifiedFloat.firstReturn_frame` proves that a run in any larger memory reads only what the run in the footprint reads (`docs/objects.md` §4) |
 | The supported CPU profile | x86-64-v1, the matrix of §6.2 |
 
 ---
@@ -2488,8 +2499,8 @@ must discharge it (§17). None is left to "later".
 |---|---|---|
 | `float-v1` citations | verify the per-row SDM/APM citations of the SSE rows, as PR 2c did for `int-v1` | a milestone-2-style audit |
 | SSE bitwise | admit `andps`/`xorps`/… once Kraken's `x64-sse-bitwise` is pinned | after it is upstream |
-| integer constant loads | integer ALU instructions with a memory source (`andl .LC(%rip), %eax`, `addq 8(%r10,%rcx,8), %rax`); a 32- or 64-bit `mov` from memory is admitted (`docs/floats.md` §6.2) | on demand |
-| locality of indexed loads | prove that a run in a memory larger than the footprint reads what the run in the footprint reads (a frame lemma for Kraken's step, per row), so that the reads of an indexed load stay inside the constants for every frame, not only the empty one (`docs/floats.md` §6.3, §10). Stack accesses do not need it: their spans are fixed offsets from the entry `rsp` (`docs/stack.md` §3) | before borrowed-array reads (milestone 8) |
+| integer constant loads | integer ALU instructions with a memory source (`andl .LC(%rip), %eax`, `addq 8(%r10,%rcx,8), %rax`); a `mov` of any width from memory is admitted (8- and 16-bit since milestone 8, `docs/floats.md` §6.2) | on demand |
+| locality of indexed loads | prove that a run in a memory larger than the footprint reads what the run in the footprint reads (a frame lemma for Kraken's step, per row), so that the reads of an indexed load stay inside the constants for every frame, not only the empty one (`docs/floats.md` §6.3, §10). Stack accesses do not need it: their spans are fixed offsets from the entry `rsp` (`docs/stack.md` §3) | milestone 8 (done: `CertifiedFloat.firstReturn_frame`, `docs/objects.md` §4) |
 | footprint corollary | state and prove the empty-frame case of `CertifiedFloat.firstReturn`: every read lies in the reservation, the return slot or the constants (today argued in `docs/floats.md` §6.3) | on demand |
 | red-zone stores | stores to the `stack` reservation (unused by `float-v1`) | milestone 8a (done, `docs/stack.md`) |
 | aligned constant loads | 16-byte `movaps .LC(%rip)`, which needs an alignment story for the data block | on demand |
@@ -2501,13 +2512,15 @@ must discharge it (§17). None is left to "later".
 
 | Item | What | When |
 |---|---|---|
-| preconditions in the call | put the `Prop` arguments into `CallSpec`'s precondition, so that a routine may fault when called against them (an unchecked `div`); needs a change to `Implements`, its non-vacuity lemma and every proof's entry | with milestone 8's bounds-checked reads |
+| preconditions in the call | put the `Prop` arguments into `CallSpec`'s precondition, so that a routine may fault when called against them (an unchecked `div`); needs a change to `Implements`, its non-vacuity lemma and every proof's entry. Milestone 8 adds the mechanism to `float-v1` (`SysVFnF.Pre` on the frame, `docs/objects.md` §3), used for objects only | on demand |
 | type arguments | `(α : Type)` arguments, which are erased but put the function's type in `Type 1`; needs universe-polymorphic `SysVFn`, `Implements` and certificates | on demand |
 | structures over floats | a single-field structure over `Float32` or `Float` (an argument premise is then not total, as `SysVSSE` assumes) | on demand |
 | enumeration instances | a `deriving` handler for the `SysVScalar.enum` and `SysVScalar.ofField` instances | milestone 9 (ergonomics) |
 | `Unit` | a one-constructor type as an argument (ignored) or result (`rax = 1`, `lean_box(0)`) | on demand |
 | SDE difftest | every admitted SSE row under Intel SDE on several CPU models, with MXCSR status flags compared but not required | milestone 2's difftest |
 | FTZ/DAZ at start-up | an image-level check that no `crtfastmath.o`-style constructor changes MXCSR (today excluded by the configuration and link-input rules, `docs/floats.md` §4) | on demand |
+
+**Milestone-8 backlog**: `docs/objects.md` §10.
 
 **Milestone-8a backlog** (`docs/stack.md`). Recorded and not chased:
 
