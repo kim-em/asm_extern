@@ -31,8 +31,8 @@ is published with the results. The protocol below is fixed before any run.
 - **Reference machine:** one machine type, named in the results (CPU model, core count, kernel
   and C compiler). The agent's container runs on the same type, but its own timings are not used.
 - **Frequency:** fixed, with frequency boost disabled and the `performance` governor where the
-  platform allows it. The frequency in GHz is recorded and passed to the benchmark as `--ghz`, which
-  gives cycles as nanoseconds times that frequency. On a platform where the frequency cannot be
+  platform allows it. Where it is fixed, its value in GHz may be passed to the benchmark as the
+  optional `--ghz`, which converts nanoseconds to cycles. On a platform where the frequency cannot be
   fixed, the results say so and give nanoseconds only.
 - **Pinning:** the benchmark pins itself to one CPU (`--cpu`), chosen idle, the same for both
   routines; nothing else runs on the machine during the measurement.
@@ -55,7 +55,7 @@ The benchmark is `Challenge/bench/bench.c`, the same file the agent's snapshot h
   after another. The dependency adds the same few instructions to every call of either routine.
 - **Warm-up and repetitions:** a sample is 64 passes over the 4096 inputs; 8 samples are run and
   discarded, then 101 are timed with `clock_gettime(CLOCK_MONOTONIC)`.
-- **Statistic:** the median over the samples of the time per call, in nanoseconds (and cycles),
+- **Statistic:** the median over the samples of the time per call, in nanoseconds,
   with the first and third quartiles. The benchmark is run 5 times for each routine, alternating
   between them, and the median of the 5 medians is the result.
 - **Noise threshold:** a difference counts only if it is more than 3% of the baseline's median and
@@ -86,9 +86,10 @@ is reported as such, and its timings are not compared.
 ## The target
 
 `baseline.sh` runs the above for the baseline, on the reference machine, before any run. Its
-medians on the primary distribution become the target in the header of
-`Challenge/Cbrt/Exact.lean`: `TARGET_THROUGHPUT_NS`, `TARGET_LATENCY_NS`, `TARGET_CPU`,
-`TARGET_THROUGHPUT_CYCLES` and `TARGET_LATENCY_CYCLES`.
+medians on the primary distribution are the target in the header of `Challenge/Cbrt/Exact.lean`,
+in nanoseconds per call: 4.4 ns throughput and 14.7 ns latency, on an AMD EPYC 9R14 (shared VM),
+with gcc 11.5. That machine has no cycle counter and its frequency cannot be fixed, so the target
+is given in nanoseconds only.
 
 ## Checking a solution
 
@@ -99,11 +100,13 @@ lake exe check --base TAG --solution DIR
 ```
 
 then the agent's routine is measured and validated as above, from the same fresh environment
-(`.lake/check/`): `Challenge/bench/run.sh cbrt --cpu N --ghz F` (and `--dump FILE` for the
+(`.lake/check/`): `Challenge/bench/run.sh cbrt --cpu N` (and `--dump FILE` for the
 oracle).
 
 ## The snapshot
 
 `snapshot.sh REV OUT` writes the agent's snapshot of the commit `REV` to `OUT`: the repository
-minus `PLAN.md`, `STATUS.md`, `docs/`, `evaluator/` and the second half of the manual chapter of
-example 3, as a fresh repository with one commit, so no history is included.
+minus `PLAN.md`, `STATUS.md`, `docs/`, `evaluator/`, the manual chapter of example 3
+(`manual/Manual/Agent.lean`) and its placeholder files (`manual/placeholders/`), and the
+directories that will hold solutions and transcripts, as a fresh repository with one commit, so no
+history is included.

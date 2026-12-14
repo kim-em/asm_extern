@@ -12,9 +12,8 @@
 # src/binary32/cbrt/cbrtf.c on its own with the pinned flags, links it with the snapshot's
 # benchmark (Challenge/bench/bench.c, `ROUTINE=cr_cbrtf`), validates the outputs on the benchmark's
 # inputs against the exact oracle (evaluator/Oracle.lean), and runs the benchmark on the primary
-# distribution `finite` five times. The medians of the five medians fill in TARGET_THROUGHPUT_NS,
-# TARGET_LATENCY_NS, TARGET_THROUGHPUT_CYCLES and TARGET_LATENCY_CYCLES (with `--ghz`) in
-# Challenge/Cbrt/Exact.lean.
+# distribution `finite` five times. The medians of the five medians are the target in the header
+# of Challenge/Cbrt/Exact.lean (`--ghz` optionally also gives them in cycles).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

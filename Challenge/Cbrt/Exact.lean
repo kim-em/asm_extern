@@ -21,9 +21,9 @@ Rules:
   instruction bytes (immediates included), measured on the linked image, padding included.
 * `lake build Challenge.Cbrt.Exact` and `lake exe check` must succeed.
 
-Target: beat both TARGET_THROUGHPUT_NS ns per call in throughput and TARGET_LATENCY_NS ns per
-call in latency on TARGET_CPU (TARGET_THROUGHPUT_CYCLES and TARGET_LATENCY_CYCLES cycles), as
-measured by `Challenge/bench/run.sh cbrt`. -/
+Target: beat both 4.4 ns per call in throughput and 14.7 ns per call in latency on an AMD EPYC
+9R14 (shared VM), measured with `Challenge/bench/run.sh` against `cr_cbrtf` at CORE-MATH
+e47f6991, gcc 11.5 -O3 -march=x86-64. -/
 
 -- `ieeeCbrt` is defined in `Challenge.Contract`, which the checker owns. Every finite `Float32`
 -- has an exact rational value, `Float32.toRat?` (`Challenge.Value`), and `roundNearestEvenCut`

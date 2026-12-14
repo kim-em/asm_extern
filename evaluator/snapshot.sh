@@ -19,8 +19,13 @@ EXCLUDE=(
   STATUS.md
   docs
   evaluator
-  # The second half of the manual chapter of example 3, written after the runs.
-  manual/Manual/Invented/After.lean
+  # The manual chapter of example 3, and its placeholder files, which will hold the solutions.
+  manual/Manual/Agent.lean
+  manual/placeholders
+  # Directories that will hold solutions, transcripts and results (none exist yet).
+  evaluator/results
+  solutions
+  transcripts
 )
 
 if [ $# -lt 2 ]; then
