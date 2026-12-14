@@ -22,7 +22,8 @@ precondition is satisfiable, and a proof of `ImplementsFloat` is about at least 
 The run itself is `ImplementsFloat.eventually_obj`, for any object type with a value whose
 footprint at `2^33` is a memory `O` at or above `2^33` (`ObjMemAbove`): for the empty
 `ByteArray` and the empty `FloatArray` (`leanFloatArray_empty`) the eight bytes above, for the
-empty `String` `emptyStringMem` (`m_size = 1`, `m_length = 0`, `leanString_empty`).
+empty `String` `emptyStringMem` (`m_size = 1`, `m_length = 0`, `leanString_empty`); an empty
+`Array` has the footprint of the empty `ByteArray` (`leanArray_empty`).
 -/
 
 open Kraken (WellFormedLayout)
@@ -151,6 +152,11 @@ theorem ImplementsFloat.eventually_obj {α β : Type} [SysVObj α] [SysVFnF β] 
 
 theorem leanFloatArray_empty : leanFloatArray objAddr [] emptyObjMem :=
   ⟨⟨by decide, by decide, by decide⟩, leanByteArray_empty.2.1, [], rfl, leanByteArray_empty.2.2⟩
+
+/-- An empty `Array` of any element type has the footprint of an empty `ByteArray`. -/
+theorem leanArray_empty {α : Type} [SysVBoxed α] : leanArray objAddr ([] : List α) emptyObjMem :=
+  ⟨leanFloatArray_empty.1, leanByteArray_empty.2.1, [], rfl, leanByteArray_empty.2.2,
+    fun _ h => absurd h (Nat.not_lt_zero _)⟩
 
 /-- The footprint of the empty `String` at `objAddr`: `m_size = 1` (the NUL alone) at
 `objAddr + 8` and `m_length = 0` at `objAddr + 24`. -/

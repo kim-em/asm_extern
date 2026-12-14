@@ -136,10 +136,33 @@ def Kind.ofName? : String → Option Kind
   | "erased" => some .erased | "object" => some .object | _ => none
 
 /-- The object types an `@&` parameter may have (`docs/objects.md`), with the canonical `SysVObj`
-instance of each. A type is added here only once its runtime-to-model fixtures pass. -/
+instance of each. A type is added here only once its runtime-to-model fixtures pass. An array
+type `Array T` is recorded as the name `Array.T` (`objectTypeName?`). -/
 def objectTypes : List (Name × Name) :=
   [(``ByteArray, ``instSysVObjByteArray), (``FloatArray, ``instSysVObjFloatArray),
-    (``String, ``instSysVObjString)]
+    (``String, ``instSysVObjString), (`Array.UInt8, ``instSysVObjArrayUInt8),
+    (`Array.UInt32, ``instSysVObjArrayUInt32), (`Array.UInt64, ``instSysVObjArrayUInt64),
+    (`Array.Float, ``instSysVObjArrayFloat)]
+
+/-- The name an object type is recorded as: its constant for a type with no arguments, and
+`Array.T` for `Array T` with `T` a constant. -/
+def objectTypeName? (ty : Expr) : Option Name :=
+  match ty.consumeMData with
+  | .const n [] => some n
+  | .app (.const ``Array [.zero]) (.const t []) => some (`Array ++ t)
+  | _ => none
+
+/-- The type an object type name stands for: `Array T` for `Array.T`, the constant otherwise. -/
+def objectTypeExpr (n : Name) : Expr :=
+  match n with
+  | .str `Array t => mkApp (mkConst ``Array [.zero]) (mkConst (.str .anonymous t))
+  | n => mkConst n
+
+/-- An object type name as Lean source: `Array T` for `Array.T`. -/
+def objectTypeText (n : Name) : String :=
+  match n with
+  | .str `Array t => s!"Array {t}"
+  | n => toString n
 
 /-- The C type of an object parameter (`lean_object*`, `b_lean_obj_arg` in lean.h). -/
 def objectCType : String := "lean_object*"
@@ -163,7 +186,8 @@ enumeration or a structure, `Prop` for an erased parameter. -/
 def Param.leanText (p : Param) : String :=
   match p.kind with
   | .scalar => toString p.ty.leanName
-  | .enum | .struct | .object => toString p.type
+  | .enum | .struct => toString p.type
+  | .object => objectTypeText p.type
   | .erased => "Prop"
 
 /-- The C type of a parameter that is passed. -/

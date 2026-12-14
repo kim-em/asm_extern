@@ -1,8 +1,8 @@
 # Milestone 8 design note: borrowed Lean objects
 
 Milestone 8 lets a `float-v1` routine take Lean objects as arguments, borrowed (`@&`) and read
-only. This note covers `ByteArray`, `FloatArray` and `String`, the admitted types; arrays of
-scalars follow, added here once admitted. It fixes the layout we rely on, the model of an
+only. This note covers the admitted types: `ByteArray`, `FloatArray`, `String`, and the arrays
+of scalars `Array UInt8`, `Array UInt32`, `Array UInt64` and `Array Float`. It fixes the layout we rely on, the model of an
 object in memory, the statement, the locality theorem that makes the footprint meaningful for a
 real call, what is checked where, and what is trusted. Section numbers of the form S§n refer to
 `docs/soundness.md`, F§n to `docs/floats.md`, K§n to `docs/stack.md`.
@@ -19,6 +19,8 @@ either: the subset check allows stores only into the stack reservation (K§3).
 | `@& ByteArray` | `lean_object*` | `m_size`, 8 bytes at `p + 8`; the `m_size` data bytes at `p + 24` | `leanByteArray p bs` with `bs = b.data.toList` |
 | `@& FloatArray` | `lean_object*` | `m_size`, 8 bytes at `p + 8`; the `8 * m_size` data bytes at `p + 24` | `leanFloatArray p xs` with `xs = a.data.toList` |
 | `@& String` | `lean_object*` | `m_size`, 8 bytes at `p + 8`; `m_length`, 8 bytes at `p + 24`; the `m_size - 1` UTF-8 bytes at `p + 32` (not the NUL after them) | `leanString p s` |
+| `@& Array UInt8`, `@& Array UInt32` | `lean_object*` | `m_size`, 8 bytes at `p + 8`; the `m_size` element words at `p + 24`, each `2 * x + 1` | `leanArray p xs` with `xs = a.toList` |
+| `@& Array UInt64`, `@& Array Float` | `lean_object*` | `m_size`, 8 bytes at `p + 8`; the `m_size` element words at `p + 24`; for each word `q`, the 8 bytes at `q + 8` | `leanArray p xs` with `xs = a.toList` |
 
 An object argument is passed as a pointer, an INTEGER argument: the next free general-purpose
 argument register, or, when none is left, the next stack word (K§1). It is admitted in the float
@@ -74,11 +76,38 @@ call (a borrowed object may be shared), and the other header fields say nothing 
 needs. `m_capacity` and the bytes after the last element are not in it either. A routine that
 reads any of them cannot be proved (§6).
 
+```c
+typedef struct {
+    lean_object   m_header;
+    size_t        m_size;     /* offset 8 */
+    size_t        m_capacity; /* offset 16 */
+    lean_object * m_data[];   /* offset 24 */
+} lean_array_object;
+
+typedef struct {
+    lean_object   m_header;
+    lean_object * m_objs[];   /* offset 8, followed by the scalar fields */
+} lean_ctor_object;
+```
+
+An `Array` is a `lean_array_object`: element `i` is the word at `p + 24 + 8 * i`, a
+`lean_object*`, which holds the element boxed as Lean's compiler boxes a value of the element
+type. On a 64-bit platform a `UInt8` or a `UInt32` is boxed by `lean_box` (`lean_box_uint32`
+takes its 64-bit branch): the word is the scalar `2 * x + 1`, and no memory is read. A `UInt64`
+is boxed by `lean_box_uint64` and a `Float` by `lean_box_float`: the word is a pointer to a
+constructor object with no object fields, whose eight scalar bytes at offset 8 are the value
+(`lean_ctor_get_uint64(o, 0)`, `lean_ctor_get_float(o, 0)`). Two elements may share a box. The
+footprint of an array is `m_size`, the element words and, for a pointer word `q`, the eight
+bytes at `q + 8`; the headers of the array and of the boxes are not in it, for the same reason
+as above (a box may be shared, and its `m_rc` changes with it).
+
 `tests/abi/lean_abi.c` asserts the offsets of `m_size`, `m_capacity` and `m_data` (and of
 `m_length` for `String`), the size of the header and the types of the fields, by
 `static_assert(offsetof(…))` against the toolchain's `lean.h` (S§3.3), and for `FloatArray` that
 `double` is eight bytes, IEEE binary64 and stored little-endian, and that `lean_float_array_cptr`
-returns a `double*`; so a layout change fails the build rather than the proofs. The header's
+returns a `double*`; for `Array`, that the elements are `lean_object*`, that a constructor's
+fields start at offset 8, the types of `lean_box_uint64` and `lean_box_float`, and that pointers
+are 64 bits so that `lean_box_uint32` is `lean_box`; so a layout change fails the build rather than the proofs. The header's
 bit-fields are outside every footprint, and only the header's size is relied on.
 
 ## 3. The model and the statement
@@ -140,6 +169,31 @@ model rejects them.
 The NUL after the bytes is not in the footprint: no routine needs it (the byte count is `m_size -
 1`), and leaving it out means one less fact about the runtime to rely on. A routine that reads it
 cannot be proved (`readNul`, §6).
+
+```lean
+class SysVBoxed (α : Type) where
+  Boxed : UInt64 → α → Mem 64 → Prop
+
+def boxedScalar (w : UInt64) (x : Nat) : Prop := w.toNat = 2 * x + 1
+
+def boxedWord (w : UInt64) (v : UInt64) (m : Mem 64) : Prop :=
+  ObjAddr w.toBitVec 16 ∧ Readable (Int.toBytes 8 v.toNat) (w.toBitVec + 8) m
+
+def leanArray {α : Type} [SysVBoxed α] (p : BitVec 64) (xs : List α) (m : Mem 64) : Prop :=
+  ObjAddr p (24 + 8 * xs.length) ∧ Readable (Int.toBytes 8 xs.length) (p + 8) m ∧
+    ∃ ws : List UInt64, ws.length = xs.length ∧ Readable (wordBytes ws) (p + 24) m ∧
+      ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Boxed ws[i] xs[i] m
+```
+
+The instances: a `UInt8` or a `UInt32` element is `boxedScalar w x.toNat`; a `UInt64` element
+is `boxedWord w x`; a `Float` element is `∃ v, Float.ofBits v = x ∧ boxedWord w v`, so, as in a
+`FloatArray`, a box may hold any NaN pattern and a routine must canonicalize it (`xorF`, §6).
+`SysVObj (Array T)` is `leanArray p a.toList m` for the four element types, by four instances
+(`instSysVObjArrayUInt8` and so on); `SysVBoxed.Lawful` collects what a proof needs of an element
+representation (it holds in a larger memory, and it determines the element), and gives
+`leanArray.part` and `leanArray.unique`. The boxes are `Readable` facts like the rest, so they
+may overlap one another and the array: a box shared by several elements is described once per
+element.
 
 `Readable` is a read-only fact: it does not separate from anything, so two of them about the same
 memory may overlap, and two arguments may be the same object. `ObjAddr` records what Lean's
@@ -223,8 +277,9 @@ precondition is satisfiable, and the statement is about at least one run.
 from a footprint `O` for it at `2^33` (`ObjMemAbove O`: no byte of it below `2^33`, where the
 rest of the entry state lies), stated for the layout `mkFloatLayout`; the regressions of §6 use
 it. For an empty array of either type `O` is the eight zero bytes of `m_size`
-(`leanByteArray_empty`, `leanFloatArray_empty`); for the empty `String` it is `m_size = 1` and
-`m_length = 0` (`emptyStringMem`, `leanString_empty`).
+(`leanByteArray_empty`, `leanFloatArray_empty`, and `leanArray_empty` for an `Array` of any
+element type); for the empty `String` it is `m_size = 1` and `m_length = 0` (`emptyStringMem`,
+`leanString_empty`).
 
 ## 6. Regressions
 
@@ -256,6 +311,16 @@ it. For an empty array of either type `O` is the eight zero bytes of `m_size`
   string they build, which checks `m_length` against the bytes independently of the runtime.
 * **Read past the end of a string.** `readNul` loads the byte at offset 32 of a string that may be
   empty: its NUL terminator. `readNul_not`.
+* **Arrays of scalars** (`tests/AsmExternalTests/Arrays.lean`). `sumU8` and `sumU32`, one
+  program over an `Array UInt8` or an `Array UInt32`, add `w >>> 1` for each element word `w`;
+  `sumBoxed_impl` proves it for any element type whose box `w` has `w >>> 1` the element's value.
+  `sumU64` loads each element word and then the eight bytes at offset 8 of the box it points to.
+  `xorF` does the same over an `Array Float` and canonicalizes NaN patterns, as `xorBits` does.
+  All are proved with loop invariants. `readPastA` loads the first element word of an array that
+  may be empty; `readPastA_not`. `readBoxRc` loads the first element word of an `Array UInt64`
+  and then the header of its box: from the entry state of §5 with the footprint of `#[0]`
+  (`boxMem`: `m_size`, the element word and the box's value, not its header), the second load
+  leaves the memory, and `readBoxRc_not` proves that no specification holds of it.
 * **Refusals.** An owned object argument and an object result are refused by the
   attribute, with the reason (`#guard_msgs`).
 * **Read-only mapping** (a positive test). §7.
@@ -304,8 +369,24 @@ attribute accepts it:
   reference results. So a routine that reads only its footprint runs on an object whose header
   cannot be read at all.
 
+* **Arrays of scalars.** `tests/objects/objects.c` builds arrays of the four element types with
+  `lean_alloc_array`, and with `lean_array_push` from an empty array (which reallocates), at
+  object sizes on both sides of the same limits, boxing each element as the compiler does
+  (`lean_box`, `lean_box_uint32`, `lean_box_uint64`, `lean_box_float`, with NaNs of random sign
+  and payload) and sharing every fifth element's box with the one before. It checks the model
+  from the bytes alone (each word `2 * x + 1`, or a nonzero 8-aligned pointer to the value at
+  offset 8) and calls the four routines against references in C. Two negative controls: an
+  `Array UInt64` holding a scalar box and an `Array UInt8` holding a pointer are rejected by the
+  model check. In read-only mappings, arrays are placed with their header on an inaccessible
+  page or their words against one, and, for `UInt64` and `Float`, the boxes after another
+  inaccessible page that holds the header of box 0, with up to 64 boxes shared by the elements.
+  `lake test` calls the routines on literals, on arrays of every length up to 600 and of 65536
+  and 1000000 elements built by Lean code, on an array whose elements are all one box
+  (`Array.replicate`), on boxes of values and NaNs computed at run time, and on arrays in the
+  compacted region, against the prototypes.
+
 `tests/objects/run.sh` also checks the prototypes that `objects.c` declares against the C that
-Lean generates for the two modules: a borrowed object is `lean_object*`.
+Lean generates for the three modules: a borrowed object is `lean_object*`.
 
 The strings in the fixtures all come out as the model says. The cases looked at and why they
 cannot break it: `lean_string_push` updates `m_size`, `m_length` and the bytes in place, but only
@@ -317,20 +398,23 @@ literals in `lake test` check.
 ## 8. Signature, manifest and reader
 
 * **Classification** (`AsmExternal/Classify.lean`). A parameter whose type is one of
-  `Manifest.objectTypes` (today `ByteArray`, `FloatArray` and `String`) is an object parameter.
+  `Manifest.objectTypes` (`ByteArray`, `FloatArray`, `String`, and `Array T` for `T` one of
+  `UInt8`, `UInt32`, `UInt64` and `Float`) is an object parameter. An array type is recorded as
+  the name `Array.T` (`objectTypeName?`, `objectTypeExpr`), and printed as `Array T`.
   It must be borrowed: Lean's compiler records `@&` as the parameter's `borrow` flag, and an
   owned one is refused with the hint `(b : @& ByteArray)`. An object result is refused. An object
   inside a structure is not a scalar and is refused as before.
 * **Instances.** The canonical instances are `instSysVFnFArgObj` (and `instSysVFnFArgObjPi` for a
-  dependent arrow), over `SysVObj` with the instances `instSysVObjByteArray` and
-  `instSysVObjFloatArray` and `instSysVObjString`. The attribute builds the expected instance
+  dependent arrow), over `SysVObj` with the instances `instSysVObjByteArray`,
+  `instSysVObjFloatArray`, `instSysVObjString` and `instSysVObjArrayUInt8`, `…UInt32`,
+  `…UInt64` and `…Float`. The attribute builds the expected instance
   from the signature and compares it with the specification's, as for scalars (S§10).
 * **Manifest** (S§8.1). Version 3 adds the parameter kind `object`, with `type` the object type's
   name, `lean` empty, `c` `lean_object*` and the impure type `obj`; object parameters are
   INTEGER arguments for the counts. The decoder refuses an object type outside `objectTypes`, an
   owned object parameter, an object result and an object parameter in an `int-v1` manifest.
 * **Lowering** (S§10). The attribute's lowering check requires the compiler's pure parameter type
-  to be the object type and its `borrow` flag to be set (so `compiler.ignoreBorrowAnnotation` is
+  to be the object type (for an array, `Array T` itself) and its `borrow` flag to be set (so `compiler.ignoreBorrowAnnotation` is
   caught, as for scalars). The reader requires the final (impure) parameter type to be `obj` and
   maps it to `lean_object*` when it rebuilds the prototype; the image check compares every
   caller's prototype with that one (S§9.3).
@@ -344,7 +428,8 @@ literals in `lake test` check.
 |---|---|
 | The layout of §2 | the model is stated over it, for a `FloatArray` with each element stored as a binary64 encoding of it, related by `Float.ofBits` as for a `Float` argument (F§3.3). The offsets and field types are asserted against the toolchain's `lean.h` by `tests/abi`, and the runtime's objects are compared with the model by `tests/objects` and the demo (§7) |
 | A `String` object holds well-formed UTF-8, `m_size` is its number of bytes plus one and `m_length` its number of characters | Lean's runtime keeps this invariant and Lean's code relies on it; the model describes only such objects (§3), and the fixtures check it for the runtime's constructors, for strings built by Lean code and for compacted strings (§7). C code that calls the unchecked constructors with mismatched arguments can break it |
-| A borrowed object argument is a live object of its type, and its footprint does not change during the call | the precondition describes the footprint at entry as part of the caller's memory and the postcondition requires it unchanged. Lean's compiler passes a borrowed argument only while the caller holds a reference, so the object is not freed; a `ByteArray`, `FloatArray` or `String` is updated in place only when its reference count is one, by the thread that holds that reference, which is the calling thread, busy with the call. `m_rc` may change (another thread may take or drop a reference to a shared object), and is outside the footprint (§4) |
+| A borrowed object argument is a live object of its type, and its footprint does not change during the call | the precondition describes the footprint at entry as part of the caller's memory and the postcondition requires it unchanged. Lean's compiler passes a borrowed argument only while the caller holds a reference, so the object is not freed; an object is updated in place only when its reference count is one, by the thread that holds that reference, which is the calling thread, busy with the call. The boxes of an array's elements are referenced by the array, so they live as long as it does, and no box is updated in place while the array holds it. `m_rc` may change (another thread may take or drop a reference to a shared object), and is outside the footprint (§4) |
+| An element of an `Array UInt8` or `Array UInt32` is the scalar `lean_box(x)`, and one of an `Array UInt64` or `Array Float` points to a box with the value at offset 8 | the boxing that Lean's compiler emits for these types on a 64-bit platform (`lean_box`, `lean_box_uint32`, `lean_box_uint64`, `lean_box_float` in `lean.h`); the field offsets are asserted by `tests/abi`, and the fixtures check the boxing for arrays from the runtime, from Lean code (including literals and `replicate`) and from the compactor (§7) |
 | Objects are 8-byte aligned and their footprint does not wrap | `ObjAddr`; Lean's allocators and its compactor align every object to 8 bytes; checked at run time by the fixtures for each allocator and for the compacted form |
 
 The locality of Kraken's semantics, which F§10 and the README listed as unproved for indexed
@@ -354,7 +439,7 @@ loads, is no longer trusted: it is `CertifiedFloat.firstReturn_frame` (§4).
 
 | Item | What | When |
 |---|---|---|
-| arrays of scalars | the next admitted types, each with its layout assertions and fixtures | milestone 8 |
+| other element types | `Array` of `UInt16`, the signed integers, `USize`, `Bool`, `Char` or `Float32`, and arrays of other objects: an instance of `SysVBoxed` each, with its boxing asserted and checked by fixtures as for the four admitted types | on demand |
 | a proved `leadBytes = length` | a theorem that the number of non-continuation bytes of `s.toByteArray` is `s.length`, so that the agreement of `leadBytes` and `length64` that the fixtures test is also a consequence of the model | on demand |
 | owned objects, object results | `lean_dec`, `lean_is_exclusive`, in-place update, allocation; need an allocator contract and reference-count invariants | after milestone 8 |
 | the compacted form from C | build a compacted region from C (the compactor is not part of `lean.h`); today it is covered from Lean (§7) | on demand |

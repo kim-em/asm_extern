@@ -22,10 +22,11 @@ acceptance criteria for each milestone, in
 # Limitations today
 
  * *x86-64 Linux only*, ELF images, with the toolchain `v4.37.0-rc2`.
- * *Scalar signatures, and borrowed `ByteArray`s, `FloatArray`s and `String`s*: the unsigned
-   and signed integer types, `Bool`, `Char`, `Float32`, `Float`, enumerations, single-field
-   structures and `Subtype` over these, and erased `Prop` arguments; in the float profile,
-   borrowed `@& ByteArray`, `@& FloatArray` and `@& String` arguments, read only; at most six
+ * *Scalar signatures, and borrowed objects*: the unsigned and signed integer types, `Bool`,
+   `Char`, `Float32`, `Float`, enumerations, single-field structures and `Subtype` over these,
+   and erased `Prop` arguments; in the float profile, borrowed `@& ByteArray`, `@& FloatArray`,
+   `@& String` and `@& Array T` arguments for `T` one of `UInt8`, `UInt32`, `UInt64` and
+   `Float`, read only; at most six
    integer and eight floating-point arguments in registers (the float profile takes up to 16 more
    on the stack), and one result. Type arguments, `Unit`, closures, monadic types, owned
    objects, object results and other boxed values are rejected.
@@ -53,8 +54,8 @@ acceptance criteria for each milestone, in
  * *`asm_vcgen` for loops*, over Kraken's `tailrec_loop` with a user-supplied invariant.
  * *Floats*: `Float32` and `Float` arguments and results in `xmm` registers, with precise rules for
    NaNs, and a bridge to real-number reasoning through Mathlib.
- * *Lean objects*: borrowed arrays of scalars, read-only, as borrowed `ByteArray`, `FloatArray`
-   and `String` arguments are now.
+ * *Owned Lean objects and object results*, which need a contract for the allocator and the
+   reference counts.
  * *`asm_extern def`*, a single command that takes the declaration, the assembly and the proof
    together.
  * *`#eval` support*, and `USize` specs that may assume a 64-bit platform.

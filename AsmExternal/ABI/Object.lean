@@ -15,7 +15,7 @@ import all Kraken.X64.BitVec
 /-!
 # Borrowed Lean objects (`docs/objects.md`)
 
-An `@&` argument of a type that Lean passes as an object (`ByteArray`, `FloatArray`, `String`, …)
+An `@&` argument of a type that Lean passes as an object (`ByteArray`, `FloatArray`, `String`, `Array UInt64`, …)
 is a pointer `p : lean_object*`, in the next INTEGER register (or stack word). The callee may only
 read the object, so the model is a read-only permission, not owned memory:
 
@@ -36,9 +36,16 @@ read the object, so the model is a read-only permission, not owned memory:
   is the number of bytes plus one (the terminating NUL), `m_length` at `p + 24` is `s.length`,
   the number of characters, and the UTF-8 bytes `s.toByteArray` are at `p + 32`. The NUL itself
   is not part of the footprint.
+* `leanArray p xs m`: an `Array` with elements `xs` at `p` (`lean_array_object`): `m_size` at
+  `p + 8` is `xs.length`, and at `p + 24` is one `lean_object*` word per element, each the boxed
+  element (`SysVBoxed`): `2 * x + 1` for a `UInt8` or a `UInt32` (`lean_box`), and for a `UInt64`
+  or a `Float` a pointer to a box whose eight bytes at offset 8 are the value, or for a `Float`
+  any binary64 encoding of it (`lean_box_uint64`, `lean_box_float`). The headers of the array and
+  of the boxes are not part of the footprint.
 * `SysVObj α`: the representation of an object type, `At p x m`. For `ByteArray` it is
   `leanByteArray p x.data.toList m`, for `FloatArray` `leanFloatArray p x.data.toList m`, for
-  `String` `leanString p x m`.
+  `String` `leanString p x m`, and for `Array UInt8`, `Array UInt32`, `Array UInt64` and
+  `Array Float` `leanArray p x.toList m`.
 
 An object argument contributes to both parts of `SysVFnF`: `Pre` asks that the caller's frame
 holds some value of the type at the pointer, and `Spec` holds for every value the entry memory
@@ -90,6 +97,44 @@ def leanString (p : BitVec 64) (s : String) (m : Mem 64) : Prop :=
     Readable (Int.toBytes 8 s.length) (p + 24) m ∧
     Readable s.toByteArray.data.toList (p + 32) m
 
+/-- The representation of an element of an `Array` (`lean_array_object`, whose elements are
+`lean_object*` words): `Boxed w x m` says that the word `w` stands for `x` in the memory `m`. -/
+class SysVBoxed (α : Type) where
+  Boxed : UInt64 → α → Mem 64 → Prop
+
+/-- A boxed scalar (`lean_box`, lean.h): the word is `2 * x + 1`. On a 64-bit platform this is how
+`lean_box_uint32` and the boxing of `UInt8` and `UInt16` store a value; no memory is read. -/
+def boxedScalar (w : UInt64) (x : Nat) : Prop := w.toNat = 2 * x + 1
+
+/-- A boxed 64-bit value (`lean_box_uint64` and `lean_box_float`, lean.h): the word is a pointer
+`q` to a constructor object with no object fields, whose eight scalar bytes at `q + 8` are the
+word `v`, little-endian. The header at `q` is not part of the footprint. -/
+def boxedWord (w : UInt64) (v : UInt64) (m : Mem 64) : Prop :=
+  ObjAddr w.toBitVec 16 ∧ Readable (Int.toBytes 8 v.toNat) (w.toBitVec + 8) m
+
+/-- A `UInt8` element is a boxed scalar. -/
+instance instSysVBoxedUInt8 : SysVBoxed UInt8 := ⟨fun w x _ => boxedScalar w x.toNat⟩
+
+/-- A `UInt32` element is a boxed scalar. -/
+instance instSysVBoxedUInt32 : SysVBoxed UInt32 := ⟨fun w x _ => boxedScalar w x.toNat⟩
+
+/-- A `UInt64` element is a pointer to a box holding it. -/
+instance instSysVBoxedUInt64 : SysVBoxed UInt64 := ⟨fun w x m => boxedWord w x m⟩
+
+/-- A `Float` element is a pointer to a box holding one of its binary64 encodings: as for a
+`Float` argument (`docs/floats.md` §3.1), a NaN may be stored with any sign and payload. -/
+instance instSysVBoxedFloat : SysVBoxed Float :=
+  ⟨fun w x m => ∃ v : UInt64, Float.ofBits v = x ∧ boxedWord w v m⟩
+
+/-- The memory holds a Lean `Array` at `p` whose elements are `xs` (`lean_array_object`):
+`m_size = xs.length` at `p + 8` and, at `p + 24`, one word `ws[i]` per element, eight
+little-endian bytes each, with `ws[i]` the boxed `xs[i]` (`SysVBoxed`). The header, `m_capacity`
+and the words after the last element are not part of it. Two words may be the same box. -/
+def leanArray {α : Type} [SysVBoxed α] (p : BitVec 64) (xs : List α) (m : Mem 64) : Prop :=
+  ObjAddr p (24 + 8 * xs.length) ∧ Readable (Int.toBytes 8 xs.length) (p + 8) m ∧
+    ∃ ws : List UInt64, ws.length = xs.length ∧ Readable (wordBytes ws) (p + 24) m ∧
+      ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Boxed ws[i] xs[i] m
+
 /-- The representation of a Lean type that is passed as a borrowed object: `At p x m` says that
 the memory `m` holds, readable, an object at `p` representing `x`. -/
 class SysVObj (α : Type) where
@@ -103,6 +148,18 @@ instance instSysVObjFloatArray : SysVObj FloatArray := ⟨fun p a => leanFloatAr
 
 /-- A `String` is a `lean_string_object`. -/
 instance instSysVObjString : SysVObj String := ⟨leanString⟩
+
+/-- An `Array UInt8` is a `lean_array_object` of boxed scalars. -/
+instance instSysVObjArrayUInt8 : SysVObj (Array UInt8) := ⟨fun p a => leanArray p a.toList⟩
+
+/-- An `Array UInt32` is a `lean_array_object` of boxed scalars. -/
+instance instSysVObjArrayUInt32 : SysVObj (Array UInt32) := ⟨fun p a => leanArray p a.toList⟩
+
+/-- An `Array UInt64` is a `lean_array_object` of pointers to boxes. -/
+instance instSysVObjArrayUInt64 : SysVObj (Array UInt64) := ⟨fun p a => leanArray p a.toList⟩
+
+/-- An `Array Float` is a `lean_array_object` of pointers to boxes. -/
+instance instSysVObjArrayFloat : SysVObj (Array Float) := ⟨fun p a => leanArray p a.toList⟩
 
 /-- A borrowed object argument: the pointer in the next general-purpose argument register, or,
 when none is left, the next stack word. The caller's frame holds an object at it (`Pre`), and the
@@ -339,6 +396,72 @@ theorem leanString.unique {p : BitVec 64} {s s' : String} {m : Mem 64}
   simp only [Array.toList_inj] at hb
   subst hb
   rfl
+
+/-- A `SysVBoxed` representation that a larger memory also holds, and that determines the
+element. -/
+structure SysVBoxed.Lawful (α : Type) [SysVBoxed α] : Prop where
+  mono : ∀ {w : UInt64} {x : α} {m m' : Mem 64} {Q : Mem 64 → Prop},
+    SysVBoxed.Boxed w x m → (m' =⋆ Eq m ⋆ Q) → SysVBoxed.Boxed w x m'
+  unique : ∀ {w : UInt64} {x y : α} {m : Mem 64},
+    SysVBoxed.Boxed w x m → SysVBoxed.Boxed w y m → x = y
+
+theorem boxedScalar.unique {w : UInt64} {x y : Nat} (h : boxedScalar w x) (h' : boxedScalar w y) :
+    x = y := by
+  unfold boxedScalar at h h'; omega
+
+theorem boxedWord.mono {w v : UInt64} {m m' : Mem 64} {Q : Mem 64 → Prop}
+    (h : boxedWord w v m) (hm : m' =⋆ Eq m ⋆ Q) : boxedWord w v m' :=
+  ⟨h.1, h.2.mono hm rfl⟩
+
+/-- The word a box holds is determined by the memory. -/
+theorem boxedWord.unique {w v v' : UInt64} {m : Mem 64} (h : boxedWord w v m)
+    (h' : boxedWord w v' m) : v = v' :=
+  toBytes_toNat_inj (h.2.unique h'.2 (by simp [Int.toBytes_length]) (by simp [Int.toBytes_length]))
+
+theorem SysVBoxed.lawfulUInt8 : SysVBoxed.Lawful UInt8 :=
+  ⟨fun h _ => h, fun h h' => UInt8.toNat_inj.mp (boxedScalar.unique h h')⟩
+
+theorem SysVBoxed.lawfulUInt32 : SysVBoxed.Lawful UInt32 :=
+  ⟨fun h _ => h, fun h h' => UInt32.toNat_inj.mp (boxedScalar.unique h h')⟩
+
+theorem SysVBoxed.lawfulUInt64 : SysVBoxed.Lawful UInt64 :=
+  ⟨fun h hm => boxedWord.mono h hm, fun h h' => boxedWord.unique h h'⟩
+
+theorem SysVBoxed.lawfulFloat : SysVBoxed.Lawful Float :=
+  ⟨fun ⟨v, hv, h⟩ hm => ⟨v, hv, h.mono hm⟩,
+   fun ⟨v, hv, h⟩ ⟨_, hv', h'⟩ => by rw [← hv, ← hv', boxedWord.unique h h']⟩
+
+theorem leanArray.mono {α : Type} [SysVBoxed α] (L : SysVBoxed.Lawful α) {p : BitVec 64}
+    {xs : List α} {m m' : Mem 64} {Q : Mem 64 → Prop} (h : leanArray p xs m)
+    (hm : m' =⋆ Eq m ⋆ Q) : leanArray p xs m' :=
+  let ⟨ws, hl, hr, hb⟩ := h.2.2
+  ⟨h.1, h.2.1.mono hm rfl, ws, hl, hr.mono hm rfl, fun i hw hx => L.mono (hb i hw hx) hm⟩
+
+theorem leanArray.part {α : Type} [SysVBoxed α] (L : SysVBoxed.Lawful α) {p : BitVec 64}
+    {xs : List α} {m m' : Mem 64} (h : leanArray p xs m') (hp : Part m' m) : leanArray p xs m :=
+  let ⟨_, hF⟩ := hp; h.mono L hF
+
+/-- The size field determines the number of elements, the words are then determined, and each
+word determines its element: the memory holds at most one `Array` at `p`. -/
+theorem leanArray.unique {α : Type} [SysVBoxed α] (L : SysVBoxed.Lawful α) {p : BitVec 64}
+    {xs ys : List α} {m : Mem 64} (h : leanArray p xs m) (h' : leanArray p ys m) : xs = ys := by
+  have hn := h.1.2.2
+  have hn' := h'.1.2.2
+  have hl : xs.length = ys.length := by
+    have e := h.2.1.unique h'.2.1 (by simp [Int.toBytes_length]) (by simp [Int.toBytes_length])
+    have e2 := congrArg Int.ofBytes e
+    rw [ofBytes_toBytes, ofBytes_toBytes] at e2
+    simp only [Int.take] at e2
+    have p1 := p.isLt
+    omega
+  obtain ⟨vs, hvl, hv, hvb⟩ := h.2.2
+  obtain ⟨ws, hwl, hw, hwb⟩ := h'.2.2
+  have e : vs = ws := wordBytes_inj (by omega) (hv.unique hw (by simp [wordBytes_length]; omega)
+    (by rw [wordBytes_length]; have := p.isLt; omega))
+  subst e
+  apply List.ext_getElem hl
+  intro i hi hi'
+  exact L.unique (hvb i (by omega) hi) (hwb i (by omega) hi')
 
 /-- What the arguments require of the caller's frame (`SysVFnF.Pre`) holds in a part of the entry
 memory. -/
