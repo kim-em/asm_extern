@@ -64,7 +64,7 @@ It is shown here exactly as each agent received it.
 :::chat
 > user: Hey friendly AI, can you look at `Challenge/RSqrt/Fast.lean` and fill in the sorries? You'll need to
   write an implementation in assembly, prove using Kraken that it agrees with a logical model that
-  you also need to write, and then prove (analytically, using Mathlib) the theorem saying it takes
+  you also need to write, and then prove (analytically) the theorem saying it takes
   the right values on all floats.
 
 > agent: Sure, here you go!
@@ -73,7 +73,7 @@ It is shown here exactly as each agent received it.
 :::chat
 > user: Hey friendly AI, can you look at `Challenge/Cbrt/Exact.lean` and fill in the sorries? You'll need to
   write an implementation in assembly, prove using Kraken that it agrees with a logical model that
-  you also need to write, and then prove (analytically, using Mathlib) the theorem saying it takes
+  you also need to write, and then prove (analytically) the theorem saying it takes
   the right values on all floats.
 
 > agent: Sure, here you go!
