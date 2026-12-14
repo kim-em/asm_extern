@@ -21,7 +21,7 @@ public import MathlibFloat.Data.Float32.Basic
 * `toBits_toNearestFloat32`: the bits of `toNearestFloat32 r` are
   `Float.Model.Format.binary32.roundNearestEven r`.
 * `toNearestFloat32_toReal`: every finite `Float32` other than `-0` is the rounding of its value.
-* `toReal_toNearestFloat32_le`: rounding is monotone.
+* `toReal_toNearestFloat32_le`: rounding is monotone where the results are finite.
 * `toNearestFloat32_isFinite_iff`: `toNearestFloat32 r` is finite iff `|r| < 2 ^ 128 - 2 ^ 103`.
 * `toNearestFloat32_zero`, `toNearestFloat32_one`: two values.
 

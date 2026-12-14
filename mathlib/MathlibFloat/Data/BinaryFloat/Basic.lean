@@ -36,7 +36,8 @@ This file reads the fields of an encoding and gives its real value.
 ## Main statements
 
 * `Float.Model.Format.absValue_strictMonoOn`: on encodings with a clear sign bit, `absValue` is
-  strictly increasing, so the order of such encodings is the order of their values.
+  strictly increasing, so the order of the finite ones is the order of their values (for the
+  NaN encodings, `absValue` is meaningless).
 * `Float.Model.Format.absValue_infEnc`: the value `absValue` gives to the encoding of `+∞` is
   `2 ^ (emax + 1)`, the value that the next binade would start with.
 

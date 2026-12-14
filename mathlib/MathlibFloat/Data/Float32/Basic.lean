@@ -22,8 +22,8 @@ off the bits.
 ## Main statements
 
 * `Float32.isFinite_eq_true_iff`: `Float32.IsFinite` agrees with core's `Float32.isFinite`.
-* `Float32.ofBits_toBits`, `Float32.toBits_ofBits`: `Float32.ofBits` and `Float32.toBits` are
-  inverse to each other, away from the NaN bit patterns other than the canonical one.
+* `Float32.ofBits_toBits`, `Float32.toBits_ofBits`: `Float32.ofBits` is a left inverse of
+  `Float32.toBits`, and a right inverse on the bit patterns that are not NaNs.
 * `Float32.isPositiveNormal_iff`: `x` is a positive normal number iff it is finite and its value
   is at least `2 ^ (-126)`.
 

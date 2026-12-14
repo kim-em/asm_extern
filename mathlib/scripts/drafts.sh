@@ -5,7 +5,8 @@
 #
 # The drafts in docs/example3-real/ of the example 3 setup files over the reals elaborate against
 # this package, and fail exactly as the setup files in use do (tests/challenge/*.expected): with
-# the same messages in the same order, line numbers aside.
+# the same messages in the same order, line numbers aside; and their declarations (the lines
+# starting with `def`, `theorem` or `@[`) are those of the setup files.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 lake build AsmExternal AsmExternalMathlib > /dev/null
@@ -20,8 +21,12 @@ for pair in RSqrt/Fast:Fast Cbrt/Exact:Exact; do
   elif ! diff -u <(strip < "$expected") <(printf '%s\n' "$out" | strip); then
     echo "error: $f fails with other messages than $expected" >&2
     failed=1
+  elif ! diff -u <(grep -E '^(def|theorem|@\[)' "../Challenge/${pair%%:*}.lean") \
+      <(grep -E '^(def|theorem|@\[)' "$f"); then
+    echo "error: the declarations of $f differ from those of Challenge/${pair%%:*}.lean" >&2
+    failed=1
   else
-    echo "$f: fails with the messages of $expected"
+    echo "$f: fails with the messages of $expected, with the same declarations"
   fi
 done
 exit "$failed"
