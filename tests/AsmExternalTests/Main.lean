@@ -19,6 +19,7 @@ import AsmExternalTests.Manifest
 import AsmExternalTests.USizeRoutines
 import AsmExternalTests.Float
 import AsmExternalTests.FloatSubset
+import AsmExternalTests.VCGen
 
 /-! # Runs the linked assembly and checks its results
 

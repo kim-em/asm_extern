@@ -89,10 +89,23 @@ double:
 The `⸨prog| … ⸩` syntax parses AT&T assembly at elaboration time into a `Program` value: a list
 of labels and instructions that Kraken gives a semantics to.
 
-The spec and its complete proof are:
+The spec and its proof are:
 
 ```lean
-theorem double_spec : Implements prog "double" double_prototype := by
+theorem double_spec : Implements prog "double" double_prototype := by asm_vcgen
+```
+
+`asm_vcgen` runs the program symbolically and proves the calling convention. That leaves one
+goal, `x.toBitVec + x.toBitVec = (double_prototype x).toBitVec` for every `x`, which `simp`
+closes. When `simp` does not close the goal, `asm_vcgen` leaves it as the only goal, and a
+closing tactic such as `grind` or `bv_omega` follows ({ref "examples"}[Examples]).
+
+## What `asm_vcgen` does
+
+The same proof, written out:
+
+```lean
+example : Implements prog "double" double_prototype := by
   refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
@@ -106,32 +119,27 @@ theorem double_spec : Implements prog "double" double_prototype := by
     rw [hx]
 ```
 
-The proof works as follows:
-
- 1. `Implements.intro` fixes the stack budget at 0 and discharges two side conditions by
-    `decide`: the budget is at most 128, and the label `double` exists. What remains is the
-    call specification, for an arbitrary caller frame `R` and return address `ra`.
- 2. The `rw` unfolds the call specification and finds the entry label's position in the program.
- 3. `rintro` introduces the entry state `t`, with its two useful facts: the direction flag is
-    clear (`hdf`), and memory is the return slot, the stack budget and the caller's frame `R`
-    (`hmem`).
- 4. `sym => kstep` is Kraken's symbolic execution: it steps through `leaq` and `ret`, one
-    instruction at a time, and leaves the state after the `ret`.
- 5. `Eventually.done` says that execution has finished, and the anonymous constructor splits the
-    postcondition into its parts. Three of them close immediately: the direction flag is `hdf`, and
-    the six `rfl`s say the callee-saved registers were never written.
- 6. The first bullet: `ret` jumped to the return address that was stored in memory as bytes, and
-    reading those bytes back gives `ra`.
- 7. The second bullet: `rsp` is its entry value plus 8.
- 8. The third bullet: memory is still the caller's frame, with the return slot given back.
- 9. The last bullet is the only one specific to `double`: `rax` holds `rdi + rdi`, which is
+ 1. `Implements.intro` fixes the stack budget at 0 and checks by `decide` that it is at most 128
+    and that the label `double` exists. The `rw` unfolds the call specification, for an
+    arbitrary caller frame `R` and return address `ra`. `rintro` introduces the entry state `t`,
+    the clear direction flag `hdf`, and the memory at entry `hmem`: the return slot, the stack
+    budget and the caller's frame `R`.
+ 2. `sym => kstep` is Kraken's symbolic execution. It steps through `leaq` and `ret` and leaves
+    the state after the `ret`.
+ 3. `Eventually.done` splits the postcondition. The direction flag is `hdf`, and the six `rfl`s
+    hold because the callee-saved registers were not written. The three bullets show that `ret`
+    jumped to `ra`, that `rsp` is its entry value plus 8, and that memory is the caller's frame
+    with the return slot given back.
+ 4. The last bullet is the functional goal: `rax` holds `rdi + rdi`, which is
     `double_prototype x` for every `x` held in `rdi`.
 
-Steps 1 to 8 are the same for every straight-line routine that uses no stack, and they recur in
-every example.
-Only the last bullet, the functional goal, differs between routines.
-A planned tactic, `asm_vcgen`, will do steps 1 to 8 automatically (see {ref "roadmap"}[the
-roadmap]).
+Steps 1 to 3 are the same for every leaf routine that makes no memory access other than its
+`ret`, and `asm_vcgen` does them. At a conditional jump it splits the path, names the branch
+condition `hb₁`, `hb₂`, …, and does them on each side. For step 4 it introduces the prototype's
+arguments under their own names, replaces each argument register by its argument, and states the
+goal in `BitVec`. It then tries `simp` with the prototype's definition, `simp_all` and `decide`. It reports an
+error for a routine with a loop, a call or a memory access, and for one that changes a
+callee-saved register.
 
 The last declaration is the attribute:
 
