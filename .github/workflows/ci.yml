@@ -50,11 +50,12 @@ jobs:
           llvm-readobj --version | grep 'LLVM version'
 
       # Our own modules build with `warningAsError`. Any other warning (from Lake, such as an
-      # out-of-date manifest) also fails the build; only warnings inside Kraken's sources are allowed.
+      # out-of-date manifest) also fails the build; only warnings inside the sources of Kraken and
+      # hardwarefloat (`X86Float/`) are allowed.
       - name: Build library and tests
         run: |
           lake build 2>&1 | tee build.log
-          if grep -E '^warning:' build.log | grep -vE '^warning: Kraken/'; then
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|X86Float)/'; then
             echo "::error::unexpected warnings in the build"
             exit 1
           fi
@@ -151,7 +152,7 @@ jobs:
         working-directory: tests/downstream
         run: |
           lake build 2>&1 | tee build.log
-          if grep -E '^warning:' build.log | grep -vE '^warning: Kraken/'; then
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|X86Float)/'; then
             echo "::error::unexpected warnings in the downstream build"
             exit 1
           fi
@@ -255,13 +256,13 @@ jobs:
           path: manual/.lake/packages
           key: manual-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('manual/lean-toolchain', 'manual/lake-manifest.json', 'lake-manifest.json') }}
 
-      # The manual's own modules build with `warningAsError`; only warnings inside Kraken's
-      # sources are allowed.
+      # The manual's own modules build with `warningAsError`; only warnings inside the sources of Kraken
+      # and hardwarefloat (`X86Float/`) are allowed.
       - name: Build the manual
         working-directory: manual
         run: |
           lake build 2>&1 | tee build.log
-          if grep -E '^warning:' build.log | grep -vE '^warning: Kraken/'; then
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|X86Float)/'; then
             echo "::error::unexpected warnings in the manual build"
             exit 1
           fi
@@ -273,7 +274,8 @@ jobs:
   # so that the build job never needs Mathlib. ----
   # Mathlib's build comes from its cache (`lake exe cache get`), in `mathlib/.lake/packages`, which
   # the package of example 3 shares. The packages' own modules build with `warningAsError`, and
-  # `MathlibFloat` with Mathlib's style linters; only warnings inside Kraken's sources are allowed.
+  # `MathlibFloat` with Mathlib's style linters; only warnings inside the sources of Kraken and
+  # hardwarefloat (`X86Float/`) are allowed.
   mathlib:
     runs-on: ubuntu-24.04
     steps:
@@ -300,7 +302,7 @@ jobs:
         working-directory: mathlib
         run: |
           lake build 2>&1 | tee build.log
-          if grep -E '^warning:' build.log | grep -vE '^warning: Kraken/'; then
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|X86Float)/'; then
             echo "::error::unexpected warnings in the mathlib build"
             exit 1
           fi
@@ -332,7 +334,7 @@ jobs:
         working-directory: Challenge
         run: |
           lake build 2>&1 | tee build.log
-          if grep -E '^warning:' build.log | grep -vE '^warning: Kraken/'; then
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|X86Float)/'; then
             echo "::error::unexpected warnings in the build of example 3"
             exit 1
           fi
@@ -340,7 +342,10 @@ jobs:
       # The contracts load together with all of Mathlib (no name is defined twice).
       - name: "Example 3: the contracts with all of Mathlib"
         working-directory: Challenge
-        run: lake env lean ../tests/challenge/WithMathlib.lean
+        run: |
+          # The package builds only the `AsmExternal` modules it imports, not the root module.
+          lake build AsmExternal
+          lake env lean ../tests/challenge/WithMathlib.lean
 
       # The setup files fail with exactly the expected messages (the attribute rejects a spec that
       # is not proved), and so do those of the other form of the contracts, kept in docs/.
