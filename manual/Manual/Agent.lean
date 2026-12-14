@@ -42,11 +42,7 @@ The second half, with what the agents did, is written after the runs.
 The first setup file is shown below exactly as the agent receives it, including its `sorry`s.
 The rules are stated in the file's header comment, and the prompt does not repeat them.
 
-:::draft
-TODO: switch the path to `Challenge/RSqrt/Fast.lean` once the setup file lands on main.
-:::
-
-{sourceFile "manual/placeholders/RSqrtFast.lean"}
+{sourceFile "Challenge/RSqrt/Fast.lean"}
 
 The file does not build as distributed, because `@[asm_extern]` refuses a spec that is proved by
 `sorry`.
@@ -58,19 +54,24 @@ the originals.
 The second setup file asks for the cube root, correctly rounded to nearest with ties to even, on
 every `Float32`, including zeros, infinities, NaNs, negative inputs and subnormal inputs.
 
-:::draft
-TODO: switch the path to `Challenge/Cbrt/Exact.lean` once the setup file lands on main.
-:::
-
-{sourceFile "manual/placeholders/CbrtExact.lean"}
+{sourceFile "Challenge/Cbrt/Exact.lean"}
 
 # The conversation
 
-The prompt is the same for both files.
-It is shown here exactly as the agent received it.
+The prompt is the same for both files, apart from the file it names.
+It is shown here exactly as each agent received it.
 
 :::chat
-> user: Hey friendly AI, can you look at this Lean file and fill in the sorries? You'll need to
+> user: Hey friendly AI, can you look at `Challenge/RSqrt/Fast.lean` and fill in the sorries? You'll need to
+  write an implementation in assembly, prove using Kraken that it agrees with a logical model that
+  you also need to write, and then prove (analytically, using Mathlib) the theorem saying it takes
+  the right values on all floats.
+
+> agent: Sure, here you go!
+:::
+
+:::chat
+> user: Hey friendly AI, can you look at `Challenge/Cbrt/Exact.lean` and fill in the sorries? You'll need to
   write an implementation in assembly, prove using Kraken that it agrees with a logical model that
   you also need to write, and then prove (analytically, using Mathlib) the theorem saying it takes
   the right values on all floats.
