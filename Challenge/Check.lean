@@ -18,7 +18,7 @@ import ChallengeFixture
 # `lake exe check`: the checker of example 3
 
 ```
-lake exe check [--fixture] [--base REV] [--solution DIR]
+lake exe check [--fixture] [--base REV] [--solution DIR] [--tier rsqrt|cbrt]
 ```
 
 It builds a fresh environment in `.lake/check/`: the repository at the commit `REV` (default
@@ -29,8 +29,13 @@ two solution files copied in, `Challenge/RSqrt/Fast.lean` and `Challenge/Cbrt/Ex
 `tests/challenge/` instead, checked against its relaxed statements. Nothing else of the working
 tree is used, so the library, the contracts and this checker are those of `REV`.
 
+With `--tier rsqrt` (or `--tier cbrt`) only that tier is checked: only its solution file is copied
+in, and everything below concerns that routine alone, with the executable `challenge_main_rsqrt`
+(or `challenge_main_cbrt`), which calls it only. The other setup file is left as `REV` has it and is
+not built, so its `sorry`s do not matter. Without `--tier`, both tiers are checked.
+
 In that environment it builds `challenge_main` and runs `check --inspect` (this file, built
-there), which imports the two solution modules and confirms that:
+there), which imports the solution modules and confirms that:
 - each theorem states exactly its statement, over the frozen contracts of `Challenge.Contract`;
 - the theorems are about the very declaration, literal program, entry and symbol that
   `@[asm_extern]` registered: the manifest and certificate of `rsqrt` and `cbrt` name them, and
@@ -62,6 +67,43 @@ structure Routine where
 def rsqrt : Routine := ⟨`rsqrt, `rsqrt_prototype, `rsqrt_spec, `rsqrt_prog, "rsqrt"⟩
 def cbrt : Routine := ⟨`cbrt, `cbrt_prototype, `cbrt_spec, `cbrt_prog, "cbrt"⟩
 
+/-- The two tiers of the challenge, each with its own setup file. -/
+inductive Tier where
+  | rsqrt
+  | cbrt
+  deriving DecidableEq
+
+def Tier.all : List Tier := [.rsqrt, .cbrt]
+
+def Tier.ofString? : String → Option Tier
+  | "rsqrt" => some .rsqrt
+  | "cbrt" => some .cbrt
+  | _ => none
+
+def Tier.name : Tier → String
+  | .rsqrt => "rsqrt"
+  | .cbrt => "cbrt"
+
+def Tier.routine : Tier → Routine
+  | .rsqrt => Check.rsqrt
+  | .cbrt => Check.cbrt
+
+/-- The solution module of the tier. -/
+def Tier.module : Tier → Name
+  | .rsqrt => `Challenge.RSqrt.Fast
+  | .cbrt => `Challenge.Cbrt.Exact
+
+/-- The solution file of the tier, and where the fixture keeps its version. -/
+def Tier.files : Tier → String × String
+  | .rsqrt => ("Challenge/RSqrt/Fast.lean", "tests/challenge/RSqrt/Fast.lean")
+  | .cbrt => ("Challenge/Cbrt/Exact.lean", "tests/challenge/Cbrt/Exact.lean")
+
+/-- The executable that calls the routines of `tiers`: `challenge_main` for both. -/
+def mainExe (tiers : List Tier) : String :=
+  match tiers with
+  | [t] => s!"challenge_main_{t.name}"
+  | _ => "challenge_main"
+
 /-- `c a`, for constants `c` and `a`. -/
 def app (c a : Name) : Expr := mkApp (mkConst c) (mkConst a)
 
@@ -71,23 +113,16 @@ def forallEq (f g : Name) : Expr :=
     (mkApp3 (mkConst ``Eq [1]) (mkConst ``Float32) (.app (mkConst f) (.bvar 0))
       (.app (mkConst g) (.bvar 0))) .default
 
-/-- The theorems a solution must prove, with their statements. -/
-def statements (fixture : Bool) : List (Name × Expr) :=
-  if fixture then
-    [(`rsqrt_accurate, app ``ChallengeFixture.AccurateRelaxed `rsqrt),
-     (`rsqrt_frugal, app ``Challenge.Frugal `rsqrt_prog),
-     (`cbrt_correct, app ``ChallengeFixture.CbrtRelaxed `cbrt)]
-  else
-    [(`rsqrt_accurate, app ``Challenge.Accurate `rsqrt),
-     (`rsqrt_frugal, app ``Challenge.Frugal `rsqrt_prog),
-     (`cbrt_correct, forallEq `cbrt ``Challenge.ieeeCbrt)]
-
-/-- The solution files, and where the fixture keeps its versions. -/
-def solutionFiles : List (String × String) :=
-  [("Challenge/RSqrt/Fast.lean", "tests/challenge/RSqrt/Fast.lean"),
-   ("Challenge/Cbrt/Exact.lean", "tests/challenge/Cbrt/Exact.lean")]
-
-def solutionModules : Array Name := #[`Challenge.RSqrt.Fast, `Challenge.Cbrt.Exact]
+/-- The theorems a solution of the tier must prove, with their statements. -/
+def statements (fixture : Bool) : Tier → List (Name × Expr)
+  | .rsqrt =>
+    [(`rsqrt_accurate,
+       app (if fixture then ``ChallengeFixture.AccurateRelaxed else ``Challenge.Accurate) `rsqrt),
+     (`rsqrt_frugal, app ``Challenge.Frugal `rsqrt_prog)]
+  | .cbrt =>
+    [(`cbrt_correct,
+       if fixture then app ``ChallengeFixture.CbrtRelaxed `cbrt
+       else forallEq `cbrt ``Challenge.ieeeCbrt)]
 
 /-- The resource rules of `cbrt`. -/
 def maxDataBytes : Nat := 1024
@@ -189,18 +224,18 @@ def Info.toJson (i : Info) : Json :=
     ("outsideFrugal", Lean.toJson i.outsideFrugal)]
 
 /-- `check --inspect`: run under `lake env` in the fresh environment; writes `report.json`. -/
-def inspect (fixture : Bool) (report : System.FilePath) : CheckM Unit := do
+def inspect (fixture : Bool) (tiers : List Tier) (report : System.FilePath) : CheckM Unit := do
   initSearchPath (← findSysroot)
-  let env ← importModules (solutionModules.map ({ module := · })) {} (loadExts := false)
+  let env ← importModules (tiers.toArray.map ({ module := ·.module })) {} (loadExts := false)
   IO.println "check: statements"
-  for (thm, type) in statements fixture do
+  for (thm, type) in tiers.flatMap (statements fixture) do
     let some (.thmInfo ci) := env.find? thm | throw s!"`{thm}` is not a theorem"
     unless ci.type == type do
       throw s!"`{thm}` states\n  {ci.type}\nbut must state\n  {type}"
     checkAxioms env thm
   IO.println "check: registrations"
   let mut infos := #[]
-  for r in [rsqrt, cbrt] do
+  for r in tiers.map Tier.routine do
     let (program, symbol) ← checkRoutine env r
     infos := infos.push (info program symbol)
     if r.decl == cbrt.decl then
@@ -230,7 +265,7 @@ def run (cmd : String) (args : Array String) (cwd : System.FilePath) : CheckM St
 
 /-- The fresh environment: the commit `base`, its pinned dependencies, the solution files. -/
 def prepare (repo env : System.FilePath) (base : String) (solution : System.FilePath)
-    (fixture : Bool) : CheckM Unit := do
+    (fixture : Bool) (tiers : List Tier) : CheckM Unit := do
   if ← env.pathExists then IO.FS.removeDirAll env
   IO.FS.createDirAll env
   discard <| run "sh" #["-c", "git -C \"$1\" archive \"$2\" | tar -x -C \"$3\"", "sh",
@@ -253,28 +288,31 @@ def prepare (repo env : System.FilePath) (base : String) (solution : System.File
       repo
     unless changed.isEmpty do throw s!"the dependency `{name}` has changed files:\n{changed}"
     discard <| run "cp" #["-a", src.toString, (env / ".lake" / "packages").toString] repo
-  -- Only the solution files.
-  for (dest, fixtureSrc) in solutionFiles do
+  -- Only the solution files of the tiers checked.
+  for (dest, fixtureSrc) in tiers.map Tier.files do
     let src := if fixture then repo / fixtureSrc else solution / dest
     IO.FS.writeFile (env / dest) (← IO.FS.readFile src)
 
-def driver (fixture : Bool) (base : String) (solution? : Option System.FilePath) : CheckM Unit := do
+def driver (fixture : Bool) (base : String) (solution? : Option System.FilePath)
+    (tiers : List Tier) : CheckM Unit := do
   let repo : System.FilePath :=
     (← run "git" #["rev-parse", "--show-toplevel"] ".").trimAscii.toString
   let env := repo / ".lake" / "check"
   let solution := solution?.getD repo
-  IO.println s!"check: preparing {env} from `{base}`{if fixture then " (the fixture)" else ""}"
-  prepare repo env base solution fixture
-  IO.println "check: building (lake build challenge_main check)"
-  discard <| run "lake" #["build", "challenge_main", "check"] env
+  let exe := mainExe tiers
+  IO.println s!"check: preparing {env} from `{base}`{if fixture then " (the fixture)" else ""}, \
+    tiers: {", ".intercalate (tiers.map Tier.name)}"
+  prepare repo env base solution fixture tiers
+  IO.println s!"check: building (lake build {exe} check)"
+  discard <| run "lake" #["build", exe, "check"] env
   let report := env / "report.json"
   let out ← run "lake" (#["env", ".lake/build/bin/check", "--inspect", report.toString] ++
-    (if fixture then #["--fixture"] else #[])) env
+    (if fixture then #["--fixture"] else #[]) ++
+    (tiers.toArray.flatMap fun t => #["--tier", t.name])) env
   IO.print out
-  IO.println "check: linked-image check (lake run asm_extern_imagecheck challenge_main)"
-  discard <| run "lake" #["run", "asm_extern_imagecheck", "challenge_main"] env
-  let dir := env / ".lake" / "build" / "asm_extern" / "image" / "exe" / "asm_external" /
-    "challenge_main"
+  IO.println s!"check: linked-image check (lake run asm_extern_imagecheck {exe})"
+  discard <| run "lake" #["run", "asm_extern_imagecheck", exe] env
+  let dir := env / ".lake" / "build" / "asm_extern" / "image" / "exe" / "asm_external" / exe
   let image ← match Json.parse (← IO.FS.readFile (dir / "image.json")) with
     | .ok j => pure j
     | .error e => throw s!"cannot read the image record: {e}"
@@ -282,7 +320,7 @@ def driver (fixture : Bool) (base : String) (solution? : Option System.FilePath)
     throw s!"the image is not image-checked: {image.getObjVal? "status" |>.toOption}"
   let some (.arr routines) := (image.getObjVal? "routines").toOption
     | throw "the image record lists no routines"
-  IO.print (← run (dir / "elf" / "challenge_main").toString #[] env)
+  IO.print (← run (dir / "elf" / exe).toString #[] env)
   let some (.arr infos) := (Json.parse (← IO.FS.readFile report)).toOption
     | throw "cannot read the inspection report"
   IO.println "check: report"
@@ -304,13 +342,15 @@ def driver (fixture : Bool) (base : String) (solution? : Option System.FilePath)
       {if outside.isEmpty then "none" else ", ".intercalate outside}"
   IO.println "check: passed"
 
-def usage : String := "usage: lake exe check [--fixture] [--base REV] [--solution DIR]"
+def usage : String :=
+  "usage: lake exe check [--fixture] [--base REV] [--solution DIR] [--tier rsqrt|cbrt]"
 
 def main (args : List String) : IO UInt32 := do
   let mut fixture := false
   let mut base := "HEAD"
   let mut solution := none
   let mut inspectTo := none
+  let mut named : List Tier := []
   let mut rest := args
   while !rest.isEmpty do
     match rest with
@@ -318,10 +358,16 @@ def main (args : List String) : IO UInt32 := do
     | "--base" :: b :: r => base := b; rest := r
     | "--solution" :: d :: r => solution := some (System.FilePath.mk d); rest := r
     | "--inspect" :: f :: r => inspectTo := some (System.FilePath.mk f); rest := r
+    | "--tier" :: t :: r =>
+      let some t := Tier.ofString? t | IO.eprintln usage; return 2
+      named := named ++ [t]
+      rest := r
     | _ => IO.eprintln usage; return 2
+  -- Both tiers, in their order, unless `--tier` names some.
+  let tiers := Tier.all.filter fun t => named.isEmpty || named.contains t
   let result ← match inspectTo with
-    | some report => (inspect fixture report).run
-    | none => (driver fixture base solution).run
+    | some report => (inspect fixture tiers report).run
+    | none => (driver fixture base solution tiers).run
   match result with
   | .ok () => return 0
   | .error e => IO.eprintln s!"check: FAILED: {e}"; return 1

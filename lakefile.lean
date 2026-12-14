@@ -1201,22 +1201,43 @@ input_dir siphash_sources where
 
 The frozen contract definitions are the library `Challenge`. The setup files
 `Challenge/RSqrt/Fast.lean` and `Challenge/Cbrt/Exact.lean` do not build until they are solved, so
-they are the separate library `ChallengeSolution`, which is not a default target; `lake exe check`
-builds it, with the executable `challenge_main` that calls both routines. -/
+they are not default targets: each is a library of its own, `ChallengeRSqrt` and `ChallengeCbrt`,
+with the executable that calls its routine only (`challenge_main_rsqrt`, `challenge_main_cbrt`),
+so that one tier builds while the other is unsolved. `ChallengeSolution` holds `challenge_main`,
+which calls both. `lake exe check` builds them. -/
 
 @[default_target] lean_lib Challenge where
   -- Explicit modules, so that the setup files are not part of this library.
-  roots := #[`Challenge.Contract]
-  globs := #[.one `Challenge, .one `Challenge.Value, .one `Challenge.Round, .one `Challenge.Contract]
+  roots := #[`Challenge.Contract, `Challenge.Probe]
+  globs := #[.one `Challenge, .one `Challenge.Value, .one `Challenge.Round, .one `Challenge.Contract,
+    .one `Challenge.Probe]
+
+lean_lib ChallengeRSqrt where
+  roots := #[`Challenge.RSqrt.Fast, `Challenge.MainRSqrt]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib ChallengeCbrt where
+  roots := #[`Challenge.Cbrt.Exact, `Challenge.MainCbrt]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
 lean_lib ChallengeSolution where
-  roots := #[`Challenge.RSqrt.Fast, `Challenge.Cbrt.Exact, `Challenge.Main]
+  roots := #[`Challenge.Main]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
 /-- An executable that calls both routines: the linked-image check runs on it. -/
 lean_exe challenge_main where
   root := `Challenge.Main
+
+/-- An executable that calls `rsqrt` only, for `lake exe check --tier rsqrt`. -/
+lean_exe challenge_main_rsqrt where
+  root := `Challenge.MainRSqrt
+
+/-- An executable that calls `cbrt` only, for `lake exe check --tier cbrt`. -/
+lean_exe challenge_main_cbrt where
+  root := `Challenge.MainCbrt
 
 /-- `lake exe check`: the checker of example 3 (`Challenge/Check.lean`). -/
 lean_exe check where

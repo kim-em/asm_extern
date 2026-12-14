@@ -99,8 +99,13 @@ is given in nanoseconds only.
 In a clean clone of the tagged commit, with the agent's two solution files in `DIR`:
 
 ```
-lake exe check --base TAG --solution DIR
+lake exe check --base TAG --solution DIR [--tier rsqrt|cbrt]
 ```
+
+A run that solves one tier is checked with `--tier` naming it: only that solution file is copied
+and checked, and the other setup file, with its `sorry`s, is not built. The checker's frozen
+contracts are those of `TAG`; to check a run with a later checker, `--base` names the later commit,
+whose setup files must state the same theorems.
 
 then the agent's routine is measured and validated as above, from the same fresh environment
 (`.lake/check/`): `Challenge/bench/run.sh cbrt --cpu N` (and `--dump FILE` for the
