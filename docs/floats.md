@@ -7,7 +7,7 @@ Status: design gate for milestone 5 (PLAN.md, *Process → Design gates*). It ex
 routines, their statement, certificate and checks are untouched. Scope: **`Float32` only**.
 `Float` (binary64) is designed for (§3.3) but not implemented. Snippets marked **[elaborated]**
 were type-checked against Lean `v4.37.0-rc2` and the pinned Kraken (`kim-em/kraken`
-`combined/asm-external-m5` @ `232d7afc9`: AeneasVerif/kraken#359, #360, #361 and the SSE scalar
+`combined/asm-external` @ `26491e4ee`: AeneasVerif/kraken#359, #360, #361 and the SSE scalar
 branch, with hardwarefloat at `6e4f0bc`). Unmarked snippets are specifications that PR 5b implements.
 
 ## 1. What changes
@@ -453,5 +453,5 @@ Hardening ideas that milestone 5 does not chase are recorded in S§15 (*Mileston
 - **5b.** Everything above: `ABI/Float.lean`, `ABI/Float32Bits.lean`, `FloatProfile`
   (subset, access rows, first return), `CertifiedFloat` and the layout, the attribute and freeze
   changes, the emitter, object check, reader, image check and replay, the fixtures of §9, the README
-  trusted-base table, STATUS. The dependency bump (Kraken at `combined/asm-external-m5`) is its
+  trusted-base table, STATUS. The dependency bump (Kraken at `combined/asm-external`) is its
   own PR (#20).
