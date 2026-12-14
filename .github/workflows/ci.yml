@@ -114,28 +114,6 @@ jobs:
           git diff --exit-code examples/SipHash/siphash13.s
       # ---- end of example 2 -------------------------------------------------------------------
 
-      # ---- Example 3: the challenge (Challenge/README.md) --------------------------------------
-      # The setup files fail with exactly the expected messages (the attribute rejects a spec that
-      # is not proved); the checker accepts the completed fixture of tests/challenge/ in a fresh
-      # environment (.lake/check/), linked-image check included; and the benchmark runs on it.
-      - name: "Example 3: setup files"
-        run: tests/challenge/setup.sh
-
-      - name: "Example 3: the checker on the completed fixture"
-        run: lake exe check --fixture
-
-      # One tier at a time: the other setup file is left unsolved and is not built.
-      - name: "Example 3: the checker on each tier of the completed fixture"
-        run: |
-          lake exe check --fixture --tier rsqrt
-          lake exe check --fixture --tier cbrt
-
-      - name: "Example 3: the benchmark on the completed fixture"
-        working-directory: .lake/check
-        run: |
-          Challenge/bench/run.sh rsqrt --cpu 1
-          Challenge/bench/run.sh cbrt --cpu 1
-      # ---- end of example 3 -------------------------------------------------------------------
 
       # The `USize` routines of the checked test executable (docs/soundness.md §13): retained in
       # the image, and a caller prototype over `uint64_t` rather than `size_t` is rejected.
@@ -285,10 +263,11 @@ jobs:
           test -f _out/html-multi/index.html
   # ---- End of the manual job. ----
 
-  # ---- The Mathlib package (mathlib/): its own job, so that the build job never needs Mathlib. ----
-  # Mathlib's build comes from its cache (`lake exe cache get`). The package's own modules build with
-  # `warningAsError`, and `MathlibFloat` with Mathlib's style linters; only warnings inside Kraken's
-  # sources are allowed.
+  # ---- The Mathlib package (mathlib/) and example 3 (Challenge/, which requires it): their own job,
+  # so that the build job never needs Mathlib. ----
+  # Mathlib's build comes from its cache (`lake exe cache get`), in `mathlib/.lake/packages`, which
+  # the package of example 3 shares. The packages' own modules build with `warningAsError`, and
+  # `MathlibFloat` with Mathlib's style linters; only warnings inside Kraken's sources are allowed.
   mathlib:
     runs-on: ubuntu-24.04
     steps:
@@ -299,6 +278,13 @@ jobs:
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
             | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # The `asm_extern` facets of example 3 need LLVM 15, as in the build job.
+      - name: Install LLVM 15
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm-15
+          echo "/usr/lib/llvm-15/bin" >> "$GITHUB_PATH"
 
       - name: Get the Mathlib cache
         working-directory: mathlib
@@ -318,9 +304,45 @@ jobs:
         working-directory: mathlib
         run: lake env lean scripts/Lint.lean
 
-      # The drafts of the setup files over the reals (docs/example3-real/) fail exactly as the
-      # setup files in use do.
-      - name: Draft setup files over the reals
-        working-directory: mathlib
-        run: scripts/drafts.sh
+      # ---- Example 3: the challenge (Challenge/README.md) --------------------------------------
+      - name: "Example 3: build the package"
+        working-directory: Challenge
+        run: |
+          lake build 2>&1 | tee build.log
+          if grep -E '^warning:' build.log | grep -vE '^warning: Kraken/'; then
+            echo "::error::unexpected warnings in the build of example 3"
+            exit 1
+          fi
+
+      # The contracts load together with all of Mathlib (no name is defined twice).
+      - name: "Example 3: the contracts with all of Mathlib"
+        working-directory: Challenge
+        run: lake env lean ../tests/challenge/WithMathlib.lean
+
+      # The setup files fail with exactly the expected messages (the attribute rejects a spec that
+      # is not proved), and so do those of the other form of the contracts, kept in docs/.
+      - name: "Example 3: setup files"
+        run: |
+          tests/challenge/setup.sh
+          tests/challenge/other-form.sh
+
+      # The checker accepts the completed fixture of tests/challenge/ in a fresh environment
+      # (.lake/check/), linked-image check included; and the benchmark runs on it.
+      - name: "Example 3: the checker on the completed fixture"
+        working-directory: Challenge
+        run: lake exe check --fixture
+
+      # One tier at a time: the other setup file is left unsolved and is not built.
+      - name: "Example 3: the checker on each tier of the completed fixture"
+        working-directory: Challenge
+        run: |
+          lake exe check --fixture --tier rsqrt
+          lake exe check --fixture --tier cbrt
+
+      - name: "Example 3: the benchmark on the completed fixture"
+        working-directory: .lake/check
+        run: |
+          Challenge/bench/run.sh rsqrt --cpu 1
+          Challenge/bench/run.sh cbrt --cpu 1
+      # ---- end of example 3 -------------------------------------------------------------------
   # ---- End of the Mathlib job. ----

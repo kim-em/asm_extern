@@ -3,21 +3,32 @@
 These are the files of example 3: an inverse square root and a correctly rounded cube root, each to
 be written in x86-64 assembly behind `@[asm_extern]` and proved.
 
+This directory is also a Lake package (`lakefile.lean`): example 3 needs Mathlib, which the
+`asm_external` library does not require, so everything here is built by running `lake` in this
+directory. The package requires `asm_external` (`..`) and the Mathlib package `asm_external_mathlib`
+(`../mathlib`), and shares the latter's dependency checkouts, `../mathlib/.lake/packages`. Its
+modules are named after their files from the repository's root, so `Challenge.RSqrt.Fast` is
+`Challenge/RSqrt/Fast.lean`.
+
 | File | What it is |
 |---|---|
+| [`ContractReal.lean`](ContractReal.lean) | the contracts over the reals: `ChallengeReal.ieeeCbrt`, the correctly rounded cube root, and `ChallengeReal.Accurate`; their equivalence with the rational forms |
 | [`Value.lean`](Value.lean) | the bit fields of a `Float32`; `Float32.toRat?`, its exact value; `Float32.isFiniteBits`; `Float32.isPositiveNormal` |
 | [`Round.lean`](Round.lean) | `roundNearestEvenCut`: a real number, given by its rational cuts, rounded to nearest binary32 with ties to even |
-| [`Contract.lean`](Contract.lean) | `ieeeCbrt`, the correctly rounded cube root; `Accurate`; `Frugal` |
+| [`Contract.lean`](Contract.lean) | the contracts in exact rational arithmetic: `ieeeCbrt` and `Accurate`; and `Frugal` |
+| [`Bridge.lean`](Bridge.lean) | the rational definitions agree with `Float32.toReal` and `Real.toNearestFloat32` (`../mathlib/MathlibFloat`) |
 | [`RSqrt/Fast.lean`](RSqrt/Fast.lean) | the setup file of the inverse square root |
 | [`Cbrt/Exact.lean`](Cbrt/Exact.lean) | the setup file of the cube root |
 | [`Main.lean`](Main.lean) | an executable that calls both routines, for the linked-image check; [`MainRSqrt.lean`](MainRSqrt.lean) and [`MainCbrt.lean`](MainCbrt.lean) call one, for a single tier; [`Probe.lean`](Probe.lean) compares a routine with its prototype |
 | [`Check.lean`](Check.lean) | the checker, `lake exe check` |
 | [`bench/`](bench/bench.c) | the benchmark, `bench/run.sh cbrt` or `bench/run.sh rsqrt` |
 
-`Value.lean`, `Round.lean` and `Contract.lean` are the frozen definitions, owned by the checker. A
-solution must not change them; the checker uses its own copies. They are stated in exact rational
-arithmetic, without Mathlib: every finite binary32 is a rational number. A later version restates
-them with real numbers. Each ends with sanity checks on concrete encodings, proved by `decide`.
+The contracts are frozen definitions, owned by the checker. A solution must not change them; the
+checker uses its own copies. They exist in two equivalent forms: over the reals, with Mathlib
+(`ChallengeReal`), and in exact rational arithmetic (`Challenge`), since every finite binary32 is a
+rational number. The setup files state one of them, the form named by `Challenge.Check.form`; the
+setup files of the other form are kept in `docs/example3-real/` or `docs/example3-rational/` for
+comparison. Each contract file ends with sanity checks on concrete values.
 
 The setup files do not build until every `sorry` is filled in, so they are not part of the default
 `lake build`: `lake build Challenge.RSqrt.Fast` and `lake build Challenge.Cbrt.Exact` build them.

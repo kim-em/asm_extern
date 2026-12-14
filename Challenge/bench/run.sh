@@ -8,11 +8,12 @@
 #   Challenge/bench/run.sh cbrt|rsqrt [--dist finite|positive] [--cpu N] [--ghz F] [--dump FILE]
 #
 # It builds the routine's module with its object-checked aggregate (`lake build
-# Challenge.Cbrt.Exact:asm_extern.o`, or `Challenge.RSqrt.Fast`), compiles the benchmark with
-# `cc -O2 -std=c11`, links it with the aggregate, and runs it with the given options. The default
-# distribution is `finite` for `cbrt` and `positive` for `rsqrt`.
+# Challenge.Cbrt.Exact:asm_extern.o`, or `Challenge.RSqrt.Fast`, in the package of example 3,
+# `Challenge/`), compiles the benchmark with `cc -O2 -std=c11`, links it with the aggregate, and
+# runs it with the given options, in the current directory (so a relative `--dump FILE` is relative
+# to it). The default distribution is `finite` for `cbrt` and `positive` for `rsqrt`.
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+pkg="$(cd "$(dirname "$0")/.." && pwd)"
 case "${1:-}" in
   cbrt) module=Challenge.Cbrt.Exact; dist=finite ;;
   rsqrt) module=Challenge.RSqrt.Fast; dist=positive ;;
@@ -20,10 +21,10 @@ case "${1:-}" in
 esac
 routine="$1"
 shift
-lake build "$module:asm_extern.o" > /dev/null
-agg=".lake/build/asm_extern/$module/asm_extern.o"
+(cd "$pkg" && lake build "$module:asm_extern.o" > /dev/null)
+agg="$pkg/.lake/build/asm_extern/$module/asm_extern.o"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 cc -O2 -std=c11 -Wall -Werror -DROUTINE="asm_extern_$routine" -o "$out/bench" \
-  Challenge/bench/bench.c "$agg"
+  "$pkg/bench/bench.c" "$agg"
 "$out/bench" --dist "$dist" "$@"

@@ -12,8 +12,8 @@ import Kraken.X64.Parser
 /-! # The completed fixture for `Challenge/RSqrt/Fast.lean` (not a solution)
 
 `rsqrt` returns `1` on every input. It is proved against `ChallengeFixture.AccurateRelaxed`
-instead of `Accurate`, and `Frugal` is proved as stated. `lake exe check --fixture` copies this
-file to `Challenge/RSqrt/Fast.lean` and checks it. -/
+instead of `Accurate`, and `Frugal` is proved as stated. With the rational form in use,
+`lake exe check --fixture` copies this file to `Challenge/RSqrt/Fast.lean` and checks it. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExternal AsmExternal.FloatStep Challenge ChallengeFixture
 

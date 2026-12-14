@@ -5,6 +5,7 @@ Authors: Kim Morrison
 -/
 import AsmExternal
 import Challenge.Contract
+import Challenge.ContractReal
 import ChallengeFixture
 import Kraken.Tactics
 import Kraken.X64.Parser
@@ -12,8 +13,9 @@ import Kraken.X64.Parser
 /-! # The completed fixture for `Challenge/Cbrt/Exact.lean` (not a solution)
 
 `cbrt` returns its argument (with NaN canonical), so it is correct only on `±0`, `±∞` and NaN. It
-is proved against `ChallengeFixture.CbrtRelaxed` instead of `∀ x, cbrt x = ieeeCbrt x`.
-`lake exe check --fixture` copies this file to `Challenge/Cbrt/Exact.lean` and checks it. -/
+is proved against `ChallengeFixture.CbrtRelaxedReal` instead of `∀ x, cbrt x = ieeeCbrt x`.
+With the real form in use, `lake exe check --fixture` copies this file to
+`Challenge/Cbrt/Exact.lean` and checks it. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExternal AsmExternal.FloatStep Challenge ChallengeFixture
 
@@ -68,13 +70,12 @@ theorem cbrt_spec : AsmExternal.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype 
         simp only [hn, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true]
       all_goals first
         | decide
-        | rfl
         | (generalize b &&& 2147483647#32 = a at h hn; bv_omega))
 
 @[asm_extern cbrt_spec] def cbrt := cbrt_prototype
 
-theorem cbrt_correct : CbrtRelaxed cbrt := by
+theorem cbrt_correct : CbrtRelaxedReal cbrt := by
   intro x hx
-  show x = ieeeCbrt x
-  unfold ieeeCbrt
+  show x = ChallengeReal.ieeeCbrt x
+  unfold ChallengeReal.ieeeCbrt
   rcases hx with h | h <;> simp [h]

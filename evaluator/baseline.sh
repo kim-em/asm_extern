@@ -34,10 +34,10 @@ echo "baseline: $("$CC" --version | head -n 1), flags ${CFLAGS[*]}"
 "$CC" "${BENCH_CFLAGS[@]}" -DROUTINE=cr_cbrtf -o "$work/bench" Challenge/bench/bench.c \
   "$work/cbrtf.o"
 
-lake build Challenge > /dev/null
+(cd Challenge && lake build Challenge > /dev/null)
 for dist in finite positive; do
   "$work/bench" --dist "$dist" --dump "$work/$dist.dump" "$@" > /dev/null
-  lake env lean --run evaluator/Oracle.lean cbrt "$work/$dist.dump"
+  (cd Challenge && lake env lean --run ../evaluator/Oracle.lean cbrt "$work/$dist.dump")
 done
 # Five runs; the result is the median of their medians.
 for i in 1 2 3 4 5; do

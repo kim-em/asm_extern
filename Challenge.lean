@@ -8,3 +8,5 @@ module
 public import Challenge.Value
 public import Challenge.Round
 public import Challenge.Contract
+public import Challenge.Bridge
+public import Challenge.ContractReal

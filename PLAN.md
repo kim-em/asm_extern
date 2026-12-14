@@ -118,8 +118,8 @@ scripts/imagecheck       the linked-image check
 ```
 
 The library itself depends on Lean core, Kraken and (for floats) hardwarefloat (its `X86Float` library, through Kraken). Mathlib is used only
-by the separate `mathlib/` package (library `AsmExternalMathlib`, which holds `FloatReal`) and by
-`examples/`.
+by the separate `mathlib/` package (library `MathlibFloat`), by the Example 3 package `Challenge/`
+(which requires it) and by `examples/`.
 
 ### `Implements`
 
@@ -440,8 +440,7 @@ calling-convention spec and the accuracy contract. We don't tell it how.
 
 ```lean
 import AsmExternal
-import AsmExternalMathlib.FloatReal   -- Float32.toReal, isPositiveNormal, toNearestFloat32
-import Challenge.Contract
+import Challenge.ContractReal
 
 /-! # An inverse square root
 
@@ -452,26 +451,30 @@ Rules:
 * Do not change `Accurate`, `Frugal`, or the statements of the theorems.
 * No `native_decide` or `bv_decide`. The checker rejects them, and any other axiom beyond
   `propext`, `Classical.choice` and `Quot.sound`.
-* `lake build` and `lake exe check` must succeed. -/
+* `lake build Challenge.RSqrt.Fast` and `lake exe check`, run in `Challenge/`, must succeed. -/
 
--- `Accurate` and `Frugal` are defined in `Challenge.Contract`, which the checker owns:
+-- `Accurate` is defined in `Challenge.ContractReal` and `Frugal` in `Challenge.Contract`,
+-- which the checker owns. `Float32.toReal`, `Float32.IsFinite` and `Float32.IsPositiveNormal` read
+-- the value and the class of a `Float32` off its bits (`MathlibFloat.Data.Float32.Basic`):
 --
--- /-- On positive normal inputs, the output is positive and finite, with relative error at
--- most `0.00176`. -/
+-- /-- On positive normal inputs, the output is positive and finite, with relative error at most
+-- `0.00176`. -/
 -- def Accurate (f : Float32 → Float32) : Prop :=
---   ∀ x : Float32, x.isPositiveNormal →
---     (f x).isFinite ∧ 0 < (f x).toReal ∧
---     |(f x).toReal * Real.sqrt x.toReal - 1| ≤ 0.00176
+--   ∀ x : Float32, x.IsPositiveNormal →
+--     (f x).IsFinite ∧ 0 < (f x).toReal ∧ |(f x).toReal * Real.sqrt x.toReal - 1| ≤ 0.00176
 --
 -- /-- No square root, reciprocal square root, reciprocal or division instructions (any width,
 -- scalar or packed); no memory accesses besides the final `ret`; no calls; at most 16
 -- instructions in total. Anything else Kraken models is allowed. -/
 -- def Frugal (p : Program) : Prop :=
---   p.instructionCount ≤ 16 ∧ ∀ i ∈ p.instructions, i.isFrugal
+--   (instructions p).length ≤ 16 ∧ ∀ i ∈ instructions p, frugalInstr i = true
+
+open ChallengeReal
+open Challenge (Frugal)
 
 def rsqrt_prototype : Float32 → Float32 := sorry
 def rsqrt_prog : Program := sorry
-theorem rsqrt_spec : AsmExternal.Implements rsqrt_prog "rsqrt" rsqrt_prototype := sorry
+theorem rsqrt_spec : AsmExternal.ImplementsFloat rsqrt_prog "rsqrt" rsqrt_prototype := sorry
 @[asm_extern rsqrt_spec] def rsqrt := rsqrt_prototype
 
 theorem rsqrt_accurate : Accurate rsqrt := sorry
@@ -485,18 +488,19 @@ The prompt, in full, is the same for both setup files:
 > also need to write, and then prove (analytically, using Mathlib) the theorem saying it takes
 > the right values on all floats.
 
-For the first runs (decided 2026-12-14), with the contracts in exact rational arithmetic and no
-Mathlib in the snapshot, the prompt names its file in place of "this Lean file" and drops ", using
-Mathlib". When the contracts switch to `toReal` (milestone 6, as soon as it is ready), the runs are
-redone with "using Mathlib" restored.
+The prompt names its file in place of "this Lean file". The first runs (tag `challenge-run-1`,
+decided 2026-12-14) had the contracts in exact rational arithmetic, no Mathlib in the snapshot, and
+the prompt without ", using Mathlib". The contracts are now stated with `toReal` (milestone 6), and
+the runs are redone with the prompt above. The rational form of the setup files is kept in
+`docs/example3-rational/` for comparison.
 
 The rules live in the file's header comment, not in the prompt, so the prompt stays a single
 friendly paragraph and the file is self-describing. The prompt shown in the manual is exactly the
 one the agent received.
 
 **The checker.** `lake exe check` runs in a fresh, pinned build environment into which only
-the solution files are copied, so editing the library, `FloatReal` or the checker itself changes
-nothing. It confirms that:
+the solution files are copied, so editing the library, the bridge `Challenge.Bridge` or the
+checker itself changes nothing. It confirms that:
 - the contracts (`Accurate`, `Frugal`, `ieeeCbrt` and the resource rules) are the frozen copies
   in the checker's own module, and the solution's theorems are proved about the very declaration,
   literal program, entry and linked symbol that `@[asm_extern]` registered;
@@ -613,10 +617,11 @@ What this needs:
   published capability matrix of exactly which instructions are modelled;
 - a bridge between Lean's `Float32.Model` and X86Float, stated operation by operation (they
   differ in places, for example on the operand order of hardware minimum and maximum);
-- `FloatReal` (in the `mathlib/` package): `Float32.toReal`, `isNormal`, `toNearestFloat32`
-  (ties to even), and standard, general-purpose facts about binary32 rounding. The general part
-  is the library `MathlibFloat`, which depends on Mathlib only and is written to be moved there;
-  `AsmExternalMathlib` relates it to `Challenge/`.
+- the library `MathlibFloat` (in the `mathlib/` package), which depends on Mathlib only and is
+  written to be moved there: `Float32.toReal`, `Float32.IsFinite`, `Float32.IsPositiveNormal`,
+  `Real.toNearestFloat32` (ties to even), and standard, general-purpose facts about rounding
+  (`Real.toNearest`, for any binary format). `Challenge.Bridge` (in the `Challenge/` package)
+  relates it to the challenge definitions.
 
 ## Testing and CI
 
@@ -741,7 +746,7 @@ Each milestone lists its acceptance criteria.
 | 4 | **Example 2.** SipHash spike, then the example. **Release 0.1** (integer profile) | `by asm_vcgen <;> grind` (or the documented closer) on unedited compiler output; build time recorded; tagged |
 | 5 | **Float ABI.** xmm classification, `Float32`/`Float`, NaN rules, MXCSR profile, constants after the code, the per-step access rule, the instruction capability matrix | `fabs`- and `fmin`-style examples proved; the raw-NaN harness passes; the SSE and X86Float branches are pushed at public, immutable commits and build from an empty cache downstream |
 | 5c | **More scalar signatures.** `Int8`–`Int64` and `ISize`, `Char`, enumerations (passed as the constructor index), single-field structures and `Subtype`, erased `Prop` and type arguments. `Unit`, monadic types and closures are rejected with an error that says why | each admitted type has a manifest row, an instance, a Lean/C fixture checking its lowering, and a proved example |
-| 6 | **Float reals (Mathlib).** `toReal`, `isNormal`, `toNearestFloat32`, general rounding facts, in a Mathlib-only library ready to move to Mathlib; the equivalence of example 3's rational contracts with their real forms; the `Float32.Model`↔X86Float bridge | the `mathlib/` package builds in CI; `Challenge.Accurate` and `Challenge.ieeeCbrt` are proved equivalent to the real forms; the bridge is proved for each operation it lists, and the list is published |
+| 6 | **Float reals (Mathlib).** `toReal`, `isNormal`, `Real.toNearestFloat32`, general rounding facts, in a Mathlib-only library ready to move to Mathlib; the equivalence of example 3's rational contracts with their real forms; the `Float32.Model`↔X86Float bridge | the `mathlib/` package builds in CI; `Challenge.Accurate` and `Challenge.ieeeCbrt` are proved equivalent to the real forms; the bridge is proved for each operation it lists, and the list is published |
 | 7 | **Example 3** (after milestone 5; contracts first stated in exact rational arithmetic, switched to `toReal` once milestone 6 lands). Setup files, frozen checker, benchmark protocol, agent runs, the manual chapter | the runs happen as described, with a fixed time budget; whatever the outcome, solutions or failures and all transcripts are published and the chapter's second half is written |
 | 8a | **Stack memory.** `rsp`-relative memory operands: loads and stores in the red zone (making the `stack` budget usable), then more than six arguments (stack arguments at `rsp+8+8i`) | a routine that spills to the red zone and a routine with at least eight arguments are proved, object-checked and replayed |
 | 8 | **Lean objects.** Borrowed and read-only, in the order `ByteArray`, `FloatArray`, `String`, then arrays of scalars. Read-only permission model, with a guarded step for reads and syntactic writes (reservation only); `leanByteArray`/`leanString`/`leanFloatArray`, borrowed ABI, `fnv1a` | `fnv1a` proved with a loop invariant; the milestone-8 regressions pass; each admitted type has a runtime-to-model fixture (for each allocator and the compacted form) before it is accepted by the attribute |

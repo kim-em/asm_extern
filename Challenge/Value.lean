@@ -36,7 +36,7 @@ end Challenge
 namespace Float32
 
 /-- The sign bit (bit 31) of `x.toBits`. -/
-def signBit (x : Float32) : Bool :=
+def signField (x : Float32) : Bool :=
   decide (2 ^ 31 ≤ x.toBits.toNat)
 
 /-- The exponent field (bits 23 to 30) of `x.toBits`. -/
@@ -55,7 +55,7 @@ def isFiniteBits (x : Float32) : Bool :=
 /-- `x` is a positive normal number: the sign bit is clear and the exponent field is neither 0
 nor 255. -/
 def isPositiveNormal (x : Float32) : Bool :=
-  !x.signBit && x.expField != 0 && x.expField != 255
+  !x.signField && x.expField != 0 && x.expField != 255
 
 /-- The exact value of `x`, if it is finite: `none` for the infinities and NaN, and both zeros
 have value `0`. -/
@@ -63,7 +63,7 @@ def toRat? (x : Float32) : Option Rat :=
   if x.expField = 255 then none
   else
     let v := Challenge.finiteValue x.expField x.fracField
-    some (if x.signBit then -v else v)
+    some (if x.signField then -v else v)
 
 /-! ## Basic facts -/
 

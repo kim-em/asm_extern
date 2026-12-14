@@ -13,13 +13,13 @@ public import Challenge.Round
 /-! # `Float32` over the reals, and example 3's exact rational definitions
 
 The library `MathlibFloat` (which depends on Mathlib only) gives `Float32.toReal`,
-`Float32.IsFinite`, `Float32.IsPositiveNormal` and `toNearestFloat32`. This file proves that they
-agree with the exact rational definitions of `Challenge.Value` and `Challenge.Round`:
+`Float32.IsFinite`, `Float32.IsPositiveNormal` and `Real.toNearestFloat32`. This file proves that
+they agree with the exact rational definitions of `Challenge.Value` and `Challenge.Round`:
 * `Float32.toRat?_eq_some_iff`: `x.toRat? = some v` iff `x` is finite with `x.toReal = v`;
 * `Float32.isPositiveNormal_eq_true_iff`, `Float32.isFiniteBits_eq_true_iff`: the Boolean
   classifications agree with the propositions;
 * `Challenge.roundNearestEvenCut_eq`: `roundNearestEvenCut` of the cuts of a real `r` is
-  `toNearestFloat32 r`; in particular `Challenge.roundRat_eq`.
+  `r.toNearestFloat32`; in particular `Challenge.roundRat_eq`.
 -/
 
 @[expose] public section
@@ -61,10 +61,10 @@ theorem expField_eq (x : Float32) : x.expField = Format.binary32.biasedExp x.toB
 theorem fracField_eq (x : Float32) : x.fracField = Format.binary32.trailingSig x.toBits.toNat :=
   rfl
 
-theorem signBit_eq_true_iff (x : Float32) :
-    x.signBit = true ↔ Format.binary32.sign x.toBits.toNat = 1 := by
+theorem signField_eq_true_iff (x : Float32) :
+    x.signField = true ↔ Format.binary32.sign x.toBits.toNat = 1 := by
   have := x.toBits.toNat_lt
-  simp only [signBit, decide_eq_true_eq, Format.sign]
+  simp only [signField, decide_eq_true_eq, Format.sign]
   norm_num
   omega
 
@@ -76,7 +76,7 @@ theorem isPositiveNormal_eq_true_iff (x : Float32) :
   have := Format.sign_le_one (F := Format.binary32) x.toBits.toNat
   simp only [isPositiveNormal, Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne, ne_eq,
     IsPositiveNormal, Format.IsNormal, ← expField_eq]
-  rw [← Bool.not_eq_true, signBit_eq_true_iff]
+  rw [← Bool.not_eq_true, signField_eq_true_iff]
   norm_num
   omega
 
@@ -86,17 +86,18 @@ theorem toRat?_eq_some_iff (x : Float32) (v : ℚ) :
   have hf : x.IsFinite ↔ ¬ x.expField = 255 := by
     simp [IsFinite, Format.IsFinite, expField_eq]
   have hval : ∀ hfin : x.IsFinite, x.toReal =
-      ((if x.signBit then -Challenge.finiteValue x.expField x.fracField else
+      ((if x.signField then -Challenge.finiteValue x.expField x.fracField else
         Challenge.finiteValue x.expField x.fracField : ℚ) : ℝ) := by
     intro hfin
     rw [expField_eq, fracField_eq]
-    by_cases hs : x.signBit = true
-    · rw [toReal, Format.toReal_of_sign_eq_one hfin ((signBit_eq_true_iff x).1 hs), ite_eq_left hs]
+    by_cases hs : x.signField = true
+    · rw [toReal, Format.toReal_of_sign_eq_one hfin ((signField_eq_true_iff x).1 hs),
+        ite_eq_left hs]
       push_cast
       rw [Challenge.finiteValue_eq_absValue]
     · have : Format.binary32.sign x.toBits.toNat = 0 := by
         have := Format.sign_le_one (F := Format.binary32) x.toBits.toNat
-        rw [signBit_eq_true_iff] at hs
+        rw [signField_eq_true_iff] at hs
         omega
       rw [toReal, Format.toReal_of_sign_eq_zero hfin this, ite_eq_right hs,
         Challenge.finiteValue_eq_absValue]
@@ -159,10 +160,10 @@ theorem lastNotAbove_spec {r : ℝ} (above : ℚ → Prop) [DecidablePred above]
 
 theorem infEncoding_eq : infEncoding = Format.binary32.infEnc := rfl
 
-/-- `roundNonneg` of the cuts of `r ≥ 0` is `roundNearestEvenAbs r`. -/
+/-- `roundNonneg` of the cuts of `r ≥ 0` is `r.toNearestAbs Format.binary32`. -/
 theorem roundNonneg_eq {r : ℝ} (hr : 0 ≤ r) (below above : ℚ → Prop) [DecidablePred below]
     [DecidablePred above] (hb : ∀ q, below q ↔ (q : ℝ) < r) (ha : ∀ q, above q ↔ r < q) :
-    roundNonneg below above = Format.binary32.roundNearestEvenAbs r := by
+    roundNonneg below above = Real.toNearestAbs Format.binary32 r := by
   have h31 : infEncoding < 2 ^ 31 := by decide
   obtain ⟨h₁, h₂, h₃⟩ := lastNotAbove_spec above ha 32 0 infEncoding
     (by simpa [encodingValue, finiteValue] using hr) (by decide) le_rfl (by omega) (by decide)
@@ -174,16 +175,16 @@ theorem roundNonneg_eq {r : ℝ} (hr : 0 ≤ r) (below above : ℚ → Prop) [De
       rw [not_le, ← encodingValue_eq_absValue (by omega)]
       exact h₃ n hn (by omega)
   have hk' : Format.binary32.floorEnc r < infEncoding := Format.floorEnc_lt_infEnc r
-  simp only [roundNonneg, hk, hb, ha, Format.roundNearestEvenAbs]
+  simp only [roundNonneg, hk, hb, ha, Real.toNearestAbs]
   push_cast
   rw [encodingValue_eq_absValue (by omega), encodingValue_eq_absValue (by omega)]
   simp only [Nat.even_iff]
 
-/-- `roundNearestEvenCut` of the cuts of a real `r` is `toNearestFloat32 r`. -/
+/-- `roundNearestEvenCut` of the cuts of a real `r` is `r.toNearestFloat32`. -/
 theorem roundNearestEvenCut_eq {r : ℝ} (below above : ℚ → Prop) [DecidablePred below]
     [DecidablePred above] (hb : ∀ q, below q ↔ (q : ℝ) < r) (ha : ∀ q, above q ↔ r < q) :
-    roundNearestEvenCut below above = toNearestFloat32 r := by
-  rw [roundNearestEvenCut, toNearestFloat32, Format.roundNearestEven]
+    roundNearestEvenCut below above = Real.toNearestFloat32 r := by
+  rw [roundNearestEvenCut, Real.toNearestFloat32, Real.toNearest]
   split_ifs with h₁ h₂ h₂
   · rw [roundNonneg_eq (r := -r) (by linarith) _ _
       (fun q => by rw [ha]; push_cast; constructor <;> intro <;> linarith)
@@ -193,8 +194,8 @@ theorem roundNearestEvenCut_eq {r : ℝ} (below above : ℚ → Prop) [Decidable
   · rw [ha] at h₁; push_cast at h₁; exact absurd h₂ h₁
   · rw [roundNonneg_eq (not_lt.1 h₂) _ _ hb ha]
 
-/-- `roundRat q` is `toNearestFloat32 q`. -/
-theorem roundRat_eq (q : ℚ) : roundRat q = toNearestFloat32 q :=
+/-- `roundRat q` is `(q : ℝ).toNearestFloat32`. -/
+theorem roundRat_eq (q : ℚ) : roundRat q = Real.toNearestFloat32 q :=
   roundNearestEvenCut_eq _ _ (fun _ => Rat.cast_lt.symm) (fun _ => Rat.cast_lt.symm)
 
 end Challenge
