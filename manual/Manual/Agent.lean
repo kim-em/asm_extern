@@ -106,14 +106,15 @@ TODO: replace the stand-in with each solution file, pinned to the commit of its 
 
 # How the runs are done
 
- * *An offline snapshot.* Each agent works in a snapshot of a tagged commit of this repository,
-   inside a clean container with no network access. The container has the repository's Lake
-   dependencies and standard tools (an assembler, a C compiler, `objdump` and `llvm-mca`), and
-   runs on the machine type that the benchmarks use. The snapshot leaves out a fixed list of
+ * *A snapshot, with web tools disabled.* Each agent works in a snapshot of a tagged commit of
+   this repository, in a fresh directory, with its web search and web fetch tools disabled. The
+   snapshot has the repository's Lake dependencies, and the machine has standard tools (an
+   assembler, a C compiler, `objdump` and `llvm-mca`) and is the one the benchmarks run on. The
+   snapshot leaves out a fixed list of
    files, published with the results: `PLAN.md`, `STATUS.md`, `docs/`, the evaluator (the
    benchmark protocol and the reference routine) and the second half of this chapter. The
    agent may consult only the snapshot and its dependencies.
- * *A fixed time budget.* Every run gets the same amount of time, fixed before the first run.
+ * *No time limit.* Each run ends when the agent stops. We report how long each one took.
  * *Several agents.* We run several different agents, each in its own clone of the repository,
    and no agent can see another's work. We keep every transcript. All transcripts are published
    with the solutions, and runs that fail are published too.
@@ -126,8 +127,8 @@ TODO: replace the stand-in with each solution file, pinned to the commit of its 
    run, kept with the evaluator outside the agent's snapshot, and published with the results.
    It fixes the reference routine and how it is compiled, the machine and its settings, the
    inputs, the warm-up, the repetitions, the statistic and the noise threshold, and checks the
-   outputs of both routines against an exact reference. A win means a lower median for both
-   throughput and latency, by more than the noise threshold.
+   outputs of both routines against an exact reference. The target is a median of at most 3 ns
+   throughput and at most 15 ns latency.
  * *Proof and speed are reported separately.* A proved routine that is slower than the target is
    reported as a result.
 

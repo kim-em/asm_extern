@@ -545,12 +545,13 @@ the published setup files switch to the `toReal` form.
   input; here it must be proved.
 - **The target is stated in absolute numbers.** Before the runs, we measure `cr_cbrtf` under the
   benchmark protocol on the reference machine. The header comment then gives the goal as a
-  throughput and a latency in nanoseconds on that named CPU (and in cycles), to beat both. The
+  throughput and a latency in nanoseconds on that named CPU, set by us (3 ns and 15 ns), with
+  the `cr_cbrtf` figures for comparison. The
   agent's snapshot has a benchmark harness that times *its own* routine under the same protocol,
   but no baseline code, source or object.
-- **The runs are offline.** The container has the snapshot, its Lake dependencies and standard
-  tools (`as`, a C compiler, `objdump`, `llvm-mca`), runs on the reference machine type, and has
-  no network access. The chapter states this.
+- **The agents' web tools are disabled.** Each run is in a fresh snapshot directory with its Lake
+  dependencies, on the reference machine, with standard tools (`as`, a C compiler, `objdump`,
+  `llvm-mca`). The chapter states this.
 - **Speed is measured, by a protocol fixed before any run.** The protocol lives with the evaluator,
   outside the agent's snapshot, and is published with the results. It fixes the baseline's
   revision, compiler, flags and ISA level; the machine, frequency settings, pinning and rounding
@@ -778,9 +779,12 @@ Decided:
 - The challenge has two setup files. `Fast` asks for an inverse square root with relative error
   ≤ 0.00176 under `Frugal`: no square root, reciprocal or division instructions, no memory
   accesses, no calls, at most 16 instructions. `Exact` asks for a cube root correctly rounded on every
-  `Float32`, beating absolute throughput and latency targets taken from CORE-MATH's `cr_cbrtf`
-  on a reference machine. Both proofs are analytic.
-- The runs are offline, and the agent gets a benchmark for its own routine but no baseline code.
+  `Float32`, meeting absolute throughput and latency targets on a reference machine (decided
+  2026-12-14: at most 3 ns and 15 ns per call, against 4.4 ns and 14.7 ns for CORE-MATH's
+  `cr_cbrtf`). Both proofs are analytic.
+- The runs use a snapshot with the agents' web tools disabled, and no time limit (decided
+  2026-12-14, replacing a network-isolated container and a fixed budget). The agent gets a
+  benchmark for its own routine but no baseline code.
 - The agent runs in a clone of this repository, which therefore contains no hints, history included. The
   analysis of the agents' solutions is written after the runs.
 - Signatures (decided 2026-12-14): first the scalar rows of milestone 5c, then stack memory
