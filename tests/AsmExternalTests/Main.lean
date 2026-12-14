@@ -25,6 +25,7 @@ import AsmExternalTests.Float64
 import AsmExternalTests.Signatures
 import AsmExternalTests.StackMem
 import AsmExternalTests.Objects
+import Lean.Environment
 
 /-! # Runs the linked assembly and checks its results
 
@@ -41,7 +42,32 @@ def check {α : Type} [BEq α] [ToString α] (failures : IO.Ref Nat) (name : Str
     IO.eprintln s!"FAIL: {name} = {actual}, expected {expected}"
     failures.modify (· + 1)
 
-def main : IO UInt32 := do
+/-- `n` floats with pseudo-random bit patterns (NaNs and infinities among them) from the seed `x`. -/
+def randomFloats (n : Nat) (x : UInt64) : FloatArray := Id.run do
+  let mut a := FloatArray.emptyWithCapacity n
+  let mut x := x
+  for _ in [0:n] do
+    x := x ^^^ (x <<< 13)
+    x := x ^^^ (x >>> 7)
+    x := x ^^^ (x <<< 17)
+    a := a.push (Float.ofBits x)
+  return a
+
+/-- Writes `as` to `path` with Lean's compactor (`saveModuleData`, as for `.olean` files), reads
+it back (`readModuleData`) and returns the arrays as they lie in the compacted region, and whether
+the region is a memory mapping of the file. The region is never freed. -/
+unsafe def compacted (path : System.FilePath) (as : Array FloatArray) :
+    IO (Array FloatArray × Bool) := do
+  let entries : Array (Lean.Name × Array Lean.EnvExtensionEntry) :=
+    #[(`floats, as.map unsafeCast)]
+  Lean.saveModuleData path `AsmExternalTests.compacted
+    { isModule := false, imports := #[], constNames := #[], constants := #[],
+      extraConstNames := #[], entries }
+  let (d, region) ← Lean.readModuleData path
+  let some (_, es) := d.entries[0]? | throw (IO.userError "compacted: no entries")
+  return (es.map unsafeCast, region.isMemoryMapped)
+
+unsafe def main : IO UInt32 := do
   let failures ← IO.mkRef 0
   let check {α} [BEq α] [ToString α] := @check α _ _ failures
   check "double 21" (Double.double 21) 42
@@ -159,6 +185,40 @@ def main : IO UInt32 := do
   check "sizeSum small small" (Objects.sizeSum small small) 6
   check "sizeSum large large" (Objects.sizeSum large large) 200000
   check "sizeSum empty empty" (Objects.sizeSum .empty .empty) 0
+  -- Borrowed `FloatArray`s: fixed values, every length up to 600 (random bit patterns; objects on
+  -- both sides of the small-object limit, 4096 bytes, at 509 elements), large arrays, NaNs
+  -- computed at run time, and arrays in a compacted region.
+  check "xorBits #[]" (Objects.xorBits ⟨#[]⟩) 0
+  check "xorBits #[1.0]" (Objects.xorBits ⟨#[1.0]⟩) 0x3FF0000000000000
+  check "xorBits #[1.0, -2.0]" (Objects.xorBits ⟨#[1.0, -2.0]⟩) 0xFFF0000000000000
+  check "xorBits #[1.0, 1.0]" (Objects.xorBits ⟨#[1.0, 1.0]⟩) 0
+  check "xorBits #[inf]" (Objects.xorBits ⟨#[1.0 / 0.0]⟩) 0x7FF0000000000000
+  let lengths := List.range 601 ++ [65536, 1000000]
+  let mismatches := lengths.filter fun n =>
+    let a := randomFloats n (n.toUInt64 + 1)
+    Objects.xorBits a != Objects.xorBits_prototype a
+  check s!"xorBits agrees with the prototype on {lengths.length} arrays" mismatches.length 0
+  -- A NaN computed at run time: x86's default NaN, `0xfff8000000000000`, which the routine must
+  -- treat as Lean's one NaN, `0x7ff8000000000000` (`Float.toBits`, here and in the model). The
+  -- zero goes through a reference so that the compiler does not fold the division.
+  let zero ← IO.mkRef (0.0 : Float)
+  let z ← zero.get
+  let nans : FloatArray := ⟨#[z / z, z / z, -(z / z), 1.0]⟩
+  check "xorBits of computed NaNs" (Objects.xorBits nans) (Objects.xorBits_prototype nans)
+  check "xorBits #[0/0]" (Objects.xorBits ⟨#[z / z]⟩) 0x7ff8000000000000
+  let originals := #[⟨#[]⟩, randomFloats 1 11, randomFloats 100 12, randomFloats 509 13,
+    randomFloats 510 14, randomFloats 100000 15]
+  let (h, path) ← IO.FS.createTempFile
+  h.truncate
+  let (cs, mapped) ← compacted path originals
+  IO.FS.removeFile path
+  IO.println s!"compacted region: \
+    {if mapped then "a read-only mapping of the file" else "read into memory"}"
+  check "compacted arrays" cs.size originals.size
+  for (c, o) in cs.zip originals do
+    check s!"xorBits of a compacted {o.size}-element array"
+      (Objects.xorBits c == Objects.xorBits_prototype o &&
+        c.data.map Float.toBits == o.data.map Float.toBits) true
   let n ← failures.get
   if n == 0 then
     IO.println "all checks passed"

@@ -18,6 +18,10 @@ argument is a borrowed `ByteArray`, the entry state of `ImplementsFloat.exists_r
 pointing at `2^33` and an empty `ByteArray`'s footprint there (its eight `m_size` bytes at
 `2^33 + 8`) satisfies the call precondition, with that footprint as the frame. So the object
 precondition is satisfiable, and a proof of `ImplementsFloat` is about at least one execution.
+
+The run itself is `ImplementsFloat.eventually_obj`, for any object type with a value whose
+footprint at `2^33` is those eight bytes: the empty `ByteArray` and the empty `FloatArray`
+(`leanFloatArray_empty`) both are.
 -/
 
 open Kraken (WellFormedLayout)
@@ -91,14 +95,16 @@ theorem objCall_satisfiable (p : Program) (hl : floatLayoutOk p = true) (d k : N
   simp only [sep_emp, sep_assoc] at h
   exact h
 
-/-- The call precondition of a signature whose first argument is a borrowed `ByteArray` holds
-at `objEntryState`, with the frame `Eq emptyObjMem`. -/
-theorem objCall_pre {β : Type} [SysVFnF β] (p : Program) (hl : floatLayoutOk p = true)
+/-- The call precondition of a signature whose first argument is a borrowed object holds at
+`objEntryState`, with the frame `Eq emptyObjMem`, for an object type with a value `x0` whose
+footprint at `objAddr` is `emptyObjMem` (an empty array). -/
+theorem objCall_pre {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α)
+    (hx0 : SysVObj.At objAddr x0 emptyObjMem) (p : Program) (hl : floatLayoutOk p = true)
     (d k : Nat) (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64)
     (hpre : ∀ a m, SysVFnF.Pre β a m) :
     SysV.Call d (@Consts p (mkFloatLayout p hl) ⋆
       (StackArgs (List.replicate k 0) (objEntryState p d k ra).regs.rsp.toBitVec ⋆
-        WithPre (Eq emptyObjMem) (SysVFnF.Pre (ByteArray → β)
+        WithPre (Eq emptyObjMem) (SysVFnF.Pre (α → β)
           (entryArgs (objEntryState p d k ra) (List.replicate k 0))))) ra
       (objEntryState p d k ra) := by
   have ht := objCall_satisfiable p hl d k hd hk ra
@@ -106,12 +112,13 @@ theorem objCall_pre {β : Type} [SysVFnF β] (p : Program) (hl : floatLayoutOk p
   refine sep_mono (fun _ h => h) (fun _ h => sep_mono (fun _ h => h) (fun _ h => sep_mono
     (fun _ h => h) (fun _ h => sep_mono (fun _ h => h) (fun m hm => ⟨hm, ?_⟩) h) h) h) ht.2.2
   subst hm
-  exact ⟨⟨ByteArray.empty, leanByteArray_empty⟩, hpre _ _⟩
+  exact ⟨⟨x0, hx0⟩, hpre _ _⟩
 
-/-- A proof of `ImplementsFloat` for a signature whose first argument is a borrowed `ByteArray`
-gives an execution from `objEntryState`, in the layout `mkFloatLayout`. -/
-theorem ImplementsFloat.eventually_byteArray {β : Type} [SysVFnF β] {prog : Program}
-    {entry : Kraken.Label} {f : ByteArray → β} {d k : Nat} (h : ImplementsFloat prog entry f d k)
+/-- A proof of `ImplementsFloat` for a signature whose first argument is a borrowed object gives
+an execution from `objEntryState`, in the layout `mkFloatLayout`. -/
+theorem ImplementsFloat.eventually_obj {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α)
+    (hx0 : SysVObj.At objAddr x0 emptyObjMem) {prog : Program}
+    {entry : Kraken.Label} {f : α → β} {d k : Nat} (h : ImplementsFloat prog entry f d k)
     (hl : floatLayoutOk prog = true) (ra : Int64)
     (hpre : ∀ a m, SysVFnF.Pre β a m := by intros; trivial) :
     ∃ hm : entry ∈ Kraken.Program.labels prog,
@@ -127,7 +134,10 @@ theorem ImplementsFloat.eventually_byteArray {β : Type} [SysVFnF β] {prog : Pr
   obtain ⟨hd, hk, hm, hspec⟩ := h
   letI := mkFloatLayout prog hl
   exact ⟨hm, hspec (Eq emptyObjMem) ra (List.replicate k 0) (by simp) _
-    (objCall_pre prog hl d k hd hk ra hpre)⟩
+    (objCall_pre x0 hx0 prog hl d k hd hk ra hpre)⟩
+
+theorem leanFloatArray_empty : leanFloatArray objAddr [] emptyObjMem :=
+  ⟨⟨by decide, by decide, by decide⟩, leanByteArray_empty.2.1, [], rfl, leanByteArray_empty.2.2⟩
 
 /-- **Non-vacuity of the float statement with a borrowed `ByteArray`.** A proof of
 `ImplementsFloat` for a signature whose first argument is a borrowed `ByteArray` (and whose other
@@ -149,7 +159,7 @@ theorem ImplementsFloat.exists_run_byteArray {β : Type} [SysVFnF β] {prog : Pr
           SysV.Ret d (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ Eq O)) ra t st.data ∧
           SysVFnF.Spec f (entryArgs t sa) st.data)
         ⟨t, (prog.toExecutable.labels.label? entry).get (Kraken.label?_isSome_of_mem hm)⟩ := by
-  obtain ⟨hm, hev⟩ := h.eventually_byteArray hl ra hpre
+  obtain ⟨hm, hev⟩ := ImplementsFloat.eventually_obj ByteArray.empty leanByteArray_empty h hl ra hpre
   have hd := h.1
   have hk := h.2.1
   exact ⟨mkFloatLayout prog hl, hm, _, _, _, by simp, leanByteArray_empty,

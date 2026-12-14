@@ -184,8 +184,9 @@ The guarantee rests on the following trusted components and assumptions (§14):
   * It decides which Lean calls of `foo` become calls of the assembly.
 *
   * Lean's C ABI for the supported types
-  * It maps arguments and results to registers, and a borrowed `ByteArray` to a pointer to an
-    object laid out as in `lean.h`: its size at offset 8 and its bytes at offset 24. The offsets
+  * It maps arguments and results to registers, and a borrowed `ByteArray` or `FloatArray` to a
+    pointer to an object laid out as in `lean.h`: its size at offset 8 and its elements from
+    offset 24 (for a `FloatArray`, binary64 values stored little-endian). The offsets
     are asserted against the toolchain's `lean.h`, and the runtime's objects are compared with the
     model by fixtures.
 *

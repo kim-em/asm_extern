@@ -175,6 +175,7 @@ be borrowed (`@&`).
 | `Float32` | `float` | `xmm`, low 32 bits |
 | `Float` | `double` | `xmm`, low 64 bits |
 | `@& ByteArray` (borrowed) | `lean_object*` | general-purpose (a pointer) |
+| `@& FloatArray` (borrowed) | `lean_object*` | general-purpose (a pointer) |
 
 Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, at most six of them, and an
 integer result in `rax`. In the float profile, the arguments for which no register of their class
@@ -193,6 +194,12 @@ not write the object. In the spec, the object is a read-only fact about the memo
 a goal that the loaded bytes lie inside the array. An owned `ByteArray` (the routine would have to
 release it) and a `ByteArray` result (an allocation) are refused. The example
 {ref "fnv1a"}[FNV-1a] reads a `ByteArray` in a loop.
+
+A borrowed `@& FloatArray` is the same object with eight-byte elements: its size at offset 8 and
+element `i` at offset `24 + 8 * i`. In the spec it is `leanFloatArray p xs`: the memory holds
+words `ws`, eight bytes each, with `ws.map Float.ofBits = xs`. As for a `Float` argument, an
+element may be stored as any encoding of its value, so a NaN element may have any sign and
+payload, and the routine's result must not depend on them.
 
 An *enumeration* is an inductive type with at least two constructors, none of which takes an
 argument other than a proof. A *structure with one relevant field* has exactly one field that is
@@ -252,7 +259,7 @@ Some types are refused, with an error that says why:
  * A type argument such as `(α : Type)`: it is erased, but it moves the function's type into
    `Type 1`, which `Implements` does not support.
  * Any other type, such as `Nat`, `Option UInt64` or a structure with two fields, is passed as a
-   `lean_object*`. Borrowed `ByteArray` arguments are supported (above); other Lean objects are
+   `lean_object*`. Borrowed `ByteArray` and `FloatArray` arguments are supported (above); other Lean objects are
    on {ref "roadmap"}[the roadmap].
 
 The program must be in the _integer profile_: register operands only, no writes to `rsp`, no
