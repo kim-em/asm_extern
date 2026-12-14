@@ -1,8 +1,8 @@
 # Milestone 8 design note: borrowed Lean objects
 
 Milestone 8 lets a `float-v1` routine take Lean objects as arguments, borrowed (`@&`) and read
-only. This note covers `ByteArray` and `FloatArray`, the admitted types; `String` and arrays of
-scalars follow, each added here once admitted. It fixes the layout we rely on, the model of an
+only. This note covers `ByteArray`, `FloatArray` and `String`, the admitted types; arrays of
+scalars follow, added here once admitted. It fixes the layout we rely on, the model of an
 object in memory, the statement, the locality theorem that makes the footprint meaningful for a
 real call, what is checked where, and what is trusted. Section numbers of the form S§n refer to
 `docs/soundness.md`, F§n to `docs/floats.md`, K§n to `docs/stack.md`.
@@ -18,6 +18,7 @@ either: the subset check allows stores only into the stack reservation (K§3).
 |---|---|---|---|
 | `@& ByteArray` | `lean_object*` | `m_size`, 8 bytes at `p + 8`; the `m_size` data bytes at `p + 24` | `leanByteArray p bs` with `bs = b.data.toList` |
 | `@& FloatArray` | `lean_object*` | `m_size`, 8 bytes at `p + 8`; the `8 * m_size` data bytes at `p + 24` | `leanFloatArray p xs` with `xs = a.data.toList` |
+| `@& String` | `lean_object*` | `m_size`, 8 bytes at `p + 8`; `m_length`, 8 bytes at `p + 24`; the `m_size - 1` UTF-8 bytes at `p + 32` (not the NUL after them) | `leanString p s` |
 
 An object argument is passed as a pointer, an INTEGER argument: the next free general-purpose
 argument register, or, when none is left, the next stack word (K§1). It is admitted in the float
@@ -50,18 +51,35 @@ A `ByteArray` is a `lean_sarray_object` with one-byte elements: `lean_byte_array
 with eight-byte elements: `lean_float_array_cptr` casts `m_data` to `double*`, so element `i`
 is the `double` at `p + 24 + 8 * i`, an IEEE binary64 encoding stored little-endian.
 
-The footprint of a `ByteArray` or a `FloatArray` is `m_size` and the data bytes, and nothing
-else. The header is not in it: `m_rc` is the reference count, which other threads may change
-during the call (a borrowed object may be shared), and the other header fields say nothing the
-routine needs. `m_capacity` and the bytes after the last element are not in it either. A routine
-that reads any of them cannot be proved (§6).
+```c
+typedef struct {
+    lean_object m_header;
+    size_t      m_size;       /* offset 8: the bytes, and the terminating NUL */
+    size_t      m_capacity;   /* offset 16 */
+    size_t      m_length;     /* offset 24: the number of characters */
+    char        m_data[];     /* offset 32 */
+} lean_string_object;
+```
 
-`tests/abi/lean_abi.c` asserts the offsets of `m_size`, `m_capacity` and `m_data`, the size of
-the header and the types of the fields, by `static_assert(offsetof(…))` against the toolchain's
-`lean.h` (S§3.3), and for `FloatArray` that `double` is eight bytes, IEEE binary64 and stored
-little-endian, and that `lean_float_array_cptr` returns a `double*`; so a layout change fails the
-build rather than the proofs. The header's bit-fields are outside every footprint, and only the
-header's size is relied on.
+A `String` is a `lean_string_object`. Two lengths are stored: `m_size` counts bytes and includes
+the NUL that the runtime writes after the last byte (`lean_string_utf8_byte_size` is
+`m_size - 1`), and `m_length` counts characters (`String.length` is `lean_string_length`, which
+returns `m_length`). They differ as soon as a character takes more than one byte: `"L∃∀N"` has
+`m_size = 9` and `m_length = 4`.
+
+The footprint of a `ByteArray` or a `FloatArray` is `m_size` and the data bytes, and nothing
+else; that of a `String` is `m_size`, `m_length` and the `m_size - 1` bytes, not the NUL. The
+header is not in it: `m_rc` is the reference count, which other threads may change during the
+call (a borrowed object may be shared), and the other header fields say nothing the routine
+needs. `m_capacity` and the bytes after the last element are not in it either. A routine that
+reads any of them cannot be proved (§6).
+
+`tests/abi/lean_abi.c` asserts the offsets of `m_size`, `m_capacity` and `m_data` (and of
+`m_length` for `String`), the size of the header and the types of the fields, by
+`static_assert(offsetof(…))` against the toolchain's `lean.h` (S§3.3), and for `FloatArray` that
+`double` is eight bytes, IEEE binary64 and stored little-endian, and that `lean_float_array_cptr`
+returns a `double*`; so a layout change fails the build rather than the proofs. The header's
+bit-fields are outside every footprint, and only the header's size is relied on.
 
 ## 3. The model and the statement
 
@@ -98,6 +116,31 @@ the stored bytes would describe only arrays whose NaNs are canonical, and would 
 that read the payload. `wordBytes_slice` gives the eight bytes of word `i` at offset `8 * i`, and
 `wordBytes_inj` that the bytes determine the words.
 
+```lean
+def leanString (p : BitVec 64) (s : String) (m : Mem 64) : Prop :=
+  ObjAddr p (32 + s.toByteArray.size) ∧
+    Readable (Int.toBytes 8 (s.toByteArray.size + 1)) (p + 8) m ∧
+    Readable (Int.toBytes 8 s.length) (p + 24) m ∧
+    Readable s.toByteArray.data.toList (p + 32) m
+```
+
+A `String` is its UTF-8 bytes with a proof that they are well-formed
+(`String.ofByteArray :: toByteArray, isValidUTF8`), so the model relates the memory to one Lean
+value `s`: the bytes are `s.toByteArray`, `m_size` is their number plus one, and `m_length` is
+`s.length`, the number of characters. The memory of an object that is not a `String` in this
+sense (bytes that are not UTF-8, or an `m_length` that is not the number of characters) is not
+described by any `s`, so the precondition does not hold and the specification says nothing about
+such a call. That every `String` object holds valid UTF-8 with the right `m_length` is an
+invariant of Lean's runtime, which Lean's own code relies on (`String.length` reads `m_length`);
+§7 checks it for the runtime's constructors and §9 lists it. It is broken only by C code that
+calls the unchecked constructors (`lean_mk_string_unchecked`, `lean_mk_string_from_bytes_unchecked`)
+with bytes or a length that do not match; the fixture builds two such objects and checks that the
+model rejects them.
+
+The NUL after the bytes is not in the footprint: no routine needs it (the byte count is `m_size -
+1`), and leaving it out means one less fact about the runtime to rely on. A routine that reads it
+cannot be proved (`readNul`, §6).
+
 `Readable` is a read-only fact: it does not separate from anything, so two of them about the same
 memory may overlap, and two arguments may be the same object. `ObjAddr` records what Lean's
 allocators and the compactor guarantee of every object: not null, 8-byte aligned, and the
@@ -126,7 +169,8 @@ A proof reads an object through `SysV.Call.pre`, which gives a part `m'` of the 
 load from the object then has the bounds goal of `FloatStep.consts_slice`: that the loaded span
 lies inside the data. The value of the argument comes from `leanByteArray.unique`: memory holds at
 most one `ByteArray` at a pointer. For a `FloatArray` these are `leanFloatArray.part` and
-`leanFloatArray.unique`.
+`leanFloatArray.unique`, for a `String` `leanString.part` and `leanString.unique` (the size field
+gives the number of bytes, and the bytes give the string).
 
 ## 4. Locality
 
@@ -176,9 +220,11 @@ memory, a proof of `ImplementsFloat` gives an entry state with `rdi = 2^33` and 
 precondition with that footprint as the frame, from which every execution returns. So the object
 precondition is satisfiable, and the statement is about at least one run.
 `ImplementsFloat.eventually_obj` is the same run for any object type as the first argument,
-from a footprint for it at `2^33` in the same memory (`leanByteArray_empty` and
-`leanFloatArray_empty`: an empty array of either type is the eight zero bytes of `m_size`), stated
-for the layout `mkFloatLayout`; the regressions of §6 use it.
+from a footprint `O` for it at `2^33` (`ObjMemAbove O`: no byte of it below `2^33`, where the
+rest of the entry state lies), stated for the layout `mkFloatLayout`; the regressions of §6 use
+it. For an empty array of either type `O` is the eight zero bytes of `m_size`
+(`leanByteArray_empty`, `leanFloatArray_empty`); for the empty `String` it is `m_size = 1` and
+`m_length = 0` (`emptyStringMem`, `leanString_empty`).
 
 ## 6. Regressions
 
@@ -202,6 +248,14 @@ for the layout `mkFloatLayout`; the regressions of §6 use it.
   loop invariant `rax = xorTake xs i`. `Main` calls it on NaNs computed at run time and
   `tests/objects` on arrays in which every seventh element is a NaN with a random sign and
   payload.
+* **Strings: bytes and characters.** `byteSize (s : @& String) : UInt64` returns
+  `s.utf8ByteSize` (`m_size - 1`), `length64` returns `s.length` (`m_length`), and `leadBytes`
+  loops over the `m_size - 1` bytes (`movb 32(%rdi,%rdx), %r9b`) counting those that do not start
+  with the bits `10`; its specification, proved with a loop invariant, is in terms of the bytes
+  only. On a valid string `leadBytes` and `length64` agree; the fixtures compare the two on every
+  string they build, which checks `m_length` against the bytes independently of the runtime.
+* **Read past the end of a string.** `readNul` loads the byte at offset 32 of a string that may be
+  empty: its NUL terminator. `readNul_not`.
 * **Refusals.** An owned object argument and an object result are refused by the
   attribute, with the reason (`#guard_msgs`).
 * **Read-only mapping** (a positive test). §7.
@@ -226,28 +280,51 @@ attribute accepts it:
   Linux), the region is a read-only mapping of the file. `tests/AsmExternalTests/Main.lean` (run
   by `lake test`) does the same for `FloatArray`s, from empty to 100000 elements, comparing
   `xorBits` with its prototype and the elements' bit patterns with the originals.
+* **Strings.** `tests/objects/objects.c` builds strings with the runtime's constructors
+  (`lean_mk_string`, `lean_mk_string_from_bytes`) from random UTF-8 of one- to four-byte
+  characters, at byte sizes on both sides of the same limits, from invalid input (which the
+  constructors replace by U+FFFD), with NULs inside, by `lean_string_push` (in place and
+  reallocating), `lean_string_append` and `lean_string_utf8_extract`. On each it checks the model
+  from the bytes alone: `m_size - 1` bytes of well-formed UTF-8 (no overlong forms, surrogates or
+  values above U+10FFFF), and `m_length` their number of code points; and it calls `byteSize`,
+  `length64` and `leadBytes` against those counts. Two objects built with the unchecked
+  constructors, one with invalid bytes and one with a wrong `m_length`, are rejected by the
+  model check (negative controls). `lake test` calls the routines on literals (whose
+  `m_length` the compiler computes), on about two thousand strings built by Lean code (`push`,
+  `++`, `intercalate`, `map`, `replace`, `String.fromUTF8?`, `String.ofList`) and on strings in a
+  compacted region (the same region as its `FloatArray`s, mapped read-only), against
+  `s.toList.length`, which decodes the bytes.
 * **A genuinely read-only mapping.** `tests/objects/objects.c` also builds objects by hand in an
   anonymous mapping, made read-only (`PROT_READ`), with the data ending against an inaccessible
   page (within 7 bytes, to keep the pointer 8-aligned; exactly, when the size is a multiple of 8,
-  so always for a `FloatArray`), and separately with the header on an inaccessible page, for both
-  types. The fixture first checks that reading the inaccessible byte faults; the verified
-  routines then run on these objects and return the reference results. So a routine that reads
-  only its footprint runs on an object whose header cannot be read at all.
+  so always for a `FloatArray`), and separately with the header on an inaccessible page, for
+  every type. A string's bytes are placed with no NUL after them, so its last byte is the last
+  readable byte when the size is a multiple of 8. The fixture first checks that reading the
+  inaccessible byte faults; the verified routines then run on these objects and return the
+  reference results. So a routine that reads only its footprint runs on an object whose header
+  cannot be read at all.
 
 `tests/objects/run.sh` also checks the prototypes that `objects.c` declares against the C that
 Lean generates for the two modules: a borrowed object is `lean_object*`.
 
+The strings in the fixtures all come out as the model says. The cases looked at and why they
+cannot break it: `lean_string_push` updates `m_size`, `m_length` and the bytes in place, but only
+when the string is exclusive, which a borrowed argument is not while its caller is busy with the
+call (§9); the validating constructors repair invalid input rather than store it; the compiler
+emits string literals with `lean_mk_string_unchecked` and a length it computes, which the
+literals in `lake test` check.
+
 ## 8. Signature, manifest and reader
 
 * **Classification** (`AsmExternal/Classify.lean`). A parameter whose type is one of
-  `Manifest.objectTypes` (today `ByteArray` and `FloatArray`) is an object parameter. It must be
-  borrowed: Lean's compiler records `@&` as the parameter's `borrow` flag, and an owned one is
-  refused with the hint `(b : @& ByteArray)`. An object result is refused. An object inside a
-  structure is not a scalar and is refused as before.
+  `Manifest.objectTypes` (today `ByteArray`, `FloatArray` and `String`) is an object parameter.
+  It must be borrowed: Lean's compiler records `@&` as the parameter's `borrow` flag, and an
+  owned one is refused with the hint `(b : @& ByteArray)`. An object result is refused. An object
+  inside a structure is not a scalar and is refused as before.
 * **Instances.** The canonical instances are `instSysVFnFArgObj` (and `instSysVFnFArgObjPi` for a
   dependent arrow), over `SysVObj` with the instances `instSysVObjByteArray` and
-  `instSysVObjFloatArray`. The attribute builds the expected instance from the signature and
-  compares it with the specification's, as for scalars (S§10).
+  `instSysVObjFloatArray` and `instSysVObjString`. The attribute builds the expected instance
+  from the signature and compares it with the specification's, as for scalars (S§10).
 * **Manifest** (S§8.1). Version 3 adds the parameter kind `object`, with `type` the object type's
   name, `lean` empty, `c` `lean_object*` and the impure type `obj`; object parameters are
   INTEGER arguments for the counts. The decoder refuses an object type outside `objectTypes`, an
@@ -266,7 +343,8 @@ Lean generates for the two modules: a borrowed object is `lean_object*`.
 | Trusted | Why |
 |---|---|
 | The layout of §2 | the model is stated over it, for a `FloatArray` with each element stored as a binary64 encoding of it, related by `Float.ofBits` as for a `Float` argument (F§3.3). The offsets and field types are asserted against the toolchain's `lean.h` by `tests/abi`, and the runtime's objects are compared with the model by `tests/objects` and the demo (§7) |
-| A borrowed object argument is a live object of its type, and its footprint does not change during the call | the precondition describes the footprint at entry as part of the caller's memory and the postcondition requires it unchanged. Lean's compiler passes a borrowed argument only while the caller holds a reference, so the object is not freed; a `ByteArray` or `FloatArray` is updated in place only when its reference count is one, by the thread that holds that reference, which is the calling thread, busy with the call. `m_rc` may change (another thread may take or drop a reference to a shared object), and is outside the footprint (§4) |
+| A `String` object holds well-formed UTF-8, `m_size` is its number of bytes plus one and `m_length` its number of characters | Lean's runtime keeps this invariant and Lean's code relies on it; the model describes only such objects (§3), and the fixtures check it for the runtime's constructors, for strings built by Lean code and for compacted strings (§7). C code that calls the unchecked constructors with mismatched arguments can break it |
+| A borrowed object argument is a live object of its type, and its footprint does not change during the call | the precondition describes the footprint at entry as part of the caller's memory and the postcondition requires it unchanged. Lean's compiler passes a borrowed argument only while the caller holds a reference, so the object is not freed; a `ByteArray`, `FloatArray` or `String` is updated in place only when its reference count is one, by the thread that holds that reference, which is the calling thread, busy with the call. `m_rc` may change (another thread may take or drop a reference to a shared object), and is outside the footprint (§4) |
 | Objects are 8-byte aligned and their footprint does not wrap | `ObjAddr`; Lean's allocators and its compactor align every object to 8 bytes; checked at run time by the fixtures for each allocator and for the compacted form |
 
 The locality of Kraken's semantics, which F§10 and the README listed as unproved for indexed
@@ -276,7 +354,8 @@ loads, is no longer trusted: it is `CertifiedFloat.firstReturn_frame` (§4).
 
 | Item | What | When |
 |---|---|---|
-| `String`, arrays of scalars | the next admitted types, each with its layout assertions and fixtures | milestone 8, in that order |
+| arrays of scalars | the next admitted types, each with its layout assertions and fixtures | milestone 8 |
+| a proved `leadBytes = length` | a theorem that the number of non-continuation bytes of `s.toByteArray` is `s.length`, so that the agreement of `leadBytes` and `length64` that the fixtures test is also a consequence of the model | on demand |
 | owned objects, object results | `lean_dec`, `lean_is_exclusive`, in-place update, allocation; need an allocator contract and reference-count invariants | after milestone 8 |
 | the compacted form from C | build a compacted region from C (the compactor is not part of `lean.h`); today it is covered from Lean (§7) | on demand |
 | `asm_vcgen` for object loads | apply the object step lemmas at each load and leave the bounds as goals, as for the constants (F§6.3) | milestone 9 (ergonomics) |

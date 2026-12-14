@@ -2,10 +2,10 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
-# The runtime-to-model fixture for borrowed `ByteArray`s and `FloatArray`s (`docs/objects.md`
-# §7), after `lake build`: `objects.c`, compiled against the toolchain's `lean.h` (with the
-# system C compiler: it needs the C library's headers, which the toolchain's does not ship),
-# linked by the toolchain's `leanc` with the object-checked aggregates of `FNV1a` and
+# The runtime-to-model fixture for borrowed `ByteArray`s, `FloatArray`s and `String`s
+# (`docs/objects.md` §7), after `lake build`: `objects.c`, compiled against the toolchain's
+# `lean.h` (with the system C compiler: it needs the C library's headers, which the toolchain's
+# does not ship), linked by the toolchain's `leanc` with the object-checked aggregates of `FNV1a` and
 # `AsmExternalTests.Objects` and with Lean's runtime, and run.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

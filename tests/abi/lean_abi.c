@@ -123,6 +123,28 @@ ABI_ASSERT(32, __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "values are stored lit
 ABI_ASSERT(33, ABI_HAS_TYPE(&lean_float_array_cptr, double *(*)(b_lean_obj_arg)),
            "lean_float_array_cptr returns a pointer to doubles");
 
+/* `String` is a `lean_string_object` (`leanString`): `m_size` (the bytes and the terminating NUL)
+   at offset 8, `m_length` (the number of characters) at offset 24, both `size_t`, and the UTF-8
+   bytes from offset 32. */
+ABI_ASSERT(34, offsetof(lean_string_object, m_size) == 8, "lean_string_object.m_size is at offset 8");
+ABI_ASSERT(35, offsetof(lean_string_object, m_capacity) == 16,
+           "lean_string_object.m_capacity is at offset 16");
+ABI_ASSERT(36, offsetof(lean_string_object, m_length) == 24,
+           "lean_string_object.m_length is at offset 24");
+ABI_ASSERT(37, offsetof(lean_string_object, m_data) == 32,
+           "lean_string_object.m_data is at offset 32");
+ABI_ASSERT(38, ABI_HAS_TYPE(((lean_string_object *)0)->m_size, size_t) &&
+                   ABI_HAS_TYPE(((lean_string_object *)0)->m_length, size_t),
+           "lean_string_object.m_size and m_length are size_t");
+ABI_ASSERT(39, sizeof(((lean_string_object *)0)->m_data[0]) == 1,
+           "lean_string_object.m_data has byte elements");
+/* lean.h reads a `String`'s byte size, length and bytes through these fields. */
+ABI_ASSERT(40, ABI_HAS_TYPE(&lean_string_size, size_t (*)(b_lean_obj_arg)) &&
+                   ABI_HAS_TYPE(&lean_string_len, size_t (*)(b_lean_obj_arg)),
+           "lean_string_size and lean_string_len return a size_t");
+ABI_ASSERT(41, ABI_HAS_TYPE(&lean_string_cstr, char const *(*)(b_lean_obj_arg)),
+           "lean_string_cstr returns a pointer to the bytes");
+
 /* The number of assertions, for `run.sh`. */
-#define ABI_ASSERTIONS 33
+#define ABI_ASSERTIONS 41
 _Static_assert(ABI_NEGATE >= 0 && ABI_NEGATE <= ABI_ASSERTIONS, "abi: ABI_NEGATE names no assertion");

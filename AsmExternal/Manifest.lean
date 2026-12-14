@@ -138,7 +138,8 @@ def Kind.ofName? : String → Option Kind
 /-- The object types an `@&` parameter may have (`docs/objects.md`), with the canonical `SysVObj`
 instance of each. A type is added here only once its runtime-to-model fixtures pass. -/
 def objectTypes : List (Name × Name) :=
-  [(``ByteArray, ``instSysVObjByteArray), (``FloatArray, ``instSysVObjFloatArray)]
+  [(``ByteArray, ``instSysVObjByteArray), (``FloatArray, ``instSysVObjFloatArray),
+    (``String, ``instSysVObjString)]
 
 /-- The C type of an object parameter (`lean_object*`, `b_lean_obj_arg` in lean.h). -/
 def objectCType : String := "lean_object*"

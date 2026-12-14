@@ -15,9 +15,9 @@ import all Kraken.X64.BitVec
 /-!
 # Borrowed Lean objects (`docs/objects.md`)
 
-An `@&` argument of a type that Lean passes as an object (`ByteArray`, `FloatArray`, …) is a pointer
-`p : lean_object*`, in the next INTEGER register (or stack word). The callee may only read the
-object, so the model is a read-only permission, not owned memory:
+An `@&` argument of a type that Lean passes as an object (`ByteArray`, `FloatArray`, `String`, …)
+is a pointer `p : lean_object*`, in the next INTEGER register (or stack word). The callee may only
+read the object, so the model is a read-only permission, not owned memory:
 
 * `Readable bs a m`: the memory `m` holds the bytes `bs` at `a`. It does not separate: two
   `Readable` facts about the same memory may overlap, so two arguments may be the same object.
@@ -32,8 +32,13 @@ object, so the model is a read-only permission, not owned memory:
   little-endian bytes each, with `ws.map Float.ofBits = xs`. As for a `Float` argument
   (`docs/floats.md` §3.1), any binary64 encoding of an element may be stored, in particular a NaN
   with any sign and payload, so a routine must give the same result for all of them.
+* `leanString p s m`: a `String` with value `s` at `p` (`lean_string_object`): `m_size` at `p + 8`
+  is the number of bytes plus one (the terminating NUL), `m_length` at `p + 24` is `s.length`,
+  the number of characters, and the UTF-8 bytes `s.toByteArray` are at `p + 32`. The NUL itself
+  is not part of the footprint.
 * `SysVObj α`: the representation of an object type, `At p x m`. For `ByteArray` it is
-  `leanByteArray p x.data.toList m`, for `FloatArray` `leanFloatArray p x.data.toList m`.
+  `leanByteArray p x.data.toList m`, for `FloatArray` `leanFloatArray p x.data.toList m`, for
+  `String` `leanString p x m`.
 
 An object argument contributes to both parts of `SysVFnF`: `Pre` asks that the caller's frame
 holds some value of the type at the pointer, and `Spec` holds for every value the entry memory
@@ -75,6 +80,16 @@ def leanFloatArray (p : BitVec 64) (xs : List Float) (m : Mem 64) : Prop :=
   ObjAddr p (24 + 8 * xs.length) ∧ Readable (Int.toBytes 8 xs.length) (p + 8) m ∧
     ∃ ws : List UInt64, ws.map Float.ofBits = xs ∧ Readable (wordBytes ws) (p + 24) m
 
+/-- The memory holds a Lean `String` at `p` whose value is `s` (`lean_string_object`): `m_size`,
+the number of bytes with the terminating NUL, at `p + 8`; `m_length`, the number of characters
+(`String.length`), at `p + 24`; and the UTF-8 bytes (`String.toByteArray`) at `p + 32`. The NUL
+after the bytes, `m_capacity` and the header are not part of it. -/
+def leanString (p : BitVec 64) (s : String) (m : Mem 64) : Prop :=
+  ObjAddr p (32 + s.toByteArray.size) ∧
+    Readable (Int.toBytes 8 (s.toByteArray.size + 1)) (p + 8) m ∧
+    Readable (Int.toBytes 8 s.length) (p + 24) m ∧
+    Readable s.toByteArray.data.toList (p + 32) m
+
 /-- The representation of a Lean type that is passed as a borrowed object: `At p x m` says that
 the memory `m` holds, readable, an object at `p` representing `x`. -/
 class SysVObj (α : Type) where
@@ -85,6 +100,9 @@ instance instSysVObjByteArray : SysVObj ByteArray := ⟨fun p b => leanByteArray
 
 /-- A `FloatArray` is a `lean_sarray_object` of binary64 values. -/
 instance instSysVObjFloatArray : SysVObj FloatArray := ⟨fun p a => leanFloatArray p a.data.toList⟩
+
+/-- A `String` is a `lean_string_object`. -/
+instance instSysVObjString : SysVObj String := ⟨leanString⟩
 
 /-- A borrowed object argument: the pointer in the next general-purpose argument register, or,
 when none is left, the next stack word. The caller's frame holds an object at it (`Pre`), and the
@@ -290,6 +308,37 @@ theorem leanFloatArray.unique {p : BitVec 64} {xs ys : List Float} {m : Mem 64}
   simp only [List.length_map] at hl hn hn'
   rw [wordBytes_inj hl (hv.unique hw (by simp [wordBytes_length, hl])
     (by rw [wordBytes_length]; have := p.isLt; omega))]
+
+theorem leanString.mono {p : BitVec 64} {s : String} {m m' : Mem 64}
+    {Q : Mem 64 → Prop} (h : leanString p s m) (hm : m' =⋆ Eq m ⋆ Q) : leanString p s m' :=
+  ⟨h.1, h.2.1.mono hm rfl, h.2.2.1.mono hm rfl, h.2.2.2.mono hm rfl⟩
+
+theorem leanString.part {p : BitVec 64} {s : String} {m m' : Mem 64}
+    (h : leanString p s m') (hp : Part m' m) : leanString p s m :=
+  let ⟨_, hF⟩ := hp; h.mono hF
+
+/-- The size field determines the number of bytes, and the bytes determine the string: the memory
+holds at most one `String` at `p`. -/
+theorem leanString.unique {p : BitVec 64} {s s' : String} {m : Mem 64}
+    (h : leanString p s m) (h' : leanString p s' m) : s = s' := by
+  have hn := h.1.2.2
+  have hn' := h'.1.2.2
+  have hl : s.toByteArray.size = s'.toByteArray.size := by
+    have e := h.2.1.unique h'.2.1 (by simp [Int.toBytes_length]) (by simp [Int.toBytes_length])
+    have e2 := congrArg Int.ofBytes e
+    rw [ofBytes_toBytes, ofBytes_toBytes] at e2
+    simp only [Int.take] at e2
+    have p1 := p.isLt
+    omega
+  have L : ∀ t : String, t.toByteArray.data.toList.length = t.toByteArray.size :=
+    fun t => Array.length_toList
+  have hb := h.2.2.2.unique h'.2.2.2 (by rw [L, L, hl])
+    (by rw [L]; have := p.isLt; omega)
+  rcases s with ⟨⟨a⟩, v⟩
+  rcases s' with ⟨⟨a'⟩, v'⟩
+  simp only [Array.toList_inj] at hb
+  subst hb
+  rfl
 
 /-- What the arguments require of the caller's frame (`SysVFnF.Pre`) holds in a part of the entry
 memory. -/

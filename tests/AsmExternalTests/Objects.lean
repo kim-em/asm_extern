@@ -26,6 +26,10 @@ import all Kraken.Mem
 * `xorBits`, a loop over the elements of a borrowed `FloatArray`, proved with a loop invariant.
   An element may be stored as any binary64 encoding of its value, so the routine canonicalizes
   NaN patterns before it combines them.
+* `byteSize`, `length64` and `leadBytes` on a borrowed `String`: its byte count (`m_size - 1`),
+  its number of characters (`m_length`), and the number of bytes that do not start with `10`,
+  counted by a loop over the bytes. `readNul`, a read of the NUL after the bytes of a string that
+  may be empty, cannot be proved.
 * The attribute's refusals of owned object arguments and of object results.
 -/
 
@@ -139,21 +143,34 @@ theorem objEntryState_get?_none (p : Program) (hl : floatLayoutOk p = true) (d k
     obtain ⟨i, hi, rfl⟩ := ha
     bv_omega
 
+/-- A byte outside the object memory `O`, below `2^33 + 2^32`, is not in the entry state. -/
+theorem objEntryState_get?_none_of (p : Program) (hl : floatLayoutOk p = true) (d k : Nat)
+    (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64) {O : Mem 64} (a : BitVec 64)
+    (h1 : 2 ^ 33 ≤ a.toNat) (hO : a ∉ O) :
+    (objEntryState p d k ra O).dmem.get? a = none := by
+  rw [Std.ExtHashMap.get?_eq_getElem?]
+  refine Std.ExtHashMap.getElem?_eq_none fun ha => ?_
+  simp only [objEntryState, Std.ExtHashMap.union_eq, Std.ExtHashMap.mem_union_iff] at ha
+  rcases ha with ha | ha
+  · have := floatEntryState_lt p hl d k hd hk ra a ha
+    omega
+  · exact hO ha
+
 /-- The first step of a routine whose label is its first directive and whose first instruction
 follows, from the entry state of `ImplementsFloat.eventually_obj` (with return address 0), for
-an object type with an empty value `x0`. -/
-theorem first_step {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α)
-    (hx0 : SysVObj.At objAddr x0 emptyObjMem) {prog : Program} {entry : Kraken.Label}
+an object type with a value `x0` whose footprint at `objAddr` is `O`. -/
+theorem first_step {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α) {O : Mem 64}
+    (hx0 : SysVObj.At objAddr x0 O) (hO : ObjMemAbove O) {prog : Program} {entry : Kraken.Label}
     {f : α → β} (h : ImplementsFloat prog entry f) (hl : floatLayoutOk prog = true)
     (hk : prog.findIdx? (·.isLabel entry) = some 0) (lb : Kraken.Label)
     (h0 : prog[0]? = some (.label lb)) {i : Instr} (h1 : prog[1]? = some (.instr i))
     (hpc : (@Kraken.Program.toExecutable _ _ prog (mkFloatLayout prog hl).toLayout).addrOf 1 ≠ 0)
     (hpre : ∀ a m, SysVFnF.Pre β a m := by intros; trivial) :
     letI := mkFloatLayout prog hl
-    ∃ mid, (@IntProfile.tree prog.toExecutable.labels i (objEntryState prog 0 0 0)
+    ∃ mid, (@IntProfile.tree prog.toExecutable.labels i (objEntryState prog 0 0 0 O)
       ⟨prog.toExecutable.addrOf 1, prog.toExecutable.addrOf 2⟩).All mid := by
   letI := mkFloatLayout prog hl
-  obtain ⟨hm, hev⟩ := ImplementsFloat.eventually_obj x0 hx0 h hl 0 hpre
+  obtain ⟨hm, hev⟩ := ImplementsFloat.eventually_obj x0 hx0 hO h hl 0 hpre
   generalize hpc' : Option.get _ _ = pc at hev
   have : pc = prog.toExecutable.addrOf 1 := by
     rw [← hpc']
@@ -198,7 +215,7 @@ theorem readPast_admits : FloatProfile.admits readPast "readPast" = true := by d
 theorem readRc_not (f : ByteArray → UInt32) : ¬ ImplementsFloat readRc "readRc" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
-    first_step ByteArray.empty leanByteArray_empty h (by decide) rfl _ rfl rfl (by decide)
+    first_step ByteArray.empty leanByteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
   letI := mkFloatLayout readRc (by decide)
   letI : Kraken.Labels := readRc.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
@@ -215,7 +232,7 @@ theorem readRc_not (f : ByteArray → UInt32) : ¬ ImplementsFloat readRc "readR
 theorem readCross_not (f : ByteArray → UInt64) : ¬ ImplementsFloat readCross "readCross" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
-    first_step ByteArray.empty leanByteArray_empty h (by decide) rfl _ rfl rfl (by decide)
+    first_step ByteArray.empty leanByteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
   letI := mkFloatLayout readCross (by decide)
   letI : Kraken.Labels := readCross.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
@@ -232,7 +249,7 @@ theorem readCross_not (f : ByteArray → UInt64) : ¬ ImplementsFloat readCross 
 theorem readPast_not (f : ByteArray → UInt8) : ¬ ImplementsFloat readPast "readPast" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
-    first_step ByteArray.empty leanByteArray_empty h (by decide) rfl _ rfl rfl (by decide)
+    first_step ByteArray.empty leanByteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
   letI := mkFloatLayout readPast (by decide)
   letI : Kraken.Labels := readPast.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
@@ -259,7 +276,7 @@ theorem readPastF_not (f : FloatArray → UInt64) :
     ¬ ImplementsFloat readPastF "readPastF" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
-    first_step (⟨#[]⟩ : FloatArray) leanFloatArray_empty h (by decide) rfl _ rfl rfl (by decide)
+    first_step (⟨#[]⟩ : FloatArray) leanFloatArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
   letI := mkFloatLayout readPastF (by decide)
   letI : Kraken.Labels := readPastF.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
@@ -535,6 +552,388 @@ theorem xorBits_spec : ImplementsFloat xorBitsProg "xorBits" xorBits_prototype :
 theorem xorBits_admits : FloatProfile.admits xorBitsProg "xorBits" = true := by decide +kernel
 
 @[asm_extern xorBits_spec] def xorBits := xorBits_prototype
+
+/-! ## A `String` -/
+
+def isLead (b : UInt8) : Bool := b &&& 0xc0 != 0x80
+
+theorem lead_iff : ∀ b : BitVec 8, ((b &&& 192#8) - 128#8 == BitVec.zero 8) = !isLead ⟨b⟩ := by
+  decide
+
+def leadBytes_prototype (s : @& String) : UInt64 :=
+  s.toByteArray.data.foldl (fun n b => if isLead b then n + 1 else n) 0
+
+def leadBytesProg : Program := ⸨prog|
+leadBytes:
+  movq 8(%rdi), %rcx
+  decq %rcx
+  xorl %eax, %eax
+  xorl %edx, %edx
+loop:
+  cmpq %rcx, %rdx
+  je done
+  movb 32(%rdi,%rdx), %r9b
+  andb $0xc0, %r9b
+  cmpb $0x80, %r9b
+  je skip
+  incq %rax
+skip:
+  incq %rdx
+  jmp loop
+done:
+  ret
+⸩
+
+theorem leadBytes_admits : FloatProfile.admits leadBytesProg "leadBytes" = true := by decide +kernel
+
+theorem leadBytes_loop_body [WellFormedLayout leadBytesProg] (s : MachineData) (bs : List UInt8)
+    (i : Nat) {R0 : Mem 64 → Prop} (h : s.dmem =⋆ Eq (bs.At (s.regs.rdi.toBitVec + 32)) ⋆ R0)
+    (hn : bs.length < 2 ^ 64)
+    (hrcx : s.regs.rcx.toNat = bs.length) (hrdx : s.regs.rdx.toNat = i) (hi : i ≤ bs.length) :
+    Eventually (step1 leadBytesProg.toExecutable)
+      (fun st => st.data.regs.rdi = s.regs.rdi ∧ st.data.regs.rcx = s.regs.rcx ∧
+        st.data.regs.rsp = s.regs.rsp ∧ st.data.df = s.df ∧
+        SysV.SavedRegs s st.data ∧ st.data.dmem = s.dmem ∧
+        ((i = bs.length ∧ st.pc = leadBytesProg.toExecutable.addrOf 16 ∧
+            st.data.regs.rax = s.regs.rax) ∨
+         (∃ hlt : i < bs.length, st.pc = leadBytesProg.toExecutable.addrOf 5 ∧
+           st.data.regs.rdx = s.regs.rdx + 1 ∧
+           st.data.regs.rax = if isLead bs[i] then s.regs.rax + 1 else s.regs.rax)))
+      ⟨s, leadBytesProg.toExecutable.addrOf 5⟩ := by
+  sym =>
+  kstep 2
+  tactic =>
+  rename_i v status
+  have hv : v = s.regs.rdx.toBitVec - s.regs.rcx.toBitVec := by grind
+  by_cases hin : i = bs.length
+  · have hc : (v == BitVec.zero 64) = true := by
+      have e : s.regs.rdx.toBitVec = s.regs.rcx.toBitVec :=
+        BitVec.eq_of_toNat_eq (show s.regs.rdx.toNat = s.regs.rcx.toNat by omega)
+      rw [hv, e]; simp [BitVec.zero]
+    simp only [hc, ↓reduceIte]
+    sym => kstep 0; tactic =>
+    exact .done _ ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, .inl ⟨hin, rfl, rfl⟩⟩
+  · have hc : (v == BitVec.zero 64) = false := by
+      rw [hv]; simp only [BitVec.zero, beq_eq_false_iff_ne]
+      intro h0
+      have := congrArg BitVec.toNat h0
+      have h1 : s.regs.rdx.toBitVec.toNat = i := hrdx
+      have h2 : s.regs.rcx.toBitVec.toNat = bs.length := hrcx
+      rw [BitVec.toNat_sub, h1, h2] at this
+      simp at this
+      omega
+    simp only [hc, Bool.false_eq_true, ↓reduceIte]
+    sym => kstep 0; tactic =>
+    have hlt : i < bs.length := by omega
+    have e : s.regs.rdi.toBitVec + s.regs.rdx.toBitVec + 32#64 - (s.regs.rdi.toBitVec + 32) =
+        s.regs.rdx.toBitVec := by bv_omega
+    have hin' : ((s.regs.rdi.toBitVec + s.regs.rdx.toBitVec + 32#64) -
+        (s.regs.rdi.toBitVec + 32)).toNat + 1 ≤ bs.length := by
+      rw [e]; show s.regs.rdx.toNat + 1 ≤ _; omega
+    have hidx : (s.regs.rdi.toBitVec + s.regs.rdx.toBitVec + 32#64 -
+        (s.regs.rdi.toBitVec + 32)).toNat = i := by
+      rw [e]; exact hrdx
+    sym =>
+    kstep 1
+    case h_mem => tactic =>
+      simp (config := { zetaDelta := true })
+      exact AsmExternal.FloatStep.consts_slice h (by omega) hin'
+    case h_len => exact AsmExternal.FloatStep.slice_length hin'
+    kstep 3
+    tactic =>
+    rename_i _ _ vz _
+    by_cases hcf : (vz == BitVec.zero 8) = true
+    · simp only [hcf, ↓reduceIte]
+      sym => kstep 2; tactic =>
+      refine .done _ ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl,
+        .inr ⟨hlt, rfl, ?_, ?_⟩⟩
+      · simp (config := { zetaDelta := true })
+      · simp (config := { zetaDelta := true }) only [hidx, List.drop_eq_getElem_cons hlt,
+          List.take_succ_cons, List.take_zero, Nat.shiftRight_zero, BitVec.ofNat_toNat,
+          BitVec.setWidth_eq, setWidth_replaceLow8, Int.ofBytes_cons] at hcf ⊢
+        have hb : BitVec.ofInt 8 (Int.ofBytes [] * 256 + ↑bs[i].toNat) = bs[i].toBitVec := by
+          apply BitVec.eq_of_toNat_eq
+          have := bs[i].toNat_lt
+          simp only [Int.ofBytes, BitVec.toNat_ofInt, UInt8.toNat_toBitVec]
+          omega
+        rw [hb] at hcf
+        generalize bs[i] = b at hcf ⊢
+        obtain ⟨b⟩ := b
+        rw [lead_iff] at hcf
+        cases hl : isLead ⟨b⟩ <;> simp [hl] at hcf ⊢
+    · simp only [hcf, Bool.false_eq_true, ↓reduceIte]
+      sym => kstep 3; tactic =>
+      refine .done _ ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl,
+        .inr ⟨hlt, rfl, ?_, ?_⟩⟩
+      · simp (config := { zetaDelta := true })
+      · simp (config := { zetaDelta := true }) only [hidx, List.drop_eq_getElem_cons hlt,
+          List.take_succ_cons, List.take_zero, Nat.shiftRight_zero, BitVec.ofNat_toNat,
+          BitVec.setWidth_eq, setWidth_replaceLow8, Int.ofBytes_cons] at hcf ⊢
+        have hb : BitVec.ofInt 8 (Int.ofBytes [] * 256 + ↑bs[i].toNat) = bs[i].toBitVec := by
+          apply BitVec.eq_of_toNat_eq
+          have := bs[i].toNat_lt
+          simp only [Int.ofBytes, BitVec.toNat_ofInt, UInt8.toNat_toBitVec]
+          omega
+        rw [hb] at hcf
+        generalize bs[i] = b at hcf ⊢
+        obtain ⟨b⟩ := b
+        rw [lead_iff] at hcf
+        cases hl : isLead ⟨b⟩ <;> simp [hl] at hcf ⊢
+
+/-- The count of lead bytes among the first `i`: the loop invariant. -/
+def leadTake (bs : List UInt8) (i : Nat) : UInt64 :=
+  (bs.take i).foldl (fun n b => if isLead b then n + 1 else n) 0
+
+theorem leadTake_succ (bs : List UInt8) (i : Nat) (h : i < bs.length) :
+    leadTake bs (i + 1) = if isLead bs[i] then leadTake bs i + 1 else leadTake bs i := by
+  simp only [leadTake, List.take_add_one, List.getElem?_eq_getElem h, Option.toList_some,
+    List.foldl_append, List.foldl_cons, List.foldl_nil]
+
+theorem leadBytes_spec : ImplementsFloat leadBytesProg "leadBytes" leadBytes_prototype := by
+  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+  intro _ R ra sa hsa
+  obtain rfl := List.eq_nil_of_length_eq_zero hsa
+  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
+  intro t hcall
+  obtain ⟨m0, ⟨⟨s0, hs0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
+  have hs := hs0.part hpart
+  obtain ⟨hal, hdf, hmem⟩ := hcall
+  simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
+  have L : s0.toByteArray.size = s0.toByteArray.data.toList.length := Array.length_toList.symm
+  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, -, ⟨R0, hdat⟩⟩ := hs
+  rw [L] at hpn hsz
+  generalize hbs : s0.toByteArray.data.toList = bs at hpn hsz hdat
+  have hn : bs.length < 2 ^ 64 := by have := t.regs.rdi.toBitVec.isLt; omega
+  let Q (st : MachineState) : Prop :=
+    st.pc = leadBytesProg.toExecutable.addrOf 16 ∧ st.data.regs.rax = leadTake bs bs.length ∧
+    st.data.regs.rsp = t.regs.rsp ∧ st.data.df = false ∧ SysV.SavedRegs t st.data ∧
+    st.data.dmem = t.dmem
+  refine eventually_trans _ Q _ _ ?_ ?_
+  · sym =>
+    kstep 1
+    case h_mem => tactic => simp (config := { zetaDelta := true }); exact hsz
+    case h_len => exact Int.toBytes_length _ _
+    kstep 3
+    tactic =>
+    rename_i vc _ v1 _ v2 _
+    have hv1 : v1 = 0 := by grind
+    have hv2 : v2 = 0 := by grind
+    have hvc : vc.toNat = bs.length := by
+      simp (config := { zetaDelta := true }) only
+      have e : BitVec.ofInt 64 (Int.ofBytes (Int.toBytes 8 (↑bs.length + 1))) =
+          BitVec.ofNat 64 (bs.length + 1) := by
+        apply BitVec.eq_of_toNat_eq
+        rw [ofBytes_toBytes]
+        simp only [Int.take, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
+        omega
+      rw [e]
+      simp only [Nat.shiftRight_zero, BitVec.toNat_sub, BitVec.toNat_ofNat]
+      have h1 : (1 : BitVec 64).toNat = 1 := rfl
+      omega
+    refine tailrec_loop
+      (onLoop := fun (i : Nat) st =>
+        st.pc = leadBytesProg.toExecutable.addrOf 5 ∧ i ≤ bs.length ∧
+        st.data.regs.rdi = t.regs.rdi ∧ st.data.regs.rcx.toNat = bs.length ∧
+        st.data.regs.rdx.toNat = i ∧ st.data.regs.rax = leadTake bs i ∧
+        st.data.regs.rsp = t.regs.rsp ∧
+        st.data.df = false ∧ SysV.SavedRegs t st.data ∧ st.data.dmem = t.dmem)
+      (onExit := fun _ => Q)
+      (fun i' i => bs.length - i' < bs.length - i)
+      (InvImage.wf (fun i => bs.length - i) Nat.lt_wfRel.wf) 0
+      ⟨rfl, Nat.zero_le _, rfl, hvc, ?_, ?_, rfl, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+      ?_ (fun _ h => h)
+    · simp (config := { zetaDelta := true }) [hv2]
+    · simp (config := { zetaDelta := true }) [hv1, leadTake]
+    · rintro i ⟨s, pc⟩ ⟨hpc, hi, hrdi, hrcx, hrdx, hrax, hrsp, hdf', hsaved, hdm⟩
+      dsimp only at hpc hi hrdi hrcx hrdx hrax hrsp hdf' hsaved hdm
+      subst hpc
+      have h : s.dmem =⋆ Eq (bs.At (s.regs.rdi.toBitVec + 32)) ⋆ R0 := by
+        rw [hdm, hrdi]; exact hdat
+      refine eventually_weaken _ _ _ _ ?_ (leadBytes_loop_body s bs i h hn hrcx hrdx hi)
+      rintro st ⟨hrdi', hrcx', hrsp', hdf'', hsaved', hdm', hcase⟩
+      have hsaved_t : SysV.SavedRegs t st.data :=
+        ⟨hsaved'.1.trans hsaved.1, hsaved'.2.1.trans hsaved.2.1,
+         hsaved'.2.2.1.trans hsaved.2.2.1, hsaved'.2.2.2.1.trans hsaved.2.2.2.1,
+         hsaved'.2.2.2.2.1.trans hsaved.2.2.2.2.1, hsaved'.2.2.2.2.2.trans hsaved.2.2.2.2.2⟩
+      rcases hcase with ⟨rfl, hpc', hrax'⟩ | ⟨hlt, hpc', hrdx', hrax'⟩
+      · exact .break ⟨hpc', hrax'.trans hrax, hrsp'.trans hrsp, hdf''.trans hdf', hsaved_t,
+          hdm'.trans hdm⟩
+      · refine .loop (i + 1) ⟨hpc', hlt, hrdi'.trans hrdi, by rw [hrcx']; exact hrcx, ?_,
+          ?_, hrsp'.trans hrsp, hdf''.trans hdf', hsaved_t, hdm'.trans hdm⟩
+          (by omega) (fun _ h => h)
+        · rw [hrdx', UInt64.toNat_add, hrdx]; simp; omega
+        · rw [hrax', hrax, leadTake_succ bs i hlt]
+  · rintro ⟨s, pc⟩ ⟨hpc, hrax, hrsp, hdf', hsaved, hdm⟩
+    dsimp only at hpc hrax hrsp hdf' hsaved hdm
+    subst hpc
+    have h_ret : s.dmem =⋆ RetCell ra s.regs.rsp.toBitVec ⋆
+        (Owned 0 (s.regs.rsp.toBitVec - 0#64) ⋆ (Consts leadBytesProg ⋆ R)) := by
+      rw [hdm, hrsp]
+      exact Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono
+        (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono (fun _ h => h)
+          (fun _ (h : WithPre R _ _) => h.1) h) h) hmem
+    sym => kstep; tactic =>
+    refine .done _ ⟨?_, ⟨?_, hdf', hsaved, ?_⟩, ?_⟩
+    · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
+    · simp (config := { zetaDelta := true }) [hrsp]
+    · simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
+      rw [← hrsp]
+      exact Owned.intro h_ret (Int.toBytes_length _ _)
+    · intro x hx
+      have hxs : x = s0 := hx.unique (hs0.part hpart)
+      subst hxs
+      change Holds _ _
+      rw [holds_uint64]
+      show s.regs.rax = _
+      rw [hrax, leadBytes_prototype, ← Array.foldl_toList, hbs, leadTake, List.take_length]
+
+def byteSize_prototype (s : @& String) : UInt64 := s.utf8ByteSize.toUInt64
+
+def byteSizeProg : Program := ⸨prog|
+byteSize:
+  movq 8(%rdi), %rax
+  decq %rax
+  ret
+⸩
+
+theorem byteSize_admits : FloatProfile.admits byteSizeProg "byteSize" = true := by decide +kernel
+
+theorem byteSize_spec : ImplementsFloat byteSizeProg "byteSize" byteSize_prototype := by
+  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+  intro _ R ra sa hsa
+  obtain rfl := List.eq_nil_of_length_eq_zero hsa
+  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
+  intro t hcall
+  obtain ⟨m0, ⟨⟨s0, hs0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
+  have hs := hs0.part hpart
+  obtain ⟨hal, hdf, hmem⟩ := hcall
+  simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
+  obtain ⟨⟨-, -, hpn⟩, ⟨Rs, hsz⟩, -⟩ := hs
+  have h_ret : t.dmem =⋆ RetCell ra t.regs.rsp.toBitVec ⋆
+      (Owned 0 (t.regs.rsp.toBitVec - 0#64) ⋆ (Consts byteSizeProg ⋆ R)) :=
+    Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono
+      (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono (fun _ h => h)
+        (fun _ (h : WithPre R _ _) => h.1) h) h) hmem
+  sym =>
+  kstep 1
+  case h_mem => tactic => simp (config := { zetaDelta := true }); exact hsz
+  case h_len => exact Int.toBytes_length _ _
+  kstep 2
+  tactic =>
+  refine .done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
+  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
+  · simp (config := { zetaDelta := true })
+  · simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
+    exact Owned.intro h_ret (Int.toBytes_length _ _)
+  · intro x hx
+    have hxs : x = s0 := hx.unique (hs0.part hpart)
+    subst hxs
+    change Holds _ _
+    rw [holds_uint64]
+    apply UInt64.toBitVec_inj.mp
+    have e : BitVec.ofInt 64 (Int.ofBytes (Int.toBytes 8 (↑x.toByteArray.size + 1))) =
+        BitVec.ofNat 64 (x.toByteArray.size + 1) := by
+      apply BitVec.eq_of_toNat_eq
+      rw [ofBytes_toBytes]
+      simp only [Int.take, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
+      omega
+    simp (config := { zetaDelta := true }) only [Nat.shiftRight_zero, BitVec.ofNat_toNat,
+      BitVec.setWidth_eq, e]
+    apply BitVec.eq_of_toNat_eq
+    simp only [byteSize_prototype, String.utf8ByteSize, BitVec.toNat_sub, BitVec.toNat_ofNat,
+      Nat.toUInt64_eq, UInt64.toNat_toBitVec, UInt64.toNat_ofNat']
+    have h1 : (1 : BitVec 64).toNat = 1 := rfl
+    omega
+
+def length64_prototype (s : @& String) : UInt64 := s.length.toUInt64
+
+def length64Prog : Program := ⸨prog|
+length64:
+  movq 24(%rdi), %rax
+  ret
+⸩
+
+theorem length64_admits : FloatProfile.admits length64Prog "length64" = true := by decide +kernel
+
+theorem length64_spec : ImplementsFloat length64Prog "length64" length64_prototype := by
+  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+  intro _ R ra sa hsa
+  obtain rfl := List.eq_nil_of_length_eq_zero hsa
+  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
+  intro t hcall
+  obtain ⟨m0, ⟨⟨s0, hs0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
+  have hs := hs0.part hpart
+  obtain ⟨hal, hdf, hmem⟩ := hcall
+  simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
+  obtain ⟨-, -, ⟨Rl, hlen⟩, -⟩ := hs
+  have h_ret : t.dmem =⋆ RetCell ra t.regs.rsp.toBitVec ⋆
+      (Owned 0 (t.regs.rsp.toBitVec - 0#64) ⋆ (Consts length64Prog ⋆ R)) :=
+    Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono
+      (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono (fun _ h => h)
+        (fun _ (h : WithPre R _ _) => h.1) h) h) hmem
+  sym =>
+  kstep 1
+  case h_mem => tactic => simp (config := { zetaDelta := true }); exact hlen
+  case h_len => exact Int.toBytes_length _ _
+  kstep 1
+  tactic =>
+  refine .done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
+  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
+  · simp (config := { zetaDelta := true })
+  · simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
+    exact Owned.intro h_ret (Int.toBytes_length _ _)
+  · intro x hx
+    have hxs : x = s0 := hx.unique (hs0.part hpart)
+    subst hxs
+    change Holds _ _
+    rw [holds_uint64]
+    apply UInt64.toBitVec_inj.mp
+    simp (config := { zetaDelta := true }) only
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_ofInt, ofBytes_toBytes]
+    simp only [Int.take, length64_prototype, Nat.toUInt64_eq, UInt64.toNat_toBitVec,
+      UInt64.toNat_ofNat']
+    have e : ((x.length : Int) % 2 ^ (8 * 8) % ((2 ^ 64 : Nat) : Int)) = ((x.length % 2 ^ 64 : Nat) : Int) := by
+      omega
+    rw [e, Int.toNat_natCast]
+
+/-- Reads the byte after the last one of a `String` that may be empty: its NUL terminator, which
+is outside the footprint. -/
+def readNul : Program := ⸨prog|
+readNul:
+  movb 32(%rdi), %al
+  ret
+⸩
+
+theorem readNul_admits : FloatProfile.admits readNul "readNul" = true := by decide +kernel
+
+theorem readNul_not (f : String → UInt8) : ¬ ImplementsFloat readNul "readNul" f := by
+  intro h
+  obtain ⟨mid, hstep⟩ :=
+    first_step "" leanString_empty emptyStringMem_above h (by decide) rfl _ rfl rfl (by decide)
+  letI := mkFloatLayout readNul (by decide)
+  letI : Kraken.Labels := readNul.toExecutable.labels
+  letI : AddressSize := ⟨.W64⟩
+  simp [IntProfile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+    MachineData.load, Kraken.require_access] at hstep
+  generalize hA : AddrExpr.interp (⸨mem| 32(%rdi) ⸩ : AddrExpr) _ _ = A at hstep
+  obtain rfl : A = objAddr + 32 := by rw [← hA]; rfl
+  have hO : objAddr + 32 ∉ emptyStringMem := by
+    intro ha
+    simp only [emptyStringMem, objAddr, Std.ExtHashMap.union_eq, Std.ExtHashMap.mem_union_iff,
+      mem_At_iff, Int.toBytes_length] at ha
+    rcases ha with ⟨i, hi, he⟩ | ⟨i, hi, he⟩ <;> bv_omega
+  have hn : Mem.loadInt (objEntryState readNul 0 0 0 emptyStringMem).dmem (objAddr + 32) 1 =
+      none :=
+    loadInt_none (i := 0) (by omega)
+      (objEntryState_get?_none_of _ (by decide) 0 0 (by decide) (by decide) 0 _ (by decide)
+        (by simpa using hO))
+  simp only [hn] at hstep
+  split at hstep <;> exact hstep
+
+@[asm_extern byteSize_spec] def byteSize := byteSize_prototype
+@[asm_extern length64_spec] def length64 := length64_prototype
+@[asm_extern leadBytes_spec] def leadBytes := leadBytes_prototype
 
 /-! ## Refusals -/
 
