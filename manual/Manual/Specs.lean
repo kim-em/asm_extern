@@ -38,7 +38,7 @@ example (prog : Program) (f : UInt64 → UInt64) : Prop :=
 
 where `prog` is a Kraken `Program`, `"entry"` is the label where the routine starts, and `f` is
 the Lean function it computes.
-In plain words, `Implements prog "entry" f` says:
+Informally, `Implements prog "entry" f` says:
 
 :::paragraph
 _Wherever the code is placed in memory, whatever the return address, and whatever the rest of
@@ -60,7 +60,7 @@ A few details make the statement precise:
    of `rax`. A `Bool` is a `uint8_t` that is 0 or 1.
  * *The stack budget.* `Implements` takes an optional stack budget, `Implements (stack := d) prog
    "entry" f`, with a default of 0. It is the number of bytes below the return address that the
-   routine may use, and it must be at most 128: that is the _red zone_ of the System V ABI, which
+   routine may use. It must be at most 128, the size of the System V ABI's _red zone_, which
    signal handlers leave alone. A routine never moves `rsp` (except by its final `ret`), and a
    budget above 128 makes the theorem unprovable, so no choice of budget makes the statement
    vacuous.
@@ -68,13 +68,14 @@ A few details make the statement precise:
    unchanged, a routine can only read and write its own return slot and stack budget.
    (Kraken gives back the return slot as eight bytes of unspecified value.)
 
-The library also proves that this is not an empty promise: for every budget up to 128 there is a
-machine state satisfying the call precondition, and the attribute builds a concrete layout of the
-program, so a proof of `Implements` is about at least one real run of the model.
+The library also proves that the statement is not vacuous.
+For every budget up to 128 there is a machine state satisfying the call precondition, and the
+attribute builds a concrete layout of the program, so a proof of `Implements` describes at least
+one real run of the model.
 
 # Walking through `double`
 
-Here is the prototype and the program:
+The prototype and the program are:
 
 ```lean
 def double_prototype (x : UInt64) : UInt64 := x + x
@@ -88,7 +89,7 @@ double:
 The `⸨prog| … ⸩` syntax parses AT&T assembly at elaboration time into a `Program` value: a list
 of labels and instructions that Kraken gives a semantics to.
 
-And here is the spec, with its complete proof:
+The spec and its complete proof are:
 
 ```lean
 theorem double_spec : Implements prog "double" double_prototype := by
@@ -105,7 +106,7 @@ theorem double_spec : Implements prog "double" double_prototype := by
     rw [hx]
 ```
 
-Line by line:
+The proof works as follows:
 
  1. `Implements.intro` fixes the stack budget at 0 and discharges two side conditions by
     `decide`: the budget is at most 128, and the label `double` exists. What remains is the
@@ -116,22 +117,23 @@ Line by line:
     (`hmem`).
  4. `sym => kstep` is Kraken's symbolic execution: it steps through `leaq` and `ret`, one
     instruction at a time, and leaves the state after the `ret`.
- 5. `Eventually.done` says we have arrived, and the anonymous constructor splits the
-    postcondition into its parts. Three of them close at once: the direction flag is `hdf`, and
+ 5. `Eventually.done` says that execution has finished, and the anonymous constructor splits the
+    postcondition into its parts. Three of them close immediately: the direction flag is `hdf`, and
     the six `rfl`s say the callee-saved registers were never written.
  6. The first bullet: `ret` jumped to the return address that was stored in memory as bytes, and
     reading those bytes back gives `ra`.
  7. The second bullet: `rsp` is its entry value plus 8.
  8. The third bullet: memory is still the caller's frame, with the return slot given back.
- 9. The last bullet is the only one about `double` at all: `rax` holds `rdi + rdi`, which is
+ 9. The last bullet is the only one specific to `double`: `rax` holds `rdi + rdi`, which is
     `double_prototype x` for every `x` held in `rdi`.
 
-Steps 1 to 8 are the same for every straight-line routine with no stack use; you will see them
-again in every example.
-Only the last bullet, the functional goal, changes from routine to routine.
-A future tactic, `asm_vcgen`, will do steps 1 to 8 for you (see {ref "roadmap"}[the roadmap]).
+Steps 1 to 8 are the same for every straight-line routine that uses no stack, and they recur in
+every example.
+Only the last bullet, the functional goal, differs between routines.
+A planned tactic, `asm_vcgen`, will do steps 1 to 8 automatically (see {ref "roadmap"}[the
+roadmap]).
 
-Finally, the attribute:
+The last declaration is the attribute:
 
 ```lean -keep
 @[asm_extern double_spec] def double := double_prototype
@@ -149,11 +151,13 @@ literal. The build emits assembly from the literal alone.
 eta-expansion), with 1 to 6 arguments of type `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` or
 `USize` (optionally borrowed, `@&`), and a result of one of these types.
 Arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, and the result in `rax`.
+We hope to support many more signatures in future, including floating-point values and Lean
+objects (see {ref "roadmap"}[the roadmap]).
 
 The program must be in the _integer profile_: register operands only, no writes to `rsp`, no
 calls or indirect jumps, x86-64-v1 instructions, unique labels, and a final `ret`.
-The attribute checks this with a decision procedure that the kernel evaluates, and you can check
-it yourself:
+The attribute checks this with a decision procedure that the kernel evaluates.
+The same check can be stated and proved directly:
 
 ```lean
 theorem double_admits : IntProfile.admits prog "double" = true := by decide +kernel
@@ -166,8 +170,8 @@ tag := "include-asm"
 
 There are two ways to write the program.
 
-*Inline*, with `⸨prog| … ⸩`, as above. The assembly sits next to its proof, and it is the right
-choice for short routines you write by hand.
+*Inline*, with `⸨prog| … ⸩`, as above. The assembly is next to its proof. This suits short
+routines written by hand.
 
 *From a file*, with `include_asm "f.s"`, which reads a file relative to the Lean file:
 
@@ -175,7 +179,7 @@ choice for short routines you write by hand.
 def prog : Program := include_asm "Max.S"
 ```
 
-This is the right choice for assembly that a compiler printed: `include_asm` accepts what C
+This suits assembly that a compiler printed, because `include_asm` accepts the directives that C
 compilers put around a single function. Before the entry label (the first label) it allows
 `.text`, `.file`, `.ident`, alignment directives, `.globl` and `.type` for the entry, and the
 `.note.GNU-stack` section; inside the routine, `.cfi_*` directives; after `.size` for the entry,
@@ -188,8 +192,8 @@ certificate.
 Lean does not tell Lake which files a module read, so add the directory of assembly files to the
 library's `needs`, as in the {ref "quickstart"}[Quick start]. Then editing a `.s` file
 re-elaborates the library and checks the proof again.
-Without it, the build notices the stale file and stops with an error that says how to fix the
-lakefile, rather than link old code.
+Without it, the build detects the stale file and stops, without linking the old code, with an
+error that says how to fix the lakefile.
 
 ```lean -show
 end Manual.Specs

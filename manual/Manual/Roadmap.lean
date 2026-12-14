@@ -13,8 +13,8 @@ tag := "roadmap"
 file := "roadmap"
 %%%
 
-`asm_external` is pre-release. The soundness work of its first milestone is complete; much of
-what would make it pleasant to use is still ahead. The current status is in
+`asm_external` is pre-release. The soundness work of its first milestone is complete; most of the
+work on usability is still to come. The current status is in
 [`STATUS.md`](https://github.com/kim-em/asm_external/blob/main/STATUS.md), and the plan, with
 acceptance criteria for each milestone, in
 [`PLAN.md`](https://github.com/kim-em/asm_external/blob/main/PLAN.md).
@@ -36,9 +36,7 @@ acceptance criteria for each milestone, in
  * *`include_asm` files are tracked per library*, so editing one `.s` file rebuilds every module
    of its library.
  * *Proofs are manual.* Each proof repeats about eight lines of frame bookkeeping before the
-   interesting part.
- * The table that ties each admitted instruction to the Intel and AMD manuals has not yet been
-   audited against them.
+   part that is specific to the routine.
 
 # What is coming
 

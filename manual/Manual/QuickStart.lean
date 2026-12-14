@@ -38,8 +38,7 @@ facets:
 import Lake
 open Lake DSL System
 
-package my_package where
-  leanOptions := #[⟨`warningAsError, true⟩]
+package my_package
 
 require asm_external from git "https://github.com/kim-em/asm_external" @ "main"
 
@@ -108,10 +107,10 @@ theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by
 end MyLib
 ```
 
-Don't worry about the proof yet: {ref "specs"}[the next chapter] takes it apart line by line.
+{ref "specs"}[The next chapter] explains the proof line by line.
 Most of it is the same in every straight-line routine.
 
-And a `Main.lean` that calls it:
+Then create a `Main.lean` that calls it:
 
 ```
 import MyLib.Xor
@@ -131,7 +130,7 @@ If the proof is wrong, `lake build` stops at the theorem.
 If the theorem does not match the declaration, or the program is outside the supported subset,
 `@[asm_extern]` explains why and refuses it.
 
-`lake build` gives you an _object-checked_ build. For the full guarantee, check the linked
+`lake build` produces an _object-checked_ build. For the full guarantee, check the linked
 executable, replay the proofs, and run the checked copy:
 
 ```
