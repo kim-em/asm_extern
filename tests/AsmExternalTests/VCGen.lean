@@ -66,7 +66,7 @@ f:
   ret⸩
 
 /--
-error: asm_vcgen: symbolic execution left a side condition it could not prove, most likely from a memory access. asm_vcgen handles routines whose only memory access is the `ret`. The side condition:
+error: asm_vcgen: symbolic execution left a side condition it could not prove, most likely from a memory access. asm_vcgen handles routines whose only memory accesses are the `ret` and, in the float profile, loads from the routine's constants. The side condition:
   List UInt8
 -/
 #guard_msgs (drop info, check all) in
@@ -111,7 +111,7 @@ is false
 example : Implements clobberProg "g" id_prototype := by asm_vcgen
 
 /--
-error: asm_vcgen: the goal must be `Implements prog entry f`, but it is
+error: asm_vcgen: the goal must be `Implements prog entry f` or `ImplementsFloat prog entry f`, but it is
   1 + 1 = 2
 -/
 #guard_msgs in

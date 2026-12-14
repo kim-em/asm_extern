@@ -6,6 +6,7 @@ Authors: Kim Morrison
 module
 
 public import AsmExternal.ABI.Float
+public import AsmExternal.Access.Float.Shape
 public import Kraken.X64.Sep
 public import Kraken.Tactics
 
@@ -18,12 +19,17 @@ definitions it needs to its unfolding set, and proves the lemmas a proof uses at
 * `movScalar_rip_load`: `movss L(%rip), %xmm` reads the four bytes at `L` from a separation-logic
   premise. It is applied with `rw` where `kstep` stops (`MachineData.movScalar` is deliberately
   not unfolded by `kstep`, so that the load stays in this form).
+* `load_consts`: a load at any address `addr` whose offset from the start of the constants leaves
+  room for the access reads the constants at that offset. Its one side condition,
+  `(addr - base).toNat + n ≤ length`, is the bounds obligation of an indexed load
+  (`docs/floats.md` §6.2): arithmetic on the registers that form the address.
+* `consts_eq`: the routine's constants as one `List.At`, for a separation-logic premise.
 * `get512_set512_self`, `get512_set512_ne`, `low_replaceLow`: the low 32 bits of an xmm
   register after a scalar write.
 -/
 
 open Kraken (Labels label! require_access)
-open Kraken.X64
+open Kraken.X64 Kraken.X64.Stack
 
 @[expose] public section
 
@@ -83,5 +89,177 @@ theorem movScalar_rip_load {_ : Labels} (s : MachineData) (d : AvxReg .W128) (l 
   simp only [MachineData.movScalar, RegOrMem.interp]
   subst hm
   rw [rip_addr, load_sep s _ .W32 _ bs R h_mem h_len]
+
+/-- `Consts p` is the data bytes at the address of the first data directive. -/
+theorem consts_eq (p : Program) [Kraken.WellFormedLayout p] :
+    Consts p = Eq ((dataBytes p).At (p.toExecutable.addrOf (dataIdx p)).toBitVec) := by
+  funext m
+  exact propext eq_comm
+
+/-- **A load from the constants at a computed address.** If memory holds the bytes `bs` at
+`base`, a `w`-byte load at `addr` with `(addr - base).toNat + w.bytes ≤ bs.length` (the bounds
+obligation) issues one read of `w` bytes at `addr` and continues with the bytes of `bs` at that
+offset. -/
+theorem load_consts (s : MachineData) (addr base : BitVec 64) (w : Width)
+    (ret : w.type → MachineData → Effects) (bs : List UInt8) (R : DataMem → Prop)
+    (m : DataMem) (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (hm : s.dmem = m)
+    (h_len : bs.length ≤ 2 ^ 64) (h_in : (addr - base).toNat + w.bytes ≤ bs.length) :
+    MachineData.load s addr w ret =
+      require_access require_read_access addr (UInt64.ofNat w.bytes) (fun _ =>
+        ret (.ofInt w.bits (Int.ofBytes ((bs.drop (addr - base).toNat).take w.bytes))) s) := by
+  subst hm
+  obtain ⟨R', hR'⟩ := FloatProfile.hasConsts_sub ⟨R, h_mem⟩ h_len _ _ h_in
+  have ha : base + BitVec.ofNat 64 (addr - base).toNat = addr := by
+    rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, BitVec.add_comm, BitVec.sub_add_cancel]
+  rw [ha] at hR'
+  exact load_sep s addr w ret _ R' hR' (by simp only [List.length_take, List.length_drop]; omega)
+
+theorem consts_slice_ex {bs : List UInt8} {base : BitVec 64} {R : DataMem → Prop} {m : DataMem}
+    (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (h_len : bs.length ≤ 2 ^ 64) {addr : BitVec 64} {n : Nat}
+    (h_in : (addr - base).toNat + n ≤ bs.length) :
+    ∃ R' : DataMem → Prop, m =⋆ Eq (((bs.drop (addr - base).toNat).take n).At addr) ⋆ R' := by
+  obtain ⟨R', hR'⟩ := FloatProfile.hasConsts_sub ⟨R, h_mem⟩ h_len _ _ h_in
+  have ha : base + BitVec.ofNat 64 (addr - base).toNat = addr := by
+    rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, BitVec.add_comm, BitVec.sub_add_cancel]
+  rw [ha] at hR'
+  exact ⟨R', hR'⟩
+
+/-- The bytes at a computed address inside the constants, framed: the premise `kstep`'s load
+lemma asks for at an integer load from the constants. -/
+theorem consts_slice {bs : List UInt8} {base : BitVec 64} {R : DataMem → Prop} {m : DataMem}
+    (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (h_len : bs.length ≤ 2 ^ 64) {addr : BitVec 64} {n : Nat}
+    (h_in : (addr - base).toNat + n ≤ bs.length) :
+    m =⋆ Eq (((bs.drop (addr - base).toNat).take n).At addr) ⋆
+      Classical.choose (consts_slice_ex h_mem h_len h_in) :=
+  Classical.choose_spec (consts_slice_ex h_mem h_len h_in)
+
+theorem slice_length {bs : List UInt8} {o n : Nat} (h : o + n ≤ bs.length) :
+    ((bs.drop o).take n).length = n := by
+  simp only [List.length_take, List.length_drop]; omega
+
+/-- `movss`/`movsd` from memory, as the load it performs. -/
+theorem movScalar_mem {_ : Labels} (s : MachineData) (n : Width) (d : AvxReg .W128)
+    (a : AddrExpr) (p : Std.Rco Int64) (next : MachineData → Effects) :
+    @MachineData.movScalar _ ⟨.W64⟩ s n (.avx d) (.mem a) p next =
+      s.load (((@AddrExpr.interp _ ⟨.W64⟩ a s.regs p)).zeroExtend 64) n
+        (fun v s => next (s.setAvxLegacyReg d (v.zeroExtend _))) := rfl
+
+/-- The address `disp(%base,%index,scale)` at 64-bit addressing. -/
+theorem addr_base_index {_ : Labels} (regs : Reg64s) (b i : Reg64) (sc : Width) (d : Int64)
+    (p : Std.Rco Int64) :
+    ((@AddrExpr.interp _ ⟨.W64⟩ ⟨some (.reg b), some ⟨i, sc⟩, .int64 d⟩ regs p).zeroExtend 64 :
+      BitVec 64) = regs.get64 b + regs.get64 i * BitVec.ofNat 64 sc.bytes + d.toBitVec := by
+  simp only [AddrExpr.interp, ConstExpr.interp!, BitVec.toAddressSize, BitVec.signed, Width.bits,
+    BitVec.setWidth_eq]
+  rw [BitVec.ofInt_add, BitVec.ofInt_add, BitVec.ofInt_mul, BitVec.ofInt_toInt,
+    BitVec.ofInt_toInt, ← Int64.toInt_toBitVec, BitVec.ofInt_toInt]
+  simp [BitVec.take]
+
+/-- The address `disp(%base)` at 64-bit addressing. -/
+theorem addr_base {_ : Labels} (regs : Reg64s) (b : Reg64) (d : Int64) (p : Std.Rco Int64) :
+    ((@AddrExpr.interp _ ⟨.W64⟩ ⟨some (.reg b), none, .int64 d⟩ regs p).zeroExtend 64 :
+      BitVec 64) = regs.get64 b + d.toBitVec := by
+  simp only [AddrExpr.interp, ConstExpr.interp!, BitVec.toAddressSize, BitVec.signed, Width.bits,
+    BitVec.setWidth_eq]
+  rw [BitVec.ofInt_add, BitVec.ofInt_add, BitVec.ofInt_toInt, ← Int64.toInt_toBitVec,
+    BitVec.ofInt_toInt]
+  simp [BitVec.take]
+
+/-- The value `lea L(%rip), %reg` writes, as Kraken's `kstep` leaves it: the address of `L`. -/
+theorem lea_rip (a l : Int64) :
+    BitVec.setWidth 64 (BitVec.ofInt 64 a.toInt + BitVec.ofInt 64 0 + BitVec.ofInt 64 (l - a).toInt) =
+      l.toBitVec := by
+  simp only [← Int64.toInt_toBitVec, BitVec.ofInt_toInt, Int64.toBitVec_sub, BitVec.setWidth_eq]
+  simp only [BitVec.ofInt_ofNat, BitVec.add_zero]
+  rw [BitVec.add_comm, BitVec.sub_add_cancel]
+
+/-- Address arithmetic as `kstep` leaves it at an integer load, in `BitVec`. -/
+theorem ofInt_int64 (a : Int64) : BitVec.ofInt 64 a.toInt = a.toBitVec := by
+  rw [← Int64.toInt_toBitVec, BitVec.ofInt_toInt]
+
+theorem rip_base (a l : Int64) : a.toBitVec + (l - a).toBitVec = l.toBitVec := by
+  rw [Int64.toBitVec_sub, BitVec.add_comm, BitVec.sub_add_cancel]
+
+theorem ofInt_toInt_mul (x : BitVec 64) (k : Nat) :
+    BitVec.ofInt 64 (x.toInt * (k : Int)) = x * BitVec.ofNat 64 k := by
+  rw [BitVec.ofInt_mul, BitVec.ofInt_toInt, BitVec.ofInt_natCast]
+
+/-- The offset of a computed address from the start of the constants. -/
+theorem add_sub_base (a b c : BitVec 64) : a + b + c - a = b + c := by
+  rw [BitVec.add_assoc, BitVec.add_comm, BitVec.add_sub_cancel]
+
+theorem add_sub_base' (a b : BitVec 64) : a + b - a = b := by
+  rw [BitVec.add_comm, BitVec.add_sub_cancel]
+
+/-- In an admitted program the constants start right after the last instruction: at the index
+`(FloatProfile.code p).length`, which is also the index of a tail label placed there, so the
+address `kstep` gives that label is the base of the constants. -/
+theorem consts_at_code {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
+    (h : FloatProfile.admits p entry = true) :
+    Consts p = Eq ((dataBytes p).At
+      (p.toExecutable.addrOf (FloatProfile.code p).length).toBitVec) := by
+  rw [consts_eq, FloatProfile.addrOf_dataIdx (FloatProfile.shape_of_admits h)]
+
+/-- The constants as the first conjunct of the call's memory, for `load_consts`. -/
+theorem consts_frame {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
+    (h : FloatProfile.admits p entry = true) {d : Nat} {R : DataMem → Prop} {ra : Int64}
+    {t : MachineData}
+    (hm : (RetCell ra t.regs.rsp.toBitVec ⋆ (Reserve d t.regs.rsp.toBitVec ⋆ (Consts p ⋆ R)))
+      t.dmem) :
+    (Eq ((dataBytes p).At (p.toExecutable.addrOf (FloatProfile.code p).length).toBitVec) ⋆
+      (RetCell ra t.regs.rsp.toBitVec ⋆ (Reserve d t.regs.rsp.toBitVec ⋆ R))) t.dmem := by
+  rw [consts_at_code h] at hm
+  rw [Std.ExtHashMap.sep_comm_l (Reserve _ _) (Eq _), Std.ExtHashMap.sep_comm_l (RetCell _ _) (Eq _)]
+    at hm
+  exact hm
+
+/-- `ByteArray.toList` (well-founded recursion) as the list of the underlying array, which the
+kernel evaluates. -/
+theorem byteArray_toList_loop (b : ByteArray) (i : Nat) (r : List UInt8) :
+    ByteArray.toList.loop b i r = r.reverse ++ b.data.toList.drop i := by
+  induction h : b.size - i generalizing i r with
+  | zero =>
+    rw [ByteArray.toList.loop]
+    have : ¬ i < b.size := by omega
+    rw [ite_eq_right_iff.mpr (fun h => absurd h this), List.drop_eq_nil_of_le (by simp only [Array.length_toList]; exact Nat.le_of_not_lt this), List.append_nil]
+  | succ n ih =>
+    rw [ByteArray.toList.loop]
+    have hi : i < b.size := by omega
+    simp only [hi, ite_true]
+    rw [ih (i + 1) _ (by omega), List.reverse_cons, List.append_assoc, List.singleton_append]
+    congr 1
+    have hi' : i < b.data.toList.length := by simp only [Array.length_toList]; exact hi
+    rw [← List.getElem_cons_drop hi']
+    congr 1
+    obtain ⟨d⟩ := b
+    simp only [ByteArray.size] at hi
+    simp [ByteArray.get!, getElem!_pos, hi]
+
+theorem byteArray_toList_eq (b : ByteArray) : b.toList = b.data.toList := by
+  rw [ByteArray.toList, byteArray_toList_loop]; simp
+
+/-- The data bytes, in a form that `decide` and `rfl` evaluate. -/
+theorem dataBytes_eq_data (p : Program) :
+    dataBytes p = p.flatMap fun
+      | .byteArray a => a.data.toList
+      | _ => [] := by
+  unfold dataBytes
+  congr 1
+  funext d
+  cases d <;> simp [byteArray_toList_eq]
+
+/-- A masked value is at most the mask: the fact `omega` needs for a masked table index. -/
+theorem toNat_and_le_right {n : Nat} (x y : BitVec n) : (x &&& y).toNat ≤ y.toNat := by
+  rw [BitVec.toNat_and]; exact Nat.and_le_right
+
+/-- A 32-bit index scaled by at most 8, as a natural number: no wrap-around. -/
+theorem toNat_setWidth_mul (x : BitVec 32) (k : Nat) (hk : k ≤ 8) :
+    (BitVec.setWidth 64 x * BitVec.ofNat 64 k).toNat = x.toNat * k := by
+  have := x.isLt
+  rw [BitVec.toNat_mul, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
+  rw [Nat.mod_eq_of_lt (by omega : x.toNat < 2 ^ 64), Nat.mod_eq_of_lt (by omega : k < 2 ^ 64)]
+  exact Nat.mod_eq_of_lt (by
+    have : x.toNat * k ≤ x.toNat * 8 := Nat.mul_le_mul_left _ hk
+    omega)
 
 end AsmExternal.FloatStep

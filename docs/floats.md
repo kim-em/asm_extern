@@ -9,6 +9,8 @@ routines, their statement, certificate and checks are untouched. Scope: **`Float
 were type-checked against Lean `v4.37.0-rc2` and the pinned Kraken (`kim-em/kraken`
 `combined/asm-external` @ `26491e4ee`: AeneasVerif/kraken#359, #360, #361 and the SSE scalar
 branch, with hardwarefloat at `6e4f0bc`). Unmarked snippets are specifications that PR 5b implements.
+Indexed loads from read-only data (§6.2) extend the profile after 5b; the pinned Kraken already
+parses and models them, so they need no Kraken change.
 
 ## 1. What changes
 
@@ -21,7 +23,7 @@ branch, with hardwarefloat at `6e4f0bc`). Unmarked snippets are specifications t
 | NaNs | — | any encoding in, exactly `0x7fc00000` out (§3) |
 | Entry assumption | B1–B13 | plus B14 (MXCSR in the default mode) and B15 (no alignment checking) (§4) |
 | Instructions | `int-v1` (S§6.2) | `int-v1` plus SSE/SSE2 scalar rows (§5) |
-| Memory | only the `ret` slot | plus reads of the routine's own constants, placed after the code (§6) |
+| Memory | only the `ret` slot | plus reads of the routine's own constants, placed after the code, at `L(%rip)` or at an address computed from registers (§6) |
 | Certificate | `Certified` | `CertifiedFloat` (§8), profile recorded as `float-v1` |
 
 The profile is chosen by the statement: a spec of type `Implements …` is an `int-v1` routine, one
@@ -188,7 +190,7 @@ extends three:
 | B8′ | The caller expects `rbx, rbp, r12–r15`, `rsp`, DF, **the MXCSR control bits** and the x87 control word preserved. Every xmm/ymm/zmm register and the MXCSR status flags are caller-saved | psABI §3.2.1, *Register usage* figure ("mxcsr: SSE2 control and status word: partial" — control bits callee-saved, status bits not). No `float-v1` instruction writes MXCSR's control bits or touches x87/MMX state (§5) |
 | B9′ | A `float` result is read from the low 32 bits of `xmm0` | psABI §3.2.3 |
 | B14 | **At every call, MXCSR's control bits are the default**: RC = round to nearest even, all six exception masks set, FTZ = 0, DAZ = 0 (MXCSR & 0xffc0 = 0x1f80). Status flags are arbitrary | a per-call environmental assumption, like B1–B13: nothing at build time can establish the live thread's MXCSR. It is the psABI's initial state, control bits are callee-saved (B8′), and Lean's runtime and compiled code never change them. Within the supported configuration (S§3.4), `-ffast-math`/`-Ofast` (which link `crtfastmath.o`, setting FTZ/DAZ at start-up) are not in the `moreLeancArgs` allowlist and link flags must be empty, and the image check admits no foreign link inputs. User FFI that calls `fesetround` or `_mm_setcsr` is outside the guarantee, as FFI that patches code is (S§1) |
-| B15 | **Alignment checking is off**: `RFLAGS.AC = 0` (or `CR0.AM = 0`) at the call, so an unaligned constant load does not raise `#AC` | Linux starts processes with `AC` clear and Lean's runtime never sets it. Needed because a constant need not be naturally aligned in the physical layout (§6.1), and Kraken's scalar load checks only the span and the contents. Checking natural alignment instead is a §15 backlog item |
+| B15 | **Alignment checking is off**: `RFLAGS.AC = 0` (or `CR0.AM = 0`) at the call, so an unaligned constant load (at `L(%rip)` or at a computed address, §6.2) does not raise `#AC` | Linux starts processes with `AC` clear and Lean's runtime never sets it. Needed because a constant need not be naturally aligned in the physical layout (§6.1), and Kraken's scalar load checks only the span and the contents. Checking natural alignment instead is a §15 backlog item |
 
 Status flags set by ordinary arithmetic are not part of the guarantee, exactly as with Lean's own
 `Float32` code. `Ret` says nothing about xmm registers or arithmetic flags, which are
@@ -200,7 +202,9 @@ unchanged during the call (§6.3).
 
 `FloatProfile.admits p entry` is a Boolean function checked by the kernel, as S§6. It admits:
 
-- every `int-v1` row of S§6.2, unchanged (still register-only, no stores);
+- every `int-v1` row of S§6.2, unchanged (register operands, no stores), plus two integer forms
+  that read the constants: a 32- or 64-bit `mov` from memory into a register, and
+  `leaq L(%rip), %reg` with `L` a label of the data (§6.2);
 - the SSE/SSE2 scalar rows below, on `xmm0`–`xmm15` only (`AvxReg.xmm r` with `r ∈ mm0…mm15`;
   `xmm16`–`31` need EVEX), always as `Instr.avx .W64 .W128 op` (64-bit addressing, operation
   width `W128`);
@@ -211,6 +215,8 @@ unchanged during the call (§6.3).
 | Kraken constructor | Verdict | Operands |
 |---|---|---|
 | `movss`, `movsd` | admitted | xmm ← xmm; xmm ← constant (§6). No store form |
+| `mov` (`movl`, `movq`) | admitted | GPR ← constant (§6.2), destination other than `rsp`/`esp`. The register forms are `int-v1`'s |
+| `lea` (`leaq`) | admitted | GPR ← `L(%rip)` with `L` a data label (§6.2), destination other than `rsp`. The other forms are `int-v1`'s |
 | `movaps`, `movapd` | admitted | xmm ← xmm only (the memory forms check 16-byte alignment) |
 | `movq` (xmm, xmm) | admitted | xmm ← xmm (zeroes bits 64–127) |
 | `movIn n` (`movd`/`movq` to xmm) | admitted | `n ∈ {W32, W64}`; GPR source, or a constant (§6) |
@@ -221,6 +227,9 @@ unchanged during the call (§6.3).
 | `cvtsi2ss n`, `cvtsi2sd n` | admitted | `n ∈ {W32, W64}`, GPR source |
 | `cvttss2si n`, `cvttsd2si n` | admitted | `n ∈ {W32, W64}`, xmm or constant source, GPR destination other than `rsp`/`esp` |
 | every other `AvxOperation` | rejected | packed arithmetic, VEX/EVEX forms (`vmov*`, `vzeroupper`, …), SHA: outside the profile or outside x86-64-v1 |
+
+A "constant" source is either memory operand of §6.2: `L(%rip)` or an indexed address.
+The integer ALU rows (`add`, `and`, `cmp`, …) keep register and immediate sources only.
 
 Not in the pinned Kraken, so not expressible: SSE bitwise (`andps`, `xorps`, …: Kraken's
 `x64-sse-bitwise` branch, not pinned), rounding (`roundss`, SSE4.1), `ldmxcsr`/`stmxcsr`, any
@@ -252,10 +261,12 @@ the first data directive; labels between data directives occupy no bytes). Krake
 reaching a non-empty data directive as `unimplemented` (`False` in `Effects.All`), and the shape
 rules keep control from reaching it (no jump to a tail label; the last instruction is `ret`).
 
-### 6.2 The one memory operand
+### 6.2 Memory operands: constants and indexed loads
 
-A memory operand is admitted only in a source position of the rows marked "constant" in §5, and
-only in the RIP-relative form Kraken's parser gives `L(%rip)`:
+A memory operand is admitted only in a source position of the rows marked "constant" in §5
+(the SSE rows, `movIn`, `cvtt*2si`, and the integer `mov` from memory), in one of two forms.
+
+**A constant, `L(%rip)`**, in the RIP-relative form Kraken's parser gives:
 
 ```lean
 AddrExpr.mk (some .rip) none (.sub (.label L) .after_current_instruction)
@@ -264,9 +275,31 @@ AddrExpr.mk (some .rip) none (.sub (.label L) .after_current_instruction)
 whose address is `p.upper + (L − p.upper) = L` (`AddrExpr.interp`, `ConstExpr.interp!`). `L`
 must be a label of the tail, and the access span `[L, L + n)` (`n` the operand's byte width, 4 or
 8) must lie inside the data block: `offset(L) + n ≤ (dataBytes p).length`, where `offset(L)` is
-the number of data bytes before `L` in the tail. No index, no other displacement, no label in the
-code, no label outside the program (closedness, S§4, still applies). No memory operand is a
-destination, so there are no stores, and `rsp` is still written only by `ret`.
+the number of data bytes before `L` in the tail.
+
+**An indexed load, `disp(%base)` or `disp(%base,%index,scale)`**, for lookup tables and, later,
+reads of borrowed arrays (milestone 8):
+
+```lean
+AddrExpr.mk (some (.reg base)) idx (.int64 disp)   -- idx : Option (Reg64 × Width)
+```
+
+with `base` and `index` 64-bit general registers other than `rsp`, any scale of 1, 2, 4 or 8, and
+`disp` a sign-extended 32-bit integer (no label). Its address is
+`base + index * scale + disp` modulo 2^64. The rule on the operand is syntactic only: no absolute
+address (a base register is required), no `%rip`-relative form other than `L(%rip)`, no label in
+the displacement, so no reference to a code label. That the access lies inside the data block is
+not checked by the profile: it is a proof obligation (§6.3), the bounds goal of the load, which
+the proof discharges from what it knows about the registers (for a table, typically an `and` that
+masks the index).
+
+**The address of a constant, `leaq L(%rip), %reg`**, with `L` a label of the tail and the
+destination any 64-bit register other than `rsp`, gives a base register for an indexed load. It
+reads nothing. A `lea` of a code label is still rejected (`int-v1` rejects every RIP-relative
+`lea`).
+
+No memory operand is a destination, so there are no stores, and `rsp` is still written only by
+`ret`. Labels outside the program are still rejected (closedness, S§4).
 
 ### 6.3 The access rule (extends S§7)
 
@@ -285,7 +318,7 @@ def SafeR (ok : Std.Rco Kraken.AddressBound → Prop) (P : MachineState → Prop
 ```
 
 with `ok sp` = every address of `sp` is a constant byte (so a span that `require_access` splits
-at 2^64 is covered piecewise). Per row, `StepOK` becomes `StepOKR`, under the invariant of S§7
+at 2^64 is covered piecewise). Per row, `StepOK` becomes `StepOKA`, under the invariant of S§7
 (`rsp` and `dmem` are their entry values) plus: `dmem` contains `Consts prog`. A constant load then
 issues one read of `[L, L + n)`, inside the block, which `Mem.loadInt` satisfies from the
 precondition (no `nonmem_load`), and keeps `rsp` and `dmem`. The `int-v1` rows' lemmas are reused
@@ -296,11 +329,43 @@ SSE row includes its constant's label, which leads to data, not to an instructio
 relation keeps every reference for closedness but takes jump successors only from the
 control-transfer labels (`jcc`, `jrcxz`, `jmp`), and gives the SSE rows fall-through only.
 
+**Indexed loads.** An indexed load's address depends on the registers, so its row lemma cannot
+place it inside the constants. Instead the step's premise does: a proof of `ImplementsFloat`
+shows `Effects.All` of every step, and `Effects.All` is `False` at `nonmem_load`, which Kraken
+issues when a byte of the span is not in data memory. So every byte an indexed load reads is a
+byte of the memory at entry (memory is unchanged before the first `ret`). The rule is
+
+```lean
+def ReadOK (base : BitVec 64) (n : Nat) (G : Prop) (m : Mem 64) (sp : Std.Rco Kraken.AddressBound) : Prop :=
+  InConsts base n sp ∨ (G ∧ InMem m sp)
+```
+
+with `G := indexed p = true` (the program has an indexed load) and `m` the entry memory. A
+program without one keeps the constants-only rule, unchanged. The first-return theorem
+(`CertifiedFloat.firstReturn`) is stated with `ReadOK`, and its proof takes the `Effects.All`
+premise of each step from the spec.
+
+What this gives depends on the frame. `ImplementsFloat` quantifies over every frame `R`; with the
+empty frame (`R = emp`), the entry memory is exactly the call's footprint (the reservation, the
+return slot and the constants), so every read of a proved routine lies in the footprint, and the
+bounds goal of each load is exactly the statement that the load reads inside the constants (the
+proof cannot use any other memory). For a frame with more memory, the theorem says that each
+read is of memory that exists, not that it stays in the footprint: that a run in a larger memory
+reads what the run in the footprint reads (a locality lemma for Kraken's semantics) is not
+proved, and is a §15 backlog item. The bridge (§10) relies on it for indexed loads.
+
+The step lemma a proof uses is `FloatStep.load_consts`: if memory holds the constants `bs` at
+`base`, a `w`-byte load at `addr` with `(addr - base).toNat + w.bytes ≤ bs.length` reads
+`(bs.drop (addr - base).toNat).take w.bytes`. `asm_vcgen` applies it at each load and leaves the
+inequality, with the address normalized to the registers it is computed from, as a goal tagged
+`bound` when `omega` does not close it.
+
 ### 6.4 The emitter, the object check and the image check (extend S§9)
 
 - **Emitter.** After the code, each tail label `.LS_k:` and each `byteArray` as `.byte b₁, …`
-  (decimal), in order, before `.LS_end:`. A constant operand is printed `.LS_k(%rip)`. Still one
-  section `.text.S`, so the data is inside `[S, S + size)`, and `.size` covers it.
+  (decimal), in order, before `.LS_end:`. A constant operand is printed `.LS_k(%rip)`, an
+  indexed one as written (`disp(%base,%index,scale)`), and `leaq L(%rip)` as `leaq .LS_k(%rip)`.
+  Still one section `.text.S`, so the data is inside `[S, S + size)`, and `.size` covers it.
 - **Object check.** `as` resolves `.LS_k(%rip)` in the same section with no relocation [observed:
   `movss .Lf_1(%rip), %xmm1` → `f3 0f 10 0d 36 00 00 00`, `llvm-readobj -r` empty]; the
   "no relocations" rule stands. Decoding: `llvm-objdump` decodes the whole section, data
@@ -310,7 +375,12 @@ control-transfer labels (`jcc`, `jrcxz`, `jmp`), and gives the SSE rows fall-thr
   `dataBytes` byte for byte. The physical layout gives the tail labels their addresses. A
   RIP-relative operand is compared by target: LLVM prints `disp(%rip)` with `disp` relative to the
   next instruction; the canonical form is the absolute section offset `next + disp`, which must be
-  the layout address of `L`. (This is the S§9.2 representation, extended by one operand kind.)
+  the layout address of `L`; so is the operand of `leaq L(%rip), %reg`. An indexed operand is
+  compared exactly: base, index, scale and displacement (LLVM prints the displacement in decimal
+  with `--no-print-imm-hex`, omits a zero displacement and a scale of 1). An integer `mov` from
+  memory is its own canonical instruction (`NInstr.load`), with the integer prefix rule (REX.W
+  exactly for 64 bits; no `66`, `67` or segment prefix). (This is the S§9.2 representation,
+  extended by these operand kinds.)
   **Encodings.** S§9.2's prefix rule (`checkEncoding`) admits `66` only for a 16-bit integer
   operation and no `f2`/`f3`. Each SSE row gets its own rule: exactly its mandatory prefix (`f3`
   for `ss` rows, `cvtsi2ss`, `cvttss2si` and `movq` xmm ← xmm/m64; `f2` for the `sd` rows; `66`
@@ -410,6 +480,12 @@ Accepted, proved, object- and image-checked, replayed (`tests/AsmExternalTests/F
 | `fabs : Float32 → Float32 := Float32.abs` | `movd %xmm0,%eax; andl $0x7fffffff,%eax; cmpl $0x7f800000,%eax; jbe .Ldone; movl $0x7fc00000,%eax; .Ldone: movd %eax,%xmm0; ret` | `toBits_abs` |
 | `fmin : Float32 → Float32 → Float32 := Float32.minimum` | integer NaN tests, an order key per operand, `cmova`; a NaN result is `movss .LC(%rip), %xmm0` from a constant `0x7fc00000` | `toBits_minimum` |
 | `fminOne : Float32 → Float32 := (Float32.minimum · (Float32.ofBits 0x3f800000))` | `movss .LC1(%rip), %xmm1`, then as `fmin` | the same, and a constant load into an SSE register |
+| `pick : UInt32 → Float32`, entry `i &&& 3` of a 4-entry `Float32` table | `andl $3,%edi; leaq .LT(%rip),%rax; movss (%rax,%rdi,4),%xmm0; ret` | `asm_vcgen` (the bounds goal closed by `omega`), then a case split on the masked index |
+| `nib : UInt32 → UInt32`, entry `i &&& 3` of a `UInt32` table after a 4-byte prefix | `andl $3,%edi; leaq .LT(%rip),%rcx; movl 4(%rcx,%rdi,4),%eax; ret` | the same, with an integer load and a displacement |
+| `one : Float32 → Float32`, the constant `1.0` | `movss .LC1(%rip),%xmm0; ret` | `asm_vcgen`, then `decide` |
+
+The table fixtures are in `tests/AsmExternalTests/FloatTable.lean`; the test executable checks
+them on every index, and on indices with high bits set.
 
 Raw NaNs: a C harness (`tests/floats/rawnan.c`), linked with the module's object-checked
 aggregate, copies signalling and quiet NaNs of both signs and several payloads into the argument
@@ -425,11 +501,12 @@ unit cases in `tests/AsmExternalTests/ObjCheck.lean`):
 | Check | Fixture |
 |---|---|
 | store | `movss %xmm0, .LC(%rip)`; `movd %xmm0, (%rdi)` |
-| load outside the constants | `movss (%rdi), %xmm0`; `.LC(%rip)` with `.LC` a code label; a 4-byte load at the last 2 data bytes |
+| load outside the constants | `.LC(%rip)` with `.LC` a code label; a 4-byte load at the last 2 data bytes; `movss (%rsp), %xmm0` (`rsp` as a base); an absolute address `16(,%rcx,4)`; a label displacement `.LC(%rax,%rcx,4)`; `%rip` with an index; `leaq f(%rip)` of a code label; `leal` of a data label. An indexed load such as `movss (%rdi), %xmm0` is admitted, and unprovable unless the proof bounds `rdi`: `FloatTable.lean` has an unmasked index whose bounds goal `asm_vcgen` leaves, with `omega`'s counterexample |
+| other memory forms | `movl %eax, (%r10,%rcx,4)` (store); `addq (%r10,%rcx,8), %rax` (an ALU memory source); `movw (%rax), %ax`; `movq (%rax), %rsp` |
 | constants not after the code | a `byteArray` before the last instruction; a jump to a tail label |
 | other vector instructions | `addps`, `vmovdqu`; `xmm16` |
 | signature | 7 integer arguments (`Errors.lean`). `Float32` with `Implements` and a ninth `Float32` argument are refused by the attribute too, but a spec of either kind cannot be proved with the canonical instances (there is no `SysVScalar Float32`, and a ninth SSE argument makes `Spec` `False`), so they have no fixture |
-| object check | a constant byte changed in the source; constants one byte short or long; a RIP target at the wrong constant; extra REX.W, `66`, `3e` or `67` prefixes on SSE rows; the alternative `66 0f d6` `movq` encoding. Accepted: SSE rows with and without constants (LLVM's lane comments) |
+| object check | a constant byte changed in the source; constants one byte short or long; a RIP target at the wrong constant; extra REX.W, `66`, `3e` or `67` prefixes on SSE rows; the alternative `66 0f d6` `movq` encoding; for indexed loads, a different displacement, scale or index register, a `leaq` to the wrong label, and `67`, REX.W and segment prefixes on `movss` and `movl`. Accepted: SSE rows with and without constants (LLVM's lane comments); every indexed form (no displacement, scale 1, negative and 32-bit displacements, `r8`–`r15`); an integer table; `leaq` of a label at the end of empty data |
 | image check | covered by the existing checks: the compared byte range is the whole routine, constants included, so a constant byte patched after linking fails like a code byte. No float-specific fixture |
 
 ## 10. Trusted-base changes (S§14)
@@ -439,6 +516,7 @@ unit cases in `tests/AsmExternalTests/ObjCheck.lean`):
 | MXCSR in the default mode | **an explicit per-call assumption** (B14), with B8′ for preservation; syntactically no MXCSR or x87/MMX instruction in `float-v1` |
 | No alignment checking | **an explicit per-call assumption** (B15) |
 | A real call meets `SysV.Call` | B1–B15 with B7′, B8′, B9′; for constants, B6 extended to reads |
+| Indexed loads | the result and the absence of faults do not depend on the frame: a real call meets `SysV.Call` with `R` the rest of the process's readable memory, and every read is of a byte of that memory (§6.3). That the reads stay inside the constants is proved for the empty frame; for a real call it relies also on the locality of Kraken's semantics (a run in a larger memory reads what the run in the footprint reads), which is not proved (S§15) |
 | The assembler, linker and loader place code and constants as laid out | constants in `.text.S` after the code; object check compares the data bytes; image check covers them and requires `PF_R` |
 | Kraken's x86-64 semantics | now including the SSE scalar rows and hardwarefloat's binary32/binary64 specification (fuzzed against hardware in hardwarefloat; our differential tests) |
 | LLVM's decoder and the ISA documentation agree with hardware | the `float-v1` rows' citations (§5) |

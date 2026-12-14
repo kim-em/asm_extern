@@ -89,20 +89,103 @@ error: asm_extern: the program is outside the float profile: directive 3: stores
 #guard_msgs in
 @[asm_extern storeGpr_spec] def storeGprF := id_prototype
 
+/-- A load based at `rsp` (the stack is not data). -/
 def loadProg : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
-  movss (%rdi), %xmm0
+  movss (%rsp), %xmm0
   ret⸩
 
 theorem load_spec : ImplementsFloat loadProg "f" id_prototype := by idf_proof
 
 /--
-error: asm_extern: the program is outside the float profile: directive 3: the only memory operand allowed is a constant, `L(%rip)` with `L` a label after the last instruction
+error: asm_extern: the program is outside the float profile: directive 3: `rsp` cannot be the base of a load (the stack is not data)
 -/
 #guard_msgs in
 @[asm_extern load_spec] def loadF := id_prototype
+
+/-- An absolute address (no base register). -/
+def absProg : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  movss 16(,%rcx,4), %xmm0
+  ret⸩
+
+theorem abs_spec : ImplementsFloat absProg "f" id_prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the float profile: directive 3: a load needs a base register (absolute addresses are not allowed)
+-/
+#guard_msgs in
+@[asm_extern abs_spec] def absF := id_prototype
+
+/-- An indexed address with a label displacement. -/
+def labelDispProg : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  movss .LC(%rax,%rcx,4), %xmm0
+  ret
+.LC:⸩ ++ [.byteArray ⟨#[0, 0, 0, 0]⟩]
+
+theorem labelDisp_spec : ImplementsFloat labelDispProg "f" id_prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the float profile: directive 3: the displacement of an indexed load must be an integer (no labels)
+-/
+#guard_msgs in
+@[asm_extern labelDisp_spec] def labelDispF := id_prototype
+
+/-- `lea` of a label of the code. -/
+def leaCodeProg : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+g:
+  leaq g(%rip), %rcx
+  ret⸩
+
+theorem leaCode_spec : ImplementsFloat leaCodeProg "f" id_prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the float profile: directive 4: `%rip`-relative addresses are not allowed
+-/
+#guard_msgs in
+@[asm_extern leaCode_spec] def leaCodeF := id_prototype
+
+/-- An integer store through a computed address. -/
+def storeIdxProg : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  movl %eax, (%r10,%rcx,4)
+  ret⸩
+
+theorem storeIdx_spec : ImplementsFloat storeIdxProg "f" id_prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the float profile: directive 3: memory operands are not allowed
+-/
+#guard_msgs in
+@[asm_extern storeIdx_spec] def storeIdxF := id_prototype
+
+/-- An integer arithmetic row with a memory source (only `mov` loads). -/
+def aluLoadProg : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  addq (%r10,%rcx,8), %rax
+  ret⸩
+
+theorem aluLoad_spec : ImplementsFloat aluLoadProg "f" id_prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the float profile: directive 3: memory operands are not allowed
+-/
+#guard_msgs in
+@[asm_extern aluLoad_spec] def aluLoadF := id_prototype
 
 /-- A constant operand naming a code label. -/
 def codeLabelProg : Program := ⸨prog|

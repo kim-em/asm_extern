@@ -143,11 +143,58 @@ f:
     .byteArray ⟨(List.range 40).toArray.map (·.toUInt8)⟩]
 
 /-- Two constants; `loadB` loads the second, `loadA` the first. -/
+def retI : Directive := .instr (.regular .W64 .W64 .ret)
+
 def twoConsts : Program := [.label "A", .byteArray ⟨#[0, 0, 128, 63]⟩, .label "B",
   .byteArray ⟨#[0, 0, 0, 64]⟩]
 def loadA : Program := ⸨prog| f: movss A(%rip), %xmm0; ret⸩ ++ twoConsts
 def loadB : Program := ⸨prog| f: movss B(%rip), %xmm0; ret⸩ ++ twoConsts
 def addssProg : Program := ⸨prog| f: addss %xmm1, %xmm0; ret⸩ ++ nanConst
+
+/-- A table of 16 bytes at `T`, for the indexed loads. -/
+def table : Program := [.label "T", .byteArray ⟨(List.range 16).toArray.map (·.toUInt8)⟩]
+
+/-- The indexed loads and `lea` of a data label (`docs/floats.md` §6.2), with high registers as
+base and index (REX.X, REX.B), every scale, and both displacement sizes. -/
+def indexedForms : Program := ⸨prog|
+f:
+  leaq T(%rip), %r10
+  movq 8(%r10,%rcx,8), %r8
+  movl 12(%r10,%rcx,4), %r8d
+  movl -8(%rax), %eax
+  movq (%r10,%rcx,1), %rax
+  movl (%r10,%rcx,2), %eax
+  movl (%r13), %eax
+  movl T(%rip), %eax
+  movq T(%rip), %rax
+  mulsd 128(%r10,%r9,8), %xmm5
+  addsd 0(%r10,%r9,8), %xmm5
+  movss (%r10,%rax,4), %xmm0
+  movss (%rax), %xmm8
+  movsd 8(%r15,%r14,2), %xmm15
+  movd 4(%r12,%r13,4), %xmm1
+  movq 8(%rax,%rbx,8), %xmm1
+  cvttsd2si (%rax,%rdx,8), %rax
+  cvttss2si (%rax,%rdx,4), %r9d
+  ucomiss (%rbp), %xmm1
+  cvtss2sd 4(%rax), %xmm2
+  movl 2147483647(%rax), %eax
+  movl -2147483648(%rax), %eax
+  ret⸩ ++ table
+
+/-- An integer routine with a table: `lea` of the data, then a 4-byte indexed load. -/
+def intTable : Program := ⸨prog| f: leaq T(%rip), %rax; movl (%rax,%rdi,4), %eax; ret⸩ ++ table
+
+def movssIdx (disp : Int64) (idx : Reg64) (sc : Width) : Program :=
+  [.label "f", .instr (.avx .W64 .W128 (.movss (.avx (.xmm .mm0))
+    (.mem ⟨some (.reg .rax), some ⟨idx, sc⟩, .int64 disp⟩))), retI] ++ table
+
+/-- `lea` of the second of two data labels, and of the first. -/
+def leaA : Program := ⸨prog| f: leaq A(%rip), %rax; ret⸩ ++ twoConsts
+def leaB : Program := ⸨prog| f: leaq B(%rip), %rax; ret⸩ ++ twoConsts
+def movlIdx : Program := ⸨prog| f: movl (%rax,%rcx,4), %eax; ret⸩ ++ table
+def movssIdx4 : Program := ⸨prog| f: movss (%rax,%rcx,4), %xmm0; ret⸩ ++ table
+def addMem : Program := ⸨prog| f: addq (%rdi), %rax; ret⸩
 
 /-! ## The harness -/
 
@@ -262,7 +309,6 @@ def mkImmOp (mk : ∀ {w : Width}, Dst w → Operand w → Operation w) (w : Wid
     Instr :=
   .regular .W64 w (mk (.reg (.low .rax w)) (.imm (.int64 (Int64.ofInt v))))
 
-def retI : Directive := .instr (.regular .W64 .W64 .ret)
 
 /-- One program per immediate position and width, with the two ends of `immFits`. -/
 def boundaryPrograms : List (String × Program) := Id.run do
@@ -537,7 +583,7 @@ def runCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "undefined_label_emit" undefinedLabel "refers to label `nowhere`"
   caseEmitRejects c "entry_not_first" entryNotFirst "must be the first directive"
   caseEmitRejects c "btc" btcProg "`btc` is not supported in the integer profile"
-  caseEmitRejects c "memory_operand" memLoad "memory operands are not allowed"
+  caseEmitRejects c "memory_operand" addMem "memory operands are not allowed"
   caseEmitRejects c "rsp_write" rspWrite "`rsp` may not be written"
   caseSource c "btc_literal" "\tbtcq\t$5, %rax\n\tret\n" btcProg
     (.reject "`btc` is not supported in the integer profile")
@@ -583,8 +629,8 @@ def floatCases (c : Ctx) : IO Unit := do
     "stores are not allowed"
   caseEmitRejects c "float_movd_store" (⸨prog| f: movd %xmm0, (%rdi); ret⸩ ++ nanConst)
     "stores are not allowed"
-  caseEmitRejects c "float_load_rdi" (⸨prog| f: movss (%rdi), %xmm0; ret⸩ ++ nanConst)
-    "the only memory operand allowed is a constant"
+  caseEmitRejects c "float_load_rsp" (⸨prog| f: movss (%rsp), %xmm0; ret⸩ ++ nanConst)
+    "`rsp` cannot be the base"
   caseEmitRejects c "float_load_code_label" (⸨prog| f: movss f(%rip), %xmm0; ret⸩ ++ nanConst)
     "must name a label after the last instruction"
   caseEmitRejects c "float_load_span"
@@ -602,11 +648,59 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "float_movaps_mem" (⸨prog| f: movaps LC(%rip), %xmm0; ret⸩ ++ nanConst)
     "from memory is not supported"
   caseEmitRejects c "float_word" ([.label "f", retI, .word 4 (.int64 0)]) "`word` directives"
+  -- Indexed loads and `lea` of a data label (`docs/floats.md` §6.2).
+  caseEmit c "idx_forms" indexedForms .accept
+  caseEmit c "idx_int_table" intTable .accept
+  caseEmit c "idx_lea_empty_data" (⸨prog| f: leaq T(%rip), %rax; ret; T:⸩) .accept
+  caseEmit c "idx_disp" (movssIdx 4 .rcx .W32) (.reject "instruction 1 decodes as")
+    (lit := movssIdx 8 .rcx .W32)
+  caseEmit c "idx_scale" (movssIdx 4 .rcx .W32) (.reject "instruction 1 decodes as")
+    (lit := movssIdx 4 .rcx .W64)
+  caseEmit c "idx_index" (movssIdx 4 .rcx .W32) (.reject "instruction 1 decodes as")
+    (lit := movssIdx 4 .rdx .W32)
+  caseEmit c "idx_lea_target" leaB (.reject "instruction 1 decodes as") (lit := leaA)
+  caseSource c "idx_addr32_movss" "\t.byte\t0x67, 0xf3, 0x0f, 0x10, 0x04, 0x88\n\tret\n.LT:\n\t.byte\t0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
+    movssIdx4 (.reject "instruction 1")
+  caseSource c "idx_rexw_movss" "\t.byte\t0xf3, 0x48, 0x0f, 0x10, 0x04, 0x88\n\tret\n.LT:\n\t.byte\t0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
+    movssIdx4 (.reject "the REX.W bit does not match")
+  caseSource c "idx_fs_movss" "\t.byte\t0x64, 0xf3, 0x0f, 0x10, 0x04, 0x88\n\tret\n.LT:\n\t.byte\t0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
+    movssIdx4 (.reject "instruction 1")
+  caseSource c "idx_addr32_movl" "\t.byte\t0x67, 0x8b, 0x04, 0x88\n\tret\n.LT:\n\t.byte\t0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
+    movlIdx (.reject "instruction 1")
+  caseSource c "idx_rexw_movl" "\t.byte\t0x48, 0x8b, 0x04, 0x88\n\tret\n.LT:\n\t.byte\t0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
+    movlIdx (.reject "instruction 1")
+  caseSource c "idx_ds_movl" "\t.byte\t0x3e, 0x8b, 0x04, 0x88\n\tret\n.LT:\n\t.byte\t0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
+    movlIdx (.reject "instruction 1")
+  caseEmitRejects c "idx_store" (⸨prog| f: movl %eax, (%r10); ret⸩ ++ table)
+    "memory operands are not allowed"
+  caseEmitRejects c "idx_absolute" (⸨prog| f: movss (,%rcx,8), %xmm0; ret⸩ ++ table)
+    "needs a base register"
+  caseEmitRejects c "idx_label_disp" (⸨prog| f: movss T(%rax), %xmm0; ret⸩ ++ table)
+    "must be an integer"
+  caseEmitRejects c "idx_rip_index"
+    ([.label "f", .instr (.avx .W64 .W128 (.movss (.avx (.xmm .mm0))
+      (.mem ⟨some .rip, some ⟨.rcx, .W32⟩, .sub (.label "T") .after_current_instruction⟩))),
+      retI] ++ table)
+    "`%rip`-relative operand must be"
+  caseEmitRejects c "idx_lea_code" (⸨prog| f: leaq f(%rip), %rax; ret⸩ ++ table)
+    "`%rip`-relative addresses are not allowed"
+  caseEmitRejects c "idx_lea_32" (⸨prog| f: leal T(%rip), %eax; ret⸩ ++ table) "must be 64-bit"
+  caseEmitRejects c "idx_movw" (⸨prog| f: movw (%rax), %ax; ret⸩ ++ table)
+    "only the 32- and 64-bit forms"
+  caseEmitRejects c "idx_rsp_dest" (⸨prog| f: movq (%rax), %rsp; ret⸩ ++ table)
+    "`rsp` may not be written"
   -- `Emit.admitInstrF` agrees with `FloatProfile.instr` (the subset check) on these instructions.
   let progs : List Program := [fminLike, floatForms, loadA,
     ⸨prog| f: movss %xmm0, LC(%rip); movd %xmm0, (%rdi); movss (%rdi), %xmm0; movss f(%rip), %xmm0;
       addps %xmm1, %xmm0; movaps LC(%rip), %xmm0; jmp LC; movd %xmm0, %esp; cvttss2si %xmm0, %rsp;
-      cvtsi2ssl LC(%rip), %xmm0; ret⸩ ++ nanConst, allForms, branches]
+      cvtsi2ssl LC(%rip), %xmm0; ret⸩ ++ nanConst, allForms, branches, indexedForms, intTable,
+    ⸨prog| f: movl %eax, (%r10); movss (%rsp), %xmm0; movss (,%rcx,8), %xmm0;
+      movss T(%rax), %xmm0; leaq f(%rip), %rax; leal T(%rip), %eax; movw (%rax), %ax;
+      movq (%rax), %rsp; movq 8(%rax,%rsp), %rax; addq (%rdi), %rax; leaq 4(%rax,%rcx,2), %rax;
+      cvtsi2ssl (%rax), %xmm0; movss %xmm0, (%rax); ret⸩ ++ table,
+    [.label "f", .instr (.avx .W64 .W128 (.movss (.avx (.xmm .mm0))
+      (.mem ⟨some .rip, some ⟨.rcx, .W32⟩, .sub (.label "T") .after_current_instruction⟩))),
+      retI] ++ table]
   let mut n := 0
   let mut bad := []
   for p in progs do
@@ -617,10 +711,10 @@ def floatCases (c : Ctx) : IO Unit := do
         unless (Emit.admitInstrF t i).isOk == FloatProfile.instr t i do bad := bad ++ [reprStr i]
   report c s!"admitInstrF agrees with FloatProfile.instr ({n} instructions)" bad.isEmpty s!"{bad}"
   for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("all_forms", allForms),
-      ("branches", branches)] do
+      ("branches", branches), ("indexed", indexedForms), ("int_table", intTable)] do
     report c s!"FloatProfile admits {name}" (FloatProfile.admits p (entryOf p)) "rejected"
   -- The record round-trips SSE rows and data.
-  for (name, p) in [("fmin", fminLike), ("forms", floatForms)] do
+  for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("indexed", indexedForms)] do
     let e : Expected := ⟨"asm_extern_x", entryOf p, p⟩
     let r := do
       let j ← e.toJson

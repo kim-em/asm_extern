@@ -1317,6 +1317,11 @@ object's readable footprint) and writes to the reservation `[rsp − d, rsp)`. `
 predicate listing the permitted spans per kind (read or write), with the full byte span of every
 access, including read-modify-write. The `QuietK`/`ret` structure stays.
 
+Milestone 5 adds the first of these (`docs/floats.md` §6.3): reads of the routine's constants, at
+`L(%rip)` (placed in the constants by the row lemma) or at an address computed from registers
+(an indexed load, placed in the entry memory by the step's `Effects.All` premise, and in the
+constants by the proof's bounds goal).
+
 ---
 
 ## 8. The manifest and the certificate reader
@@ -2370,7 +2375,9 @@ must discharge it (§17). None is left to "later".
 |---|---|---|
 | `float-v1` citations | verify the per-row SDM/APM citations of the SSE rows, as PR 2c did for `int-v1` | a milestone-2-style audit |
 | SSE bitwise | admit `andps`/`xorps`/… once Kraken's `x64-sse-bitwise` is pinned | after it is upstream |
-| integer constant loads | integer instructions with a constant memory source (`andl .LC(%rip), %eax`) | on demand |
+| integer constant loads | integer ALU instructions with a memory source (`andl .LC(%rip), %eax`, `addq 8(%r10,%rcx,8), %rax`); a 32- or 64-bit `mov` from memory is admitted (`docs/floats.md` §6.2) | on demand |
+| locality of indexed loads | prove that a run in a memory larger than the footprint reads what the run in the footprint reads (a frame lemma for Kraken's step, per row), so that the reads of an indexed load stay inside the constants for every frame, not only the empty one (`docs/floats.md` §6.3, §10) | before borrowed-array reads (milestone 8) |
+| footprint corollary | state and prove the empty-frame case of `CertifiedFloat.firstReturn`: every read lies in the reservation, the return slot or the constants (today argued in `docs/floats.md` §6.3) | on demand |
 | red-zone stores | stores to the `stack` reservation (unused by `float-v1`) | on demand |
 | aligned constant loads | 16-byte `movaps .LC(%rip)`, which needs an alignment story for the data block | on demand |
 | natural alignment of scalar constants | have the object check require each constant load's target to be aligned to its width (with an aligned section start), replacing assumption B15 (`docs/floats.md` §4) | on demand |
