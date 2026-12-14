@@ -63,6 +63,15 @@ theorem low_replaceLow64 (old : BitVec 512) (new : BitVec 128) :
   rw [BitVec.getElem_append]
   simp [show i < 128 by omega]
 
+/-- The low `k` bits of `old.replaceLow new`, for `k` at most the width of `new`. -/
+theorem setWidth_replaceLow_le {w n k : Nat} (old : BitVec w) (new : BitVec n) (h₁ : k ≤ n)
+    (h₂ : n ≤ w) : (old.replaceLow new).setWidth k = new.setWidth k := by
+  simp only [BitVec.replaceLow]
+  ext i hi
+  simp [show i < n by omega, show i < w by omega]
+  rw [BitVec.getLsbD_append]
+  simp [show i < n by omega]
+
 theorem dataBytes_append (p q : Program) : dataBytes (p ++ q) = dataBytes p ++ dataBytes q := by
   simp [dataBytes]
 
@@ -203,14 +212,14 @@ theorem add_sub_base' (a b : BitVec 64) : a + b - a = b := by
 `(FloatProfile.code p).length`, which is also the index of a tail label placed there, so the
 address `kstep` gives that label is the base of the constants. -/
 theorem consts_at_code {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
-    (h : FloatProfile.admits p entry = true) :
+    {S K : Nat} (h : FloatProfile.admits p entry S K = true) :
     Consts p = Eq ((dataBytes p).At
       (p.toExecutable.addrOf (FloatProfile.code p).length).toBitVec) := by
   rw [consts_eq, FloatProfile.addrOf_dataIdx (FloatProfile.shape_of_admits h)]
 
 /-- The constants as the first conjunct of the call's memory, for `load_consts`. -/
 theorem consts_frame {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
-    (h : FloatProfile.admits p entry = true) {d : Nat} {R : DataMem → Prop} {ra : Int64}
+    {S K : Nat} (h : FloatProfile.admits p entry S K = true) {d : Nat} {R : DataMem → Prop} {ra : Int64}
     {t : MachineData}
     (hm : (RetCell ra t.regs.rsp.toBitVec ⋆ (Reserve d t.regs.rsp.toBitVec ⋆ (Consts p ⋆ R)))
       t.dmem) :

@@ -87,7 +87,8 @@ A working prototype (about 400 lines) exists and seeds milestone 0. It runs on L
 | A real call meets `SysV.Call` | the caller provides the entry state: arguments, return address, alignment, a red zone, and objects that live in the heap or static data, never in the callee's red zone | standard psABI facts plus Lean runtime facts, each listed in the manual |
 | MXCSR is in the default mode (round to nearest even, masked, no FTZ/DAZ) | the float semantics assume it | an explicit entry assumption of the supported profile; the subset has no instruction that writes MXCSR's control bits or touches x87/MMX state. Status flags can be set by ordinary arithmetic, exactly as with Lean's own `Float` code, and observing them is outside the guarantee |
 | The supported CPU profile | an instruction Kraken models may still be missing on a given CPU | a named ISA baseline per profile (x86-64-v1, optionally v3), checked by the attribute |
-| The stack budget `d ≤ 128` lies in the red zone | leaf routines don't move `rsp` | the psABI protects the red zone from signal handlers |
+| The stack budget `d ≤ 128` lies in the red zone | leaf routines don't move `rsp`; `float-v1` routines spill there and reload what they spilled (`docs/stack.md`) | the psABI protects the red zone from signal handlers; Lean's runtime handles stack overflow on an alternate signal stack |
+| Stack arguments are where the psABI puts them | `float-v1` routines with more than six INTEGER or eight SSE arguments read the rest at `rsp + 8 + 8i` (`docs/stack.md`) | the number of words is checked against the signature by the attribute and the reader; a C and a Lean fixture call a routine with integer and `double` arguments on the stack |
 
 The README carries this table, and every PR that changes the trusted base must update it.
 

@@ -34,16 +34,20 @@ theorem foo_spec : AsmExternal.Implements prog "foo" foo_prototype := ...
 In the order of `docs/soundness.md` §12, it checks that:
 1. `foo_spec` is a theorem (not an axiom) stating `Implements prog entry f` (or
    `Implements (stack := d) prog entry f`), for the integer profile `int-v1`, or
-   `ImplementsFloat prog entry f`, for the float profile `float-v1` (`docs/floats.md`);
-2. the stack budget is a numeral `d ≤ maxStack`;
+   `ImplementsFloat prog entry f` (with `(stack := d)` and `(stackArgs := k)`), for the float
+   profile `float-v1` (`docs/floats.md`, `docs/stack.md`);
+2. the stack budget is a numeral `d ≤ maxStack`, and the number of stack argument words a
+   numeral `k`, which must be the signature's (`Signature.stackWords`: the integer arguments
+   after the sixth and the SSE ones after the eighth) and at most `maxStackArgs`;
 3. kernel checking is not disabled;
 4. `foo_spec` depends only on `propext`, `Classical.choice` and `Quot.sound`;
 5. `foo` is defined as a constant `P` (the *prototype*, up to eta), whose type is supported
    (`AsmExternal.Classify`: the scalar types `UInt8`…`UInt64`, `Bool`, `USize`, `Int8`…`Int64`,
    `ISize` and `Char`, enumerations, structures with one relevant field, erased `Prop`
    arguments, and `Float32` and `Float` in the float profile; at least one argument that is not
-   erased, since a nullary extern is declared as a C variable, and at most six integer and eight
-   SSE ones, counted separately; `USize` and `ISize` only when the elaborating Lean reports
+   erased, since a nullary extern is declared as a C variable; in the integer profile at most six
+   integer arguments, which are all passed in registers; in the float profile any further
+   arguments are passed on the stack; `USize` and `ISize` only when the elaborating Lean reports
    `System.Platform.numBits = 64`, `docs/soundness.md` §2.4); the spec's type and
    calling-convention instance are the canonical ones for `foo`'s type, and `f` is definitionally
    equal to `foo`;
@@ -176,6 +180,19 @@ meta def stackBudget (spec : Name) (e : Expr) : MetaM Nat := do
   | _ => throwError "asm_extern: the stack budget in `{spec}` must be a numeral, but it is\
       {indentExpr e}"
 
+/-- The number of stack argument words in `spec`'s statement: a numeral, like the budget. -/
+meta def stackArgCount (spec : Name) (e : Expr) : MetaM Nat := do
+  match e.consumeMData with
+  | .lit (.natVal n) => return n
+  | .app (.app (.app (.const ``OfNat.ofNat [.zero]) (.const ``Nat [])) (.lit (.natVal n))) inst =>
+    match inst with
+    | .app (.const ``instOfNatNat []) (.lit (.natVal m)) => if n == m then return n
+    | _ => pure ()
+    throwError "asm_extern: the number of stack arguments in `{spec}` must be a numeral, but \
+      `{e}` is elaborated with the instance{indentExpr inst}\nrather than `instOfNatNat {n}`"
+  | _ => throwError "asm_extern: the number of stack arguments in `{spec}` must be a numeral, \
+      but it is{indentExpr e}"
+
 /-- The C symbol for the assembly implementation of `decl`. -/
 meta def symbolFor (decl : Name) : String := decl.mangle "asm_extern_"
 
@@ -280,10 +297,15 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     throwError "asm_extern: `{spec}` must be a theorem"
   -- The statement selects the profile: `Implements` is `int-v1`, `ImplementsFloat` `float-v1`.
   let stmt := (← instantiateMVars thm.type).consumeMData
-  let (float, α, inst, prog, entry, f, stack) ← match stmt.getAppFn, stmt.getAppArgs with
+  let (float, α, inst, prog, entry, f, stack, stackArgs?) ← match stmt.getAppFn,
+      stmt.getAppArgs with
     | .const n [], #[α, inst, prog, entry, f, stack] =>
-      if n == ``Implements then pure (false, α, inst, prog, entry, f, stack)
-      else if n == ``ImplementsFloat then pure (true, α, inst, prog, entry, f, stack)
+      if n == ``Implements then pure (false, α, inst, prog, entry, f, stack, none)
+      else throwError "asm_extern: `{spec}` must state \
+        `AsmExternal.Implements prog entry f (stack := d)` or \
+        `AsmExternal.ImplementsFloat prog entry f (stack := d)`, but its type is{indentExpr thm.type}"
+    | .const n [], #[α, inst, prog, entry, f, stack, stackArgs] =>
+      if n == ``ImplementsFloat then pure (true, α, inst, prog, entry, f, stack, some stackArgs)
       else throwError "asm_extern: `{spec}` must state \
         `AsmExternal.Implements prog entry f (stack := d)` or \
         `AsmExternal.ImplementsFloat prog entry f (stack := d)`, but its type is{indentExpr thm.type}"
@@ -313,13 +335,22 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     throwError "asm_extern: `{decl}` has `Float32` or `Float` in its signature, which the integer \
       profile does not support: state the spec as \
       `AsmExternal.ImplementsFloat prog entry f (stack := d)`"
-  let (nInt, nSSE) := sig.counts
-  if nInt > 6 then
-    throwError "asm_extern: `{decl}` takes {nInt} integer arguments; at most 6 are \
-      passed in registers"
-  if nSSE > 8 then
-    throwError "asm_extern: `{decl}` takes {nSSE} `Float32` and `Float` arguments; at most 8 are \
-      passed in registers"
+  let (nInt, _) := sig.counts
+  if !float && nInt > 6 then
+    throwError "asm_extern: `{decl}` takes {nInt} integer arguments; the integer profile passes \
+      at most 6, in registers. Further arguments are passed on the stack, which only the float \
+      profile reads: state the spec as \
+      `AsmExternal.ImplementsFloat prog entry f (stackArgs := {sig.stackWords})`"
+  let k ← match stackArgs? with
+    | some e => stackArgCount spec e
+    | none => pure 0
+  if float && k != sig.stackWords then
+    throwError "asm_extern: `{decl}` passes {sig.stackWords} argument words on the stack (the \
+      integer arguments after the sixth and the `Float32` and `Float` ones after the eighth), but \
+      `{spec}` states `(stackArgs := {k})`"
+  unless k ≤ maxStackArgs do
+    throwError "asm_extern: `{decl}` passes {k} argument words on the stack, but at most \
+      {maxStackArgs} are supported"
   checkUSizePlatform decl sig
   let some protoInfo := env.find? proto | throwError "asm_extern: unknown constant `{proto}`"
   unless ← isDefEq protoInfo.type info.type do
@@ -343,7 +374,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
           {runs}, not `{n}`"
   let envBefore ← getEnv
   -- The freeze, the subset, the layout and the certificate, all checked by the kernel.
-  let (cert, v) ← certify decl spec canonTy canonical prog entry d (float := float)
+  let (cert, v) ← certify decl spec canonTy canonical prog entry d (float := float) k
   -- Emit from the literal in the certificate's type, decoded syntactically; the evaluated value
   -- is only used for a sanity check.
   let (w, entryStr) ← readCertificate cert
@@ -363,7 +394,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let recorded ← fault (asm_extern.testing.jointFault.get opts)
   let emitted ← if asm_extern.testing.emitterFault.get opts then fault true else pure recorded
   let module := (← getEnv).mainModule
-  let src ← match Emit.emit sym decl.toString module.toString emitted entryStr with
+  let src ← match Emit.emit sym decl.toString module.toString emitted entryStr d k with
     | .ok src => pure src
     | .error e => throwError "asm_extern: the emitter rejects the certified program: {e}"
   let sigRecorded := if asm_extern.testing.perturbSignature.get opts then

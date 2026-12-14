@@ -258,32 +258,40 @@ syntax (name := asmExternFreeze) "#asm_extern_freeze " ident : command
 
 /-! ## The certificate -/
 
-/-- The certificate's type, `@Certified α inst lit elit (foo) n`, or `@CertifiedFloat …` for the
-float profile. -/
-meta def certifiedType (α inst lit elit : Expr) (decl : Name) (stack : Nat) (float := false) :
-    Expr :=
-  mkAppN (mkConst (if float then ``CertifiedFloat else ``Certified))
-    #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack]
+/-- The certificate's type, `@Certified α inst lit elit (foo) n`, or
+`@CertifiedFloat α inst lit elit (foo) n k` for the float profile, with `k` stack argument
+words. -/
+meta def certifiedType (α inst lit elit : Expr) (decl : Name) (stack : Nat) (float := false)
+    (stackArgs : Nat := 0) : Expr :=
+  if float then
+    mkAppN (mkConst ``CertifiedFloat)
+      #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
+  else
+    mkAppN (mkConst ``Certified) #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack]
 
 /-- Steps 4–6: freeze `prog` and `entry`, check the subset and build the layout in the kernel,
-and add the certificate `decl._asm_verified : Certified lit elit decl stack`. The canonical type
-`α` and instance `inst` must be definitionally equal to the ones in `spec`'s type, `f` to `decl`,
-and the spec's budget to `stack`; the kernel checks all of this. Returns the certificate's name and the evaluated program. -/
-meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (float := false) :
-    MetaM (Name × Program) := do
+and add the certificate `decl._asm_verified : Certified lit elit decl stack` (for the float
+profile, `CertifiedFloat lit elit decl stack stackArgs`). The canonical type `α` and instance
+`inst` must be definitionally equal to the ones in `spec`'s type, `f` to `decl`, and the spec's
+budget and stack argument count to `stack` and `stackArgs`; the kernel checks all of this.
+Returns the certificate's name and the evaluated program. -/
+meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (float := false)
+    (stackArgs : Nat := 0) : MetaM (Name × Program) := do
   let frozen := decl ++ `_asm_frozen
   let fz ← freeze frozen m!"the program in `{spec}`" prog (some entry)
   let some (entryStr, elit) := fz.entry | throwError "asm_extern: internal error: no entry"
   let lit := fz.lit
   -- Subset: first in compiled code, for a located message, then in the kernel.
   if float then
-    if let .error msg := Emit.admitProgram fz.value entryStr then
+    if let .error msg := Emit.admitProgram fz.value entryStr stack stackArgs then
       throwError "asm_extern: the program is outside the float profile: {msg}"
   else if let some msg := IntProfile.reject? fz.value entryStr then
     throwError "asm_extern: {msg}"
   let admitsName := if float then ``FloatProfile.admits else ``IntProfile.admits
   let profileName := if float then "float" else "integer"
-  let admits := mkApp2 (mkConst admitsName) lit elit
+  let admits := if float then
+      mkApp4 (mkConst admitsName) lit elit (mkRawNatLit stack) (mkRawNatLit stackArgs)
+    else mkApp2 (mkConst admitsName) lit elit
   let subsetType := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool) admits (mkConst ``Bool.true)
   let subsetName := decl ++ `_asm_subset
   let subsetValue := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
@@ -296,6 +304,7 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (f
   let rflTrue := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
   let f := mkConst decl
   let stackE := mkRawNatLit stack
+  let stackArgsE := mkRawNatLit stackArgs
   let h := mkConst frozen
   let h1 ← mkAppM ``And.left #[h]
   let h2 ← mkAppM ``And.right #[h]
@@ -311,12 +320,13 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (f
       m!"the program has a `word` directive, repeats a label, or is too long"
     let motive ← withLocalDeclD `x (mkConst ``Program) fun x =>
       withLocalDeclD `y (mkConst ``String) fun y =>
-        mkLambdaFVars #[x, y] (mkAppN (mkConst ``ImplementsFloat) #[α, inst, x, y, f, stackE])
+        mkLambdaFVars #[x, y]
+          (mkAppN (mkConst ``ImplementsFloat) #[α, inst, x, y, f, stackE, stackArgsE])
     let heq ← mkCongr (← mkCongrArg motive h1) h2
     let impl ← mkEqMP heq (mkConst spec)
-    let certType := certifiedType α inst lit elit decl stack (float := true)
-    let certValue := mkAppN (mkConst ``CertifiedFloat.mk) #[α, inst, lit, elit, f, stackE, impl,
-      mkConst subsetName, mkConst layoutName]
+    let certType := certifiedType α inst lit elit decl stack (float := true) stackArgs
+    let certValue := mkAppN (mkConst ``CertifiedFloat.mk)
+      #[α, inst, lit, elit, f, stackE, stackArgsE, impl, mkConst subsetName, mkConst layoutName]
     let certDecl : TheoremVal :=
       { name := certName, levelParams := [], type := certType, value := certValue }
     addCheckedDecl (.thmDecl certDecl)
@@ -359,7 +369,10 @@ meta def readCertificate (certName : Name) : MetaM (Program × String) := do
   let ty := info.type
   let (lit, elit) ← match ty.getAppFn, ty.getAppArgs with
     | .const n [], #[_, _, lit, elit, _, _] =>
-      if n == ``Certified || n == ``CertifiedFloat then pure (lit, elit)
+      if n == ``Certified then pure (lit, elit)
+      else throwError "asm_extern: the type of `{certName}` is not a `Certified` statement"
+    | .const n [], #[_, _, lit, elit, _, _, _] =>
+      if n == ``CertifiedFloat then pure (lit, elit)
       else throwError "asm_extern: the type of `{certName}` is not a `Certified` statement"
     | _, _ => throwError "asm_extern: the type of `{certName}` is not a `Certified` statement"
   let w ← match unreifyProgram lit with

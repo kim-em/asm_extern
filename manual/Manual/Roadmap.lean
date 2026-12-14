@@ -24,10 +24,11 @@ acceptance criteria for each milestone, in
  * *x86-64 Linux only*, ELF images, with the toolchain `v4.37.0-rc2`.
  * *Scalar signatures only*: the unsigned and signed integer types, `Bool`, `Char`, `Float32`,
    `Float`, enumerations, single-field structures and `Subtype` over these, and erased `Prop`
-   arguments; at most six arguments of each register class, and one result. Type arguments,
+   arguments; at most six integer and eight floating-point arguments in registers (the float
+   profile takes up to 16 more on the stack), and one result. Type arguments,
    `Unit`, closures, monadic types and boxed values are rejected.
- * *Leaf routines*: register operands only, no calls, no indirect jumps, no stack frame beyond
-   the 128-byte red zone.
+ * *Leaf routines*: no calls, no indirect jumps, no stack frame beyond the 128-byte red zone.
+   Memory operands are the float profile's constants, and its stack slots at `disp(%rsp)`.
  * *`USize` proofs must hold at both widths.* The kernel cannot reduce `System.Platform.numBits`,
    so a `USize` spec must also be true for 32-bit `USize`. Bitwise operations, comparisons and
    constants work; wrapping arithmetic such as `x + y` cannot be proved yet.
@@ -39,8 +40,8 @@ acceptance criteria for each milestone, in
    of its library.
  * *`asm_vcgen` handles leaf routines without memory access*, other than loads of a float-profile
    routine's own constants (at `L(%rip)` or through a table index), whose bounds it states as
-   arithmetic goals. A routine that writes its stack reservation, or has a loop, needs a proof by
-   hand.
+   arithmetic goals, and of its stack slots and stack arguments. A routine with a loop, or with
+   stack accesses that overlap at different offsets or widths, needs a proof by hand.
 
 # What is coming
 
