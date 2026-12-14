@@ -1,0 +1,191 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Kim Morrison
+-/
+module
+
+public import Lean.Meta.Basic
+public import Lean.Meta.InferType
+public import Lean.Meta.Coe
+public import Lean.Structure
+public import Lean.Compiler.BorrowedAnnotation
+public import Lean.Compiler.LCNF.ToImpureType
+public import AsmExternal.Manifest
+
+/-!
+# Classifying a declaration's type (`docs/soundness.md` §10)
+
+`classify ty` walks the type of an `@[asm_extern]` declaration and decides, for each parameter
+and for the result, how Lean's C backend passes it:
+
+* a type of the scalar table (`Manifest.Scalar`): `UInt8`…`UInt64`, `Bool`, `USize`, `Int8`…
+  `Int64`, `ISize`, `Char`, `Float32` and `Float`;
+* an *enumeration*, an inductive type with no parameters or indices and at least two
+  constructors, none of which has a relevant field: passed as its constructor index, in a
+  `uint8_t` (fewer than 2^8 constructors), `uint16_t` or `uint32_t`;
+* a structure with exactly one relevant field (the compiler's `hasTrivialImpureStructure?`):
+  passed as that field, which must itself be classified, and not be `Float32` or `Float`;
+* a `Prop` argument: erased, with no C parameter.
+
+It builds the canonical type and instance of each (`Manifest.Canon`): the scalar's constant and
+instance; `SysVScalar.enum E w E.ctorIdx`; `SysVScalar.ofField proj` with the field's canonical
+instance. `Manifest.canonFn` assembles them into the function type and the `SysVFn` or `SysVFnF`
+instance. The attribute and the reader run this same code, on the declaration's type, so the
+certificate's type is checked against the declaration, not against the manifest.
+
+Everything else is refused, with the reason: `Unit` and other one-constructor types (boxed
+`lean_object*` carrying no information), monadic types, functions (closures), `Thunk` and `Task`,
+type arguments, and any type Lean passes as an object (`Nat`, `Option`, a structure with two
+relevant fields, …). The classification is not trusted: the reader compares the compiler's final
+signature with it (§10, part 2).
+-/
+
+open Lean Meta
+
+public section
+
+namespace AsmExternal.Classify
+
+open Manifest
+
+def supported : String :=
+  "UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, \
+  enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, and \
+  Float32 and Float (with `ImplementsFloat`)"
+
+/-- A classified declaration type: the expected signature, the binder names, and the canonical
+entries (with earlier parameters as loose bound variables). -/
+structure Classified where
+  sig : Signature
+  names : Array Name
+  params : List Canon
+  result : Canon
+
+/-- The canonical function type and instance (`canonFn`), for the integer or float profile. -/
+def Classified.fn (c : Classified) (float : Bool) : Expr × Expr :=
+  canonFn float c.params c.result
+
+/-- Heads of monadic types that unfold (by `whnfR`) to function types. -/
+def monadHeads : List Name := [``IO, ``BaseIO, ``EIO, ``ST, ``EST]
+
+/-- `ty` is monadic: `IO α`, `BaseIO α`, `EIO ε α`, `ST σ α`, `EST ε σ α`, or an application
+`m α` of a monad `m` that is not an inductive type (`StateM σ α`, `Id α`, …). -/
+def isMonadic (ty : Expr) : MetaM Bool := do
+  let ty ← instantiateMVars ty.consumeMData
+  if let .const n _ := ty.getAppFn then
+    if monadHeads.contains n then return true
+    if (← getEnv).find? n matches some (.inductInfo _) then return false
+  try isMonadApp ty catch _ => return false
+
+/-- The constructor fields of `ctor` are all proofs. -/
+def ctorNullary (ctor : Name) : MetaM Bool := do
+  let info ← getConstInfoCtor ctor
+  forallTelescopeReducing info.type fun xs _ =>
+    xs.allM fun x => do isProp (← inferType x)
+
+/-- The scalar row of an enumeration with `n ≥ 2` constructors (`impureTypeForEnum`). -/
+def enumScalar? (n : Nat) : Option (Scalar × Nat) :=
+  if n < 2 ^ 8 then some (.uint8, 8)
+  else if n < 2 ^ 16 then some (.uint16, 16)
+  else if n < 2 ^ 32 then some (.uint32, 32)
+  else none
+
+/-- Classify a value type `ty` (an argument that is not a proof, or the result): its parameter
+record (not borrowed), its canonical type and its canonical `SysVScalar` or `SysVSSE` instance.
+`what` names it in messages. -/
+partial def classifyValue (ty : Expr) (what : MessageData) : MetaM (Param × Expr × Expr) := do
+  if ← isMonadic ty then
+    throwError "asm_extern: {what} has the monadic type{indentExpr ty}\nA routine computes a \
+      pure function: write the prototype without the monad, and lift it with `pure` where it is \
+      used. (`IO` and `EIO` results are allocated objects, and a `BaseIO` or `ST` function with a \
+      scalar result is a pure function with an erased world token.)"
+  let ty' ← whnfR ty
+  if ty'.isForall then
+    throwError "asm_extern: {what} is a function{indentExpr ty}\nLean passes a closure as a \
+      `lean_object*`, and using it needs `lean_apply_*`, a call into the runtime, which a leaf \
+      routine cannot make."
+  if ty'.isSort || (← isTypeFormerType ty') then
+    throwError "asm_extern: {what} is a type{indentExpr ty}\nType arguments are erased by the \
+      C backend, but they put the function's type in `Type 1`, which `Implements` does not \
+      support. `Prop` arguments are supported."
+  let unsupported : MetaM (Param × Expr × Expr) :=
+    throwError "asm_extern: unsupported type for {what}{indentExpr ty}\nSupported: {supported}."
+  let .const n lvls := ty'.getAppFn | unsupported
+  let args := ty'.getAppArgs
+  if args.isEmpty && lvls.isEmpty then
+    if let some s := Scalar.ofLeanName? n then
+      return ({ ty := s, borrow := false }, ty', mkConst s.inst)
+  if n == ``Thunk || n == ``Task then
+    throwError "asm_extern: {what} has type{indentExpr ty}\nForcing a `Thunk` or waiting for a \
+      `Task` is a call into the runtime, which a leaf routine cannot make."
+  let env ← getEnv
+  let some (.inductInfo info) := env.find? n | unsupported
+  if info.numParams == 0 && info.numIndices == 0 && !info.isRec && !info.isUnsafe &&
+      (← info.ctors.allM ctorNullary) then
+    match info.ctors.length with
+    | 0 =>
+      throwError "asm_extern: {what} has the type{indentExpr ty}\nwhich has no constructors."
+    | 1 =>
+      throwError "asm_extern: {what} has the type{indentExpr ty}\nA type with one constructor \
+        and no relevant fields, such as `Unit`, is passed as a boxed `lean_object*` \
+        (`lean_box(0)`), which carries no information: drop the argument, or return a scalar."
+    | k =>
+      let some (s, w) := enumScalar? k
+        | throwError "asm_extern: {what} is an enumeration with {k} constructors; at most \
+            2^32 - 1 are passed as a scalar"
+      let idx := n ++ `ctorIdx
+      unless env.contains idx do
+        throwError "asm_extern: internal error: the enumeration `{n}` has no `{idx}`"
+      let inst := mkApp3 (mkConst ``SysVScalar.enum) ty' (mkNatLit w) (mkConst idx lvls)
+      return ({ ty := s, borrow := false, kind := .enum, type := n }, ty', inst)
+  let some ts ← Compiler.LCNF.hasTrivialImpureStructure? n | unsupported
+  unless isStructure env n && args.size == ts.numParams do discard unsupported
+  let fields := getStructureFields env n
+  let some field := fields[ts.fieldIdx]? | unsupported
+  let some projFn := getProjFnForField? env n field | unsupported
+  let fty ← withLocalDeclD `s ty' fun s => do
+    let fty ← instantiateMVars (← inferType (.proj n ts.fieldIdx s))
+    if fty.containsFVar s.fvarId! then
+      throwError "asm_extern: the type of the field `{field}` of `{n}` depends on other fields"
+    return fty
+  let (fp, fcanon, finst) ← classifyValue fty m!"the field `{field}` of `{n}` ({what})"
+  if fp.ty.isSSE then
+    throwError "asm_extern: {what} is a structure over `{fp.ty.leanName}`; only structures \
+      over integer types are supported"
+  let proj := mkAppN (mkConst projFn lvls) args
+  let inst := mkAppN (mkConst ``SysVScalar.ofField) #[ty', fcanon, finst, proj]
+  return ({ ty := fp.ty, borrow := false, kind := .struct, type := n }, ty', inst)
+
+/-- Classify the type of a declaration: every binder, then the result (`docs/soundness.md`
+§10). -/
+partial def classify (ty : Expr) : MetaM Classified := do
+  let rec go (ty : Expr) (xs : Array Expr) (ps : Array (Param × Expr × Expr))
+      (names : Array Name) : MetaM Classified := do
+    if ← isMonadic ty then
+      discard <| classifyValue ty m!"the result"
+    match ← whnfR ty with
+    | .forallE n a b bi =>
+      let borrow := isMarkedBorrowed a
+      let what := m!"argument `{n}`"
+      let entry ← if ← isProp a then
+          pure ({ ty := .uint8, borrow, kind := .erased }, a.consumeMData, mkConst ``Unit)
+        else
+          let (p, t, i) ← classifyValue a what
+          pure ({ p with borrow }, t, i)
+      withLocalDecl n bi a fun x =>
+        go (b.instantiate1 x) (xs.push x) (ps.push entry) (names.push n)
+    | r =>
+      if ← isProp r then
+        throwError "asm_extern: the result is a proof{indentExpr r}\nwhich Lean erases."
+      let (p, t, i) ← classifyValue ty m!"the result"
+      let params := ps.toList.zipIdx.map fun ((p, t, i), k) =>
+        let ys := xs.extract 0 k
+        ({ param := p, type := t.abstract ys, inst := i.abstract ys } : Canon)
+      let result : Canon := { param := p, type := t.abstract xs, inst := i.abstract xs }
+      let sig : Signature :=
+        { params := ps.map (·.1), result := p.ty, resultKind := p.kind, resultType := p.type }
+      return { sig, names, params, result }
+  go (← instantiateMVars ty) #[] #[] #[]
+
+end AsmExternal.Classify

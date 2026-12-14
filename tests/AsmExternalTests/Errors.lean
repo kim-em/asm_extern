@@ -44,12 +44,118 @@ def incNat_prototype (x : Nat) : Nat := x + 1
 
 -- A type Lean does not pass in a register.
 /--
-error: asm_extern: unsupported argument type
+error: asm_extern: unsupported type for argument `x`
   Nat
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, and Float32 (with `ImplementsFloat`).
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, and Float32 and Float (with `ImplementsFloat`).
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def incNat := incNat_prototype
+
+/-! ### Types that are refused with a reason (`docs/soundness.md` §10) -/
+
+set_option linter.unusedVariables false in
+def unitArg_prototype (u : Unit) (x : UInt64) : UInt64 := x + 1
+/--
+error: asm_extern: argument `u` has the type
+  Unit
+A type with one constructor and no relevant fields, such as `Unit`, is passed as a boxed `lean_object*` (`lean_box(0)`), which carries no information: drop the argument, or return a scalar.
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def unitArg := unitArg_prototype
+
+def unitRes_prototype (_x : UInt64) : Unit := ()
+/--
+error: asm_extern: the result has the type
+  Unit
+A type with one constructor and no relevant fields, such as `Unit`, is passed as a boxed `lean_object*` (`lean_box(0)`), which carries no information: drop the argument, or return a scalar.
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def unitRes := unitRes_prototype
+
+def io_prototype (x : UInt64) : IO UInt64 := pure (x + 1)
+/--
+error: asm_extern: the result has the monadic type
+  IO UInt64
+A routine computes a pure function: write the prototype without the monad, and lift it with `pure` where it is used. (`IO` and `EIO` results are allocated objects, and a `BaseIO` or `ST` function with a scalar result is a pure function with an erased world token.)
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def io := io_prototype
+
+def baseIO_prototype (x : UInt64) : BaseIO UInt64 := pure (x + 1)
+/--
+error: asm_extern: the result has the monadic type
+  BaseIO UInt64
+A routine computes a pure function: write the prototype without the monad, and lift it with `pure` where it is used. (`IO` and `EIO` results are allocated objects, and a `BaseIO` or `ST` function with a scalar result is a pure function with an erased world token.)
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def baseIO := baseIO_prototype
+
+def closure_prototype (f : UInt64 → UInt64) (x : UInt64) : UInt64 := f x
+/--
+error: asm_extern: argument `f` is a function
+  UInt64 → UInt64
+Lean passes a closure as a `lean_object*`, and using it needs `lean_apply_*`, a call into the runtime, which a leaf routine cannot make.
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def closure := closure_prototype
+
+def thunk_prototype (t : Thunk UInt64) : UInt64 := t.get
+/--
+error: asm_extern: argument `t` has type
+  Thunk UInt64
+Forcing a `Thunk` or waiting for a `Task` is a call into the runtime, which a leaf routine cannot make.
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def thunk := thunk_prototype
+
+set_option linter.unusedVariables false in
+def typeArg_prototype (α : Type) (x : UInt64) : UInt64 := x + 1
+/--
+error: asm_extern: argument `α` is a type
+  Type
+Type arguments are erased by the C backend, but they put the function's type in `Type 1`, which `Implements` does not support. `Prop` arguments are supported.
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def typeArg := typeArg_prototype
+
+def onlyProp_prototype (_h : True) : UInt64 := 1
+/--
+error: asm_extern: `AsmExternalTests.Errors.onlyProp` takes only `Prop` arguments, which are erased, so its C function has no parameters. Nullary functions are not supported.
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def onlyProp := onlyProp_prototype
+
+def option_prototype (x : Option UInt64) : UInt64 := x.getD 0
+/--
+error: asm_extern: unsupported type for argument `x`
+  Option UInt64
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, and Float32 and Float (with `ImplementsFloat`).
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def option := option_prototype
+
+structure Pair where
+  a : UInt64
+  b : UInt64
+
+def pair_prototype (p : Pair) : UInt64 := p.a + p.b
+/--
+error: asm_extern: unsupported type for argument `p`
+  Pair
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, and Float32 and Float (with `ImplementsFloat`).
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def pair := pair_prototype
+
+structure FloatBox where
+  x : Float
+
+def floatBox_prototype (b : FloatBox) : UInt64 := b.x.toUInt64
+/--
+error: asm_extern: argument `b` is a structure over `Float`; only structures over integer types are supported
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def floatBox := floatBox_prototype
 
 -- `USize` is refused when the elaborating platform is not 64-bit (`docs/soundness.md` §2.4),
 -- simulated by a testing option; `AsmExternalTests.USizeRoutines` accepts the same spec.

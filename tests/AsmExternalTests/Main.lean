@@ -21,6 +21,8 @@ import AsmExternalTests.Float
 import AsmExternalTests.FloatSubset
 import AsmExternalTests.FloatTable
 import AsmExternalTests.VCGen
+import AsmExternalTests.Float64
+import AsmExternalTests.Signatures
 
 /-! # Runs the linked assembly and checks its results
 
@@ -99,6 +101,48 @@ def main : IO UInt32 := do
   check "fabs (-0.5)" (Float.fabs (-0.5)).toBits 0x3f000000
   check "fmin 2 (-3)" (Float.fmin 2 (-3)).toBits (-3 : Float32).toBits
   check "fmin nan 1" (Float.fmin (0 / 0) 1).toBits 0x7fc00000
+  -- `Float` (`docs/floats.md` §3.3), by `toBits`, as for `Float32`.
+  let pats64 : List UInt64 := [0x0000000000000000, 0x8000000000000000, 0x3ff0000000000000,
+    0xbff0000000000000, 0x400921fb54442d18, 0xc00921fb54442d18, 0x0000000000000001,
+    0x8000000000000001, 0x7fefffffffffffff, 0x7ff0000000000000, 0xfff0000000000000,
+    0x7ff8000000000000]
+  for a in pats64 do
+    let x := Float.ofBits a
+    check s!"fabs64 0x{String.ofList (Nat.toDigits 16 a.toNat)}" (Float64.fabs64 x).toBits
+      (Float.abs x).toBits
+  check "fabs64 (-0.5)" (Float64.fabs64 (-0.5)).toBits 0x3fe0000000000000
+  check "fabs64 nan" (Float64.fabs64 (0 / 0)).toBits 0x7ff8000000000000
+  -- The signatures of milestone 5c (`docs/soundness.md` §10), called from compiled Lean code:
+  -- an enumeration is passed and returned as its constructor index, a structure as its field, a
+  -- signed type as its bits, `Char` as its scalar value, and a `Prop` argument not at all.
+  for c in [Signatures.Color.red, .green, .blue] do
+    check s!"next {c.ctorIdx}" (Signatures.next c).ctorIdx (Signatures.next_prototype c).ctorIdx
+  for o in [Ordering.lt, .eq, .gt] do
+    check s!"swap {o.ctorIdx}" (Signatures.swap o).ctorIdx o.swap.ctorIdx
+  check "low32 0xFFFFFFFF" (Signatures.low32 0xFFFFFFFF (by decide)) 0xFFFFFFFF
+  check "low32 7" (Signatures.low32 7 (by decide)) 7
+  check "subLow32 0x80000000" (Signatures.subLow32 ⟨0x80000000, by decide⟩) 0x80000000
+  check "addM" (Signatures.addM ⟨0xFFFFFFFFFFFFFFFF⟩ ⟨3⟩).val 2
+  check "clamp 7" (Signatures.clamp 7).val 7
+  check "clamp 255" (Signatures.clamp 255).val 255
+  check "clamp 256" (Signatures.clamp 256).val 255
+  check "clamp 2^63" (Signatures.clamp 0x8000000000000000).val 255
+  check "neg8 (-128)" (Signatures.neg8 (-128)) (-128)
+  check "neg8 5" (Signatures.neg8 5) (-5)
+  check "neg8 (-1)" (Signatures.neg8 (-1)) 1
+  check "add16 32767 1" (Signatures.add16 32767 1) (-32768)
+  check "add16 (-3) (-4)" (Signatures.add16 (-3) (-4)) (-7)
+  check "sub32 (-2147483648) 1" (Signatures.sub32 (-2147483648) 1) 2147483647
+  check "sub32 5 7" (Signatures.sub32 5 7) (-2)
+  check "sar1 (-7)" (Signatures.sar1 (-7)) (-4)
+  check "sar1 (-9223372036854775808)" (Signatures.sar1 (-9223372036854775808))
+    (-4611686018427387904)
+  check "sar1 7" (Signatures.sar1 7) 3
+  check "isizeToInt64 (-1)" (Signatures.isizeToInt64 (-1)) (-1)
+  check "isizeToInt64 5" (Signatures.isizeToInt64 5) 5
+  check "charVal 'A'" (Signatures.charVal 'A') 65
+  check "charVal 'é'" (Signatures.charVal 'é') 0xE9
+  check "charVal max" (Signatures.charVal (Char.ofNat 0x10FFFF)) 0x10FFFF
   let n ← failures.get
   if n == 0 then
     IO.println "all checks passed"

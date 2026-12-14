@@ -55,6 +55,14 @@ theorem low_replaceLow (old : BitVec 512) (new : BitVec 128) :
   rw [BitVec.getElem_append]
   simp [show i < 128 by omega]
 
+theorem low_replaceLow64 (old : BitVec 512) (new : BitVec 128) :
+    ((old.replaceLow new).setWidth 128).setWidth 64 = new.setWidth 64 := by
+  simp only [BitVec.replaceLow]
+  ext i hi
+  simp [show i < 128 by omega, show i < 512 by omega]
+  rw [BitVec.getElem_append]
+  simp [show i < 128 by omega]
+
 theorem dataBytes_append (p q : Program) : dataBytes (p ++ q) = dataBytes p ++ dataBytes q := by
   simp [dataBytes]
 
