@@ -84,7 +84,7 @@ def fail {α} (sym msg : String) : Except String α :=
 def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String) : Except String Summary := do
   let sym := e.symbol
   -- The literal must be an admitted program (§6.1, `docs/floats.md` §5–6).
-  if let .error m := Emit.admitProgram e.program e.entry then
+  if let .error m := Emit.admitProgram e.program e.entry e.stack e.stackArgs then
     fail sym s!"the literal is not an admitted program: {m}"
   let data ← (checkElf sym file readobj).mapError (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
   let p := e.program
@@ -99,6 +99,7 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     | .instr (.avx ..) => true
     | .instr (.regular _ _ (.lea _ ⟨some .rip, _, _⟩)) => true
     | .instr (.regular _ _ (.mov _ (.regOrMem (.mem _)))) => true
+    | .instr (.regular _ _ (.mov (.mem _) _)) => true
     | _ => false
   let limit := if consts.isEmpty && !hasSse then none else some instrIdx.length
   let decoded ← match parseListing sym file objdump limit with

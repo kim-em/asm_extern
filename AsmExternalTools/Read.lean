@@ -46,8 +46,9 @@ for a `module`). The request carries no digests. The reader:
      manifest's signature to be the result;
    - requires `X._asm_verified` to be a theorem whose type is equal (`Expr.eqv`) to the type
      rebuilt from the manifest and the classification, `@Certified α inst lit elit X n`
-     (`@CertifiedFloat …` for the profile `float-v1`), with the canonical `α` and `inst`
-     (`Manifest.certifiedTypeOf`) and `lit = reifyProgram` of the manifest's program;
+     (`@CertifiedFloat α inst lit elit X n k` for the profile `float-v1`, with `k` the
+     signature's stack argument words, `Signature.stackWords`), with the canonical `α` and
+     `inst` (`Manifest.certifiedTypeOf`) and `lit = reifyProgram` of the manifest's program;
    - walks the certificate's dependency closure in the imported environment (no precomputed
      summaries) and requires that its only axioms are `propext`, `Classical.choice` and
      `Quot.sound`;
@@ -321,15 +322,17 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   unless cert.levelParams.isEmpty do fail s!"the certificate `{cname}` is universe polymorphic"
   let expectedType :=
     Manifest.certifiedTypeOf α inst (reifyProgram m.program) m.entry x m.stack m.profile
+      cls.sig.stackWords
   unless cert.type == expectedType do
     let where_ := match cert.type.getAppFn, cert.type.getAppArgs with
-      | .const n [], #[_, _, lit, _, _, _] =>
+      | .const n [], #[_, _, lit, _, _, _] | .const n [], #[_, _, lit, _, _, _, _] =>
         if n != m.profile.certified then
           s!"it states `{n}`, but the manifest's profile `{m.profile.name}` needs \
             `{m.profile.certified}`"
         else match unreifyProgram lit with
         | .ok p =>
-          if decide (p = m.program) then "its signature, entry, declaration or stack budget"
+          if decide (p = m.program) then
+            "its signature, entry, declaration, stack budget or stack argument count"
           else s!"directive {firstDifference p m.program}"
         | .error e => s!"the literal is not canonical: {e}"
       | _, _ => "it does not state `AsmExternal.Certified` or `AsmExternal.CertifiedFloat`"
@@ -404,9 +407,13 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   unless cPrototype == m.cPrototype do
     fail s!"the manifest of `{x}` records the C prototype `{m.cPrototype}`, but its final \
       signature gives `{cPrototype}`"
+  let float := m.profile == .float
+  let expected : ObjCheck.Json.Expected :=
+    { symbol := sym, entry := m.entry, program := program,
+      stack := if float then m.stack else 0,
+      stackArgs := if float then cls.sig.stackWords else 0 }
   return { module := mod, decl := x, symbol := sym, certificate := cname,
-           typeHash := cert.type.hash, expected := { symbol := sym, entry := m.entry, program },
-           manifest := m, cPrototype }
+           typeHash := cert.type.hash, expected, manifest := m, cPrototype }
 
 /-- The routines of module `mod`, after the set-equality check. -/
 def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :

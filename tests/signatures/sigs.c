@@ -9,7 +9,8 @@ object-checked aggregate, with the C types that Lean's C backend declares for th
 enumeration is its constructor index in a `uint8_t`, a single-field structure or `Subtype` its
 field, a signed type its two's-complement bits in the unsigned type of its width (`ISize` in a
 `size_t`), `Char` its scalar value in a `uint32_t`, and an erased `Prop` argument has no C
-parameter. `run.sh` checks that the declarations below are exactly the ones in the module's
+parameter. `stackMix` takes three arguments on the stack (`docs/stack.md`), which the C compiler
+places there by the psABI. `run.sh` checks that the declarations below are exactly the ones in the module's
 generated C, so the two sides agree on the lowering.
 */
 #include <stddef.h>
@@ -28,6 +29,7 @@ uint32_t asm_extern_AsmExternalTests_Signatures_sub32(uint32_t, uint32_t);
 uint64_t asm_extern_AsmExternalTests_Signatures_sar1(uint64_t);
 uint64_t asm_extern_AsmExternalTests_Signatures_isizeToInt64(size_t);
 uint32_t asm_extern_AsmExternalTests_Signatures_charVal(uint32_t);
+uint64_t asm_extern_AsmExternalTests_Signatures_stackMix(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double, double, uint64_t, uint8_t);
 
 static int checks = 0, failures = 0;
 
@@ -69,6 +71,16 @@ int main(void) {
         UINT64_MAX);
   /* `Char` is its scalar value. */
   check("charVal U+10FFFF", asm_extern_AsmExternalTests_Signatures_charVal(0x10ffffu), 0x10ffffu);
+  /* Stack arguments: `x8`, `a6` and `a7` (a `uint8_t`) are on the stack; the result is
+     `a6 + a7`. */
+  check("stackMix",
+        asm_extern_AsmExternalTests_Signatures_stackMix(1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                        1.5, UINT64_MAX, 255),
+        254);
+  check("stackMix a7 = 7",
+        asm_extern_AsmExternalTests_Signatures_stackMix(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                        0, 1000, 7),
+        1007);
   printf("signatures: %d checks, %d failures\n", checks, failures);
   return failures != 0;
 }

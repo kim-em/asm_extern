@@ -7,6 +7,8 @@ module
 
 public import AsmExternal.Spec
 public import AsmExternal.Layout
+import all Kraken.Separation
+import all Kraken.Mem
 
 /-!
 # The float statement: `ImplementsFloat`
@@ -26,6 +28,10 @@ public import AsmExternal.Layout
 * **Constants.** The program may end with read-only data (`byteArray` directives after its last
   instruction). Its bytes, at their laid-out addresses, are part of the precondition
   (`Consts prog`), framed like the caller's memory: they must be unchanged on return.
+* **Stack arguments** (`docs/stack.md`). An argument for which no register of its class is left
+  is passed on the stack, in the eightbyte `rsp + 8 + 8i` for the `i`-th such argument, as in the
+  psABI. `ImplementsFloat (stackArgs := k)` quantifies over the `k` words there (`StackArgs`),
+  which are part of the precondition and, like the constants, must be unchanged on return.
 -/
 
 open Kraken (WellFormedLayout)
@@ -62,17 +68,21 @@ def HoldsIn {α : Type} [SysVSSE α] (v : BitVec 128) (x : α) : Prop :=
 def HoldsOut {α : Type} [SysVSSE α] (v : BitVec 128) (x : α) : Prop :=
   v.setWidth (SysVSSE.width α) = SysVSSE.encode x
 
-/-- The argument registers at entry: the INTEGER and SSE registers not yet consumed. -/
+/-- The arguments at entry: the INTEGER and SSE registers not yet consumed, and the stack
+argument words not yet consumed. An argument takes the next register of its class, or, when none
+is left, the next stack word. -/
 structure ArgRegs where
   gpr : List UInt64
   xmm : List (BitVec 128)
+  stk : List UInt64 := []
 
 /-- The low 128 bits of `xmm r`. -/
 def xmmOf (t : MachineData) (r : RegMm) : BitVec 128 := (t.zmms.get512 r).setWidth 128
 
-/-- The argument registers of an entry state, in psABI order. -/
-def entryArgs (t : MachineData) : ArgRegs :=
-  ⟨argRegs t, [.mm0, .mm1, .mm2, .mm3, .mm4, .mm5, .mm6, .mm7].map (xmmOf t)⟩
+/-- The arguments of an entry state, in psABI order: the argument registers, and the stack
+argument words `sa` (from `rsp + 8` up). -/
+def entryArgs (t : MachineData) (sa : List UInt64 := []) : ArgRegs :=
+  ⟨argRegs t, [.mm0, .mm1, .mm2, .mm3, .mm4, .mm5, .mm6, .mm7].map (xmmOf t), sa⟩
 
 /-- `Spec f args s`: given the argument registers `args`, the final state `s` holds `f` applied
 to the values they denote. -/
@@ -85,30 +95,42 @@ instance (priority := low) instSysVFnFRetInt {α : Type} [SysVScalar α] : SysVF
 instance (priority := low) instSysVFnFRetSSE {α : Type} [SysVSSE α] : SysVFnF α :=
   ⟨fun v _ s => HoldsOut (xmmOf s .mm0) v⟩
 
-instance instSysVFnFArgInt {α β : Type} [SysVScalar α] [SysVFnF β] : SysVFnF (α → β) :=
-  ⟨fun f a s => match a.gpr with
-    | [] => False
-    | r :: rs => ∀ x : α, Holds r x → SysVFnF.Spec (f x) { a with gpr := rs } s⟩
+/-- The stack word `w` holds an SSE argument denoting `x`: its low bits, as in a register. -/
+def HoldsInW {α : Type} [SysVSSE α] (w : UInt64) (x : α) : Prop :=
+  HoldsIn (w.toBitVec.setWidth 128) x
 
+/-- An INTEGER argument: the next general-purpose argument register, or, when none is left, the
+next stack word. -/
+instance instSysVFnFArgInt {α β : Type} [SysVScalar α] [SysVFnF β] : SysVFnF (α → β) :=
+  ⟨fun f a s => match a.gpr, a.stk with
+    | r :: rs, _ => ∀ x : α, Holds r x → SysVFnF.Spec (f x) { a with gpr := rs } s
+    | [], w :: ws => ∀ x : α, Holds w x → SysVFnF.Spec (f x) { a with stk := ws } s
+    | [], [] => False⟩
+
+/-- An SSE argument: the next xmm argument register, or, when none is left, the next stack word
+(its low 4 or 8 bytes). -/
 instance instSysVFnFArgSSE {α β : Type} [SysVSSE α] [SysVFnF β] : SysVFnF (α → β) :=
-  ⟨fun f a s => match a.xmm with
-    | [] => False
-    | v :: vs => ∀ x : α, HoldsIn v x → SysVFnF.Spec (f x) { a with xmm := vs } s⟩
+  ⟨fun f a s => match a.xmm, a.stk with
+    | v :: vs, _ => ∀ x : α, HoldsIn v x → SysVFnF.Spec (f x) { a with xmm := vs } s
+    | [], w :: ws => ∀ x : α, HoldsInW w x → SysVFnF.Spec (f x) { a with stk := ws } s
+    | [], [] => False⟩
 
 /-- An INTEGER argument on which the rest of the type depends (through a later `Prop` argument,
 say): as `instSysVFnFArgInt`. -/
 instance (priority := low) instSysVFnFArgIntPi {α : Type} {β : α → Type} [SysVScalar α]
     [∀ x, SysVFnF (β x)] : SysVFnF ((x : α) → β x) :=
-  ⟨fun f a s => match a.gpr with
-    | [] => False
-    | r :: rs => ∀ x : α, Holds r x → SysVFnF.Spec (f x) { a with gpr := rs } s⟩
+  ⟨fun f a s => match a.gpr, a.stk with
+    | r :: rs, _ => ∀ x : α, Holds r x → SysVFnF.Spec (f x) { a with gpr := rs } s
+    | [], w :: ws => ∀ x : α, Holds w x → SysVFnF.Spec (f x) { a with stk := ws } s
+    | [], [] => False⟩
 
 /-- An SSE argument on which the rest of the type depends: as `instSysVFnFArgSSE`. -/
 instance (priority := low) instSysVFnFArgSSEPi {α : Type} {β : α → Type} [SysVSSE α]
     [∀ x, SysVFnF (β x)] : SysVFnF ((x : α) → β x) :=
-  ⟨fun f a s => match a.xmm with
-    | [] => False
-    | v :: vs => ∀ x : α, HoldsIn v x → SysVFnF.Spec (f x) { a with xmm := vs } s⟩
+  ⟨fun f a s => match a.xmm, a.stk with
+    | v :: vs, _ => ∀ x : α, HoldsIn v x → SysVFnF.Spec (f x) { a with xmm := vs } s
+    | [], w :: ws => ∀ x : α, HoldsInW w x → SysVFnF.Spec (f x) { a with stk := ws } s
+    | [], [] => False⟩
 
 /-- A `Prop` argument is erased and consumes no register, as for `instSysVFnProp`. -/
 instance instSysVFnFProp {P : Prop} {β : P → Type} [∀ h, SysVFnF (β h)] :
@@ -130,33 +152,85 @@ contiguous block; with no data it is the empty memory.) -/
 def Consts (p : Program) [WellFormedLayout p] : Mem 64 → Prop :=
   fun m => m = (dataBytes p).At (p.toExecutable.addrOf (dataIdx p)).toBitVec
 
-/-- The float-profile statement with an unbounded budget `d`; the attribute accepts only
-`ImplementsFloat`, which bounds it. -/
-def ImplementsFloatWith {α : Type} [SysVFnF α] (d : Nat) (prog : Program) (entry : Kraken.Label)
-    (f : α) : Prop :=
+/-- The bytes of the stack argument words `sa`: each word in 8 bytes, little-endian. -/
+def stackBytes (sa : List UInt64) : List UInt8 :=
+  sa.flatMap fun w => Int.toBytes 8 w.toBitVec.toInt
+
+/-- The stack arguments: the words `sa` in the eightbytes `[rsp + 8, rsp + 8 + 8 * sa.length)`,
+directly above the return-address slot at `rsp`. -/
+def StackArgs (sa : List UInt64) (rsp : BitVec 64) : Mem 64 → Prop :=
+  Eq ((stackBytes sa).At (rsp + 8))
+
+/-- The largest number of stack argument words the statement admits (`docs/stack.md`). -/
+def maxStackArgs : Nat := 16
+
+/-- The float-profile statement with an unbounded budget `d` and `k` stack argument words; the
+attribute accepts only `ImplementsFloat`, which bounds both. -/
+def ImplementsFloatWith {α : Type} [SysVFnF α] (d k : Nat) (prog : Program)
+    (entry : Kraken.Label) (f : α) : Prop :=
   ∃ h : entry ∈ Kraken.Program.labels prog,
-    ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64),
+    ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64), sa.length = k →
       CallSpec prog entry ra
-        (fun t => SysV.Call d (Consts prog ⋆ R) ra t)
-        (fun t s => SysV.Ret d (Consts prog ⋆ R) ra t s ∧ SysVFnF.Spec f (entryArgs t) s) h
+        (fun t => SysV.Call d (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t)
+        (fun t s => SysV.Ret d (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t s ∧
+          SysVFnF.Spec f (entryArgs t sa) s) h
 
 /-- The procedure at `entry` in `prog` implements `f` (whose arguments and result may be
 `Float32` or `Float`) under System V, using at most `stack ≤ 128` bytes below the return-address
-slot. Like `Implements`, it constrains the final state only; that every step before the return
-reads only the routine's own constants (and the return slot) is `CertifiedFloat.firstReturn`, for
-an admitted program. -/
+slot, with `stackArgs` argument words on the stack above it (the arguments for which no register
+of their class is left, `docs/stack.md`). Like `Implements`, it constrains the final state only;
+that every step before the return accesses only what the profile allows is
+`CertifiedFloat.firstReturn`, for an admitted program. -/
 def ImplementsFloat {α : Type} [SysVFnF α] (prog : Program) (entry : Kraken.Label) (f : α)
-    (stack : Nat := 0) : Prop :=
-  stack ≤ maxStack ∧ ImplementsFloatWith stack prog entry f
+    (stack : Nat := 0) (stackArgs : Nat := 0) : Prop :=
+  stack ≤ maxStack ∧ stackArgs ≤ maxStackArgs ∧ ImplementsFloatWith stack stackArgs prog entry f
 
+@[simp] theorem stackBytes_nil : stackBytes [] = [] := rfl
+
+@[simp] theorem stackBytes_cons (w : UInt64) (sa : List UInt64) :
+    stackBytes (w :: sa) = Int.toBytes 8 w.toBitVec.toInt ++ stackBytes sa := rfl
+
+@[simp] theorem stackBytes_length (sa : List UInt64) : (stackBytes sa).length = 8 * sa.length := by
+  induction sa with
+  | nil => rfl
+  | cons w sa ih => simp [Int.toBytes_length, ih]; omega
+
+/-- No stack arguments: the empty memory. -/
+theorem eq_nil_At (a : BitVec 64) : Eq (([] : List UInt8).At a) = Std.ExtHashMap.emp := by
+  funext m
+  simp only [List.At, Std.ExtHashMap.emp, List.mapIdx_nil, Std.ExtHashMap.ofList_nil]
+  exact propext ⟨fun h => h.symm, fun h => h.symm⟩
+
+theorem stackArgs_nil (rsp : BitVec 64) : StackArgs [] rsp = Std.ExtHashMap.emp := by
+  rw [StackArgs, stackBytes_nil, eq_nil_At]
+
+/-- `ImplementsFloat`, for `k` stack argument words: the specification for every list `sa` of `k`
+words at `[rsp + 8, rsp + 8 + 8k)`. -/
+theorem ImplementsFloat.introArgs {α : Type} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
+    {f : α} {stack stackArgs : Nat} (hd : stack ≤ maxStack := by decide)
+    (hk : stackArgs ≤ maxStackArgs := by decide)
+    (h : entry ∈ Kraken.Program.labels prog := by decide)
+    (spec : ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64),
+      sa.length = stackArgs →
+      CallSpec prog entry ra
+        (fun t => SysV.Call stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t)
+        (fun t s => SysV.Ret stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t s ∧
+          SysVFnF.Spec f (entryArgs t sa) s) h) :
+    ImplementsFloat prog entry f stack stackArgs :=
+  ⟨hd, hk, h, spec⟩
+
+/-- `ImplementsFloat`, for a routine without stack arguments: the frame is `Consts prog ⋆ R`. -/
 theorem ImplementsFloat.intro {α : Type} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
     {f : α} {stack : Nat} (hd : stack ≤ maxStack := by decide)
     (h : entry ∈ Kraken.Program.labels prog := by decide)
     (spec : ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64),
-      CallSpec prog entry ra (fun t => SysV.Call stack (Consts prog ⋆ R) ra t)
-        (fun t s => SysV.Ret stack (Consts prog ⋆ R) ra t s ∧
-          SysVFnF.Spec f (entryArgs t) s) h) :
-    ImplementsFloat prog entry f stack :=
-  ⟨hd, h, spec⟩
+      CallSpec prog entry ra
+        (fun t => SysV.Call stack (Consts prog ⋆ R) ra t)
+        (fun t s => SysV.Ret stack (Consts prog ⋆ R) ra t s ∧ SysVFnF.Spec f (entryArgs t) s) h) :
+    ImplementsFloat prog entry f stack 0 :=
+  ImplementsFloat.introArgs hd (Nat.zero_le _) h fun R ra sa hsa => by
+    obtain rfl := List.eq_nil_of_length_eq_zero hsa
+    simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
+    exact spec R ra
 
 end AsmExternal

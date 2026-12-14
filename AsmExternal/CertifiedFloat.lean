@@ -14,8 +14,10 @@ For `@[asm_extern spec] def foo := P` with `spec : ImplementsFloat prog entry fo
 adds
 
 ```
-theorem foo._asm_verified : AsmExternal.CertifiedFloat lit elit foo n
+theorem foo._asm_verified : AsmExternal.CertifiedFloat lit elit foo n k
 ```
+
+with `k` the number of stack argument words of `foo`'s signature (`docs/stack.md`).
 
 as `AsmExternal.Certified` does for the integer profile (`docs/floats.md` §8). The layout field is
 a Boolean the kernel evaluates (`floatLayoutOk`), from which `mkFloatLayout` builds a well-formed
@@ -42,9 +44,9 @@ def floatLayoutOk (p : Program) : Bool :=
 
 /-- Everything the build relies on, about the literal program `lit` of a `float-v1` routine. -/
 structure CertifiedFloat {α : Type} [SysVFnF α] (lit : Program) (entry : Kraken.Label) (f : α)
-    (stack : Nat) : Prop where
-  implements : ImplementsFloat lit entry f stack
-  subset : FloatProfile.admits lit entry = true
+    (stack stackArgs : Nat) : Prop where
+  implements : ImplementsFloat lit entry f stack stackArgs
+  subset : FloatProfile.admits lit entry stack stackArgs = true
   layout : floatLayoutOk lit = true
 
 end AsmExternal

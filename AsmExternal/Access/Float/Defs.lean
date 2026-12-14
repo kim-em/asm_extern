@@ -362,15 +362,17 @@ theorem memOk_load [Labels] {t : Program} {base : BitVec 64} {G : Prop} (hC : Co
     {w : Width} {a : AddrExpr} (hc : memOk t w.bytes a = true) (hG : idxM a = true → G)
     (s : MachineData) (hs : HasConsts (dataBytes t) base s.dmem) (p : Std.Rco Int64)
     (ret : w.type → MachineData → Effects) (P Q : MachineState → Prop)
-    (hret : ∀ v, (ret v s).All Q → SafeR (ReadOK base (dataSize t) G s.dmem) P (ret v s))
+    {ok : Std.Rco Kraken.AddressBound → Prop}
+    (hok : ∀ sp, ReadOK base (dataSize t) G s.dmem sp → ok sp)
+    (hret : ∀ v, (ret v s).All Q → SafeR ok P (ret v s))
     (hall : (@RegOrMem.interp w _ ⟨.W64⟩ (.mem a) s p ret).All Q) :
-    SafeR (ReadOK base (dataSize t) G s.dmem) P (@RegOrMem.interp w _ ⟨.W64⟩ (.mem a) s p ret) := by
+    SafeR ok P (@RegOrMem.interp w _ ⟨.W64⟩ (.mem a) s p ret) := by
   have hw : w.bytes < 2 ^ 64 := by cases w <;> decide
   by_cases hk : constOk t w.bytes a = true
   · obtain ⟨o, v, ho, he⟩ := load_const_eq hC hk s hs p ret
     rw [he] at hall ⊢
     rw [Kraken.Effects.All_require_read_access] at hall
-    refine safeR_require_access_of _ _ (fun sp hsp => .inl fun x h1 h2 => ?_) _ (hret v hall)
+    refine safeR_require_access_of _ _ (fun sp hsp => hok _ (.inl fun x h1 h2 => ?_)) _ (hret v hall)
     obtain ⟨i, hi, rfl⟩ := hsp x h1 h2
     rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hw] at hi
     have hb := base.isLt
@@ -385,8 +387,12 @@ theorem memOk_load [Labels] {t : Program} {base : BitVec 64} {G : Prop} (hC : Co
       | none => simp [indexedOk] at hi
       | some b => cases b with
         | rip => simp [indexedOk] at hi
-        | reg r => rfl
+        | reg r =>
+          cases r
+          all_goals first
+            | rfl
+            | (cases disp <;> simp (config := { decide := true }) [indexedOk] at hi)
     simp only [RegOrMem.interp] at hall ⊢
-    exact load_inMem (fun sp h => .inr ⟨hG hb, h⟩) hret hall
+    exact load_inMem (fun sp h => hok _ (.inr ⟨hG hb, h⟩)) hret hall
 
 end AsmExternal.FloatProfile

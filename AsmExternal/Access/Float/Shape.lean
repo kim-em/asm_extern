@@ -39,8 +39,8 @@ theorem isTail_of_mem_tail {p : Program} {d : Directive} (h : d ∈ tail p) : is
   rw [List.mem_reverse] at h
   exact List.all_eq_true.mp List.all_takeWhile _ h
 
-theorem isData_eq_false_of_codeDirective {t : Program} {d : Directive}
-    (h : codeDirective t d = true) : Directive.isData d = false := by
+theorem isData_eq_false_of_codeDirective {t : Program} {S K : Nat} {d : Directive}
+    (h : codeDirective t S K d = true) : Directive.isData d = false := by
   cases d <;> simp_all [codeDirective, Directive.isData]
 
 theorem dataBytes_append (a b : Program) : dataBytes (a ++ b) = dataBytes a ++ dataBytes b := by
@@ -132,15 +132,15 @@ theorem labelOffset_some {t : Program} {l : Kraken.Label} {o : Nat}
 /-! ### The facts `admits` gives -/
 
 /-- The list-level facts about an admitted program. -/
-structure Shape (p : Program) (entry : Kraken.Label) : Prop where
+structure Shape (p : Program) (entry : Kraken.Label) (S K : Nat := 0) : Prop where
   head : p[0]? = some (.label entry)
-  code_dir : ∀ d ∈ code p, codeDirective (tail p) d = true
+  code_dir : ∀ d ∈ code p, codeDirective (tail p) S K d = true
   last : ∃ c', code p = c' ++ [retD]
   closed : ∀ l ∈ p.usedLabels, l ∈ Kraken.Program.labels p
   nodup : (Kraken.Program.labels p).Nodup
 
-theorem shape_of_admits {p : Program} {entry : Kraken.Label} (h : admits p entry = true) :
-    Shape p entry := by
+theorem shape_of_admits {p : Program} {entry : Kraken.Label} {S K : Nat}
+    (h : admits p entry S K = true) : Shape p entry S K := by
   simp only [admits, Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨hhead, hlast⟩, hdirs⟩, hclosed⟩, hnodup, -⟩ := h
   refine ⟨?_, List.all_eq_true.mp hdirs, ?_, fun l hl => by
@@ -191,7 +191,7 @@ theorem getElem?_code (p : Program) {k : Nat} (hk : k < (code p).length) :
   have h := List.getElem?_append_left (l₁ := code p) (l₂ := tail p) hk
   rwa [code_append_tail] at h
 
-theorem dataIdx_eq {p : Program} {entry : Kraken.Label} (hs : Shape p entry) :
+theorem dataIdx_eq {p : Program} {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) :
     dataIdx p = (code p).length + dataIdx (tail p) := by
   have h := List.findIdx_append (p := Directive.isData) (l₁ := code p) (l₂ := tail p)
   rw [code_append_tail] at h
@@ -200,7 +200,7 @@ theorem dataIdx_eq {p : Program} {entry : Kraken.Label} (hs : Shape p entry) :
     simp [isData_eq_false_of_codeDirective (hs.code_dir d hd)]]
   simp [Nat.add_comm]
 
-theorem dataBytes_eq {p : Program} {entry : Kraken.Label} (hs : Shape p entry) :
+theorem dataBytes_eq {p : Program} {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) :
     dataBytes p = dataBytes (tail p) := by
   have h := dataBytes_append (code p) (tail p)
   rw [code_append_tail] at h
@@ -245,7 +245,7 @@ theorem dataSize_tail_lt : dataSize (tail p) < 2 ^ 64 := by
   omega
 
 /-- The constants start at the end of the code. -/
-theorem addrOf_dataIdx {entry : Kraken.Label} (hs : Shape p entry) :
+theorem addrOf_dataIdx {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) :
     p.toExecutable.addrOf (dataIdx p) = p.toExecutable.addrOf (code p).length := by
   rw [dataIdx_eq hs]
   refine (IntProfile.addrOf_eq_of_labels (Nat.le_add_right _ _) fun m h1 h2 => ?_).symm
@@ -273,7 +273,7 @@ theorem labels_disjoint {l : Kraken.Label} (hn : (Kraken.Program.labels p).Nodup
     (List.mem_filterMap.mpr ⟨_, ht, rfl⟩) rfl
 
 /-- **The tail labels are at the constants' base plus their offset.** -/
-theorem labelsOK {entry : Kraken.Label} (hs : Shape p entry) :
+theorem labelsOK {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) :
     @LabelsOK p.toExecutable.labels (tail p) (p.toExecutable.addrOf (dataIdx p)).toBitVec := by
   intro l o ho
   obtain ⟨j, hj, hfirst, hsum⟩ := labelOffset_some ho fun _ => isTail_of_mem_tail
@@ -300,13 +300,13 @@ theorem labelsOK {entry : Kraken.Label} (hs : Shape p entry) :
     addrOf_dataIdx hs, hsum, Int64.toBitVec_add, Int64.toBitVec_ofNat']
 
 /-- The constant-load facts, in every well-formed layout. -/
-theorem constsOK {entry : Kraken.Label} (hs : Shape p entry) :
+theorem constsOK {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) :
     @ConstsOK p.toExecutable.labels (tail p) (p.toExecutable.addrOf (dataIdx p)).toBitVec :=
   ⟨labelsOK hs, Nat.le_of_lt dataSize_tail_lt⟩
 
 omit L in
 /-- A label that an `int-v1` instruction names (so not a tail label) is defined in the code. -/
-theorem code_label {entry : Kraken.Label} (hs : Shape p entry) {l : Kraken.Label}
+theorem code_label {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) {l : Kraken.Label}
     (hl : l ∈ p.usedLabels) (hn : labelOffset (tail p) l = none) :
     ∃ k, p.findIdx? (·.isLabel l) = some k ∧ k < (code p).length := by
   have hlab := hs.closed l hl

@@ -192,7 +192,9 @@ The guarantee rests on the following trusted components and assumptions (§14):
 *
   * A real call meets Kraken's `SysV.Call`
   * The call precondition assumes it, including that the 128 bytes below `rsp`, the red zone, are
-    usable by the callee.
+    usable by the callee and keep what it stores there until it returns, and that arguments
+    passed on the stack are in the words above the return address, as the System V ABI places
+    them.
 :::
 
 Each admitted instruction's behaviour is cited to the Intel SDM and AMD APM in

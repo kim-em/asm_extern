@@ -23,6 +23,7 @@ import AsmExternalTests.FloatTable
 import AsmExternalTests.VCGen
 import AsmExternalTests.Float64
 import AsmExternalTests.Signatures
+import AsmExternalTests.StackMem
 
 /-! # Runs the linked assembly and checks its results
 
@@ -57,6 +58,12 @@ def main : IO UInt32 := do
   check "isZero 0x80000000" (IsZero.isZero 0x80000000) false
   check "inc64 41" (Stack.inc64 41) 42
   check "inc128 0xFFFFFFFFFFFFFFFF" (Stack.inc128 0xFFFFFFFFFFFFFFFF) 0
+  check "mix 7 3 5" (StackMem.mix 7 3 5) 30
+  check "mix 3 7 (2^32 + 1)" (StackMem.mix 3 7 (2^32 + 1)) 18
+  check "wsum 1..8" (StackMem.wsum 1 2 3 4 5 6 7 8) 204
+  check "wsum stack args" (StackMem.wsum 0 0 0 0 0 0 1 (2^61)) 7
+  check "xspill 1 2 (2^32 + 3)" (StackMem.xspill 1 2 (2^32 + 3)) 6
+  check "stackMix" (Signatures.stackMix 1 2 3 4 5 6 0 0 0 0 0 0 0 0 1.5 (2^64 - 1) 255) 254
   let objFailures ← AsmExternalTests.ObjCheck.run
   failures.modify (· + objFailures)
   check "ident 0x8000000000000001" (Subset.ident 0x8000000000000001) 0x8000000000000001

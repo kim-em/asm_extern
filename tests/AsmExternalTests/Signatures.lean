@@ -12,8 +12,9 @@ public import AsmExternal
 
 One routine per kind of signature that milestone 5c adds to the integer profile: enumerations
 (a user-defined one and `Ordering`), an erased `Prop` argument, single-field structures and
-`Subtype` (as argument and as result), the signed integer types and `ISize`, and `Char`. Each is
-proved with `asm_vcgen`. `Main` calls each one from compiled Lean code, and
+`Subtype` (as argument and as result), the signed integer types and `ISize`, and `Char`; and one
+float-profile routine with arguments on the stack (`docs/stack.md`). Each is proved with
+`asm_vcgen`. `Main` calls each one from compiled Lean code, and
 `tests/signatures/run.sh` calls them from C through the C prototypes. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExternal
@@ -225,5 +226,34 @@ theorem charVal_spec : Implements movlProg "charval" charVal_prototype := by
   asm_vcgen
 
 @[asm_extern charVal_spec] def charVal := charVal_prototype
+
+/-! ## Arguments on the stack
+
+Six integer arguments in registers, eight `Float`s in `xmm0`-`xmm7`, and then three on the
+stack, in argument order: `x8` at `8(%rsp)`, `a6` at `16(%rsp)` and `a7` (a `UInt8`, whose word
+has unspecified upper bits) at `24(%rsp)`. -/
+
+set_option linter.unusedVariables false in
+def stackMix_prototype (a0 a1 a2 a3 a4 a5 : UInt64) (x0 x1 x2 x3 x4 x5 x6 x7 x8 : Float)
+    (a6 : UInt64) (a7 : UInt8) : UInt64 :=
+  a6 + a7.toUInt64
+
+def stackMixProg : Program := ⸨prog|
+stack_mix:
+  movq 16(%rsp), %rax
+  movq 24(%rsp), %rcx
+  movzbl %cl, %ecx
+  addq %rcx, %rax
+  ret⸩
+
+theorem stackMix_spec :
+    ImplementsFloat (stackArgs := 3) stackMixProg "stack_mix" stackMix_prototype := by
+  asm_vcgen
+  rw [ha7]
+  simp only [stackMix_prototype, UInt64.toBitVec_add, UInt8.toBitVec_toUInt64]
+  rw [BitVec.add_comm]
+  congr 1
+
+@[asm_extern stackMix_spec] def stackMix := stackMix_prototype
 
 end AsmExternalTests.Signatures

@@ -218,7 +218,7 @@ set_option asm_extern.testing.assume32Bit true in
 -- Too many arguments for the argument registers.
 def sum7_prototype (a b c d e f g : UInt64) : UInt64 := a + b + c + d + e + f + g
 /--
-error: asm_extern: `AsmExternalTests.Errors.sum7` takes 7 integer arguments; at most 6 are passed in registers
+error: asm_extern: `AsmExternalTests.Errors.sum7` takes 7 integer arguments; the integer profile passes at most 6, in registers. Further arguments are passed on the stack, which only the float profile reads: state the spec as `AsmExternal.ImplementsFloat prog entry f (stackArgs := 1)`
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def sum7 := sum7_prototype

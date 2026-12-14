@@ -455,9 +455,13 @@ consists of. The manual lists them with the same numbers.
 | B11 | No unwinding: no exception, `longjmp` or asynchronous cancellation unwinds through the routine. It has no unwind tables (§9.1) | PLAN.md's no-unwinding assumption. Lean's C code does not use C++ exceptions or `longjmp` across externs |
 | B12 | The caller was compiled by Lean's C backend and a C compiler targeting x86-64 Linux LP64 SysV, in the configuration of §3.4 | §3.4, checked by the build |
 | B13 | If a shadow stack is active, its top entry on entry equals `ra` | the CET shadow-stack semantics of the transfer that entered `S` (a `call` pushes both; a tail `jmp` leaves the caller's entry, which matches the slot) |
+| B16 | *(milestone 8a, `float-v1` only)* For a signature with `k` stack words (`docs/stack.md` §1), the eightbytes `[rsp + 8, rsp + 8 + 8k)` hold, in argument order, the arguments for which no register of their class is left, each in the low bits of its eightbyte as in B7; they are mapped and readable, and no other agent changes them during the call | psABI §3.2.3, parameter passing, for the scalar C types of §10; checked from C and from compiled Lean by the fixtures of `docs/stack.md` §8 |
 
-What the row does *not* need: anything about memory outside the return slot and the
-reservation (the integer profile never touches it, §7), or anything about the caller's frame.
+What the row does *not* need: anything about memory outside the return slot, the reservation and
+(for `float-v1` with stack arguments, B16) the stack arguments (the integer profile never touches
+memory, §7), or anything about the caller's frame. Since milestone 8a a `float-v1` routine stores
+into its reservation and reloads what it stored, so B4a and B4b are relied on for the contents of
+the reservation, not only for its being writable (`docs/stack.md` §5).
 
 ### 3.4 The supported configuration
 
@@ -1322,6 +1326,13 @@ Milestone 5 adds the first of these (`docs/floats.md` §6.3): reads of the routi
 (an indexed load, placed in the entry memory by the step's `Effects.All` premise, and in the
 constants by the proof's bounds goal).
 
+Milestone 8a adds the stack, in `float-v1` only (`docs/stack.md` §3): loads and stores at
+`disp(%rsp)` in the reservation `[rsp − d, rsp)`, and loads of the stack arguments
+`[rsp + 8, rsp + 8 + 8k)`. The first-return theorem takes the read and write predicates and the
+memory invariant as parameters (`FirstReturnF`): reads in the constants, the reservation or the
+stack arguments, writes in the reservation, and memory unchanged outside the reservation. `int-v1`
+keeps the rule above.
+
 ---
 
 ## 8. The manifest and the certificate reader
@@ -1954,7 +1965,11 @@ single-field structures and erased `Prop` arguments), and `Float` to the float p
 - Arity at least 1. A nullary extern is declared as a C *variable* (`extern uint64_t S;`), not a
   function (`EmitC.lean:495-498`), so a call would read the routine's first bytes as data.
 - At most 6 INTEGER arguments (`rdi, rsi, rdx, rcx, r8, r9`) and 0 SSE arguments in `int-v1`.
-  Milestone 5 allows up to 8 SSE arguments, counted independently.
+  Milestone 5 allows up to 8 SSE arguments, counted independently. Milestone 8a lets a
+  `float-v1` routine take more of either, on the stack: the specification states
+  `ImplementsFloat … (stackArgs := k)` with `k = (n − 6) + (m − 8)` for `n` INTEGER and `m` SSE
+  arguments (truncated subtraction), at most `maxStackArgs = 16`, and the attribute and the reader
+  require exactly that `k` (`docs/stack.md` §1, §6).
 - The result is INTEGER, in `rax`.
 - Non-polymorphic. The type is matched after `whnfR` (so reducible aliases are fine). Until
   milestone 5c, no dependent arrows; since then, a later parameter or the result may depend on an
@@ -2427,7 +2442,8 @@ The rows of PLAN.md's table that milestone 1 makes true, and the rows it adds or
 | An enumeration is passed as its constructor index (milestone 5c, §10.1) | **new.** Lean's C backend represents a value of an enumeration as its constructor's index (`ctorIdx`), in the C type of `impureTypeForEnum`. The C type is checked as above; that `ctorIdx` is the compiler's index (`cidx`) by `checkCtorIdx` (§10.1); the index in the register by the fixtures, on every constructor |
 | A `Prop` argument is erased (milestone 5c, §10.1) | **new.** No C parameter is passed for it. The guarantee is about calls whose arguments satisfy it; compiled code obtains such a call only with a proof (code that uses `sorry`, an axiom or `unsafe` can call with a false one, and then the result is not specified). The routine returns from every entry state, so a violated precondition cannot make it fault |
 | No other code of the image writes the routine's bytes, or the relocations and pointers that reach `S`, at run time | §1. The image's own code is trusted not to patch it (any FFI or linked C could, for example with `mprotect`); inline extern patterns cannot add such code (§8.3) |
-| The stack budget `d ≤ 128` lies in the red zone | B4a, B4b |
+| The stack budget `d ≤ 128` lies in the red zone | B4a, B4b. Since milestone 8a, `float-v1` routines store into the reservation and reload what they stored, so these also cover that its contents survive between the routine's own instructions (no signal handler or other code of the thread writes there; `docs/stack.md` §5) |
+| Stack arguments are where the psABI puts them (milestone 8a) | **new.** B16: the arguments beyond the registers of their class are in the eightbytes above the return slot, in argument order. The count `k` is checked against the signature by the attribute and the reader; the placement is checked from C and from Lean by the fixtures (`docs/stack.md` §5, §8) |
 | The supported CPU profile | x86-64-v1, the matrix of §6.2 |
 
 ---
@@ -2473,9 +2489,9 @@ must discharge it (§17). None is left to "later".
 | `float-v1` citations | verify the per-row SDM/APM citations of the SSE rows, as PR 2c did for `int-v1` | a milestone-2-style audit |
 | SSE bitwise | admit `andps`/`xorps`/… once Kraken's `x64-sse-bitwise` is pinned | after it is upstream |
 | integer constant loads | integer ALU instructions with a memory source (`andl .LC(%rip), %eax`, `addq 8(%r10,%rcx,8), %rax`); a 32- or 64-bit `mov` from memory is admitted (`docs/floats.md` §6.2) | on demand |
-| locality of indexed loads | prove that a run in a memory larger than the footprint reads what the run in the footprint reads (a frame lemma for Kraken's step, per row), so that the reads of an indexed load stay inside the constants for every frame, not only the empty one (`docs/floats.md` §6.3, §10) | before borrowed-array reads (milestone 8) |
+| locality of indexed loads | prove that a run in a memory larger than the footprint reads what the run in the footprint reads (a frame lemma for Kraken's step, per row), so that the reads of an indexed load stay inside the constants for every frame, not only the empty one (`docs/floats.md` §6.3, §10). Stack accesses do not need it: their spans are fixed offsets from the entry `rsp` (`docs/stack.md` §3) | before borrowed-array reads (milestone 8) |
 | footprint corollary | state and prove the empty-frame case of `CertifiedFloat.firstReturn`: every read lies in the reservation, the return slot or the constants (today argued in `docs/floats.md` §6.3) | on demand |
-| red-zone stores | stores to the `stack` reservation (unused by `float-v1`) | on demand |
+| red-zone stores | stores to the `stack` reservation (unused by `float-v1`) | milestone 8a (done, `docs/stack.md`) |
 | aligned constant loads | 16-byte `movaps .LC(%rip)`, which needs an alignment story for the data block | on demand |
 | natural alignment of scalar constants | have the object check require each constant load's target to be aligned to its width (with an aligned section start), replacing assumption B15 (`docs/floats.md` §4) | on demand |
 | `.byte` in `include_asm` | accept `.byte` so that constants can be written in the assembly file rather than as Lean `byteArray` directives (`docs/floats.md` §6.5) | on demand |
@@ -2492,6 +2508,15 @@ must discharge it (§17). None is left to "later".
 | `Unit` | a one-constructor type as an argument (ignored) or result (`rax = 1`, `lean_box(0)`) | on demand |
 | SDE difftest | every admitted SSE row under Intel SDE on several CPU models, with MXCSR status flags compared but not required | milestone 2's difftest |
 | FTZ/DAZ at start-up | an image-level check that no `crtfastmath.o`-style constructor changes MXCSR (today excluded by the configuration and link-input rules, `docs/floats.md` §4) | on demand |
+
+**Milestone-8a backlog** (`docs/stack.md`). Recorded and not chased:
+
+| Item | What | When |
+|---|---|---|
+| frames beyond the red zone | `sub`/`add` of `rsp`, `push`/`pop`, a budget above 128 bytes; needs a stack-depth assumption in place of the red zone | on demand |
+| more stack forms | stores of immediates, integer ALU rows with a stack operand (`addq -8(%rsp), %rax`), an index register with base `rsp` | on demand |
+| `asm_vcgen` slots | accesses that overlap two slots or reuse part of one, and loads of part of a stack argument word (today an error; such routines are proved by hand) | milestone 9 (ergonomics) |
+| aggregates on the stack | arguments of memory class (structures passed by value) | with Lean objects (milestone 8) |
 
 ---
 

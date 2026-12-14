@@ -223,13 +223,13 @@ def verdictOk (v : Verdict) (r : Except String Summary) : Bool × String :=
 
 /-- Assemble `src` as routine `sym` and check it against `p`. -/
 def checkSource (c : Ctx) (sym : String) (src : String) (p : Program) (entry : String)
-    (flags : Array String := asFlags) : IO (Except String Summary) := do
+    (flags : Array String := asFlags) (stack args : Nat := 0) : IO (Except String Summary) := do
   let s := c.dir / s!"{sym}.s"
   let o := c.dir / s!"{sym}.o"
   IO.FS.writeFile s src
   if let .error m ← runTool "as" (flags ++ #["-o", o.toString, s.toString]) then
     return .error s!"assembly failed: {m}"
-  checkObject ⟨sym, entry, p⟩ o
+  checkObject ⟨sym, entry, p, stack, args⟩ o
 
 /-- The first label of `p`. -/
 def entryOf (p : Program) : String :=
@@ -237,13 +237,13 @@ def entryOf (p : Program) : String :=
 
 /-- Emit `p` (then `edit` the source), assemble, and check against `lit` (default `p`). -/
 def caseEmit (c : Ctx) (name : String) (p : Program) (v : Verdict)
-    (edit : String → String := id) (lit : Program := p) (flags : Array String := asFlags) :
-    IO Unit := do
+    (edit : String → String := id) (lit : Program := p) (flags : Array String := asFlags)
+    (stack args : Nat := 0) : IO Unit := do
   let sym := s!"asm_extern_{name}"
-  match emit sym name "AsmExternalTests.ObjCheck" p (entryOf p) with
+  match emit sym name "AsmExternalTests.ObjCheck" p (entryOf p) stack args with
   | .error m => report c name false s!"emit failed: {m}"
   | .ok src =>
-    let r ← checkSource c sym (edit src) lit (entryOf lit) flags
+    let r ← checkSource c sym (edit src) lit (entryOf lit) flags stack args
     let (ok, d) := verdictOk v r
     report c name ok d
 
@@ -254,16 +254,17 @@ def wrap (sym body : String) : String :=
     \t.type\t{sym},@function\n{sym}:\n{body}.L{sym}_end:\n\t.size\t{sym}, .L{sym}_end-{sym}\n\
     \t.section\t.note.GNU-stack,\"\",@progbits\n" ++ Emit.shstkNote
 
-def caseSource (c : Ctx) (name : String) (body : String) (lit : Program) (v : Verdict) :
-    IO Unit := do
+def caseSource (c : Ctx) (name : String) (body : String) (lit : Program) (v : Verdict)
+    (stack args : Nat := 0) : IO Unit := do
   let sym := s!"asm_extern_{name}"
-  let r ← checkSource c sym (wrap sym body) lit (entryOf lit)
+  let r ← checkSource c sym (wrap sym body) lit (entryOf lit) (stack := stack) (args := args)
   let (ok, d) := verdictOk v r
   report c name ok d
 
 /-- The emitter must reject `p` with a message containing `msg`. -/
-def caseEmitRejects (c : Ctx) (name : String) (p : Program) (msg : String) : IO Unit := do
-  match emit s!"asm_extern_{name}" name "AsmExternalTests.ObjCheck" p (entryOf p) with
+def caseEmitRejects (c : Ctx) (name : String) (p : Program) (msg : String)
+    (stack args : Nat := 0) : IO Unit := do
+  match emit s!"asm_extern_{name}" name "AsmExternalTests.ObjCheck" p (entryOf p) stack args with
   | .ok _ => report c name false "the emitter accepted it"
   | .error m => report c name ((m.splitOn msg).length > 1) s!"expected `{msg}`, got: {m}"
 
@@ -630,7 +631,49 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "float_movd_store" (⸨prog| f: movd %xmm0, (%rdi); ret⸩ ++ nanConst)
     "stores are not allowed"
   caseEmitRejects c "float_load_rsp" (⸨prog| f: movss (%rsp), %xmm0; ret⸩ ++ nanConst)
-    "`rsp` cannot be the base"
+    "the 4-byte stack load at 0(%rsp) lies outside the reservation"
+  -- Stack memory (`docs/stack.md`): red-zone stores and loads at every width, `movss`/`movsd`
+  -- to and from the red zone, loads of stack argument words, and both displacement sizes.
+  caseEmit c "stack_spill" (⸨prog| f: movq %rdi, -8(%rsp); movq -8(%rsp), %rax; ret⸩) .accept
+    (stack := 8)
+  caseEmit c "stack_widths" (⸨prog|
+    f: movb %dil, -1(%rsp); movw %si, -4(%rsp); movl %edx, -8(%rsp); movq %rcx, -16(%rsp)
+       movb -1(%rsp), %al; movw -4(%rsp), %ax; movl -8(%rsp), %eax; movq -16(%rsp), %rax
+       ret⸩) .accept (stack := 16)
+  caseEmit c "stack_sse" (⸨prog|
+    f: movss %xmm0, -4(%rsp); movsd %xmm1, -16(%rsp); movss -4(%rsp), %xmm2
+       movsd -16(%rsp), %xmm3; addsd -16(%rsp), %xmm3; ret⸩) .accept (stack := 16)
+  caseEmit c "stack_args" (⸨prog|
+    f: movq 8(%rsp), %rax; movl 16(%rsp), %ecx; movsd 8(%rsp), %xmm0; ret⸩) .accept (args := 2)
+  caseEmit c "stack_disp32" (⸨prog|
+    f: movq %rdi, -128(%rsp); movq -128(%rsp), %rax; movq 128(%rsp), %rcx; ret⸩) .accept
+    (stack := 128) (args := 16)
+  -- An edited displacement, or a store turned into a load, is not the literal.
+  caseEmit c "stack_disp_edit" (⸨prog| f: movq %rdi, -8(%rsp); movq -8(%rsp), %rax; ret⸩)
+    (.reject "instruction 1") (stack := 16)
+    (edit := replace "%rdi, -8(%rsp)" "%rdi, -16(%rsp)")
+  caseEmit c "stack_dir_edit" (⸨prog| f: movq %rdi, -8(%rsp); movq -8(%rsp), %rax; ret⸩)
+    (.reject "instruction 1") (stack := 8)
+    (edit := replace "%rdi, -8(%rsp)" "-8(%rsp), %rdi")
+  -- Stack accesses outside the reservation and the stack arguments.
+  caseEmitRejects c "stack_ret_store" (⸨prog| f: movq %rdi, (%rsp); ret⸩)
+    "the 8-byte stack store at 0(%rsp) lies outside the reservation" (stack := 8) (args := 1)
+  caseEmitRejects c "stack_arg_store" (⸨prog| f: movq %rdi, 8(%rsp); ret⸩)
+    "the 8-byte stack store at 8(%rsp) lies outside the reservation" (stack := 8) (args := 1)
+  caseEmitRejects c "stack_below_reserve" (⸨prog| f: movq %rdi, -16(%rsp); ret⸩)
+    "the 8-byte stack store at -16(%rsp) lies outside the reservation [rsp - 8, rsp)"
+    (stack := 8)
+  caseEmitRejects c "stack_straddle" (⸨prog| f: movq %rdi, -4(%rsp); ret⸩)
+    "the 8-byte stack store at -4(%rsp) lies outside the reservation" (stack := 8)
+  caseEmitRejects c "stack_past_args" (⸨prog| f: movq 16(%rsp), %rax; ret⸩)
+    "the 8-byte stack load at 16(%rsp) lies outside" (args := 1)
+  caseEmitRejects c "stack_index" (⸨prog| f: movq -8(%rsp,%rax), %rcx; ret⸩)
+    "takes no index register" (stack := 8)
+  caseEmitRejects c "stack_sub_rsp" (⸨prog| f: subq $8, %rsp; ret⸩) "rsp" (stack := 8)
+  caseEmitRejects c "stack_store_rip" (⸨prog| f: movq %rdi, LC(%rip); ret⸩ ++ nanConst)
+    "memory operands are not allowed" (stack := 8)
+  caseEmitRejects c "stack_store_sse_rdi" (⸨prog| f: movsd %xmm0, (%rdi); ret⸩)
+    "stores are not allowed" (stack := 8)
   caseEmitRejects c "float_load_code_label" (⸨prog| f: movss f(%rip), %xmm0; ret⸩ ++ nanConst)
     "must name a label after the last instruction"
   caseEmitRejects c "float_load_span"
@@ -700,22 +743,33 @@ def floatCases (c : Ctx) : IO Unit := do
       cvtsi2ssl (%rax), %xmm0; movss %xmm0, (%rax); ret⸩ ++ table,
     [.label "f", .instr (.avx .W64 .W128 (.movss (.avx (.xmm .mm0))
       (.mem ⟨some .rip, some ⟨.rcx, .W32⟩, .sub (.label "T") .after_current_instruction⟩))),
-      retI] ++ table]
+      retI] ++ table,
+    ⸨prog| f: movq %rdi, -8(%rsp); movq -8(%rsp), %rax; movb %dil, -1(%rsp); movw -2(%rsp), %ax;
+      movl %edx, -12(%rsp); movq %rcx, -16(%rsp); movq %rcx, -17(%rsp); movq %rcx, (%rsp);
+      movq (%rsp), %rax; movq 8(%rsp), %rax; movl 12(%rsp), %eax; movq 16(%rsp), %rax;
+      movq 24(%rsp), %rax; movq %rax, 8(%rsp); movss %xmm0, -4(%rsp); movsd %xmm0, -8(%rsp);
+      movsd %xmm0, -20(%rsp); movss -4(%rsp), %xmm1; movsd 8(%rsp), %xmm1; movsd 16(%rsp), %xmm1;
+      addsd -8(%rsp), %xmm0; addss 8(%rsp), %xmm0; cvtsi2sdq -8(%rsp), %xmm0;
+      movq -8(%rsp,%rax), %rcx; movq -128(%rsp), %rax; movq -129(%rsp), %rax;
+      movq 128(%rsp), %rax; movq %rdi, -128(%rsp); ret⸩]
   let mut n := 0
   let mut bad := []
   for p in progs do
     let t := FloatProfile.tail p
     for d in p do
       if let .instr i := d then
-        n := n + 1
-        unless (Emit.admitInstrF t i).isOk == FloatProfile.instr t i do bad := bad ++ [reprStr i]
-  report c s!"admitInstrF agrees with FloatProfile.instr ({n} instructions)" bad.isEmpty s!"{bad}"
+        for (stack, args) in [(0, 0), (8, 1), (16, 2), (128, 16)] do
+          n := n + 1
+          unless (Emit.admitInstrF t stack args i).isOk == FloatProfile.instr t stack args i do
+            bad := bad ++ [s!"{reprStr i} (stack {stack}, args {args})"]
+  report c s!"admitInstrF agrees with FloatProfile.instr ({n} instruction and budget pairs)"
+    bad.isEmpty s!"{bad}"
   for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("all_forms", allForms),
       ("branches", branches), ("indexed", indexedForms), ("int_table", intTable)] do
     report c s!"FloatProfile admits {name}" (FloatProfile.admits p (entryOf p)) "rejected"
   -- The record round-trips SSE rows and data.
   for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("indexed", indexedForms)] do
-    let e : Expected := ⟨"asm_extern_x", entryOf p, p⟩
+    let e : Expected := ⟨"asm_extern_x", entryOf p, p, 0, 0⟩
     let r := do
       let j ← e.toJson
       let e' ← Json.Expected.fromJson (← Lean.Json.parse j.compress)
@@ -777,7 +831,7 @@ def admissionCases (c : Ctx) : IO Unit := do
 def jsonCases (c : Ctx) : IO Unit := do
   for (n, p) in [("all_forms", allForms), ("branches", branches), ("xchg", xchgProg),
       ("align", alignProg), ("mem", memLoad)] ++ boundaryPrograms do
-    let e : Expected := ⟨"asm_extern_x", entryOf p, p⟩
+    let e : Expected := ⟨"asm_extern_x", entryOf p, p, 0, 0⟩
     let r := do
       let j ← e.toJson
       let e' ← Json.Expected.fromJson (← Lean.Json.parse j.compress)

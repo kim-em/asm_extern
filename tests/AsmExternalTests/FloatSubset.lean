@@ -89,7 +89,7 @@ error: asm_extern: the program is outside the float profile: directive 3: stores
 #guard_msgs in
 @[asm_extern storeGpr_spec] def storeGprF := id_prototype
 
-/-- A load based at `rsp` (the stack is not data). -/
+/-- A load based at `rsp`, outside the reservation (budget 0) and the stack arguments (none). -/
 def loadProg : Program := ⸨prog|
 f:
   movq %rdi, %rax
@@ -100,7 +100,7 @@ f:
 theorem load_spec : ImplementsFloat loadProg "f" id_prototype := by idf_proof
 
 /--
-error: asm_extern: the program is outside the float profile: directive 3: `rsp` cannot be the base of a load (the stack is not data)
+error: asm_extern: the program is outside the float profile: directive 3: the 4-byte stack load at 0(%rsp) lies outside the reservation [rsp - 0, rsp) and the stack arguments [rsp + 8, rsp + 8)
 -/
 #guard_msgs in
 @[asm_extern load_spec] def loadF := id_prototype

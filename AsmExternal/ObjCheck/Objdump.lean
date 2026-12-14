@@ -338,13 +338,21 @@ def parseInsn (sym : String) (text : String) (next : Nat := 0) : Except String N
   if isSseText mnem opText then
     let some n := parseSse? next mnem opStrs | throw badMsg
     return n
-  -- Loads into a general-purpose register and `leaq L(%rip)` (`float-v1`).
+  -- Loads into a general-purpose register, stores from one, and `leaq L(%rip)` (`float-v1`).
+  let movWidth? : Option Width := match mnem with
+    | "movb" => some .W8 | "movw" => some .W16 | "movl" => some .W32 | "movq" => some .W64
+    | _ => none
   if let [s, d] := opStrs then
+    if let some w := movWidth? then
+      if s.startsWith "%" && !d.startsWith "%" && !d.startsWith "$" then
+        let some m := parseMemNX? next d | throw badMsg
+        let some s := parseReg? s | throw badMsg
+        return .store w m s
     if !s.startsWith "%" && !s.startsWith "$" then
-      if mnem == "movl" || mnem == "movq" then
+      if let some w := movWidth? then
         let some m := parseMemNX? next s | throw badMsg
         let some d := parseReg? d | throw badMsg
-        return .load (if mnem == "movq" then .W64 else .W32) d m
+        return .load w d m
       if mnem == "leaq" && s.endsWith "(%rip)" then
         let some (.rip t) := parseMemNX? next s | throw badMsg
         let some d := parseReg? d | throw badMsg
@@ -424,7 +432,8 @@ segment overrides) is rejected, so every `lea` has 64-bit address size. Branches
 `movsx`/`movzx` it is the destination width. -/
 def NInstr.width? : NInstr → Option Width
   | .mov w .. | .movx _ w .. | .cmovcc _ w .. | .lea w .. | .bin _ w .. | .un _ w ..
-  | .imul2 w .. | .imul3 w .. | .sh _ w .. | .dsh _ w .. | .bswap w .. | .load w .. => some w
+  | .imul2 w .. | .imul3 w .. | .sh _ w .. | .dsh _ w .. | .bswap w .. | .load w ..
+  | .store w .. => some w
   | .leaRip .. => some .W64
   | .setcc .. => some .W8
   | .cld | .nop | .ret | .jcc .. | .jrcxz .. | .jmp .. | .sse .. => none

@@ -63,9 +63,11 @@ A few details make the statement precise:
    routine may use. It must be at most 128, the size of the System V ABI's _red zone_, which
    signal handlers leave alone. A routine never moves `rsp` (except by its final `ret`), and a
    budget above 128 makes the theorem unprovable, so no choice of budget makes the statement
-   vacuous.
+   vacuous. A float-profile routine may store into this reservation and load from it, at
+   `disp(%rsp)` (`docs/stack.md` in the repository).
  * *Nothing else is touched.* Since the caller's memory is an arbitrary frame that must come back
-   unchanged, a routine can only read and write its own return slot and stack budget.
+   unchanged, a routine can only read and write its own return slot and stack budget (and, in
+   the float profile, read its stack arguments).
    (Kraken gives back the return slot as eight bytes of unspecified value.)
 
 The library also proves that the statement is not vacuous.
@@ -174,7 +176,10 @@ be borrowed (`@&`).
 | `Float` | `double` | `xmm`, low 64 bits |
 
 Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, at most six of them, and an
-integer result in `rax`. `Float32` and `Float` arguments go in `xmm0`–`xmm7`, counted separately,
+integer result in `rax`. In the float profile, the arguments for which no register of their class
+is left go on the stack, one eight-byte word each, in argument order, from `8(%rsp)` up; the spec
+states their number, `ImplementsFloat (stackArgs := k) prog "entry" f`, and the attribute checks
+it against the signature. `Float32` and `Float` arguments go in `xmm0`–`xmm7`, counted separately,
 and need the float profile: the spec states `ImplementsFloat` instead of `Implements`, and a
 `Float32` or `Float` result is in `xmm0`. There must be at least one argument that is not a
 `Prop`. `USize` and `ISize` are accepted only when `System.Platform.numBits` is 64.

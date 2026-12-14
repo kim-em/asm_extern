@@ -9,6 +9,8 @@ public import AsmExternal.Spec
 public import Kraken.Tactics
 public import Kraken.X64.Sep
 public import AsmExternal.ABI.FloatStep
+public import AsmExternal.ABI.StackStep
+public import Kraken.SeparationTactics
 public meta import Lean.Elab.Tactic.Grind.Main
 
 /-!
@@ -192,14 +194,19 @@ meta def argBinders (f : Expr) : MetaM (Array (Name × Expr × Bool × Bool)) :=
 
 This is `sym => kstep` without the requirement that `sym` close the goal. -/
 meta def runKStep (g : MVarId) : TacticM (List MVarId) := g.withContext do
-  let params ← mkGrindParams {} false #[] g (identity := `sym)
-  let (gs, _) ← Grind.GrindTacticM.runAtGoal g params (sym := true) do
-    -- `grind` closes a goal with contradictory hypotheses (an infeasible branch) on entry.
-    if (← get).goals.isEmpty then return []
-    Grind.evalGrindTactic (← `(grind| kstep))
-    Grind.pruneSolvedGoals
-    return (← get).goals.map (·.mvarId)
-  return gs
+  -- `kstep` logs the spec lemmas it applies and the separation goals it finds; drop them.
+  let msgs := (← getThe Core.State).messages
+  try runKStep' g finally modifyThe Core.State fun s => { s with messages := msgs }
+where
+  runKStep' (g : MVarId) : TacticM (List MVarId) := do
+    let params ← mkGrindParams {} false #[] g (identity := `sym)
+    let (gs, _) ← Grind.GrindTacticM.runAtGoal g params (sym := true) do
+      -- `grind` closes a goal with contradictory hypotheses (an infeasible branch) on entry.
+      if (← get).goals.isEmpty then return []
+      Grind.evalGrindTactic (← `(grind| kstep))
+      Grind.pruneSolvedGoals
+      return (← get).goals.map (·.mvarId)
+    return gs
 
 /-- The name of the `n`th branch hypothesis, `hbₙ`. -/
 meta def branchHypName (n : Nat) : Name := Name.mkSimple s!"hb{n.toSubscriptString}"
@@ -410,21 +417,459 @@ meta def intLoad (gs : List MVarId) : TacticM (Option (MVarId × List MVarId)) :
   let bounds ← boundGoal hin
   return some (main, bounds)
 
+/-! ### Stack accesses (`docs/stack.md`)
+
+With a stack budget or stack arguments, memory is one hypothesis `h_consts`, whose first conjunct
+is the constants. The reservation starts as one owned piece at `slotAddr rsp (-d)`; at the first
+access to a slot `[o, o + n)` the piece containing it is split in three (`owned_split3`) and the
+slot opened (`Owned.elim`), with its bytes `bsᵢ` and their number `hlᵢ`. A store replaces the
+slot's bytes (`store_slot`) and the memory after it becomes a fresh variable, so that later
+rewriting of the goal does not reach it. The stack arguments are one `Eq` conjunct per word. -/
+
+/-- A piece of the reservation: its offset from `rsp`, its length, and, for a slot that has been
+opened, the name of its length hypothesis (`none` for a piece that is still owned). -/
+meta structure Piece where
+  off : Int
+  len : Nat
+  slot : Option Name
+  deriving Inhabited
+
+/-- The stack layout of one path. -/
+meta structure StackState where
+  /-- The stack budget and the number of stack argument words. -/
+  d : Nat
+  k : Nat
+  pieces : Array Piece
+  /-- The splits made, in order, as the arguments `(o, a, n, b, m)` of `owned_split3`: replayed
+  on the postcondition. -/
+  splits : Array (Int × Nat × Nat × Nat × Nat)
+  /-- The constants' conjunct, kept first in `h_consts`. -/
+  consts : Expr
+  /-- The number of the next slot and the next memory variable. -/
+  fresh : Nat
+  deriving Inhabited
+
+/-- An integer literal as a term. -/
+meta def intStx (o : Int) : MetaM Term :=
+  if o < 0 then `(term| (-$(Syntax.mkNumLit (toString o.natAbs)) : Int))
+  else `(term| ($(Syntax.mkNumLit (toString o.toNat)) : Int))
+
+/-- `t.regs.rsp.toBitVec`. -/
+meta def rspStx : MetaM Term := pure (mkIdent `t.regs.rsp.toBitVec)
+
+/-- The memory of the goal `sep P Q m`. -/
+meta def sepMem (ty : Expr) : Expr := ty.appArg!
+
+/-- The first conjunct `P` of `sep P Q m`. -/
+meta def sepLeft (ty : Expr) : Expr := ty.getArg! (ty.getAppNumArgs - 3)
+
+/-- The conjuncts of a separating conjunction. -/
+meta partial def sepAtoms (e : Expr) : Array Expr :=
+  if e.getAppFn.isConstOf ``Std.ExtHashMap.sep && e.getAppNumArgs ≥ 2 then
+    sepAtoms (e.getArg! (e.getAppNumArgs - 2)) ++ sepAtoms (e.getArg! (e.getAppNumArgs - 1))
+  else #[e]
+
+/-- The bytes of a conjunct `Eq (bs.At a)` (or `RetCell ra a`). -/
+meta def atomBytes? (atom : Expr) : MetaM (Option Expr) := do
+  let atom ← if atom.isAppOf ``Kraken.X64.Stack.RetCell then whnfR atom else pure atom
+  if atom.isAppOfArity ``Eq 2 then
+    let l := atom.appArg!
+    if l.isAppOfArity ``List.At 3 then return some (l.getArg! 1)
+  return none
+
+/-- From `h : (P ⋆ Q) m` (a hypothesis, or a proof), a proof of `(atom ⋆ rest) m`, with `atom` the
+first conjunct of `P ⋆ Q` for which `pick` holds and `rest` the others, in order: by
+associativity and commutativity of `⋆`, with no unification. -/
+meta def pickAtom (h : Expr) (pick : Expr → MetaM Bool) : MetaM (Option Expr) := do
+  let ty ← instantiateMVars (← inferType h)
+  let n := ty.getAppNumArgs
+  unless ty.getAppFn.isConstOf ``Std.ExtHashMap.sep && n ≥ 3 do return none
+  let fn := mkAppN ty.getAppFn (ty.getAppArgs.extract 0 (n - 3))
+  let m := ty.appArg!
+  let pred := ty.appFn!
+  let atoms := sepAtoms pred
+  let some i ← atoms.findIdxM? pick | return none
+  let rest := atoms.eraseIdx! i
+  let some last := rest.back? | return none
+  let restPred := rest.pop.foldr (fun a acc => mkApp2 fn a acc) last
+  let newPred := mkApp2 fn atoms[i]! restPred
+  if newPred == pred then return some h
+  let heq ← mkFreshExprMVar (← mkEq pred newPred)
+  Lean.Meta.AC.rewriteUnnormalizedRefl heq.mvarId!
+  return some (← mkEqMP (← mkCongrFun (← instantiateMVars heq) m) h)
+
+/-- The address of a conjunct `Eq (bs.At a)` (or `RetCell ra a`, or `Owned n a`). -/
+meta def atomAddr? (atom : Expr) : MetaM (Option Expr) := do
+  let atom ← if atom.isAppOf ``Kraken.X64.Stack.RetCell then whnfR atom else pure atom
+  if atom.isAppOfArity ``Eq 2 then
+    let l := atom.appArg!
+    if l.isAppOfArity ``List.At 3 then return some l.appArg!
+  if atom.isAppOfArity ``Kraken.X64.Stack.Owned 2 then return some atom.appArg!
+  return none
+
+/-- `pickAtom`, for the conjunct at address `a` of the hypothesis `h_consts`. -/
+meta def pickAt (a : Expr) (owned : Bool := false) : MetaM Expr := do
+  let some hc := (← getLCtx).findFromUserName? `h_consts
+    | throwError "asm_vcgen: internal error: no `h_consts`"
+  let some pf ← pickAtom hc.toExpr fun atom => do
+      unless atom.isAppOf ``Kraken.X64.Stack.Owned == owned do return false
+      return (← atomAddr? atom) == some a
+    | throwError "asm_vcgen: internal error: no conjunct at{indentExpr a}"
+  return pf
+
+/-- `slotAddr t.regs.rsp.toBitVec o` (`rsp` itself for `o = 0`), in the current context. -/
+meta def slotExpr (o : Int) : TacticM Expr := do
+  let rspE ← Term.TermElabM.run' (Term.elabTerm (← rspStx) none)
+  if o == 0 then return rspE
+  mkAppM ``AsmExternal.StackStep.slotAddr #[rspE, toExpr o]
+
+/-- The constants' conjunct: the first of `h_consts`. -/
+meta def constsAtom : MetaM Expr := do
+  let some hc := (← getLCtx).findFromUserName? `h_consts
+    | throwError "asm_vcgen: internal error: no `h_consts`"
+  return sepLeft (← instantiateMVars hc.type)
+
+/-- Re-establish `h_consts`, with the constants first, from the hypothesis `h` (an fvar), in goal
+`g`. -/
+meta def reconsts (g : MVarId) (h : Expr) (consts : Expr) : TacticM MVarId := g.withContext do
+  let some pf ← pickAtom h fun atom => pure (atom == consts)
+    | throwError "asm_vcgen: internal error: the constants are not a conjunct"
+  let (_, g) ← (← g.assert `h_consts (← inferType pf) pf).intro1P
+  return g
+
+/-- The offset from `rsp` of an address, if it is `rsp` or `rsp + c` with `c` a closed term. -/
+meta def stackOffset? (addr : Expr) : MetaM (Option Int) := do
+  let isRsp (e : Expr) : Bool :=
+    e.isAppOfArity ``UInt64.toBitVec 1 && (e.getArg! 0).isAppOfArity ``Reg64s.rsp 1
+  if isRsp addr then return some 0
+  unless addr.isAppOfArity ``HAdd.hAdd 6 && isRsp (addr.getArg! 4) do return none
+  let c := addr.getArg! 5
+  if c.hasFVar || c.hasMVar then return none
+  let v ← reduce (← mkAppM ``BitVec.toInt #[c])
+  match v with
+  | .app (.const ``Int.ofNat _) n => return (n.rawNatLit? <|> n.nat?).map Int.ofNat
+  | .app (.const ``Int.negSucc _) n => return (n.rawNatLit? <|> n.nat?).map fun n => -((n : Int) + 1)
+  | _ => return none
+
+/-- Open the slot `[o, o + n)` of the reservation in goal `g` (`h_consts` about memory `m`),
+splitting the owned piece that contains it. Returns the goal, the state, and the name of the
+slot's length hypothesis. -/
+meta def openSlot (g : MVarId) (st : StackState) (o : Int) (n : Nat) :
+    TacticM (MVarId × StackState × Name) := do
+  let some i := st.pieces.findIdx? fun p => p.off ≤ o && o + n ≤ p.off + p.len
+    | throwError "asm_vcgen: the {n}-byte stack access at {o}(%rsp) overlaps two slots. asm_vcgen \
+        handles stack accesses that reuse a slot only at the same offset and width"
+  let p := st.pieces[i]!
+  if let some hl := p.slot then
+    unless p.off == o && p.len == n do
+      throwError "asm_vcgen: the {n}-byte stack access at {o}(%rsp) reuses part of the slot \
+        [{p.off}, {p.off + p.len}). asm_vcgen handles stack accesses that reuse a slot only at \
+        the same offset and width"
+    return (g, st, hl)
+  let a := (o - p.off).toNat
+  let b := (p.off + p.len - (o + n)).toNat
+  let hl := Name.mkSimple s!"hl{st.fresh.toSubscriptString}"
+  let bs := Name.mkSimple s!"bs{st.fresh.toSubscriptString}"
+  setGoals [g]
+  let rsp ← rspStx
+  let num (k : Nat) : Term := Syntax.mkNumLit (toString k)
+  if a > 0 || b > 0 then
+    evalTactic (← `(tactic|
+      rw [AsmExternal.StackStep.owned_split3 $rsp $(← intStx p.off) $(num a) $(num n) $(num b)
+        $(num p.len) rfl (by decide) $(← intStx o) $(← intStx (o + n)) (by decide) (by decide)]
+        at $(mkIdent `h_consts):ident))
+    evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
+      [Kraken.X64.Stack.Owned.zero, Std.ExtHashMap.sep_emp, Std.ExtHashMap.emp_sep]
+      at $(mkIdent `h_consts):ident))
+  let g ← getMainGoal
+  let (pf, consts) ← g.withContext do
+    let slot ← mkAppM ``AsmExternal.StackStep.slotAddr
+      #[← Term.TermElabM.run' (Term.elabTerm (← rspStx) none), toExpr o]
+    return (← pickAt slot (owned := true), ← constsAtom)
+  let (g, hslot) ← g.withContext do
+    let elim ← mkAppM ``Kraken.X64.Stack.Owned.elim #[pf]
+    let ty ← instantiateMVars (← inferType elim)
+    let some (α, p) := ty.app2? ``Exists | throwError "asm_vcgen: internal error (Owned.elim)"
+    let goalTy ← g.getType
+    withLocalDeclD bs α fun x => do
+      let body := p.beta #[x]
+      let some (A, B) := body.app2? ``And | throwError "asm_vcgen: internal error (Owned.elim)"
+      withLocalDeclD hl A fun hx => withLocalDeclD `h_slot B fun hs => do
+        let ng ← mkFreshExprSyntheticOpaqueMVar goalTy (← g.getTag)
+        let inner ← mkLambdaFVars #[hx, hs] ng
+        let outer ← withLocalDeclD `h_and body fun hb => do
+          mkLambdaFVars #[x, hb] (mkApp4 (mkConst ``And.elim [Level.zero]) A B goalTy inner |>.app hb)
+        g.assign (mkApp5 (mkConst ``Exists.elim [← getLevel α]) α p goalTy elim outer)
+        return (ng.mvarId!, hs)
+  let g ← reconsts g hslot consts
+  let parts := (if a > 0 then #[{ off := p.off, len := a, slot := none : Piece }] else #[]) ++
+    #[{ off := o, len := n, slot := some hl : Piece }] ++
+    (if b > 0 then #[{ off := o + n, len := b, slot := none : Piece }] else #[])
+  let pieces := st.pieces.extract 0 i ++ parts ++ st.pieces.extract (i + 1) st.pieces.size
+  let splits := if a > 0 || b > 0 then st.splits.push (p.off, a, n, b, p.len) else st.splits
+  let st' : StackState := { st with pieces := pieces, splits := splits, fresh := st.fresh + 1 }
+  return (g, st', hl)
+
+/-- The outcome of `stackAccess`. -/
+meta inductive StackStep where
+  /-- Not an access to the stack. -/
+  | none
+  /-- The slot `[o, o + n)` must be opened first, in the goal before the step. -/
+  | openFirst (o : Int) (n : Nat)
+  /-- The access is framed: continue from the goal, in the state. -/
+  | done (g : MVarId) (st : StackState)
+
+/-- At a load from or a store to the stack, where `kstep` stops at the premises of its load or
+store lemma (`gs`: a goal `(Eq (?bs.At addr) ⋆ ?R) m`, the number of bytes, and the main goal):
+frame the access with its slot. -/
+meta def stackAccess (gs : List MVarId) (st : StackState) : TacticM StackStep := do
+  let gs ← gs.filterM fun g => return !(← g.isAssigned)
+  let mut sep? := none
+  let mut len? := none
+  let mut main? := none
+  for g in gs do
+    let ty ← instantiateMVars (← g.getType)
+    if ty.getAppFn.isConstOf ``Std.ExtHashMap.sep && ty.hasExprMVar then sep? := some g
+    else if let some (_, l, _) := ty.eq? then
+      if l.isAppOf ``List.length && l.hasExprMVar then len? := some g
+    else if ty.isAppOfArity ``Kraken.Effects.All 3 then main? := some g
+  let (some sep, some len, some main) := (sep?, len?, main?) | return .none
+  -- The address, normalized.
+  let s ← saveState
+  setGoals [sep]
+  normAddr
+  let sep ← getMainGoal
+  let sepTy ← instantiateMVars (← sep.getType)
+  let atom := sepLeft sepTy
+  let addr := atom.appArg!.appArg!
+  let some o ← stackOffset? addr | s.restore; return .none
+  let lenTy ← instantiateMVars (← len.getType)
+  let some (_, _, nE) := lenTy.eq? | throwError "asm_vcgen: internal error: the length of a stack access"
+  let nE ← whnfD nE
+  let some n := nE.rawNatLit? <|> nE.nat? |
+    throwError "asm_vcgen: internal error: the width of a stack access{indentExpr nE}"
+  let mainTy ← instantiateMVars (← main.getType)
+  let store? := mainTy.find? fun e => e.isAppOfArity ``Mem.storeInt 5
+  let isStore := store?.isSome
+  -- The slot.
+  let hl? ← if o == 0 then
+      -- The return cell (the `ret`).
+      pure none
+    else if o ≥ 8 then do
+      unless (o - 8) % 8 == 0 && (o - 8) / 8 < st.k && n == 8 && !isStore do
+        throwError "asm_vcgen: the {n}-byte stack {if isStore then "store" else "load"} at \
+          {o}(%rsp) is not a load of a whole stack argument word. asm_vcgen handles loads of \
+          whole stack argument words only"
+      pure none
+    else
+      match st.pieces.find? fun p => p.off ≤ o && o + n ≤ p.off + p.len with
+      | some { slot := some hl, off, len } =>
+        unless off == o && len == n do
+          throwError "asm_vcgen: the {n}-byte stack access at {o}(%rsp) reuses part of the slot \
+            [{off}, {off + len}). asm_vcgen handles stack accesses that reuse a slot only at \
+            the same offset and width"
+        pure (some hl)
+      | _ => s.restore; return .openFirst o n
+  -- The premise, from `h_consts`, at the slot's address.
+  let pickG ← sep.withContext do
+    if o == 0 then return sep
+    let rspE ← Term.TermElabM.run' (Term.elabTerm (← rspStx) none)
+    let slot ← mkAppM ``AsmExternal.StackStep.slotAddr #[rspE, toExpr o]
+    let hm ← mkFreshExprMVar (← mkEq addr slot)
+    setGoals [hm.mvarId!]
+    withMsg m!"could not normalize the address of a stack access{indentExpr addr}" do
+      evalTactic (← `(tactic|
+        first | rfl | (simp only [AsmExternal.StackStep.slotAddr]; bv_omega)))
+    let pickTy := sepTy.replace fun e => if e == addr then some slot else none
+    let pick ← mkFreshExprMVar pickTy
+    let pf ← mkAppM ``AsmExternal.StackStep.sep_addr_congr #[← instantiateMVars hm, pick]
+    unless ← isDefEq (← sep.getType) (← inferType pf) do
+      throwError "asm_vcgen: internal error: the address of a stack access"
+    sep.assign pf
+    return pick.mvarId!
+  -- The slot's conjunct, first, from `h_consts`.
+  let slotAddrE := (sepLeft (← instantiateMVars (← pickG.getType))).appArg!.appArg!
+  let pf ← pickG.withContext (pickAt slotAddrE)
+  unless ← pickG.withContext (do isDefEq (← pickG.getType) (← inferType pf)) do
+    throwError "asm_vcgen: internal error: the premise of a stack access"
+  pickG.assign pf
+  -- The number of bytes.
+  setGoals [len]
+  let hlTac ← match hl? with
+    | some hl => `(tactic| exact $(mkIdent hl):ident)
+    | none => `(tactic| exact Int.toBytes_length _ _)
+  unless ← len.isAssigned do
+    withMsg m!"the {n}-byte stack access at {o}(%rsp) does not have the width of its slot" do
+      evalTactic (← `(tactic| first
+        | $hlTac:tactic
+        | assumption
+        | (simp only [Int.toBytes_length]; done)
+        | (simp only [Int.toBytes_length]; rfl)))
+  let mut main := main
+  let mut st := st
+  if isStore then
+    let some e := store? | unreachable!
+    unless o < 0 do
+      throwError "asm_vcgen: internal error: a stack store outside the reservation"
+    -- The new memory: `store_slot`, then a fresh variable.
+    let (addr', v) := (e.getArg! 2, e.getArg! 4)
+    let ha ← main.withContext do
+      let rspE ← Term.TermElabM.run' (Term.elabTerm (← rspStx) none)
+      let goalTy ← mkEq addr' (← mkAppM ``AsmExternal.StackStep.slotAddr #[rspE, toExpr o])
+      let hm ← mkFreshExprMVar goalTy
+      setGoals [hm.mvarId!]
+      withMsg m!"could not normalize the address of a stack store{indentExpr addr'}" do
+        normAddr
+        evalTactic (← `(tactic|
+          first | rfl | (simp only [AsmExternal.StackStep.slotAddr]; bv_omega)))
+      instantiateMVars hm
+    -- The slot, framed, and its length, in the main goal's context.
+    let hnew ← main.withContext do
+      let pickPf ← pickAt (← slotExpr o)
+      let some bs ← atomBytes? (sepLeft (← instantiateMVars (← inferType pickPf)))
+        | throwError "asm_vcgen: internal error: the bytes of a stack slot"
+      let hlPf ← if bs.isAppOf ``Int.toBytes then
+          mkAppM ``Int.toBytes_length #[bs.getArg! 0, bs.getArg! 1]
+        else match hl? with
+          | some hl => do
+            let some d := (← getLCtx).findFromUserName? hl
+              | throwError "asm_vcgen: internal error: no length hypothesis `{hl}`"
+            pure d.toExpr
+          | none => throwError "asm_vcgen: internal error: a store outside the reservation"
+      let hlPf ← mkExpectedTypeHint hlPf (← mkEq (← mkAppM ``List.length #[bs]) (e.getArg! 3))
+      mkAppM ``AsmExternal.StackStep.store_slot #[pickPf, hlPf, ha, v]
+    let hnewTy ← main.withContext do instantiateMVars (← inferType hnew)
+    let name := Name.mkSimple s!"m{st.fresh.toSubscriptString}"
+    let g ← main.assert `h_store hnewTy hnew
+    let (_, g) ← g.generalize #[{ expr := e, xName? := name }]
+    let (_, g) ← g.intro1P
+    main := g
+    let (hstore, consts) ← main.withContext do
+      let some d := (← getLCtx).findFromUserName? `h_store | throwError "asm_vcgen: internal error"
+      return (d.toExpr, ← constsAtom)
+    main ← reconsts main hstore consts
+    st := { st with fresh := st.fresh + 1 }
+  else
+    -- A load: `Int.ofBytes` of the bytes of a store, back to the stored value.
+    setGoals [← normWidths main]
+    evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
+      [BitVec.ofInt_ofBytes_toBytes, BitVec.ofInt_toInt]))
+    main ← getMainGoal
+  return .done main st
+
+/-- A stack load or store of an SSE row (`movss`/`movsd` to or from `disp(%rsp)`, or a scalar
+operation with a stack source), where `kstep` stops: rewrite it as the load or store it performs
+and frame it. Returns `none` if `g` is not at one. -/
+meta partial def sseStack (g : MVarId) (st : StackState) :
+    TacticM (Option (List MVarId × StackState)) := do
+  let ty ← instantiateMVars (← g.getType)
+  unless ty.isAppOfArity ``Kraken.Effects.All 3 do return none
+  let e := ty.getArg! 2
+  let isMov := e.isAppOf ``MachineData.movScalar
+  unless isMov || e.isAppOf ``MachineData.load do return none
+  unless (e.find? (·.isConstOf ``Reg64.rsp)).isSome do return none
+  let s ← saveState
+  setGoals [g]
+  let isStore := isMov && e.getAppNumArgs ≥ 5 && (e.getArg! 4).isAppOf ``AvxRegOrMem.mem
+  let gs ← if isStore then do
+      evalTactic (← `(tactic| rw [AsmExternal.StackStep.movScalar_store]))
+      runKStep (← getMainGoal)
+    else do
+      if isMov then evalTactic (← `(tactic| rw [AsmExternal.FloatStep.movScalar_mem]))
+      runKStep (← getMainGoal)
+  match ← stackAccess gs st with
+  | .openFirst o n =>
+    s.restore
+    let (g, st, _) ← openSlot g st o n
+    sseStack g st
+  | .done g st => return some ([g], st)
+  | .none =>
+    s.restore
+    return none
+
+/-- The memory part of the postcondition of one path with stack accesses: the reservation split
+as on the path, the stack arguments one word per conjunct, the constants as in `h_consts`
+(`constsRw`), and each opened slot and the return cell owned again. -/
+meta def frameMem (g : MVarId) (st : StackState) (constsRw : TSyntax `tactic) : TacticM Unit := do
+  setGoals [g]
+  let rsp ← rspStx
+  let num (k : Nat) : Term := Syntax.mkNumLit (toString k)
+  if st.d > 0 then
+    evalTactic (← `(tactic| first
+      | rw [AsmExternal.StackStep.reserve_eq $(num st.d) $rsp $(← intStx (-(st.d : Int))) (by decide)]
+      | rw [AsmExternal.StackStep.reserve_eq' $(num st.d) $rsp $(← intStx (-(st.d : Int))) (by decide)]))
+    for (o, a, n, b, m) in st.splits do
+      evalTactic (← `(tactic|
+        rw [AsmExternal.StackStep.owned_split3 $rsp $(← intStx o) $(num a) $(num n) $(num b)
+          $(num m) rfl (by decide) $(← intStx (o + a)) $(← intStx (o + a + n)) (by decide)
+          (by decide)]))
+      evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
+        [Kraken.X64.Stack.Owned.zero, Std.ExtHashMap.sep_emp, Std.ExtHashMap.emp_sep]))
+  if st.k > 0 then
+    evalTactic (← `(tactic| rw [AsmExternal.StackStep.stackArgs_words _ _ (by simp [AsmExternal.maxStackArgs])]))
+    evalTactic (← `(tactic| simp only [AsmExternal.StackStep.Words, Std.ExtHashMap.sep_emp,
+      Int.reduceAdd]))
+  evalTactic constsRw
+  let mut g ← getMainGoal
+  let m := sepMem (← instantiateMVars (← g.getType))
+  let rspE ← g.withContext do Term.TermElabM.run' (Term.elabTerm rsp none)
+  let mut cells : Array (Expr × Nat × Option Name) := #[(rspE, 8, none)]
+  for p in st.pieces do
+    if let some hl := p.slot then
+      cells := cells.push (← mkAppM ``AsmExternal.StackStep.slotAddr #[rspE, toExpr p.off],
+        p.len, some hl)
+  for (a, n, hl?) in cells do
+    let g' ← g.withContext do
+      let pf ← pickAt a
+      let some bs := (← atomBytes? (sepLeft (← instantiateMVars (← inferType pf))))
+        | throwError "asm_vcgen: internal error: no bytes at{indentExpr a}"
+      let hlPf ← if bs.isAppOf ``Int.toBytes then
+          mkAppM ``Int.toBytes_length #[bs.getArg! 0, bs.getArg! 1]
+        else match hl? with
+          | some hl => do
+            let some d := (← getLCtx).findFromUserName? hl
+              | throwError "asm_vcgen: internal error: no length hypothesis `{hl}`"
+            pure d.toExpr
+          | none => throwError "asm_vcgen: internal error: the return cell"
+      let owned ← mkAppOptM ``Kraken.X64.Stack.Owned.intro
+        #[mkNatLit n, a, bs, none, m, pf, hlPf]
+      let (_, g') ← (← g.assert `h_consts (← inferType owned) owned).intro1P
+      return g'
+    g := g'
+  setGoals [g]
+  evalTactic (← `(tactic| ecancel))
+
 /-- Symbolically execute from `g` to every `ret`. `branches` numbers the branch hypotheses;
 `visited` holds the branch targets taken on the way to `g`, to detect loops. Bounds goals of
-loads are added to `bounds`. -/
+loads are added to `bounds`. `stk` is the stack layout of the path, for a routine with a stack
+budget or stack arguments; each path ends with its own. -/
 meta partial def stepAll (g : MVarId) (branches : IO.Ref Nat) (bounds : IO.Ref (Array MVarId))
-    (visited : List Nat := []) : TacticM (List MVarId) := do
+    (stk : Option StackState := none) (visited : List Nat := []) :
+    TacticM (List (MVarId × Option StackState)) := do
+  let s ← saveState
   let gs ← runKStep g
+  if let some st := stk then
+    match ← stackAccess gs st with
+    | .openFirst o n =>
+      s.restore
+      let (g', st', _) ← openSlot g st o n
+      return ← stepAll g' branches bounds (some st') visited
+    | .done g' st' => return ← stepAll g' branches bounds (some st') visited
+    | .none => pure ()
   if let some (g', bs) ← intLoad gs then
     bounds.modify (· ++ bs.toArray)
-    return ← stepAll g' branches bounds visited
+    return ← stepAll g' branches bounds stk visited
   let mut out := #[]
   for g in gs do
     let ty ← instantiateMVars (← g.getType)
+    if let some st := stk then
+      if let some (gs', st') ← sseStack g st then
+        for g' in gs' do
+          out := out ++ (← stepAll g' branches bounds (some st') visited)
+        continue
     if let some (g', bs) ← loadStep g then
       bounds.modify (· ++ bs.toArray)
-      out := out ++ (← stepAll g' branches bounds visited)
+      out := out ++ (← stepAll g' branches bounds stk visited)
       continue
     if ty.isAppOfArity ``Kraken.Effects.All 3 && (ty.getArg! 2).isAppOfArity ``ite 5 then
       let c := (ty.getArg! 2).getArg! 1
@@ -432,11 +877,11 @@ meta partial def stepAll (g : MVarId) (branches : IO.Ref Nat) (bounds : IO.Ref (
       -- A condition that `kstep` has already decided leaves one side only.
       if c.isConstOf ``False then
         evalTactic (← `(tactic| refine AsmExternal.VCGen.all_ite_false ?_))
-        out := out ++ (← stepAll (← getMainGoal) branches bounds visited)
+        out := out ++ (← stepAll (← getMainGoal) branches bounds stk visited)
         continue
       if c.isConstOf ``True then
         evalTactic (← `(tactic| refine AsmExternal.VCGen.all_ite_true ?_))
-        out := out ++ (← stepAll (← getMainGoal) branches bounds visited)
+        out := out ++ (← stepAll (← getMainGoal) branches bounds stk visited)
         continue
       let n := (← branches.get) + 1
       if n > maxBranches then
@@ -454,9 +899,9 @@ meta partial def stepAll (g : MVarId) (branches : IO.Ref Nat) (bounds : IO.Ref (
                 twice). asm_vcgen handles routines without loops"
             pure (i :: visited)
           | none => pure visited
-        out := out ++ (← stepAll g' branches bounds visited)
+        out := out ++ (← stepAll g' branches bounds stk visited)
     else
-      out := out.push g
+      out := out.push (g, stk)
   return out.toList
 
 /-- The register that the argument hypothesis `h` is about. -/
@@ -470,7 +915,8 @@ meta def argReg? (h : FVarId) : MetaM (Option Expr) := do
 
 /-- The frame of one path: `Eventually.done`, then the return address, `rsp`, the direction flag,
 the callee-saved registers and memory. Leaves the functional goal. -/
-meta def frame (g : MVarId) : TacticM MVarId := do
+meta def frame (g : MVarId) (stk : Option StackState := none)
+    (constsRw : Option (TSyntax `tactic) := none) : TacticM MVarId := do
   setGoals [g]
   let ty ← instantiateMVars (← g.getType)
   unless ty.isAppOf ``Eventually do
@@ -491,7 +937,7 @@ meta def frame (g : MVarId) : TacticM MVarId := do
       evalTactic tac
       unless (← getGoals).isEmpty do throwError "goals remain"
   run ret m!"could not show that the routine returns to its return address"
-    (← `(tactic| rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]))
+    (← `(tactic| first | rfl | rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]))
   run rsp m!"could not show that `rsp` is restored"
     (← `(tactic| simp (config := { zetaDelta := true })))
   run df m!"could not show that the direction flag is clear"
@@ -500,9 +946,15 @@ meta def frame (g : MVarId) : TacticM MVarId := do
     (← `(tactic| first
         | exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
         | simp (config := { zetaDelta := true })))
-  run mem m!"could not show that the caller's memory is unchanged. asm_vcgen handles routines \
-      that do not write memory"
-    (← `(tactic| exact Owned.intro $hmem:ident (Int.toBytes_length _ _)))
+  match stk, constsRw with
+  | some st, some rw =>
+    setGoals [mem]
+    withMsg m!"could not show that the caller's memory is unchanged outside the reservation" do
+      frameMem mem st rw
+  | _, _ =>
+    run mem m!"could not show that the caller's memory is unchanged. asm_vcgen handles routines \
+        that do not write memory"
+      (← `(tactic| exact Owned.intro $hmem:ident (Int.toBytes_length _ _)))
   return fn
 
 
@@ -595,17 +1047,21 @@ meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) 
     let hx := mkIdent (n.appendBefore "h")
     evalTactic (← `(tactic| intro $x:ident $hx:ident))
     if α.isConstOf ``UInt64 then
-      evalTactic (← `(tactic| rw [holds_uint64] at $hx:ident))
+      evalTactic (← `(tactic| first
+        | rw [holds_uint64] at $hx:ident
+        | simp only [BitVec.setWidth_eq, UInt64.toBitVec_inj] at $hx:ident))
     else
       evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only [Holds, HoldsIn,
         SysVScalar.width, SysVScalar.encode, SysVSSE.width, SysVSSE.decode] at $hx:ident))
     hyps := hyps.push hx
-  evalTactic (← `(tactic| simp (config := { zetaDelta := true, failIfUnchanged := false }) only
-    [AsmExternal.FloatStep.get512_set512_self, AsmExternal.FloatStep.low_replaceLow,
+  evalTactic (← `(tactic| simp (config := { zetaDelta := true, failIfUnchanged := false })
+    (disch := decide) only
+    [AvxReg.base, AsmExternal.FloatStep.get512_set512_self, AsmExternal.FloatStep.get512_set512_ne,
+     AsmExternal.FloatStep.low_replaceLow, AsmExternal.FloatStep.setWidth_replaceLow_le,
      AsmExternal.FloatStep.low_replaceLow64]))
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
     [Nat.shiftRight_zero, BitVec.ofNat_toNat, BitVec.setWidth_setWidth_of_le,
-     BitVec.setWidth_eq]))
+     BitVec.setWidth_eq, AsmExternal.FloatStep.setWidth_replaceLow_le]))
   for hx in hyps do
     evalTactic (← `(tactic| try simp only [$hx:ident]))
   evalTactic (← `(tactic| asm_vcgen_norm))
@@ -616,7 +1072,7 @@ meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) 
 /-- The bytes of the constants of `prog` and the index of its first data byte, as literals. -/
 meta def constLiterals (prog : Expr) : MetaM (Expr × Expr) := do
   let len ← reduce (← mkAppM ``List.length #[← mkAppM ``FloatProfile.code #[prog]])
-  let some _ := len.nat? <|> len.rawNatLit? |
+  let some lenN := len.nat? <|> len.rawNatLit? |
     throwError "asm_vcgen: could not evaluate the length of the code of{indentExpr prog}"
   let eq ← inferType (mkApp (mkConst ``AsmExternal.FloatStep.dataBytes_eq_data) prog)
   let some (_, _, rhs) := eq.eq? | throwError "asm_vcgen: internal error: `dataBytes_eq_data`"
@@ -634,7 +1090,7 @@ meta def constLiterals (prog : Expr) : MetaM (Expr × Expr) := do
       return (← mkAppOptM ``OfNat.ofNat #[mkConst ``UInt8, mkRawNatLit n, none]) ::
         (← go (e.getArg! 2) fuel)
   let bytes ← go rhs 65536
-  return (len, ← mkListLit (mkConst ``UInt8) bytes)
+  return (mkNatLit lenN, ← mkListLit (mkConst ``UInt8) bytes)
 
 /-- The heartbeat budget (in thousands, as for `maxHeartbeats`) of each closing attempt. A goal
 that `simp` cannot close quickly is left to the user. -/
@@ -719,23 +1175,53 @@ elab_rules : tactic
   | `(tactic| asm_vcgen) => do
     let g ← getMainGoal
     let ty ← g.withContext do whnfR (← instantiateMVars (← g.getType))
-    let float := ty.isAppOfArity ``ImplementsFloat 6
+    let float := ty.isAppOfArity ``ImplementsFloat 7
     unless ty.isAppOfArity ``Implements 6 || float do
       throwError "asm_vcgen: the goal must be `Implements prog entry f` or \
         `ImplementsFloat prog entry f`, but it is{indentExpr ty}"
     let f := ty.getArg! 4
     let args ← g.withContext <| argBinders f
     let (t, hdf, hmem) := (mkIdent `t, mkIdent `h_df, mkIdent `h_mem)
+    -- The stack budget and the number of stack argument words, of a float goal.
+    let natArg (i : Nat) : TacticM Nat := do
+      let e ← instantiateMVars (ty.getArg! i)
+      let e ← if e.nat?.isSome || e.rawNatLit?.isSome then pure e else whnf e
+      let some n := e.nat? <|> e.rawNatLit?
+        | throwError "asm_vcgen: the stack budget and the number of stack arguments must be \
+            numerals, but one is{indentExpr e}"
+      return n
+    let (d, k) ← if float then pure (← natArg 5, ← natArg 6) else pure (0, 0)
+    let stackMode := float && (d > 0 || k > 0)
     -- 1. The entry state.
-    withMsg m!"the entry label is not a label of the program, or the stack budget is above \
-        `maxStack`" do
-      if float then
+    withMsg (if float then m!"the entry label is not a label of the program, the stack budget \
+        is above `maxStack`, or the number of stack arguments is above `maxStackArgs`" else
+        m!"the entry label is not a label of the program, or the stack budget is above \
+        `maxStack`") do
+      if float && k > 0 then
+        evalTactic (← `(tactic| refine ImplementsFloat.introArgs
+          (spec := @fun _ R ra $(mkIdent `sa):ident $(mkIdent `hsa):ident => ?_)))
+      else if float then
         evalTactic (← `(tactic| refine ImplementsFloat.intro (spec := @fun _ R ra => ?_)))
       else
         evalTactic (← `(tactic| refine Implements.intro (spec := fun R ra => ?_)))
+    -- The stack argument words, as variables `stk₁`, `stk₂`, ….
+    if k > 0 then
+      let (sa, hsa) := (mkIdent `sa, mkIdent `hsa)
+      for i in [1:k+1] do
+        let w := mkIdent (Name.mkSimple s!"stk{i.toSubscriptString}")
+        evalTactic (← `(tactic|
+          (rcases $sa:ident with _ | ⟨$w:ident, $sa:ident⟩
+           · exact absurd $hsa:ident (by simp))))
+      evalTactic (← `(tactic|
+        (rcases $sa:ident with _ | ⟨_, _⟩
+         rotate_left
+         · exact absurd $hsa:ident (by simp)
+         clear $hsa:ident)))
     evalTactic (← `(tactic|
       (rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
        rintro $t:ident ⟨-, $hdf:ident, $hmem:ident⟩)))
+    let mut stk : Option StackState := none
+    let mut constsRw : Option (TSyntax `tactic) := none
     if float then
       -- The constants, at a literal address, as the first conjunct of the memory.
       let g ← getMainGoal
@@ -745,24 +1231,54 @@ elab_rules : tactic
       let len ← g.withContext <| Term.exprToSyntax len
       let bytes ← g.withContext <| Term.exprToSyntax bytes
       let hc := mkIdent `h_consts
-      withMsg m!"the program is not admitted by the float profile" do
+      let dS : Term := Syntax.mkNumLit (toString d)
+      let kS : Term := Syntax.mkNumLit (toString k)
+      withMsg m!"the program is not admitted by the float profile with stack budget {d} and \
+          {k} stack argument words" do
         evalTactic (← `(tactic|
           have $hc:ident := AsmExternal.FloatStep.consts_frame
-            (p := $prog) (entry := $entry) (by decide +kernel) $hmem:ident))
+            (p := $prog) (entry := $entry) (S := $dS) (K := $kS) (by decide +kernel) $hmem:ident))
+      let litRw ← `(tactic|
+        rw [show (FloatProfile.code $prog).length = $len from rfl,
+          show dataBytes $prog = $bytes by
+            rw [AsmExternal.FloatStep.dataBytes_eq_data]; rfl])
       evalTactic (← `(tactic|
         rw [show (FloatProfile.code $prog).length = $len from rfl,
           show dataBytes $prog = $bytes by
             rw [AsmExternal.FloatStep.dataBytes_eq_data]; rfl] at $hc:ident))
+      if stackMode then
+        -- The stack arguments one word per conjunct, and the reservation one owned piece.
+        if k > 0 then
+          evalTactic (← `(tactic|
+            rw [AsmExternal.StackStep.stackArgs_words _ _ (by simp [AsmExternal.maxStackArgs])] at $hc:ident))
+          evalTactic (← `(tactic| simp only [AsmExternal.StackStep.Words,
+            Std.ExtHashMap.sep_emp, Int.reduceAdd] at $hc:ident))
+        if d > 0 then
+          evalTactic (← `(tactic| rw [AsmExternal.StackStep.reserve_eq $dS $(← rspStx)
+            $(← intStx (-(d : Int))) (by decide)] at $hc:ident))
+        let g ← getMainGoal
+        let cAtom ← g.withContext do
+          let some hd := (← getLCtx).findFromUserName? `h_consts
+            | throwError "asm_vcgen: internal error: no `h_consts`"
+          return sepLeft (← instantiateMVars hd.type)
+        let pieces : Array Piece :=
+          if d > 0 then #[{ off := -(d : Int), len := d, slot := none }] else #[]
+        let st0 : StackState := { d := d, k := k, consts := cAtom, fresh := 1, splits := #[], pieces := pieces }
+        stk := some st0
+        constsRw := some (← `(tactic|
+          (rw [AsmExternal.FloatStep.consts_at_code (p := $prog) (entry := $entry) (S := $dS)
+            (K := $kS) (by decide +kernel)]
+           $litRw:tactic)))
     -- 2. Symbolic execution, to every `ret`.
     let bounds ← IO.mkRef #[]
-    let paths ← tryCatchRuntimeEx (stepAll (← getMainGoal) (← IO.mkRef 0) bounds) fun e => do
+    let paths ← tryCatchRuntimeEx (stepAll (← getMainGoal) (← IO.mkRef 0) bounds stk) fun e => do
       if e.isRuntime then
         throwError "asm_vcgen: symbolic execution ran out of resources ({e.toMessageData}). \
           asm_vcgen does not handle loops; a long straight-line routine may need a larger \
           `maxHeartbeats`."
       throw e
     -- 3. The frame, on every path.
-    let fns ← paths.mapM frame
+    let fns ← paths.mapM fun (g, st) => frame g st constsRw
     -- 4. The functional goals.
     let mut out := #[]
     for g in fns do

@@ -194,6 +194,12 @@ def hasPlatformWidth (s : Signature) : Bool :=
 def counts (s : Signature) : Nat × Nat :=
   ((s.passed.filter (!·.ty.isSSE)).size, (s.passed.filter (·.ty.isSSE)).size)
 
+/-- The number of stack argument words (`docs/stack.md` §3): the INTEGER parameters after the
+sixth and the SSE parameters after the eighth, each in one eight-byte word. -/
+def stackWords (s : Signature) : Nat :=
+  let (nInt, nSSE) := s.counts
+  (nInt - 6) + (nSSE - 8)
+
 /-- The canonical `SysVFnF` instance for `fnType` (`docs/floats.md` §2.2): `instSysVFnFArgSSE` or
 `instSysVFnFArgInt` per parameter, around `instSysVFnFRetInt` or `instSysVFnFRetSSE`. Only for a
 signature of `scalar` parameters and result. -/
@@ -295,18 +301,22 @@ def Profile.fnInst (p : Profile) (sig : Signature) : Expr :=
   | .int => sig.fnInst | .float => sig.fnInstF
 
 /-- The type of the certificate `decl._asm_verified`: `@Certified α inst lit elit decl stack` for
-`int-v1`, `@CertifiedFloat α inst lit elit decl stack` for `float-v1`, with the canonical `α` and
-`inst` (`canonFn`). -/
+`int-v1`, `@CertifiedFloat α inst lit elit decl stack stackArgs` for `float-v1`, with the
+canonical `α` and `inst` (`canonFn`). The number of stack argument words `stackArgs` is the
+signature's (`Signature.stackWords`). -/
 def certifiedTypeOf (α inst : Expr) (lit : Expr) (entry : String) (decl : Name) (stack : Nat)
-    (profile : Profile := .int) : Expr :=
-  mkAppN (mkConst profile.certified)
+    (profile : Profile := .int) (stackArgs : Nat := 0) : Expr :=
+  match profile with
+  | .int => mkAppN (mkConst profile.certified)
     #[α, inst, lit, mkStrLit entry, mkConst decl, mkRawNatLit stack]
+  | .float => mkAppN (mkConst profile.certified)
+    #[α, inst, lit, mkStrLit entry, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
 
 /-- `certifiedTypeOf`, for a signature of `scalar` parameters and result, with `α` and `inst`
 built from the signature. -/
 def certifiedType (sig : Signature) (lit : Expr) (entry : String) (decl : Name) (stack : Nat)
     (profile : Profile := .int) : Expr :=
-  certifiedTypeOf sig.fnType (profile.fnInst sig) lit entry decl stack profile
+  certifiedTypeOf sig.fnType (profile.fnInst sig) lit entry decl stack profile sig.stackWords
 
 /-- An `include_asm` file that contributed to the program: the module whose source contains the
 `include_asm`, the path as written there (relative to that module's source file), and the SHA-256

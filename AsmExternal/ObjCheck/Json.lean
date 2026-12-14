@@ -476,17 +476,23 @@ structure Expected where
   symbol : String
   entry : String
   program : Program
+  /-- The stack budget and the number of stack argument words under which the literal is
+  admitted (`FloatProfile.admits`, `docs/stack.md`); `0` for an `int-v1` routine. Optional in
+  the record, `0` when absent. -/
+  stack : Nat := 0
+  stackArgs : Nat := 0
 
 def schema : String := "asm_extern.expected-object"
 
 def Expected.toJson (e : Expected) : Except String Json := do
   return .mkObj [("schema", schema), ("version", (1 : Nat)), ("symbol", e.symbol),
-    ("entry", e.entry), ("program", ← encProgram e.program)]
+    ("entry", e.entry), ("stack", e.stack), ("stackArgs", e.stackArgs),
+    ("program", ← encProgram e.program)]
 
 def Expected.fromJson (j : Json) : Except String Expected := do
   let obj ← (j.getObj?).mapError fun _ => "the expected-object record must be a JSON object"
   for (k, _) in obj.toList do
-    unless ["schema", "version", "symbol", "entry", "program"].contains k do
+    unless ["schema", "version", "symbol", "entry", "stack", "stackArgs", "program"].contains k do
       throw s!"unknown field `{k}` in the expected-object record"
   let get (k : String) : Except String Json :=
     (j.getObjVal? k).mapError fun _ => s!"the expected-object record has no field `{k}`"
@@ -494,6 +500,11 @@ def Expected.fromJson (j : Json) : Except String Expected := do
   unless (← get "version") == (1 : Nat) do throw "unsupported expected-object record version"
   let str (k : String) : Except String String := do
     ((← get k).getStr?).mapError fun _ => s!"field `{k}` must be a string"
-  return { symbol := ← str "symbol", entry := ← str "entry", program := ← decProgram (← get "program") }
+  let nat (k : String) : Except String Nat := do
+    match j.getObjVal? k with
+    | .error _ => pure 0
+    | .ok v => (v.getNat?).mapError fun _ => s!"field `{k}` must be a natural number"
+  return { symbol := ← str "symbol", entry := ← str "entry", stack := ← nat "stack",
+           stackArgs := ← nat "stackArgs", program := ← decProgram (← get "program") }
 
 end AsmExternal.ObjCheck.Json

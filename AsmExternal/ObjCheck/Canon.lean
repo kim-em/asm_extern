@@ -36,6 +36,10 @@ profile, and differs from it exactly here:
   `float-v1` row is `NX.mem` with its `NAddr` (base, index, scale in bytes, displacement), compared
   exactly. A 32- or 64-bit `mov` from memory into a register is `NInstr.load w d s`, with `s` a
   constant (`NX.rip`, by target) or an indexed address (`NX.mem`).
+- **Stack slots** (`docs/stack.md`): `disp(%rsp)` is `NX.mem` with base `rsp`, compared exactly.
+  A `mov` of any width from a stack slot into a register is `NInstr.load`, a `mov` from a register
+  into a stack slot `NInstr.store w d s`, and `movss`/`movsd` from an xmm register into a stack
+  slot `NInstr.sse` with the slot as destination.
 - **`leaq L(%rip), %reg`** with `L` a data label is `NInstr.leaRip d target`, with the target the
   offset of `L` in the physical layout (in the object, `next + disp`), as for a RIP-relative load.
 
@@ -114,9 +118,12 @@ inductive NInstr
   | jrcxz (target : Nat)
   | jmp (target : Nat)
   | sse (op : String) (d s : NX)
-  /-- A 32- or 64-bit `mov` from memory into a register: the source is `.rip target` or
-  `.mem a`. -/
+  /-- A `mov` from memory into a register: the source is `.rip target` or `.mem a` (32 or 64
+  bits), or a stack slot `.mem a` with base `rsp` (any width). -/
   | load (w : Width) (d : NReg) (s : NX)
+  /-- A `mov` from a register into a stack slot (`docs/stack.md`): the destination is `.mem a`
+  with base `rsp`. -/
+  | store (w : Width) (d : NX) (s : NReg)
   /-- `leaq L(%rip), %reg`, by the target offset of `L` in the section. -/
   | leaRip (d : NReg) (target : Nat)
   deriving DecidableEq, Repr
@@ -240,6 +247,8 @@ def canonSse (addr : Label → Except String Nat) (o : AvxOperation .W128) :
   match o with
   | .movss (.avx d) s => xx "movss" d s
   | .movsd (.avx d) s => xx "movsd" d s
+  | .movss (.mem a) (.avx s) => return .sse "movss" (← nconst addr a) (← nx s)
+  | .movsd (.mem a) (.avx s) => return .sse "movsd" (← nconst addr a) (← nx s)
   | .movaps (.avx d) (.avx s) => return .sse "movaps" (← nx d) (← nx s)
   | .movapd (.avx d) (.avx s) => return .sse "movapd" (← nx d) (← nx s)
   | .movq d s => return .sse "movq" (← nx d) (← nx s)
@@ -266,6 +275,8 @@ def canonInstr (addr : Label → Except String Nat) : Instr → Except String NI
     return .leaRip (← nreg d) (← addr l)
   | .regular .W64 w (.mov (.reg d) (.regOrMem (.mem a))) =>
     return .load w (← nreg d) (← nconst addr a)
+  | .regular .W64 w (.mov (.mem a) (.regOrMem (.reg r))) =>
+    return .store w (← nconst addr a) (← nreg r)
   | .regular .W64 _ o => canonOp addr o
   | .avx .W64 .W128 o => canonSse addr o
   | i => do admitInstr i; throw "unsupported instruction"

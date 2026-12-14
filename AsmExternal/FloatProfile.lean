@@ -24,6 +24,13 @@ An admitted program is `code ++ tail`:
   block (`constOk`), or an indexed address `disp(%base,%index,scale)` (`indexedOk`), whose value is
   not known here: that its span lies in the data is proved with the routine (`docs/floats.md` §6.2);
 - `lea L(%rip), %reg` with `L` a label of the tail (`dataLabel`) takes the address of the data;
+- with a stack budget `stack` and `args` stack argument words (`docs/stack.md`), a memory operand
+  may also be `disp(%rsp)`: a load of `n` bytes inside the reservation `[rsp - stack, rsp)` or the
+  stack arguments `[rsp + 8, rsp + 8 + 8 * args)` (`stackRead`), as a source wherever a load is
+  admitted and as the source of a `mov` of any width into a register; or a store of `n` bytes
+  inside the reservation (`stackWrite`), from a general-purpose register (`mov`, any width) or an
+  xmm register (`movss`, `movsd`). `rsp` itself is still written only by `ret`, so these spans are
+  fixed offsets from the entry `rsp`;
 - no other `int-v1` instruction refers to a tail label (so no jump goes past the last instruction);
 - the program is closed, defines each label once, and its labels are assembler identifiers.
 -/
@@ -84,6 +91,37 @@ def indexedOk (a : AddrExpr) : Bool :=
 /-- A memory source of `n` bytes: a constant `L(%rip)` or an indexed address. -/
 def memOk (t : Program) (n : Nat) (a : AddrExpr) : Bool := constOk t n a || indexedOk a
 
+/-- `disp(%rsp)`, with no index and an integer displacement that fits in 32 bits (signed): the
+displacement. -/
+def stackDisp? (a : AddrExpr) : Option Int :=
+  match a with
+  | ⟨some (.reg .rsp), none, .int64 d⟩ => if IntProfile.immFits .W64 d then some d.toInt else none
+  | _ => none
+
+/-- An `n`-byte access at `disp(%rsp)` inside the reservation `[rsp - stack, rsp)`. -/
+def inReserve (stack n : Nat) (o : Int) : Bool :=
+  decide (-(stack : Int) ≤ o) && decide (o + n ≤ 0)
+
+/-- An `n`-byte access at `disp(%rsp)` inside the stack arguments `[rsp + 8, rsp + 8 + 8 * args)`. -/
+def inArgs (args n : Nat) (o : Int) : Bool :=
+  decide (8 ≤ o) && decide (o + n ≤ 8 + 8 * (args : Int))
+
+/-- A load of `n ≥ 1` bytes at `disp(%rsp)`, inside the reservation or the stack arguments. -/
+def stackRead (stack args n : Nat) (a : AddrExpr) : Bool :=
+  match stackDisp? a with
+  | some o => decide (0 < n) && (inReserve stack n o || inArgs args n o)
+  | none => false
+
+/-- A store of `n ≥ 1` bytes at `disp(%rsp)`, inside the reservation. -/
+def stackWrite (stack n : Nat) (a : AddrExpr) : Bool :=
+  match stackDisp? a with
+  | some o => decide (0 < n) && inReserve stack n o
+  | none => false
+
+/-- A memory source of `n` bytes: a constant, an indexed address, or a stack load. -/
+def memOkS (t : Program) (stack args n : Nat) (a : AddrExpr) : Bool :=
+  memOk t n a || stackRead stack args n a
+
 /-- `L(%rip)` with `L` a label of the tail: the address of the data, for `lea`. -/
 def dataLabel (t : Program) (a : AddrExpr) : Bool :=
   match a with
@@ -104,21 +142,26 @@ def xdst : AvxRegOrMem .W128 → Bool
   | .avx r => xmm r
   | .mem _ => false
 
-/-- An xmm register, an `n`-byte constant, or an `n`-byte indexed load. -/
-def xsrc (t : Program) (n : Nat) : AvxRegOrMem .W128 → Bool
+/-- An xmm register, or an `n`-byte constant, indexed or stack load. -/
+def xsrc (t : Program) (stack args n : Nat) : AvxRegOrMem .W128 → Bool
   | .avx r => xmm r
-  | .mem a => memOk t n a
+  | .mem a => memOkS t stack args n a
+
+/-- `movss`/`movsd` from an xmm register to an `n`-byte stack slot in the reservation. -/
+def xstore (stack n : Nat) : AvxDst .W128 → AvxRegOrMem .W128 → Bool
+  | .mem a, .avx r => stackWrite stack n a && xmm r
+  | _, _ => false
 
 /-- A general-purpose source of width `n`: a readable register. -/
 def gsrc {n} : RegOrMem n → Bool
   | .reg r => IntProfile.rd r
   | .mem _ => false
 
-/-- A general-purpose source of width `n`: a readable register, an `n`-byte constant, or an
-`n`-byte indexed load. -/
-def gsrcC (t : Program) {n : Width} : RegOrMem n → Bool
+/-- A general-purpose source of width `n`: a readable register, or an `n`-byte constant, indexed
+or stack load. -/
+def gsrcC (t : Program) (stack args : Nat) {n : Width} : RegOrMem n → Bool
   | .reg r => IntProfile.rd r
-  | .mem a => memOk t n.bytes a
+  | .mem a => memOkS t stack args n.bytes a
 
 /-- A general-purpose destination of width `n`: a writable register (not `rsp`). -/
 def gdst {n} : RegOrMem n → Bool
@@ -128,24 +171,25 @@ def gdst {n} : RegOrMem n → Bool
 def w32or64 (n : Width) : Bool := n == .W32 || n == .W64
 
 /-- The admitted SSE/SSE2 scalar rows (`docs/floats.md` §5), at operation width `W128`. -/
-def sseOp (t : Program) : AvxOperation .W128 → Bool
-  | .movss d s => xdst d && xsrc t 4 s
-  | .movsd d s => xdst d && xsrc t 8 s
-  | .movaps d s | .movapd d s => xdst d && xsrc t 0 s && !(s matches .mem _)
+def sseOp (t : Program) (stack args : Nat) : AvxOperation .W128 → Bool
+  | .movss d s => (xdst d && xsrc t stack args 4 s) || xstore stack 4 d s
+  | .movsd d s => (xdst d && xsrc t stack args 8 s) || xstore stack 8 d s
+  | .movaps d s | .movapd d s => xdst d && xsrc t stack args 0 s && !(s matches .mem _)
   | .movq d s => xmm d && xmm s
-  | .movIn n d s => w32or64 n && xmm d && gsrcC t s
+  | .movIn n d s => w32or64 n && xmm d && gsrcC t stack args s
   | .movOut n d s => w32or64 n && gdst d && xmm s
   | .addss d s | .subss d s | .mulss d s | .divss d s | .sqrtss d s | .minss d s | .maxss d s
-  | .cvtss2sd d s | .ucomiss d s | .comiss d s => xmm d && xsrc t 4 s
+  | .cvtss2sd d s | .ucomiss d s | .comiss d s => xmm d && xsrc t stack args 4 s
   | .addsd d s | .subsd d s | .mulsd d s | .divsd d s | .sqrtsd d s | .minsd d s | .maxsd d s
-  | .cvtsd2ss d s | .ucomisd d s | .comisd d s => xmm d && xsrc t 8 s
+  | .cvtsd2ss d s | .ucomisd d s | .comisd d s => xmm d && xsrc t stack args 8 s
   | .cvtsi2ss n d s | .cvtsi2sd n d s => w32or64 n && xmm d && gsrc s
-  | .cvttss2si n d s => w32or64 n && IntProfile.wr d && xsrc t 4 s
-  | .cvttsd2si n d s => w32or64 n && IntProfile.wr d && xsrc t 8 s
+  | .cvttss2si n d s => w32or64 n && IntProfile.wr d && xsrc t stack args 4 s
+  | .cvttsd2si n d s => w32or64 n && IntProfile.wr d && xsrc t stack args 8 s
   | _ => false
 
-/-- A memory source that is not a constant `L(%rip)`: an indexed load. -/
-def idxM (a : AddrExpr) : Bool := !(a.base matches some .rip)
+/-- A memory source that is neither a constant `L(%rip)` nor a stack load `disp(%rsp)`: an
+indexed load. -/
+def idxM (a : AddrExpr) : Bool := !(a.base matches some .rip) && !(a.base matches some (.reg .rsp))
 
 def xIdx : AvxRegOrMem .W128 → Bool
   | .mem a => idxM a
@@ -176,9 +220,13 @@ def indexed (p : Program) : Bool :=
     | _ => false
 
 /-- The `float-v1` integer rows that read data: `mov` of 4 or 8 bytes into a writable register
-from a constant or an indexed address. -/
-def movLoad (t : Program) (w : Width) (d : RegOrMem w) (a : AddrExpr) : Bool :=
-  w32or64 w && gdst d && memOk t w.bytes a
+from a constant or an indexed address, and `mov` of any width from a stack load. -/
+def movLoad (t : Program) (stack args : Nat) (w : Width) (d : RegOrMem w) (a : AddrExpr) : Bool :=
+  gdst d && ((w32or64 w && memOk t w.bytes a) || stackRead stack args w.bytes a)
+
+/-- The integer store: `mov` of any width from a general-purpose register into the reservation. -/
+def movStore (stack : Nat) (w : Width) (a : AddrExpr) (s : Operand w) : Bool :=
+  stackWrite stack w.bytes a && (match s with | .regOrMem (.reg r) => IntProfile.rd r | _ => false)
 
 /-- An `int-v1` row that names no tail label (so no jump goes past the last instruction). -/
 def intRow (t : Program) {w : Width} (o : Operation w) : Bool :=
@@ -187,30 +235,33 @@ def intRow (t : Program) {w : Width} (o : Operation w) : Bool :=
 
 /-- An admitted general-purpose instruction: `lea` of a tail label, a load into a register, or an
 `int-v1` row. -/
-def regularOp (t : Program) {w : Width} (o : Operation w) : Bool :=
+def regularOp (t : Program) (stack args : Nat) {w : Width} (o : Operation w) : Bool :=
   match o with
   | .lea d a => if dataLabel t a then w == .W64 && IntProfile.wr d else intRow t (.lea d a)
-  | .mov d (.regOrMem (.mem a)) => movLoad t w d a
+  | .mov d (.regOrMem (.mem a)) => movLoad t stack args w d a
+  | .mov (.mem a) s => movStore stack w a s
   | o => intRow t o
 
 /-- An admitted instruction of the code part. -/
-def instr (t : Program) : Instr → Bool
-  | .regular .W64 _ o => regularOp t o
-  | .avx .W64 .W128 o => sseOp t o
+def instr (t : Program) (stack args : Nat) : Instr → Bool
+  | .regular .W64 _ o => regularOp t stack args o
+  | .avx .W64 .W128 o => sseOp t stack args o
   | _ => false
 
 /-- A directive of the code part: a label or an admitted instruction (no data). -/
-def codeDirective (t : Program) : Directive → Bool
+def codeDirective (t : Program) (stack args : Nat) : Directive → Bool
   | .label _ => true
-  | .instr i => instr t i
+  | .instr i => instr t stack args i
   | .byteArray _ | .word _ _ => false
 
-def admits (p : Program) (entry : Kraken.Label) : Bool :=
+/-- The subset check, for a stack budget `stack` and `args` stack argument words (both `0` by
+default: no stack access at all). -/
+def admits (p : Program) (entry : Kraken.Label) (stack : Nat := 0) (args : Nat := 0) : Bool :=
   let c := code p
   let t := tail p
   p.head? == some (.label entry) &&                              -- entry is the first directive
   ((c.reverse.head?.map isRet).getD false) &&                    -- the last instruction is `ret`
-  c.all (codeDirective t) &&
+  c.all (codeDirective t stack args) &&
   p.usedLabels.all (· ∈ Kraken.Program.labels p) &&               -- closed
   ((Kraken.Program.labels p).Nodup &&
     (Kraken.Program.labels p).all labelOk)                        -- printable as identifiers
