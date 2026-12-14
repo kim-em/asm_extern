@@ -91,6 +91,14 @@ meta initialize manifestExt : SimplePersistentEnvExtension Name (Array Name) ←
     addImportedFn := fun as => as.flatten
   }
 
+/-- The prototype of each `@[asm_extern]` declaration, for `#eval` (`AsmExternal.Eval`), which
+runs it in place of the declaration. The build does not use it. -/
+meta initialize prototypeExt : SimplePersistentEnvExtension (Name × Name) (NameMap Name) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun m (d, p) => m.insert d p
+    addImportedFn := fun as => as.foldl (fun m es => es.foldl (fun m (d, p) => m.insert d p) m) {}
+  }
+
 /-! ## Testing options
 
 Each makes the attribute record something wrong, so that a fixture can show that a later check (the
@@ -474,6 +482,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   match externAttr.setParam (← getEnv) decl externData with
   | .ok env => setEnv env
   | .error msg => throwError "asm_extern: {msg}"
+  modifyEnv (prototypeExt.addEntry · (decl, proto))
 
 meta initialize registerBuiltinAttribute {
   name := `asm_extern
