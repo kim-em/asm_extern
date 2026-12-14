@@ -111,7 +111,7 @@ is false
 example : Implements clobberProg "g" id_prototype := by asm_vcgen
 
 /--
-error: asm_vcgen: the goal must be `Implements prog entry f`, but it is
+error: asm_vcgen: the goal must be `Implements prog entry f` or `ImplementsFloat prog entry f`, but it is
   1 + 1 = 2
 -/
 #guard_msgs in

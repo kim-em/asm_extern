@@ -19,6 +19,7 @@ import AsmExternalTests.Manifest
 import AsmExternalTests.USizeRoutines
 import AsmExternalTests.Float
 import AsmExternalTests.FloatSubset
+import AsmExternalTests.FloatTable
 import AsmExternalTests.VCGen
 
 /-! # Runs the linked assembly and checks its results
@@ -87,6 +88,14 @@ def main : IO UInt32 := do
       let y := Float32.ofBits b
       check s!"fmin 0x{String.ofList (Nat.toDigits 16 a.toNat)} 0x{String.ofList (Nat.toDigits 16 b.toNat)}"
         (Float.fmin x y).toBits (Float32.minimum x y).toBits
+  -- Indexed loads from read-only data (`docs/floats.md` §6.2): every index, and indices with
+  -- high bits set, which the mask drops.
+  let idx : List UInt32 := [0, 1, 2, 3, 4, 7, 0x80000002, 0xFFFFFFFF]
+  for i in idx do
+    check s!"pick {i}" (FloatTable.pick i).toBits
+      (FloatTable.Pick.table[(i &&& 3).toNat]!)
+    check s!"nib {i}" (FloatTable.nib i) ([10, 20, 30, 40][(i &&& 3).toNat]! : UInt32)
+  check "one 5" (FloatTable.one 5).toBits 0x3f800000
   check "fabs (-0.5)" (Float.fabs (-0.5)).toBits 0x3f000000
   check "fmin 2 (-3)" (Float.fmin 2 (-3)).toBits (-3 : Float32).toBits
   check "fmin nan 1" (Float.fmin (0 / 0) 1).toBits 0x7fc00000
