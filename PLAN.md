@@ -732,9 +732,11 @@ Each milestone lists its acceptance criteria.
 | 3 | **`asm_vcgen`** for leaf procedures; example 1 in final form | `double`, `isZero`, `umax` proved `by asm_vcgen` (+ one closer) |
 | 4 | **Example 2.** SipHash spike, then the example. **Release 0.1** (integer profile) | `by asm_vcgen <;> grind` (or the documented closer) on unedited compiler output; build time recorded; tagged |
 | 5 | **Float ABI.** xmm classification, `Float32`/`Float`, NaN rules, MXCSR profile, constants after the code, the per-step access rule, the instruction capability matrix | `fabs`- and `fmin`-style examples proved; the raw-NaN harness passes; the SSE and X86Float branches are pushed at public, immutable commits and build from an empty cache downstream |
+| 5c | **More scalar signatures.** `Int8`–`Int64` and `ISize`, `Char`, enumerations (passed as the constructor index), single-field structures and `Subtype`, erased `Prop` and type arguments. `Unit`, monadic types and closures are rejected with an error that says why | each admitted type has a manifest row, an instance, a Lean/C fixture checking its lowering, and a proved example |
 | 6 | **Float reals (Mathlib).** `toReal`, `isNormal`, `toNearestFloat32`, general rounding facts; the `Float32.Model`↔X86Float bridge | the `mathlib/` package builds; the bridge is proved for each operation it lists, and the list is published |
 | 7 | **Example 3** (after milestone 5; contracts first stated in exact rational arithmetic, switched to `toReal` once milestone 6 lands). Setup files, frozen checker, benchmark protocol, agent runs, the manual chapter | the runs happen as described, with a fixed time budget; whatever the outcome, solutions or failures and all transcripts are published and the chapter's second half is written |
-| 8 | **Lean objects.** Read-only permission model and access rule, `leanByteArray`/`leanString`/`leanFloatArray`, borrowed ABI, `fnv1a` | `fnv1a` proved with a loop invariant; the milestone-8 regressions pass; each admitted type has a runtime-to-model fixture (for each allocator and the compacted form) before it is accepted by the attribute |
+| 8a | **Stack memory.** `rsp`-relative memory operands: loads and stores in the red zone (making the `stack` budget usable), then more than six arguments (stack arguments at `rsp+8+8i`) | a routine that spills to the red zone and a routine with at least eight arguments are proved, object-checked and replayed |
+| 8 | **Lean objects.** Borrowed and read-only, in the order `ByteArray`, `FloatArray`, `String`, then arrays of scalars. Read-only permission model, with a guarded step for reads and syntactic writes (reservation only); `leanByteArray`/`leanString`/`leanFloatArray`, borrowed ABI, `fnv1a` | `fnv1a` proved with a loop invariant; the milestone-8 regressions pass; each admitted type has a runtime-to-model fixture (for each allocator and the compacted form) before it is accepted by the attribute |
 | 9 | **Ergonomics.** `asm_extern def`; `#asm_extern_info`, a pretty-printer for a declaration's manifest and build level; `#eval` via the upstream Kraken fix; `USize` specs under `System.Platform.numBits = 64 → Implements …`, with the premise discharged by the runtime ABI check, so width-dependent `USize` arithmetic can be proved (`docs/soundness.md` §2.4, §15) | the examples are rewritten in the command form where it reads better |
 | 10 | **Release 1.0.** Manual complete, Pages live, README | a newcomer can follow the manual from `lake new` to a verified extern |
 
@@ -745,7 +747,9 @@ public at an immutable commit and builds from an empty cache.
 Stretch goals:
 - AArch64 (Kraken has an AAPCS64 model), with one declaration carrying an implementation and spec
   per architecture and the facet picking by target;
-- owned objects and in-place update;
+- in-place update of exclusive objects, through a fallback tail jump to the compiled prototype. A
+  design note comes first: it weakens the guarantee to "the routine or the compiled prototype
+  computes `f`" and needs a jump out of the assembly;
 - migration of `asm_vcgen` onto Kraken's WP framework.
 
 ## Risks
@@ -779,6 +783,9 @@ Decided:
 - The runs are offline, and the agent gets a benchmark for its own routine but no baseline code.
 - The agent runs in a clone of this repository, which therefore contains no hints, history included. The
   analysis of the agents' solutions is written after the runs.
+- Signatures (decided 2026-12-14): first the scalar rows of milestone 5c, then stack memory
+  (milestone 8a), then borrowed objects (milestone 8). Multiple results, returned objects, `IO`
+  results, closures and bignum contents stay out of scope.
 - The names are the repository and Lake package `asm_external`, the library `AsmExternal`, and the attribute
   `@[asm_extern]`.
 
