@@ -2110,8 +2110,8 @@ canonical type and instance of each; `Manifest.canonFn` assembles the function t
 the message: one-constructor types without relevant fields (`Unit`: a boxed `lean_object*`);
 monadic types (`IO`, `BaseIO`, `EIO`, `ST`, `EST`, and any `m α` with a `Monad m` that is not an
 inductive type), checked before `whnfR` unfolds them to function types; function types (closures),
-`Thunk` and `Task` (they need calls into the runtime); type arguments (the function type would be
-in `Type 1`); structures over `Float32` or `Float`; a declaration whose only arguments are erased
+`Thunk` and `Task` (they need calls into the runtime); type arguments other than `(α : Type)`
+(§10.3); structures over `Float32` or `Float`; a declaration whose only arguments are erased
 (its C function has no parameters, so it is nullary for §10's arity rule); and every other type,
 which Lean passes as an object.
 
@@ -2157,6 +2157,43 @@ A borrowed (`@&`) argument of a type of `Manifest.objectTypes` (`ByteArray`, `Fl
 results are refused. The model, the statement (`SysVFnF.Pre`, `WithPre`), the manifest's kind
 `object` (version 3), the lowering and prototype checks and the fixtures are in
 `docs/objects.md`.
+
+### 10.3 Type arguments (milestone 9) [elaborated, proved]
+
+An argument `(α : Type)` is erased by Lean's C backend: the final signature has `◾` there and the
+C prototype has no parameter for it, as for a `Prop` argument [observed, `v4.37.0-rc2`, for
+`@[extern]` declarations]. The spec holds at every type:
+
+```lean
+instance instSysVFnType {β : Type → Sort u} [∀ α, SysVFn (β α)] :
+    SysVFn ((α : Type) → β α) :=
+  ⟨fun f args r => ∀ α : Type, SysVFn.Spec (f α) args r⟩
+```
+
+and `instSysVFnFType` for the float profile, whose precondition `SysVFnF.Pre` is also taken at
+every type. A function type with a type argument is in `Type 1`, so `SysVFn`, `SysVFnF`,
+`Implements`, `ImplementsFloat`, `Certified`, `CertifiedFloat` and the theorems about them
+(non-vacuity, the first-return and locality theorems) take `{α : Sort u}`, and the instances for
+an argument (`instSysVFnArg`, `…Pi`, `…Prop` and their float counterparts) take the rest of the
+type in `Sort u`. The statements are otherwise unchanged. The certificate is
+`Certified.{l} α inst lit elit foo n` with `l` the universe of the canonical function type
+(`Signature.fnLevel`): `1` without a type argument, so existing certificates differ only by that
+explicit level, and `2` with one. The attribute applies the certificate's constants at `l`, and the
+reader rebuilds the type at the `l` of its own classification.
+
+Only `(α : Type)` is supported: a binder in another universe (`Type 1`) or a type former
+(`Type → Type`) is refused with the reason, and a universe-polymorphic declaration is refused as
+before. A later type may mention the type argument, for example a structure `Handle α` with one
+`UInt64` field; its instance is then a `Pi` instance over the type argument.
+
+The manifest, version 4, records a type argument with the kind `type` (no `lean` or `c` type).
+The early lowering check expects the pure LCNF type `Type` at its position, and the final-signature
+comparison `lcErased`, as for a `Prop` argument. `asm_vcgen` introduces a type argument as it does a
+`Prop` argument. The fixtures (`tests/AsmExternalTests/TypeArgs.lean`) have a type argument first,
+between two integer arguments, in front of a structure over it, and in the float profile through
+`asm_extern def`; `Main` calls each, `tests/AsmExternalTests/Manifest.lean` checks the manifest's
+kinds and C prototype and that the certificate is at universe `2`, and
+`tests/AsmExternalTests/Errors.lean` has the refusals.
 
 ---
 
@@ -2543,7 +2580,7 @@ must discharge it (§17). None is left to "later".
 | Item | What | When |
 |---|---|---|
 | preconditions in the call | put the `Prop` arguments into `CallSpec`'s precondition, so that a routine may fault when called against them (an unchecked `div`); needs a change to `Implements`, its non-vacuity lemma and every proof's entry. Milestone 8 adds the mechanism to `float-v1` (`SysVFnF.Pre` on the frame, `docs/objects.md` §3), used for objects only | on demand |
-| type arguments | `(α : Type)` arguments, which are erased but put the function's type in `Type 1`; needs universe-polymorphic `SysVFn`, `Implements` and certificates | on demand |
+| type arguments | `(α : Type)` arguments, which are erased but put the function's type in `Type 1`; needs universe-polymorphic `SysVFn`, `Implements` and certificates | milestone 9 (done, §10.3) |
 | structures over floats | a single-field structure over `Float32` or `Float` (an argument premise is then not total, as `SysVSSE` assumes) | on demand |
 | enumeration instances | a `deriving` handler for the `SysVScalar.enum` and `SysVScalar.ofField` instances | milestone 9 (ergonomics) |
 | `Unit` | a one-constructor type as an argument (ignored) or result (`rax = 1`, `lean_box(0)`) | on demand |

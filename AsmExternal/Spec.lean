@@ -44,6 +44,8 @@ open Kraken (WellFormedLayout)
 open Kraken.X64
 open Kraken.X64.Stack
 
+universe u
+
 @[expose] public section
 
 namespace AsmExternal
@@ -106,20 +108,20 @@ def Holds {α : Type} [SysVScalar α] (r : UInt64) (v : α) : Prop :=
 
 /-- `Spec f args r`: given argument registers `args`, the return register `r` holds `f` applied to
 the values those registers encode. -/
-class SysVFn (α : Type) where
+class SysVFn (α : Sort u) where
   Spec : α → List UInt64 → UInt64 → Prop
 
 instance (priority := low) instSysVFnRet {α : Type} [SysVScalar α] : SysVFn α :=
   ⟨fun v _ r => Holds r v⟩
 
-instance instSysVFnArg {α β : Type} [SysVScalar α] [SysVFn β] : SysVFn (α → β) :=
+instance instSysVFnArg {α : Type} {β : Sort u} [SysVScalar α] [SysVFn β] : SysVFn (α → β) :=
   ⟨fun f args r => match args with
     | [] => False
     | a :: as => ∀ x : α, Holds a x → SysVFn.Spec (f x) as r⟩
 
 /-- An argument on which the rest of the type depends, for example through a later `Prop`
 argument: as `instSysVFnArg`. -/
-instance (priority := low) instSysVFnPi {α : Type} {β : α → Type} [SysVScalar α]
+instance (priority := low) instSysVFnPi {α : Type} {β : α → Sort u} [SysVScalar α]
     [∀ x, SysVFn (β x)] : SysVFn ((x : α) → β x) :=
   ⟨fun f args r => match args with
     | [] => False
@@ -127,9 +129,16 @@ instance (priority := low) instSysVFnPi {α : Type} {β : α → Type} [SysVScal
 
 /-- A `Prop` argument is erased: Lean's C backend passes nothing for it, so it consumes no
 register. The spec holds under every proof of it, so the routine may assume it. -/
-instance instSysVFnProp {P : Prop} {β : P → Type} [∀ h, SysVFn (β h)] :
+instance instSysVFnProp {P : Prop} {β : P → Sort u} [∀ h, SysVFn (β h)] :
     SysVFn ((h : P) → β h) :=
   ⟨fun f args r => ∀ h : P, SysVFn.Spec (f h) args r⟩
+
+/-- A type argument is erased as a `Prop` argument is: Lean's C backend passes nothing for it.
+The spec holds at every type. The function's type is then in `Type 1`, which is why `SysVFn`,
+`Implements` and the certificates are universe polymorphic. -/
+instance instSysVFnType {β : Type → Sort u} [∀ α, SysVFn (β α)] :
+    SysVFn ((α : Type) → β α) :=
+  ⟨fun f args r => ∀ α : Type, SysVFn.Spec (f α) args r⟩
 
 /-- The integer argument registers, in order. -/
 def argRegs (t : MachineData) : List UInt64 :=
@@ -144,7 +153,7 @@ reservation below the return-address slot, computes `f`.
 This is the core statement, with no bound on `d`. For a `d` close to `2^64` the reservation
 overlaps the return slot, so the precondition is unsatisfiable and the statement is vacuous. The
 attribute therefore only accepts `Implements`, which bounds `d`. -/
-def ImplementsWith {α : Type} [SysVFn α] (d : Nat) (prog : Program) (entry : Kraken.Label)
+def ImplementsWith {α : Sort u} [SysVFn α] (d : Nat) (prog : Program) (entry : Kraken.Label)
     (f : α) : Prop :=
   ∃ h : entry ∈ Kraken.Program.labels prog,
     ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64),
@@ -157,11 +166,11 @@ def ImplementsWith {α : Type} [SysVFn α] (d : Nat) (prog : Program) (entry : K
 
 The budget is the last explicit argument, with default `0`: `Implements prog "f" f` has no
 reservation, and `Implements (stack := 64) prog "f" f` reserves 64 bytes. -/
-def Implements {α : Type} [SysVFn α] (prog : Program) (entry : Kraken.Label) (f : α)
+def Implements {α : Sort u} [SysVFn α] (prog : Program) (entry : Kraken.Label) (f : α)
     (stack : Nat := 0) : Prop :=
   stack ≤ maxStack ∧ ImplementsWith stack prog entry f
 
-theorem Implements.intro {α : Type} [SysVFn α] {prog : Program} {entry : Kraken.Label} {f : α}
+theorem Implements.intro {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label} {f : α}
     {stack : Nat} (hd : stack ≤ maxStack := by decide)
     (h : entry ∈ Kraken.Program.labels prog := by decide)
     (spec : ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64),
@@ -173,18 +182,22 @@ theorem Implements.intro {α : Type} [SysVFn α] {prog : Program} {entry : Krake
 @[simp] theorem spec_ret {α : Type} [SysVScalar α] (v : α) (args : List UInt64) (r : UInt64) :
     @SysVFn.Spec α instSysVFnRet v args r ↔ Holds r v := .rfl
 
-@[simp] theorem spec_arg {α β : Type} [SysVScalar α] [SysVFn β] (f : α → β) (a : UInt64)
+@[simp] theorem spec_arg {α : Type} {β : Sort u} [SysVScalar α] [SysVFn β] (f : α → β) (a : UInt64)
     (as : List UInt64) (r : UInt64) :
     SysVFn.Spec f (a :: as) r ↔ ∀ x : α, Holds a x → SysVFn.Spec (f x) as r := .rfl
 
-@[simp] theorem spec_pi {α : Type} {β : α → Type} [SysVScalar α] [∀ x, SysVFn (β x)]
+@[simp] theorem spec_pi {α : Type} {β : α → Sort u} [SysVScalar α] [∀ x, SysVFn (β x)]
     (f : (x : α) → β x) (a : UInt64) (as : List UInt64) (r : UInt64) :
     @SysVFn.Spec _ instSysVFnPi f (a :: as) r ↔ ∀ x : α, Holds a x → SysVFn.Spec (f x) as r :=
   .rfl
 
-@[simp] theorem spec_prop {P : Prop} {β : P → Type} [∀ h, SysVFn (β h)] (f : (h : P) → β h)
+@[simp] theorem spec_prop {P : Prop} {β : P → Sort u} [∀ h, SysVFn (β h)] (f : (h : P) → β h)
     (args : List UInt64) (r : UInt64) :
     SysVFn.Spec f args r ↔ ∀ h : P, SysVFn.Spec (f h) args r := .rfl
+
+@[simp] theorem spec_type {β : Type → Sort u} [∀ α, SysVFn (β α)] (f : (α : Type) → β α)
+    (args : List UInt64) (r : UInt64) :
+    SysVFn.Spec f args r ↔ ∀ α : Type, SysVFn.Spec (f α) args r := .rfl
 
 @[simp] theorem holds_uint64 (r x : UInt64) : Holds r x ↔ r = x := by
   simp [Holds, SysVScalar.width, SysVScalar.encode, UInt64.toBitVec_inj]

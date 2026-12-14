@@ -211,6 +211,7 @@ be borrowed (`@&`).
 | an enumeration | `uint8_t` (fewer than 256 constructors), `uint16_t` or `uint32_t`: the constructor index | general-purpose |
 | a structure with one relevant field, such as `Subtype` | the field | the field's |
 | a `Prop` | nothing: the argument is erased | none |
+| `(α : Type)` | nothing: the argument is erased | none |
 | `Float32` | `float` | `xmm`, low 32 bits |
 | `Float` | `double` | `xmm`, low 64 bits |
 | `@& ByteArray` (borrowed) | `lean_object*` | general-purpose (a pointer) |
@@ -337,8 +338,7 @@ Some types are refused, with an error that says why:
    and lift it with `pure` where it is used.
  * A function argument (a closure), `Thunk` or `Task`: using one needs a call into the runtime,
    which a routine cannot make.
- * A type argument such as `(α : Type)`: it is erased, but it moves the function's type into
-   `Type 1`, which `Implements` does not support.
+ * A type argument other than `(α : Type)`, such as `(f : Type → Type)` or `(α : Type 1)`.
  * Any other type, such as `Nat`, `Option UInt64` or a structure with two fields, is passed as a
    `lean_object*`. Borrowed `ByteArray`, `FloatArray`, `String` and `Array UInt8`, `UInt32`,
    `UInt64` and `Float` arguments are supported (above); other Lean objects are on {ref "roadmap"}[the roadmap].

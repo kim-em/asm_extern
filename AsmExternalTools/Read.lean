@@ -325,11 +325,11 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   unless cert.levelParams.isEmpty do fail s!"the certificate `{cname}` is universe polymorphic"
   let expectedType :=
     Manifest.certifiedTypeOf α inst (reifyProgram m.program) m.entry x m.stack m.profile
-      cls.sig.stackWords cls.sig.hasPlatformWidth
+      cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
   let body := Manifest.certifiedBody cert.type
   unless cert.type == expectedType do
     let where_ := match body.getAppFn, body.getAppArgs with
-      | .const n [], #[_, _, lit, _, _, _] | .const n [], #[_, _, lit, _, _, _, _] =>
+      | .const n [_], #[_, _, lit, _, _, _] | .const n [_], #[_, _, lit, _, _, _, _] =>
         if n != m.profile.certified then
           s!"it states `{n}`, but the manifest's profile `{m.profile.name}` needs \
             `{m.profile.certified}`"

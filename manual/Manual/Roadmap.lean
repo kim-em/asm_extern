@@ -24,11 +24,11 @@ acceptance criteria for each milestone, in
  * *x86-64 Linux only*, ELF images, with the toolchain `v4.37.0-rc2`.
  * *Scalar signatures, and borrowed objects*: the unsigned and signed integer types, `Bool`,
    `Char`, `Float32`, `Float`, enumerations, single-field structures and `Subtype` over these,
-   and erased `Prop` arguments; in the float profile, borrowed `@& ByteArray`, `@& FloatArray`,
+   and erased `Prop` and `(α : Type)` arguments; in the float profile, borrowed `@& ByteArray`, `@& FloatArray`,
    `@& String` and `@& Array T` arguments for `T` one of `UInt8`, `UInt32`, `UInt64` and
    `Float`, read only; at most six
    integer and eight floating-point arguments in registers (the float profile takes up to 16 more
-   on the stack), and one result. Type arguments, `Unit`, closures, monadic types, owned
+   on the stack), and one result. Other type arguments, `Unit`, closures, monadic types, owned
    objects, object results and other boxed values are rejected.
  * *Leaf routines*: no calls, no indirect jumps, no stack frame beyond the 128-byte red zone.
    Memory operands are the float profile's constants, its stack slots at `disp(%rsp)`, and loads

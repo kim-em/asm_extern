@@ -26,6 +26,8 @@ open Kraken.X64
 open Kraken.X64.Stack
 open Std.ExtHashMap
 
+universe u
+
 @[expose] public section
 
 namespace AsmExternal
@@ -104,7 +106,7 @@ theorem call_satisfiable_frame (d : Nat) (ra : Int64)
 actual entry state from which every execution reaches the return address, in a state that
 satisfies the postcondition. In particular `Implements` cannot hold for a program that never
 returns. -/
-theorem Implements.exists_run {α : Type} [SysVFn α] {prog : Program} {entry : Kraken.Label}
+theorem Implements.exists_run {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label}
     {f : α} {d : Nat} (h : Implements prog entry f d) (L : WellFormedLayout prog) (ra : Int64) :
     ∃ (hm : entry ∈ Kraken.Program.labels prog) (t : MachineData), SysV.Call d emp ra t ∧
       Eventually (step1 prog.toExecutable)

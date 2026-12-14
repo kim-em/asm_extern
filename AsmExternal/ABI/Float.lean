@@ -44,6 +44,8 @@ open Kraken (WellFormedLayout)
 open Kraken.X64
 open Kraken.X64.Stack
 
+universe u
+
 @[expose] public section
 
 namespace AsmExternal
@@ -96,7 +98,7 @@ def entryArgs (t : MachineData) (sa : List UInt64 := []) : ArgRegs :=
 to the values they denote. `Pre args m`: the caller's memory `m` holds what the arguments point
 to (for each borrowed object argument, the object, `docs/objects.md`); for a signature without
 object arguments it is `True`. -/
-class SysVFnF (α : Type) where
+class SysVFnF (α : Sort u) where
   Spec : α → ArgRegs → MachineData → Prop
   Pre : ArgRegs → Mem 64 → Prop := fun _ _ => True
 
@@ -112,7 +114,7 @@ def HoldsInW {α : Type} [SysVSSE α] (w : UInt64) (x : α) : Prop :=
 
 /-- An INTEGER argument: the next general-purpose argument register, or, when none is left, the
 next stack word. -/
-instance instSysVFnFArgInt {α β : Type} [SysVScalar α] [SysVFnF β] : SysVFnF (α → β) :=
+instance instSysVFnFArgInt {α : Type} {β : Sort u} [SysVScalar α] [SysVFnF β] : SysVFnF (α → β) :=
   ⟨fun f a s => match a.gpr, a.stk with
     | r :: rs, _ => ∀ x : α, Holds r x → SysVFnF.Spec (f x) { a with gpr := rs } s
     | [], w :: ws => ∀ x : α, Holds w x → SysVFnF.Spec (f x) { a with stk := ws } s
@@ -124,7 +126,7 @@ instance instSysVFnFArgInt {α β : Type} [SysVScalar α] [SysVFnF β] : SysVFnF
 
 /-- An SSE argument: the next xmm argument register, or, when none is left, the next stack word
 (its low 4 or 8 bytes). -/
-instance instSysVFnFArgSSE {α β : Type} [SysVSSE α] [SysVFnF β] : SysVFnF (α → β) :=
+instance instSysVFnFArgSSE {α : Type} {β : Sort u} [SysVSSE α] [SysVFnF β] : SysVFnF (α → β) :=
   ⟨fun f a s => match a.xmm, a.stk with
     | v :: vs, _ => ∀ x : α, HoldsIn v x → SysVFnF.Spec (f x) { a with xmm := vs } s
     | [], w :: ws => ∀ x : α, HoldsInW w x → SysVFnF.Spec (f x) { a with stk := ws } s
@@ -136,7 +138,7 @@ instance instSysVFnFArgSSE {α β : Type} [SysVSSE α] [SysVFnF β] : SysVFnF (�
 
 /-- An INTEGER argument on which the rest of the type depends (through a later `Prop` argument,
 say): as `instSysVFnFArgInt`. -/
-instance (priority := low) instSysVFnFArgIntPi {α : Type} {β : α → Type} [SysVScalar α]
+instance (priority := low) instSysVFnFArgIntPi {α : Type} {β : α → Sort u} [SysVScalar α]
     [∀ x, SysVFnF (β x)] : SysVFnF ((x : α) → β x) :=
   ⟨fun f a s => match a.gpr, a.stk with
     | r :: rs, _ => ∀ x : α, Holds r x → SysVFnF.Spec (f x) { a with gpr := rs } s
@@ -148,7 +150,7 @@ instance (priority := low) instSysVFnFArgIntPi {α : Type} {β : α → Type} [S
     | [], [] => True⟩
 
 /-- An SSE argument on which the rest of the type depends: as `instSysVFnFArgSSE`. -/
-instance (priority := low) instSysVFnFArgSSEPi {α : Type} {β : α → Type} [SysVSSE α]
+instance (priority := low) instSysVFnFArgSSEPi {α : Type} {β : α → Sort u} [SysVSSE α]
     [∀ x, SysVFnF (β x)] : SysVFnF ((x : α) → β x) :=
   ⟨fun f a s => match a.xmm, a.stk with
     | v :: vs, _ => ∀ x : α, HoldsIn v x → SysVFnF.Spec (f x) { a with xmm := vs } s
@@ -160,9 +162,14 @@ instance (priority := low) instSysVFnFArgSSEPi {α : Type} {β : α → Type} [S
     | [], [] => True⟩
 
 /-- A `Prop` argument is erased and consumes no register, as for `instSysVFnProp`. -/
-instance instSysVFnFProp {P : Prop} {β : P → Type} [∀ h, SysVFnF (β h)] :
+instance instSysVFnFProp {P : Prop} {β : P → Sort u} [∀ h, SysVFnF (β h)] :
     SysVFnF ((h : P) → β h) :=
   ⟨fun f a s => ∀ h : P, SysVFnF.Spec (f h) a s, fun a m => ∀ h : P, SysVFnF.Pre (β h) a m⟩
+
+/-- A type argument is erased and consumes no register, as for `instSysVFnType`. -/
+instance instSysVFnFType {β : Type → Sort u} [∀ α, SysVFnF (β α)] :
+    SysVFnF ((α : Type) → β α) :=
+  ⟨fun f a s => ∀ α : Type, SysVFnF.Spec (f α) a s, fun a m => ∀ α : Type, SysVFnF.Pre (β α) a m⟩
 
 /-- The bytes of the program's data directives, in order. -/
 def dataBytes (p : Program) : List UInt8 :=
@@ -197,7 +204,7 @@ def WithPre (R P : Mem 64 → Prop) : Mem 64 → Prop := fun m => R m ∧ P m
 
 /-- The float-profile statement with an unbounded budget `d` and `k` stack argument words; the
 attribute accepts only `ImplementsFloat`, which bounds both. -/
-def ImplementsFloatWith {α : Type} [SysVFnF α] (d k : Nat) (prog : Program)
+def ImplementsFloatWith {α : Sort u} [SysVFnF α] (d k : Nat) (prog : Program)
     (entry : Kraken.Label) (f : α) : Prop :=
   ∃ h : entry ∈ Kraken.Program.labels prog,
     ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64), sa.length = k →
@@ -213,7 +220,7 @@ slot, with `stackArgs` argument words on the stack above it (the arguments for w
 of their class is left, `docs/stack.md`). Like `Implements`, it constrains the final state only;
 that every step before the return accesses only what the profile allows is
 `CertifiedFloat.firstReturn`, for an admitted program. -/
-def ImplementsFloat {α : Type} [SysVFnF α] (prog : Program) (entry : Kraken.Label) (f : α)
+def ImplementsFloat {α : Sort u} [SysVFnF α] (prog : Program) (entry : Kraken.Label) (f : α)
     (stack : Nat := 0) (stackArgs : Nat := 0) : Prop :=
   stack ≤ maxStack ∧ stackArgs ≤ maxStackArgs ∧ ImplementsFloatWith stack stackArgs prog entry f
 
@@ -239,7 +246,7 @@ theorem stackArgs_nil (rsp : BitVec 64) : StackArgs [] rsp = Std.ExtHashMap.emp 
 /-- `ImplementsFloat`, in full: the specification for every frame `R` that also holds what the
 arguments require (`SysVFnF.Pre`, the borrowed objects, `docs/objects.md`), and every list `sa`
 of `k` words at `[rsp + 8, rsp + 8 + 8k)`. -/
-theorem ImplementsFloat.introPre {α : Type} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
+theorem ImplementsFloat.introPre {α : Sort u} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
     {f : α} {stack stackArgs : Nat} (hd : stack ≤ maxStack := by decide)
     (hk : stackArgs ≤ maxStackArgs := by decide)
     (h : entry ∈ Kraken.Program.labels prog := by decide)
@@ -263,7 +270,7 @@ theorem SysV.Ret.frame_mono {d : Nat} {F G : Mem 64 → Prop} (hFG : ∀ m, F m 
 words at `[rsp + 8, rsp + 8 + 8k)`, and every frame `R`. This form does not use what the
 arguments require of memory, so it is the form for a signature without object arguments; it
 implies the full one (`introPre`) by taking for `R` the frame together with that requirement. -/
-theorem ImplementsFloat.introArgs {α : Type} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
+theorem ImplementsFloat.introArgs {α : Sort u} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
     {f : α} {stack stackArgs : Nat} (hd : stack ≤ maxStack := by decide)
     (hk : stackArgs ≤ maxStackArgs := by decide)
     (h : entry ∈ Kraken.Program.labels prog := by decide)
@@ -281,7 +288,7 @@ theorem ImplementsFloat.introArgs {α : Type} [SysVFnF α] {prog : Program} {ent
       (spec (WithPre R (SysVFnF.Pre α (entryArgs t sa))) ra sa hsa t ht)
 
 /-- `ImplementsFloat`, for a routine without stack arguments: the frame is `Consts prog ⋆ R`. -/
-theorem ImplementsFloat.intro {α : Type} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
+theorem ImplementsFloat.intro {α : Sort u} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
     {f : α} {stack : Nat} (hd : stack ≤ maxStack := by decide)
     (h : entry ∈ Kraken.Program.labels prog := by decide)
     (spec : ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64),

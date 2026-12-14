@@ -252,12 +252,14 @@ meta def checkLowering (decl : Name) (sym : String) (sig : Manifest.Signature)
     let q := lowered.params[i]!
     let name := names[i]!
     -- The compiler's pure type: the type itself for a scalar or an enumeration, the structure
-    -- applied to its (partly erased) parameters, or `lcErased` for a proof.
+    -- applied to its (partly erased) parameters, `lcErased` for a proof, or `Type` for a type
+    -- argument (erased only in the final signature).
     let ok := match p.kind with
       | .scalar => q.type.consumeMData == mkConst p.ty.leanName
       | .enum => q.type.consumeMData == mkConst p.type
       | .struct => q.type.consumeMData.getAppFn.constName? == some p.type
       | .erased => q.type.consumeMData == mkConst ``lcErased
+      | .type => q.type.consumeMData == mkSort 1
       | .object => q.type.consumeMData == Manifest.objectTypeExpr p.type
     unless ok do
       throwError "asm_extern: the compiler lowers parameter `{name}` of `{decl}` to the type\
@@ -317,12 +319,12 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     | _ => pure (false, stmt)
   let (float, α, inst, prog, entry, f, stack, stackArgs?) ← match stmt.getAppFn,
       stmt.getAppArgs with
-    | .const n [], #[α, inst, prog, entry, f, stack] =>
+    | .const n [_], #[α, inst, prog, entry, f, stack] =>
       if n == ``Implements then pure (false, α, inst, prog, entry, f, stack, none)
       else throwError "asm_extern: `{spec}` must state \
         `AsmExternal.Implements prog entry f (stack := d)` or \
         `AsmExternal.ImplementsFloat prog entry f (stack := d)`, but its type is{indentExpr thm.type}"
-    | .const n [], #[α, inst, prog, entry, f, stack, stackArgs] =>
+    | .const n [_], #[α, inst, prog, entry, f, stack, stackArgs] =>
       if n == ``ImplementsFloat then pure (true, α, inst, prog, entry, f, stack, some stackArgs)
       else throwError "asm_extern: `{spec}` must state \
         `AsmExternal.Implements prog entry f (stack := d)` or \
@@ -403,6 +405,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   -- The freeze, the subset, the layout and the certificate, all checked by the kernel.
   let (cert, v) ← certify decl spec canonTy canonical prog entry d (float := float) k
     (premised := sig.hasPlatformWidth && !dropPremise) (specPremised := specPremised)
+    (level := sig.fnLevel)
   -- Emit from the literal in the certificate's type, decoded syntactically; the evaluated value
   -- is only used for a sanity check.
   let (w, entryStr) ← readCertificate cert

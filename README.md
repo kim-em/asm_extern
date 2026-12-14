@@ -245,7 +245,7 @@ Only x86-64 Linux (ELF) is supported. Arguments (at most six integer and eight f
 ones in the integer profile; in the float profile, up to 16 more on the stack, stated as
 `ImplementsFloat … (stackArgs := k)`, `docs/stack.md`) and results are scalars: `UInt8`–`UInt64`, `Bool`, `USize`, `Int8`–`Int64`, `ISize`, `Char`,
 enumerations, structures with one relevant field (such as `Subtype`), and `Float32` and `Float`;
-`Prop` arguments are erased (`docs/soundness.md` §10.1). In the float profile, an argument may
+`Prop` arguments and type arguments `(α : Type)` are erased (`docs/soundness.md` §10.1, §10.3). In the float profile, an argument may
 also be a borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`,
 `@& Array UInt32`, `@& Array UInt64` or `@& Array Float`, which the routine may read but not write
 (`docs/objects.md`);

@@ -266,12 +266,12 @@ syntax (name := asmExternFreeze) "#asm_extern_freeze " ident : command
 words; under the premise `System.Platform.numBits = 64` when `premised`
 (`Manifest.withPlatformPremise`). -/
 meta def certifiedType (α inst lit elit : Expr) (decl : Name) (stack : Nat) (float := false)
-    (stackArgs : Nat := 0) (premised := false) : Expr :=
+    (stackArgs : Nat := 0) (premised := false) (level : Level := 1) : Expr :=
   Manifest.withPlatformPremise premised <| if float then
-    mkAppN (mkConst ``CertifiedFloat)
+    mkAppN (mkConst ``CertifiedFloat [level])
       #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
   else
-    mkAppN (mkConst ``Certified) #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack]
+    mkAppN (mkConst ``Certified [level]) #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack]
 
 /-- The certificate's value: `mk h`, or `fun h => mk h` when `premised`, where `h` is the
 premise `System.Platform.numBits = 64`. The spec is applied to `h` when `specPremised`. -/
@@ -291,7 +291,8 @@ When `premised`, the certificate is under the premise `System.Platform.numBits =
 `specPremised` the spec is too (it is then applied to the certificate's hypothesis).
 Returns the certificate's name and the evaluated program. -/
 meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (float := false)
-    (stackArgs : Nat := 0) (premised specPremised : Bool := false) : MetaM (Name × Program) := do
+    (stackArgs : Nat := 0) (premised specPremised : Bool := false) (level : Level := 1) :
+    MetaM (Name × Program) := do
   let frozen := decl ++ `_asm_frozen
   let fz ← freeze frozen m!"the program in `{spec}`" prog (some entry)
   let some (entryStr, elit) := fz.entry | throwError "asm_extern: internal error: no entry"
@@ -336,12 +337,13 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (f
     let motive ← withLocalDeclD `x (mkConst ``Program) fun x =>
       withLocalDeclD `y (mkConst ``String) fun y =>
         mkLambdaFVars #[x, y]
-          (mkAppN (mkConst ``ImplementsFloat) #[α, inst, x, y, f, stackE, stackArgsE])
+          (mkAppN (mkConst ``ImplementsFloat [level]) #[α, inst, x, y, f, stackE, stackArgsE])
     let heq ← mkCongr (← mkCongrArg motive h1) h2
     let certType := certifiedType α inst lit elit decl stack (float := true) stackArgs premised
+      level
     let certValue ← underPremise premised specPremised spec fun s => do
       let impl ← mkEqMP heq s
-      return mkAppN (mkConst ``CertifiedFloat.mk)
+      return mkAppN (mkConst ``CertifiedFloat.mk [level])
         #[α, inst, lit, elit, f, stackE, stackArgsE, impl, mkConst subsetName, mkConst layoutName]
     let certDecl : TheoremVal :=
       { name := certName, levelParams := [], type := certType, value := certValue }
@@ -364,12 +366,12 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (f
   -- The certificate.
   let motive ← withLocalDeclD `x (mkConst ``Program) fun x =>
     withLocalDeclD `y (mkConst ``String) fun y =>
-      mkLambdaFVars #[x, y] (mkAppN (mkConst ``Implements) #[α, inst, x, y, f, stackE])
+      mkLambdaFVars #[x, y] (mkAppN (mkConst ``Implements [level]) #[α, inst, x, y, f, stackE])
   let heq ← mkCongr (← mkCongrArg motive h1) h2
-  let certType := certifiedType α inst lit elit decl stack (premised := premised)
+  let certType := certifiedType α inst lit elit decl stack (premised := premised) (level := level)
   let certValue ← underPremise premised specPremised spec fun s => do
     let impl ← mkEqMP heq s
-    return mkAppN (mkConst ``Certified.mk) #[α, inst, lit, elit, f, stackE, impl,
+    return mkAppN (mkConst ``Certified.mk [level]) #[α, inst, lit, elit, f, stackE, impl,
       mkConst subsetName,
       mkApp2 (mkConst ``Nonempty.intro [1]) wfType (mkConst layoutName)]
   let certDecl : TheoremVal :=
@@ -385,10 +387,10 @@ meta def readCertificate (certName : Name) : MetaM (Program × String) := do
     | throwError "asm_extern: internal error: no certificate `{certName}`"
   let ty := Manifest.certifiedBody info.type
   let (lit, elit) ← match ty.getAppFn, ty.getAppArgs with
-    | .const n [], #[_, _, lit, elit, _, _] =>
+    | .const n [_], #[_, _, lit, elit, _, _] =>
       if n == ``Certified then pure (lit, elit)
       else throwError "asm_extern: the type of `{certName}` is not a `Certified` statement"
-    | .const n [], #[_, _, lit, elit, _, _, _] =>
+    | .const n [_], #[_, _, lit, elit, _, _, _] =>
       if n == ``CertifiedFloat then pure (lit, elit)
       else throwError "asm_extern: the type of `{certName}` is not a `Certified` statement"
     | _, _ => throwError "asm_extern: the type of `{certName}` is not a `Certified` statement"

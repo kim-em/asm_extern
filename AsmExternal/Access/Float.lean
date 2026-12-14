@@ -33,6 +33,8 @@ open Kraken.X64
 open Kraken.X64.Stack
 open Std.ExtHashMap
 
+universe u
+
 @[expose] public section
 
 namespace AsmExternal.FloatProfile
@@ -385,7 +387,7 @@ entry memory (`readSpan`; with `R = emp` that memory is exactly the call's footp
 only inside the reservation, keeps `rsp` at its entry value and data memory at its entry value
 outside the reservation (`Keep`); that `ret` reads exactly the return slot and transfers to `ra`
 with `rsp + 8`; and the state right after it satisfies the postcondition of `ImplementsFloat`. -/
-theorem firstReturn {α : Type} [SysVFnF α] {p : Program} {entry : Kraken.Label} {f : α}
+theorem firstReturn {α : Sort u} [SysVFnF α] {p : Program} {entry : Kraken.Label} {f : α}
     {d k : Nat} (hadm : admits p entry d k = true) (himpl : ImplementsFloat p entry f d k)
     [L : WellFormedLayout p] (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr p ra) (sa : List UInt64) (hsa : sa.length = k)
@@ -410,7 +412,7 @@ end AsmExternal.FloatProfile
 namespace AsmExternal
 
 /-- The first-return theorem, for a certified float routine. -/
-theorem CertifiedFloat.firstReturn {α : Type} [SysVFnF α] {lit : Program} {entry : Kraken.Label}
+theorem CertifiedFloat.firstReturn {α : Sort u} [SysVFnF α] {lit : Program} {entry : Kraken.Label}
     {f : α} {stack stackArgs : Nat} (c : CertifiedFloat lit entry f stack stackArgs)
     [L : WellFormedLayout lit] (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr lit ra) (sa : List UInt64) (hsa : sa.length = stackArgs)

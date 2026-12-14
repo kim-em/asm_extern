@@ -10,6 +10,8 @@ public import AsmExternalTests.Max
 import all AsmExternalTests.Max
 public import AsmExternalTests.USizeRoutines
 import all AsmExternalTests.USizeRoutines
+public import AsmExternalTests.TypeArgs
+import all AsmExternalTests.TypeArgs
 
 /-! # The manifest and its digests (`docs/soundness.md` §8.1) -/
 
@@ -90,6 +92,27 @@ run_meta do
     unless (certifiedBody cert.type).isAppOf ``Certified do
       throwError "{decl}: the certificate does not state `Certified`"
 
+/-! ## Type arguments
+
+The manifest of `addAt : UInt64 → Type → UInt64 → UInt64` records the type argument with the kind
+`type`, and its certificate is `Certified.{2}`, the universe of its function type. -/
+
+run_meta do
+  let some (.defnInfo d) := (← getEnv).find? `AsmExternalTests.TypeArgs.addAt._asm_manifest
+    | throwError "no manifest"
+  let .lit (.strVal t) := d.value | throwError "the manifest is not a string literal"
+  let .ok m := Manifest.parse t | throwError "cannot parse"
+  unless m.signature.params.map (·.kind) == #[.scalar, .type, .scalar] do
+    throwError "the kinds of `addAt`"
+  unless m.signature.text == "(UInt64, owned) × (Type, owned) × (UInt64, owned) → UInt64" &&
+      m.cPrototype ==
+        "uint64_t asm_extern_AsmExternalTests_TypeArgs_addAt(uint64_t, uint64_t);" do
+    throwError "the signature of `addAt`: {m.signature.text}, {m.cPrototype}"
+  let some cert := (← getEnv).find? m.certificate | throwError "no certificate"
+  unless cert.type.getAppFn == .const ``Certified [2] do
+    throwError "the certificate of `addAt` is not at universe 2"
+  unless m.signature.fnLevel == 2 do throwError "fnLevel"
+
 /-! ## Strict decoding -/
 
 /-- The manifest of `umax`, with one top-level field changed by `f`. -/
@@ -103,7 +126,7 @@ run_meta do
   let r ← edited (·.setObjVal! "version" (1 : Nat))
   unless r matches .error _ do throwError "a different version was accepted"
   let r ← edited (·.setObjVal! "constants" (Json.arr #[(1 : Nat)]))
-  unless r matches .error "`constants` must be empty in version 3" do throwError "constants"
+  unless r matches .error "`constants` must be empty in version 4" do throwError "constants"
   let r ← edited (·.setObjVal! "profile" "int-v2")
   unless r matches .error _ do throwError "a different profile was accepted"
 

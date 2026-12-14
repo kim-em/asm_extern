@@ -17,6 +17,7 @@ import AsmExternalTests.RoundTrip
 import AsmExternalTests.Include
 import AsmExternalTests.Manifest
 import AsmExternalTests.USizeRoutines
+import AsmExternalTests.TypeArgs
 import AsmExternalTests.Float
 import AsmExternalTests.FloatSubset
 import AsmExternalTests.FloatTable
@@ -168,6 +169,12 @@ unsafe def main : IO UInt32 := do
   check "usizeMul 0x10000 0x10000" (USizeRoutines.usizeMul 0x10000 0x10000) 0x100000000
   check "usizeMul 0x8000000000000001 3" (USizeRoutines.usizeMul 0x8000000000000001 3)
     0x8000000000000003
+  -- Type arguments are erased: nothing is passed for them.
+  check "tagged Nat 41" (TypeArgs.tagged Nat 41) 42
+  check "addAt 40 String 2" (TypeArgs.addAt 40 String 2) 42
+  check "addAt 0xFFFFFFFFFFFFFFFF Unit 2" (TypeArgs.addAt 0xFFFFFFFFFFFFFFFF Unit 2) 1
+  check "bump Bool ⟨41⟩" (TypeArgs.bump Bool ⟨41⟩).val 42
+  check "taggedF (List Nat) 0xFFFFFFFFFFFFFFFF" (TypeArgs.taggedF (List Nat) 0xFFFFFFFFFFFFFFFF) 0
   -- The `Float32` routines (`docs/floats.md` §9), against their prototypes, by `toBits`. Compiled
   -- `Float32.ofBits` canonicalizes NaNs, so raw NaN patterns are tested from C
   -- (`tests/floats/rawnan.c`); here a NaN is Lean's NaN.

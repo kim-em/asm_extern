@@ -28,6 +28,8 @@ layout in which the constants start at `2^32`; the non-vacuity theorem
 open Kraken (WellFormedLayout)
 open Kraken.X64
 
+universe u
+
 @[expose] public section
 
 namespace AsmExternal
@@ -43,7 +45,7 @@ def floatLayoutOk (p : Program) : Bool :=
     decide (Kraken.Program.labels p).Nodup
 
 /-- Everything the build relies on, about the literal program `lit` of a `float-v1` routine. -/
-structure CertifiedFloat {α : Type} [SysVFnF α] (lit : Program) (entry : Kraken.Label) (f : α)
+structure CertifiedFloat {α : Sort u} [SysVFnF α] (lit : Program) (entry : Kraken.Label) (f : α)
     (stack stackArgs : Nat) : Prop where
   implements : ImplementsFloat lit entry f stack stackArgs
   subset : FloatProfile.admits lit entry stack stackArgs = true
