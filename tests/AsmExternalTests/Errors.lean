@@ -215,6 +215,34 @@ error: asm_extern: `AsmExternalTests.Errors.usizeZero32` has `USize` in its sign
 set_option asm_extern.testing.assume32Bit true in
 @[asm_extern USizeRoutines.zero_spec] def usizeZero32 := USizeRoutines.zero_prototype
 
+-- The premise `System.Platform.numBits = 64` only for a signature with `USize` or `ISize`.
+theorem inc_spec64 : System.Platform.numBits = 64 → Implements Inc.prog "inc" Inc.inc_prototype :=
+  fun _ => Inc.inc_spec
+/--
+error: asm_extern: `AsmExternalTests.Errors.inc_spec64` is stated under `System.Platform.numBits = 64`, but the signature of `AsmExternalTests.Errors.inc64` has no `USize` or `ISize`; state it without the premise
+-/
+#guard_msgs in
+@[asm_extern inc_spec64] def inc64 := Inc.inc_prototype
+
+-- Any other premise is not one.
+theorem xor_specTrue : True → Implements USizeRoutines.xorProg "usize_xor"
+    USizeRoutines.xor_prototype :=
+  fun _ => USizeRoutines.xor_spec
+/--
+error: asm_extern: `AsmExternalTests.Errors.xor_specTrue` must state `AsmExternal.Implements prog entry f (stack := d)` or `AsmExternal.ImplementsFloat prog entry f (stack := d)`, but its type is
+  True → Implements USizeRoutines.xorProg "usize_xor" USizeRoutines.xor_prototype
+-/
+#guard_msgs in
+@[asm_extern xor_specTrue] def usizeXorTrue := USizeRoutines.xor_prototype
+
+-- A spec under the premise is refused, as any other, on a platform that is not 64-bit.
+/--
+error: asm_extern: `AsmExternalTests.Errors.usizeAdd32` has `USize` in its signature, but this Lean reports `System.Platform.numBits = 32`; `USize` is supported only where it is 64 bits wide
+-/
+#guard_msgs in
+set_option asm_extern.testing.assume32Bit true in
+@[asm_extern USizeRoutines.add_spec] def usizeAdd32 := USizeRoutines.add_prototype
+
 -- Too many arguments for the argument registers.
 def sum7_prototype (a b c d e f g : UInt64) : UInt64 := a + b + c + d + e + f + g
 /--

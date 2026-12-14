@@ -162,6 +162,12 @@ unsafe def main : IO UInt32 := do
   check "usizeToUInt64 0x8000000000000001" (USizeRoutines.usizeToUInt64 0x8000000000000001)
     0x8000000000000001
   check "usizeZero 0x8000000000000000" (USizeRoutines.usizeZero 0x8000000000000000) 0
+  -- Under `numBits = 64`: a carry out of bit 31 is kept, and one out of bit 63 wraps.
+  check "usizeAdd 0xFFFFFFFF 1" (USizeRoutines.usizeAdd 0xFFFFFFFF 1) 0x100000000
+  check "usizeAdd 0xFFFFFFFFFFFFFFFF 2" (USizeRoutines.usizeAdd 0xFFFFFFFFFFFFFFFF 2) 1
+  check "usizeMul 0x10000 0x10000" (USizeRoutines.usizeMul 0x10000 0x10000) 0x100000000
+  check "usizeMul 0x8000000000000001 3" (USizeRoutines.usizeMul 0x8000000000000001 3)
+    0x8000000000000003
   -- The `Float32` routines (`docs/floats.md` §9), against their prototypes, by `toBits`. Compiled
   -- `Float32.ofBits` canonicalizes NaNs, so raw NaN patterns are tested from C
   -- (`tests/floats/rawnan.c`); here a NaN is Lean's NaN.

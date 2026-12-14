@@ -361,13 +361,32 @@ def Profile.fnInst (p : Profile) (sig : Signature) : Expr :=
   match p with
   | .int => sig.fnInst | .float => sig.fnInstF
 
+/-- The premise of the certificate of a signature with `USize` or `ISize`
+(`docs/soundness.md` §2.4): `System.Platform.numBits = 64`, with `64` as `OfNat.ofNat` elaborates
+it. -/
+def platformPremise : Expr :=
+  mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) (mkConst ``System.Platform.numBits) (mkNatLit 64)
+
+/-- `System.Platform.numBits = 64 → body` when `premised`, else `body`. -/
+def withPlatformPremise (premised : Bool) (body : Expr) : Expr :=
+  if premised then .forallE `h platformPremise body .default else body
+
+/-- A certificate's statement without its premise `System.Platform.numBits = 64 → …`, if it has
+one (a non-dependent arrow from `platformPremise`, compared syntactically). -/
+def certifiedBody (ty : Expr) : Expr :=
+  match ty with
+  | .forallE _ a b _ => if a == platformPremise && !b.hasLooseBVars then b else ty
+  | _ => ty
+
 /-- The type of the certificate `decl._asm_verified`: `@Certified α inst lit elit decl stack` for
 `int-v1`, `@CertifiedFloat α inst lit elit decl stack stackArgs` for `float-v1`, with the
 canonical `α` and `inst` (`canonFn`). The number of stack argument words `stackArgs` is the
-signature's (`Signature.stackWords`). -/
+signature's (`Signature.stackWords`). When `premised` (the signature has `USize` or `ISize`,
+`Signature.hasPlatformWidth`), the statement is under the premise
+`System.Platform.numBits = 64` (`platformPremise`). -/
 def certifiedTypeOf (α inst : Expr) (lit : Expr) (entry : String) (decl : Name) (stack : Nat)
-    (profile : Profile := .int) (stackArgs : Nat := 0) : Expr :=
-  match profile with
+    (profile : Profile := .int) (stackArgs : Nat := 0) (premised : Bool := false) : Expr :=
+  withPlatformPremise premised <| match profile with
   | .int => mkAppN (mkConst profile.certified)
     #[α, inst, lit, mkStrLit entry, mkConst decl, mkRawNatLit stack]
   | .float => mkAppN (mkConst profile.certified)
@@ -378,6 +397,7 @@ built from the signature. -/
 def certifiedType (sig : Signature) (lit : Expr) (entry : String) (decl : Name) (stack : Nat)
     (profile : Profile := .int) : Expr :=
   certifiedTypeOf sig.fnType (profile.fnInst sig) lit entry decl stack profile sig.stackWords
+    sig.hasPlatformWidth
 
 /-- An `include_asm` file that contributed to the program: the module whose source contains the
 `include_asm`, the path as written there (relative to that module's source file), and the SHA-256

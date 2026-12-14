@@ -42,7 +42,8 @@ re-checks, in the kernel, the certificates that the reader's inventory `FILE` li
    into the base environment with `Environment.replay`, the kernel replay of the toolchain's
    `leanchecker`.
 5. On the resulting kernel environment, it walks each theorem's closure again (no precomputed
-   summaries), checks that the theorem states `AsmExternal.Certified` (or `CertifiedFloat`), and requires that the only
+   summaries), checks that the theorem states `AsmExternal.Certified` (or `CertifiedFloat`), possibly under
+   the premise `System.Platform.numBits = 64` (`docs/soundness.md` §2.4), and requires that the only
    axioms are `propext`, `Classical.choice` and `Quot.sound`.
 6. With `--record FILE`, it writes a replay record: the inventory and its SHA-256, the
    certificate names, a hash of each certificate's type (`Expr.hash`), the toolchain's version and
@@ -66,6 +67,16 @@ namespace AsmExternal.Replay
 def pinnedModules : Array Name := #[`Init, `Std, `Lean, `Kraken, `AsmExternal]
 
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+
+/-- A certificate's statement without the premise `System.Platform.numBits = 64 → …` that a
+signature with `USize` or `ISize` gives it (`AsmExternal.Manifest.certifiedBody`, rebuilt here
+since this tool imports only `Lean`). -/
+def certifiedBody (ty : Expr) : Expr :=
+  let premise := mkApp3 (mkConst `Eq [1]) (mkConst `Nat) (mkConst `System.Platform.numBits)
+    (mkNatLit 64)
+  match ty with
+  | .forallE _ a b _ => if a == premise && !b.hasLooseBVars then b else ty
+  | _ => ty
 
 /-- The constants a constant depends on, for the closure: those of its type and value, and the
 members of its inductive family. -/
@@ -310,7 +321,7 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
     match kenv.find? c with
     | some (.thmInfo t) =>
       unless [some `AsmExternal.Certified, some `AsmExternal.CertifiedFloat].contains
-          t.type.getAppFn.constName? do
+          (certifiedBody t.type).getAppFn.constName? do
         IO.eprintln s!"asm_extern_replay: `{c}` does not state `AsmExternal.Certified` or \
           `AsmExternal.CertifiedFloat`"
         failures := failures + 1

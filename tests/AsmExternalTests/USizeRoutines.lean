@@ -12,9 +12,11 @@ public import AsmExternal
 
 `USize` is encoded through its zero extension to 64 bits (`instSysVScalarUSize`), so the
 encoding's width is the literal `64` whatever `System.Platform.numBits` is, and a proof about a
-`USize` routine holds at both platform widths. The routines here are ones whose meaning does not
-depend on the width: an exclusive or (`USize` arguments and result), the zero extension itself
-(arguments only) and a constant (result only). `Main` calls them with bit 63 set in the arguments
+`USize` routine stated without a premise holds at both platform widths. The first routines here
+are ones whose meaning does not depend on the width: an exclusive or (`USize` arguments and
+result), the zero extension itself (arguments only) and a constant (result only). Addition and
+multiplication wrap at the platform width, and their specs are under
+`System.Platform.numBits = 64`. `Main` calls them with bit 63 set in the arguments
 and in the result (§13), on the image-checked executable in CI. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExternal
@@ -66,5 +68,37 @@ usize_zero:
 theorem zero_spec : Implements zeroProg "usize_zero" zero_prototype := by asm_vcgen
 
 @[asm_extern zero_spec] def usizeZero := zero_prototype
+
+/-! Width-dependent arithmetic, under the premise `System.Platform.numBits = 64`. Without it, the
+spec would have to hold at 32 bits too, where `USize` addition wraps at `2^32` and `addq` does
+not. The certificate of every `USize` routine has the premise, and the configuration check
+discharges it for the image (§2.4, §3.4). -/
+
+def add_prototype (x y : USize) : USize := x + y
+
+def addProg : Program := ⸨prog|
+usize_add:
+  leaq (%rdi,%rsi), %rax
+  ret⸩
+
+theorem add_spec : System.Platform.numBits = 64 → Implements addProg "usize_add" add_prototype := by
+  asm_vcgen
+  rw [add_prototype, usize_toUInt64_add h_bits, UInt64.toBitVec_add]
+
+@[asm_extern add_spec] def usizeAdd := add_prototype
+
+def mul_prototype (x y : USize) : USize := x * y
+
+def mulProg : Program := ⸨prog|
+usize_mul:
+  movq %rdi, %rax
+  imulq %rsi, %rax
+  ret⸩
+
+theorem mul_spec : System.Platform.numBits = 64 → Implements mulProg "usize_mul" mul_prototype := by
+  asm_vcgen
+  rw [mul_prototype, usize_toUInt64_mul h_bits, UInt64.toBitVec_mul]
+
+@[asm_extern mul_spec] def usizeMul := mul_prototype
 
 end AsmExternalTests.USizeRoutines

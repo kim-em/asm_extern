@@ -35,7 +35,8 @@ In the order of `docs/soundness.md` §12, it checks that:
 1. `foo_spec` is a theorem (not an axiom) stating `Implements prog entry f` (or
    `Implements (stack := d) prog entry f`), for the integer profile `int-v1`, or
    `ImplementsFloat prog entry f` (with `(stack := d)` and `(stackArgs := k)`), for the float
-   profile `float-v1` (`docs/floats.md`, `docs/stack.md`);
+   profile `float-v1` (`docs/floats.md`, `docs/stack.md`), optionally under the premise
+   `System.Platform.numBits = 64`, which is accepted only for a signature with `USize` or `ISize`;
 2. the stack budget is a numeral `d ≤ maxStack`, and the number of stack argument words a
    numeral `k`, which must be the signature's (`Signature.stackWords`: the integer arguments
    after the sixth and the SSE ones after the eighth) and at most `maxStackArgs`;
@@ -58,7 +59,10 @@ In the order of `docs/soundness.md` §12, it checks that:
 It then freezes the program to a literal and adds, with forced kernel checking
 (`AsmExternal.Certify`), `foo._asm_frozen`, `foo._asm_subset`, `foo._asm_layout` and the
 certificate `foo._asm_verified : Certified <literal> "<entry>" foo d` (`CertifiedFloat` for the
-float profile, whose `foo._asm_layout` is `floatLayoutOk <literal> = true`), whose axioms are audited. It
+float profile, whose `foo._asm_layout` is `floatLayoutOk <literal> = true`), whose axioms are
+audited. For a signature with `USize` or `ISize` the certificate is
+`System.Platform.numBits = 64 → Certified …`, whether or not the spec has the premise
+(`docs/soundness.md` §2.4). It
 checks the compiler's lowering of `foo` against the expected signature (`docs/soundness.md` §10,
 part 1), decodes the literal back from the certificate's type, prints it with the emitter
 (`AsmExternal.Emit.emit`), and stores the manifest (`AsmExternal.Manifest`) as
@@ -139,6 +143,12 @@ meta register_option asm_extern.testing.assume32Bit : Bool := {
   defValue := false
   descr := "(testing) treat the elaborating platform as 32-bit, so that a `USize` signature is \
     refused (`docs/soundness.md` §2.4). It can only make the attribute stricter"
+}
+
+meta register_option asm_extern.testing.dropPremise : Bool := {
+  defValue := false
+  descr := "(testing) state the certificate of a `USize` or `ISize` signature without its premise \
+    `System.Platform.numBits = 64`, which the reader must reject (`docs/soundness.md` §2.4)"
 }
 
 meta register_option asm_extern.testing.recordPrototype : String := {
@@ -298,6 +308,13 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     throwError "asm_extern: `{spec}` must be a theorem"
   -- The statement selects the profile: `Implements` is `int-v1`, `ImplementsFloat` `float-v1`.
   let stmt := (← instantiateMVars thm.type).consumeMData
+  -- An optional premise `System.Platform.numBits = 64 → …` (`docs/soundness.md` §2.4).
+  let (specPremised, stmt) ← match stmt with
+    | .forallE _ a b _ =>
+      if !b.hasLooseBVars && (← isDefEq a Manifest.platformPremise) then
+        pure (true, b.consumeMData)
+      else pure (false, stmt)
+    | _ => pure (false, stmt)
   let (float, α, inst, prog, entry, f, stack, stackArgs?) ← match stmt.getAppFn,
       stmt.getAppArgs with
     | .const n [], #[α, inst, prog, entry, f, stack] =>
@@ -356,6 +373,9 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     throwError "asm_extern: `{decl}` passes {k} argument words on the stack, but at most \
       {maxStackArgs} are supported"
   checkUSizePlatform decl sig
+  if specPremised && !sig.hasPlatformWidth then
+    throwError "asm_extern: `{spec}` is stated under `System.Platform.numBits = 64`, but the \
+      signature of `{decl}` has no `USize` or `ISize`; state it without the premise"
   let some protoInfo := env.find? proto | throwError "asm_extern: unknown constant `{proto}`"
   unless ← isDefEq protoInfo.type info.type do
     throwError "asm_extern: the prototype `{proto}` of `{decl}` has type{indentExpr protoInfo.type}\n\
@@ -376,9 +396,13 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
       if let some (attr, runs) := overrideOf env n then
         throwError "asm_extern: {what} has a compiler override ({attr}); the difftest would run \
           {runs}, not `{n}`"
+  let dropPremise := asm_extern.testing.dropPremise.get opts
+  if dropPremise && specPremised then
+    throwError "asm_extern: (testing) `dropPremise` needs a spec without the premise"
   let envBefore ← getEnv
   -- The freeze, the subset, the layout and the certificate, all checked by the kernel.
   let (cert, v) ← certify decl spec canonTy canonical prog entry d (float := float) k
+    (premised := sig.hasPlatformWidth && !dropPremise) (specPremised := specPremised)
   -- Emit from the literal in the certificate's type, decoded syntactically; the evaluated value
   -- is only used for a sanity check.
   let (w, entryStr) ← readCertificate cert

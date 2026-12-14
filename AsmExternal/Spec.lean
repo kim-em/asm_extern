@@ -33,7 +33,8 @@ and `USize`, all of which Lean passes unboxed in general-purpose registers; the 
 instances below (`docs/soundness.md` §10.1). Arguments narrower than 64 bits only
 determine the low bits of their register, and the result only needs to be in the low bits of
 `rax`, as in the psABI. The `@[asm_extern]` attribute accepts `USize` only where
-`System.Platform.numBits = 64` (`docs/soundness.md` §2.4).
+`System.Platform.numBits = 64`, and a spec may be stated under that premise; the certificate of a
+`USize` or `ISize` signature always is (`docs/soundness.md` §2.4).
 
 Trusted: Kraken's x64 semantics, and that a real call meets `SysV.Call`, including that the
 `d ≤ 128` bytes below `rsp` (the red zone) are usable by the callee.
@@ -242,5 +243,23 @@ theorem usize_toUInt64_inj (u v : USize) (h : u.toUInt64 = v.toUInt64) : u = v :
   apply USize.toNat_inj.mp
   have := congrArg UInt64.toNat h
   simpa [USize.toNat_toUInt64] using this
+
+/-! Under `System.Platform.numBits = 64`, the premise of a `USize` certificate, `USize` arithmetic
+wraps at 64 bits, so it commutes with the encoding (`docs/soundness.md` §2.4). -/
+
+theorem usize_toUInt64_add (h : System.Platform.numBits = 64) (x y : USize) :
+    (x + y).toUInt64 = x.toUInt64 + y.toUInt64 := by
+  apply UInt64.toNat_inj.mp
+  simp only [USize.toNat_toUInt64, USize.toNat_add, UInt64.toNat_add, h]
+
+theorem usize_toUInt64_sub (h : System.Platform.numBits = 64) (x y : USize) :
+    (x - y).toUInt64 = x.toUInt64 - y.toUInt64 := by
+  apply UInt64.toNat_inj.mp
+  simp only [USize.toNat_toUInt64, USize.toNat_sub, UInt64.toNat_sub, h]
+
+theorem usize_toUInt64_mul (h : System.Platform.numBits = 64) (x y : USize) :
+    (x * y).toUInt64 = x.toUInt64 * y.toUInt64 := by
+  apply UInt64.toNat_inj.mp
+  simp only [USize.toNat_toUInt64, USize.toNat_mul, UInt64.toNat_mul, h]
 
 end AsmExternal

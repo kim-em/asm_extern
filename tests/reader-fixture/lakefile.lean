@@ -39,6 +39,11 @@ lean_lib USizeOk where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
+lean_lib USizeNoPremise where
+  roots := #[`Cases.USizeNoPremise]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
 lean_lib JointFault where
   roots := #[`Cases.JointFault]
   nativeFacets := fun shouldExport =>

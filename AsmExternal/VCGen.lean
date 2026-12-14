@@ -974,7 +974,8 @@ meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) :
   evalTactic (← `(tactic|
     simp (config := { failIfUnchanged := false }) (disch := decide) only
       [BitVec.setWidth_setWidth_of_le]))
-  let mut keep : Array Name := #[]
+  -- The premise of a `USize` spec, if any, is kept.
+  let mut keep : Array Name := #[`h_bits]
   for (n, _, erased, _) in args do
     let x := mkIdent n
     if erased then
@@ -1167,12 +1168,20 @@ it. Otherwise the equation is left for `grind`, `bv_omega` or a short `simp` pro
 `asm_vcgen` handles leaf routines that make no memory access other than the `ret` and, for
 `ImplementsFloat`, loads from the routine's constants, with the stack budget of the goal
 (`Implements prog entry f` has budget `0`; `Implements (stack := n) …` is accepted for a routine
-that does not use its reservation). -/
+that does not use its reservation). A goal `System.Platform.numBits = 64 → Implements …` (a
+`USize` or `ISize` spec, `docs/soundness.md` §2.4) has its premise introduced as `h_bits`. -/
 syntax (name := asmVcgen) "asm_vcgen" : tactic
 
 open AsmExternal AsmExternal.VCGen in
 elab_rules : tactic
   | `(tactic| asm_vcgen) => do
+    -- The premise `System.Platform.numBits = 64` of a `USize` or `ISize` spec, as `h_bits`.
+    let g ← getMainGoal
+    let premise := mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) (mkConst ``System.Platform.numBits)
+      (mkNatLit 64)
+    if let .forallE _ a b _ ← g.withContext do whnfR (← instantiateMVars (← g.getType)) then
+      if !b.hasLooseBVars && (← g.withContext <| isDefEq a premise) then
+        evalTactic (← `(tactic| intro $(mkIdent `h_bits):ident))
     let g ← getMainGoal
     let ty ← g.withContext do whnfR (← instantiateMVars (← g.getType))
     let float := ty.isAppOfArity ``ImplementsFloat 7
