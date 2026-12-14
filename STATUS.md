@@ -9,7 +9,7 @@ See [PLAN.md](PLAN.md) for the full description and acceptance criteria of each 
 | 2 | Adversarial ABI tests | in progress. PR 2a: the audit script (`scripts/audit.sh`, with `asm_extern_audit` and negative fixtures in `tests/audit/`; it covers the library, the tests, `examples/` and the downstream fixture), the weekly dependency-tracking job (`.github/workflows/tracking.yml`, `scripts/tracking.py`, dry run on every PR) and the lean.h static assertions (`tests/abi/`) |
 | 3 | `asm_vcgen` | not started |
 | 4 | Example 2, release 0.1 | example 2 (SipHash-1-3, [`examples/SipHash`](examples/SipHash/README.md)) in review; release 0.1 not started |
-| 5 | Float ABI | not started |
+| 5 | Float ABI | in progress: Kraken pinned to `combined/asm-external-m5` (#359, #360, #361 and the SSE scalar branch), with hardwarefloat through it |
 | 6 | Float reals (Mathlib) | not started |
 | 7 | Example 3 | the contract definitions, in exact rational form ([`Challenge/`](Challenge/README.md)), in review; `Frugal` is a placeholder until milestone 5 |
 | 8 | Lean objects | not started |

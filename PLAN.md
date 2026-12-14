@@ -117,7 +117,7 @@ scripts/audit.sh         no sorry outside fixtures, axioms listed, no unexpected
 scripts/imagecheck       the linked-image check
 ```
 
-The library itself depends on Lean core, Kraken and (for floats) X86Float. Mathlib is used only
+The library itself depends on Lean core, Kraken and (for floats) hardwarefloat (its `X86Float` library, through Kraken). Mathlib is used only
 by the separate `mathlib/` package (library `AsmExternalMathlib`, which holds `FloatReal`) and by
 `examples/`.
 
@@ -421,8 +421,9 @@ The spike also found Kraken work that milestone 3 needs:
 - the parser rejects tabs;
 - `stripDirectives` silently drops unknown directives.
 
-These go to Kraken as small upstream PRs, tracked in `DEPENDENCIES.md`. `asm_vcgen` carries a
-workaround until they land.
+These went to Kraken as small upstream PRs (AeneasVerif/kraken#360, #361, #362), tracked in
+`DEPENDENCIES.md`. The first two are in the pinned Kraken, and the SipHash example's workaround for
+the first is gone.
 
 ### 3. Invented by an agent: an inverse square root and a cube root
 
@@ -658,14 +659,18 @@ What this needs:
 ## Toolchain and dependencies
 
 - Lean `v4.37.0-rc2`, which brings `Float32.Model`.
-- Kraken, pinned to the head of AeneasVerif/kraken#359 (`kim-em:bump/v4.37.0-rc2`, `75260379d`)
-  until it merges, then to `main`.
-- X86Float (`kim-em/lean-x86-float`) for float semantics. It needs a module-system build for
-  Kraken to import it.
+- Kraken, pinned to `kim-em/kraken` `combined/asm-external-m5` (`232d7afc9`): AeneasVerif/kraken#359
+  (the toolchain bump), #360 (`kstep` on immediate shift counts), #361 (tabs in assembly sources)
+  and the SSE scalar branch `x64-sse-scalar` (`c47a25407`), until they merge, then `main`.
+- hardwarefloat (`kim-em/lean-hardware-float`, formerly `kim-em/lean-x86-float` and package
+  `X86Float`/`x86float`; the module names are unchanged) for float semantics, with the module
+  system. Kraken's SSE branch requires it, still under the name `x86float`, at `6e4f0bc`
+  (before the package rename). This repository does not require it directly: requiring it under
+  both names would install two copies. When Kraken moves past the rename, every path switches
+  together.
 - Mathlib `v4.37.0-rc2`, in the `mathlib/` and `examples/` packages only.
-- Kraken's SSE scalar instructions backed by X86Float (branch `x64-sse-scalar`) and the
-  module-system port of X86Float. Milestones 5–7 need both. When milestone 5 starts they are
-  pushed as branches of `kim-em/kraken` and `kim-em/lean-x86-float`, with upstream PRs opened.
+- Milestones 5–7 need Kraken's SSE scalar instructions backed by hardwarefloat. Both are public:
+  the SSE branch at `kim-em/kraken` `x64-sse-scalar`, hardwarefloat on its `main`.
 
 ### Tracking branch dependencies
 
@@ -673,7 +678,7 @@ Depending on branches is fine for now, as long as each one is tracked and has a 
 or a release.
 - **`DEPENDENCIES.md`** has one row per pinned dependency: the repository, the branch and commit,
   the upstream PR it waits on, and what to switch to once that merges (for Kraken, AeneasVerif `main`
-  at the merge commit; for X86Float, a tag).
+  at the merge commit; for hardwarefloat, a tag).
 - **Breadcrumbs.** Each `require` in a lakefile carries a comment of the form
   `-- TRACKING: AeneasVerif/kraken#359; switch to main once merged (see DEPENDENCIES.md)`, so
   `grep -rn TRACKING` finds every one.
@@ -685,9 +690,8 @@ Current entries:
 
 | Dependency | Pinned to | Waiting on | Switch to |
 |---|---|---|---|
-| Kraken | `kim-em/kraken` `bump/v4.37.0-rc2` @ `75260379d` | AeneasVerif/kraken#359 | AeneasVerif `main` |
-| Kraken SSE scalar | `kim-em/kraken` `x64-sse-scalar` (to be pushed) | upstream PR, to be opened | AeneasVerif `main` |
-| X86Float, module system | `kim-em/lean-x86-float` branch (to be pushed) | PR, to be opened | `main` / a tag |
+| Kraken | `kim-em/kraken` `combined/asm-external-m5` @ `232d7afc9` | AeneasVerif/kraken#359, #360, #361; the SSE scalar branch | AeneasVerif `main` |
+| hardwarefloat | `kim-em/lean-hardware-float` @ `6e4f0bc`, through Kraken (as `x86float`) | Kraken's SSE branch upstream, then the rename | a tag |
 | Mathlib (`mathlib/`, `examples/`) | `v4.37.0-rc2` tag | — | next toolchain tag |
 
 ## Process
@@ -765,7 +769,7 @@ Stretch goals:
 Open decisions are tracked outside this file and folded in here once made.
 
 Decided:
-- Kraken and X86Float can depend on branches for now, tracked as above.
+- Kraken and hardwarefloat can depend on branches for now, tracked as above.
 - No `native_decide`, ever. This extends to every use of `Lean.ofReduceBool`, including `bv_decide`.
 - The challenge has two setup files. `Fast` asks for an inverse square root with relative error
   ≤ 0.00176 under `Frugal`: no square root, reciprocal or division instructions, no memory

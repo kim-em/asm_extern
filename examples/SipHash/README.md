@@ -12,7 +12,6 @@ function.
 | [`siphash13.s`](siphash13.s) | clang's output, unedited (86 instructions) |
 | [`regenerate.sh`](regenerate.sh) | the exact clang command; CI reruns it and checks the file is unchanged |
 | [`SipHashDemo.lean`](SipHashDemo.lean) | an executable that runs the assembly next to the Lean code |
-| [`SipHash/ShiftCounts.lean`](SipHash/ShiftCounts.lean) | a temporary workaround for Kraken's `kstep` (below) |
 
 ## The specification
 
@@ -65,7 +64,7 @@ rounds, turns one rotate-after-xor into a `shrdq` that reads the word from befor
 drops an update in the last round whose two copies cancel in the output. The proof does not need
 to know any of this:
 
-1. `ksteps` runs the program in Kraken's x86-64 semantics, producing the final register file as a
+1. `sym => kstep` runs the program in Kraken's x86-64 semantics, producing the final register file as a
    term in the arguments;
 2. three one-line goals discharge the calling convention (return address, stack, direction flag,
    callee-saved registers);
@@ -77,11 +76,6 @@ to know any of this:
 The proof of `siphash13_spec` is 21 lines, plus 24 lines for the two lemmas. It elaborates in
 about 7 s (4 s of symbolic execution, 3 s of `grind`) with default heartbeats; the whole module,
 with the `#guard`s, the subset check and the attribute, builds in about 9 s.
-
-`ksteps` is `sym => kstep` repeated: Kraken's `kstep` currently stops at every rotate by an
-immediate count, because the count stays a local `let` that its simp set does not substitute.
-`SipHash/ShiftCounts.lean` inlines the count and steps on. It goes away when the fix lands in
-Kraken.
 
 ## What is checked
 

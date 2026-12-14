@@ -8,7 +8,6 @@ module
 import Kraken.Tactics
 import Kraken.X64.Sep
 public import AsmExternal
-import SipHash.ShiftCounts
 
 /-!
 # SipHash-1-3, from clang's output
@@ -156,7 +155,7 @@ theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   -- Run all 86 instructions.
-  ksteps =>
+  sym => kstep; tactic =>
   -- The calling convention: return address, stack, direction flag, callee-saved registers.
   refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
   · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
