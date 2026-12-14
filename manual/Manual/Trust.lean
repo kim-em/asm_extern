@@ -82,6 +82,22 @@ Its record, `replay.json`, sits next to `image.json`.
 
 For the strongest assurance, do all three in a fresh checkout, from a clean build.
 
+## Which level a routine has: `#asm_extern_info`
+
+```
+#asm_extern_info MyLib.myXor
+```
+
+prints what the attribute recorded for `myXor`: its module, symbol, profile, signature and C
+prototype, stack budget and stack argument words, entry label, prototype, spec, certificate and
+`include_asm` inputs, and the assembly the build emits.
+It then reports the build level that the build directories show: _object-checked_ if the facet's
+evidence for the symbol is there and matches the recorded source and program, _image-checked_ if
+an image record that is newer than the object lists the routine with its certificate, and
+_replay-checked_ if that image's replay record is newer still.
+It reads the files only, to tell you which commands have been run since the routine last changed;
+it checks nothing, and the build does not use it.
+
 # The guarantee
 
 Informally, for an image that passed the image check:

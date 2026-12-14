@@ -13,6 +13,7 @@ public import AsmExternal.Subset
 public import AsmExternal.Certify
 public import AsmExternal.Attr
 public import AsmExternal.Command
+public import AsmExternal.Info
 public import AsmExternal.Include
 public import AsmExternal.Access
 public import AsmExternal.ABI.Float

@@ -333,6 +333,10 @@ check the executable, replay its certificates, and run the checked copy.
 
 For tampered build state (outside §1.1), the defence is to do all three from a clean checkout.
 
+`#asm_extern_info foo` prints the manifest of `foo` and the level its build directories show
+(object-, image- or replay-checked, or stale when the files are not those of the current
+manifest). It reads files only, and checks nothing.
+
 **Declaring a routine.** `asm_extern def foo … := body implemented_by prog at "entry" proof p`
 (`AsmExternal/Command.lean`) adds `foo.prototype := body`, `foo.prog := prog` (unless `prog` is a
 name), `foo.spec`, stated as `Implements` or, when the signature needs it or `(profile := float)`
