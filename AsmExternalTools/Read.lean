@@ -308,7 +308,10 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   let cls ← match r with
     | .ok c => pure c
     | .error e => fail s!"the type of `{x}` cannot be classified: {e}"
-  unless cls.sig == m.signature do
+  -- Borrow bits are compared below, with their own message.
+  let unborrowed (s : Manifest.Signature) :=
+    { s with params := s.params.map fun (p : Manifest.Param) => { p with borrow := false } }
+  unless unborrowed cls.sig == unborrowed m.signature do
     fail s!"the manifest of `{x}` records the signature `{m.signature.text}`, but the type of \
       `{x}` gives `{cls.sig.text}`"
   let (α, inst) := cls.fn (m.profile == .float)

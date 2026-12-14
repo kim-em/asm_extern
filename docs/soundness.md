@@ -448,9 +448,9 @@ consists of. The manual lists them with the same numbers.
 | B4b | *(environment)* Those 128 bytes are mapped and writable, and no other thread reads or writes them while the routine runs | the runtime's stacks (main thread and Lean task threads), and the absence of cross-thread stack sharing |
 | B5 | The 8-byte return slot is mapped and readable (the caller just wrote it), and no other agent changes those eight bytes until the routine's `ret` reads them | B2; B10 for the routine's own thread; the absence of cross-thread stack writes (as B4b) |
 | B6 | The routine's code is mapped executable and is not modified during the call | the loader, W^X, §9.3's `PF_X`/no-`PF_W` segment check |
-| B7 | The argument registers hold the Lean C representation of each argument in their low bits (`uint8_t` for `Bool`/`UInt8`, …, `size_t` for `USize`). Nothing is assumed about the upper bits. For `USize`, `size_t` is 64 bits (`numBits = 64`, §2.4) | Lean's C ABI (`EmitC.lean:490-512`) and the psABI scalar classification. Clang's unwritten extension of narrow arguments to 32 bits is *not* assumed |
+| B7 | The argument registers hold the Lean C representation of each argument in their low bits (`uint8_t` for `Bool`/`UInt8`, …, `size_t` for `USize`; for the types of §10.1, the representation given there). Nothing is assumed about the upper bits. For `USize` and `ISize`, `size_t` is 64 bits (`numBits = 64`, §2.4) | Lean's C ABI (`EmitC.lean:490-512`) and the psABI scalar classification. Clang's unwritten extension of narrow arguments to 32 bits is *not* assumed |
 | B8 | The caller expects `rbx, rbp, r12–r15`, `rsp`, DF, the MXCSR control bits and the x87 control word preserved, and nothing else. The integer profile contains no instruction that writes MXCSR or the x87 control word | psABI §3.2.1, *Register usage* figure. CPU documentation for the admitted instructions (§6) |
-| B9 | A result is read from the low bits of `rax` that its C type covers (8 bits for `uint8_t`, …) | psABI. For `Bool`, Lean's C reads a `uint8_t` that is 0 or 1, which is `Holds` for `Bool` |
+| B9 | A result is read from the low bits of `rax` that its C type covers (8 bits for `uint8_t`, …) | psABI. For `Bool`, Lean's C reads a `uint8_t` that is 0 or 1, which is `Holds` for `Bool`; for the types of §10.1, the representation given there |
 | B10 | Execution is single-threaded with respect to the routine's own state: no other agent changes its registers. Signal handlers restore every register and flag they change | the kernel's signal delivery and `sigreturn` |
 | B11 | No unwinding: no exception, `longjmp` or asynchronous cancellation unwinds through the routine. It has no unwind tables (§9.1) | PLAN.md's no-unwinding assumption. Lean's C code does not use C++ exceptions or `longjmp` across externs |
 | B12 | The caller was compiled by Lean's C backend and a C compiler targeting x86-64 Linux LP64 SysV, in the configuration of §3.4 | §3.4, checked by the build |
@@ -1947,13 +1947,18 @@ directly, then the checker on its request): the supported Lake invocation reject
 | `Bool` | `uint8_t` | `Bool` | `UInt8` | 8 |
 | `USize` | `size_t` | `USize` | `USize` | 64 (§2.4) |
 
+Milestone 5c adds the rows of §10.1 (signed integers, `ISize`, `Char`, enumerations,
+single-field structures and erased `Prop` arguments), and `Float` to the float profile
+(`docs/floats.md` §7).
+
 - Arity at least 1. A nullary extern is declared as a C *variable* (`extern uint64_t S;`), not a
   function (`EmitC.lean:495-498`), so a call would read the routine's first bytes as data.
 - At most 6 INTEGER arguments (`rdi, rsi, rdx, rcx, r8, r9`) and 0 SSE arguments in `int-v1`.
   Milestone 5 allows up to 8 SSE arguments, counted independently.
 - The result is INTEGER, in `rax`.
-- Non-polymorphic. No dependent arrows. The type is matched after `whnfR` (so reducible aliases
-  are fine).
+- Non-polymorphic. The type is matched after `whnfR` (so reducible aliases are fine). Until
+  milestone 5c, no dependent arrows; since then, a later parameter or the result may depend on an
+  earlier parameter (through a `Prop` argument or a `Subtype`, §10.1).
 - *As implemented (PR 1g):* `USize` is accepted, with the row above. The canonical instance
   builder uses the zero-extension instance of §2.4, of width 64. The C type is `size_t` in each
   check: in the manifest's expected prototype, in the prototype that the reader derives from the
@@ -2010,6 +2015,86 @@ Final borrow bits have no ownership effect for unboxed scalars, but PLAN.md's cr
 *final* signature, and part 2 checks it now, at no extra cost. Callers in other modules use the
 defining module's stored signature, so `compiler.ignoreBorrowAnnotation` at a call site has no
 effect on the callee's lowering.
+
+### 10.1 More scalar signatures (milestone 5c)
+
+Lean's C backend passes more types than the six of the table as one C scalar. The compiler's
+final (impure) type of a parameter comes from `toImpureType` (`LCNF/ToImpureType.lean`): a
+structure with exactly one relevant field (`hasTrivialImpureStructure?`) is replaced by that
+field, recursively; an inductive type whose constructors have no relevant fields is an
+enumeration, `uint8_t`, `uint16_t` or `uint32_t` by the number of constructors
+(`impureTypeForEnum`); and an erased parameter (a proof or a type) has the final type `◾`
+(`lcErased`), and no C parameter (`paramsWithoutErased` in `emitFnDeclAux`). Each row below was
+observed with probes compiled by the pinned toolchain's `lean -c`, and the fixtures of
+`tests/AsmExternalTests/Signatures.lean` check it in every build (below).
+
+| Lean type | Kind | C type | Final type | Canonical instance | Value in the register |
+|---|---|---|---|---|---|
+| `Int8`, `Int16`, `Int32`, `Int64` | scalar | `uint8_t` … `uint64_t` | `UInt8` … `UInt64` | `instSysVScalarInt8` … (`IntN.toBitVec`) | the two's-complement bits |
+| `ISize` | scalar | `size_t` | `USize` | `instSysVScalarISize` (`toInt64.toBitVec`, width 64) | the bits; the sign extension to 64 bits at either width, as for `USize` (§2.4) |
+| `Char` | scalar | `uint32_t` | `UInt32` | `instSysVScalarChar` (`val.toBitVec`) | the scalar value |
+| an enumeration `E`: no parameters or indices, not recursive, at least two constructors, each with only proof fields | `enum` | `uint8_t` (< 2^8 constructors), `uint16_t`, `uint32_t` | `UInt8`, `UInt16`, `UInt32` | `SysVScalar.enum E w E.ctorIdx` | the constructor index |
+| a structure `S` with one relevant field `f : T`, `T` an integer type of this section or §10 | `struct` | `T`'s | `T`'s | `SysVScalar.ofField (S.f params)` over `T`'s instance | the field |
+| a proposition `P` (an argument) | `erased` | none | `◾` | `instSysVFnProp` (no register) | — |
+
+`Ordering` and `Subtype` have library instances; any other enumeration or structure needs an
+instance written out (`instance : SysVScalar E := .enum E 8 E.ctorIdx`), which the attribute
+compares with the canonical one, as for every instance (§12 check 5).
+
+**Statement.** `Implements` is unchanged. Two `SysVFn` instances are new (and their `SysVFnF`
+counterparts, `docs/floats.md` §2.2):
+
+```lean
+instance (priority := low) instSysVFnPi {α : Type} {β : α → Type} [SysVScalar α]
+    [∀ x, SysVFn (β x)] : SysVFn ((x : α) → β x)      -- as instSysVFnArg
+instance instSysVFnProp {P : Prop} {β : P → Type} [∀ h, SysVFn (β h)] :
+    SysVFn ((h : P) → β h) :=
+  ⟨fun f args r => ∀ h : P, SysVFn.Spec (f h) args r⟩
+```
+
+`instSysVFnPi` is used for an argument on which the rest of the type depends, `instSysVFnArg`
+otherwise. A `Prop` argument consumes no register, and the spec holds under every proof of it.
+The proof is available only in the postcondition: `CallSpec`'s precondition is unchanged, so the
+routine must still return, without faulting, from every entry state, whatever the argument
+registers hold. A `Prop` argument can therefore not be used to rule out a fault (`div` by zero),
+and the property of S§7 that an admitted routine cannot fault on any register value is kept.
+
+**Classification.** `AsmExternal.Classify.classify` replaces the attribute's scalar matcher. It
+walks the declaration's type with `whnfR`, classifies each binder and the result, and builds the
+canonical type and instance of each; `Manifest.canonFn` assembles the function type and the
+`SysVFn` (or `SysVFnF`) instance. For a signature of §10's types it builds exactly the previous
+`fnType` and `fnInst`, so existing certificate types are unchanged. It refuses, with the reason in
+the message: one-constructor types without relevant fields (`Unit`: a boxed `lean_object*`);
+monadic types (`IO`, `BaseIO`, `EIO`, `ST`, `EST`, and any `m α` with a `Monad m` that is not an
+inductive type), checked before `whnfR` unfolds them to function types; function types (closures),
+`Thunk` and `Task` (they need calls into the runtime); type arguments (the function type would be
+in `Type 1`); structures over `Float32` or `Float`; a declaration whose only arguments are erased
+(its C function has no parameters, so it is nullary for §10's arity rule); and every other type,
+which Lean passes as an object.
+
+**Manifest.** Version 2. Each parameter and the result records its `kind` (`scalar`, `enum`,
+`struct`, `erased`), the name of the enumeration or structure type, the scalar row it is passed
+as (`lean`) and its C type (`""` for an erased parameter). The expected C prototype omits erased
+parameters. Version 1 manifests are rejected.
+
+**Reader.** The reader classifies `X`'s type with the same code, in the imported environment, and
+requires the manifest's signature to be the result. The certificate's expected type is built from
+that classification (`certifiedTypeOf`), not from the manifest. The final-signature comparison
+expects `lcErased` at an erased position, and the derived C prototype drops those positions. So the
+attribute's classification is checked against the compiler's own lowering in every build: an
+enumeration or structure that the compiler did not lower to the expected scalar fails the build.
+
+**Early check (part 1).** The pure LCNF types of `toDecl` are compared by kind: the type itself
+for a scalar or an enumeration, the structure's name at the head for a structure, `lcErased` for a
+proof.
+
+**Fixtures.** `tests/AsmExternalTests/Signatures.lean` proves one routine for each row with
+`asm_vcgen`: a user enumeration and `Ordering`, a `Prop` argument, a structure, `Subtype` as
+argument and result, `Int8`, `Int16`, `Int32`, `Int64`, `ISize` and `Char`. Each is object-checked
+and image-checked, and the reader checks its final signature. `Main` calls each from compiled Lean
+(every constructor of the enumerations, signed edge values), and `tests/signatures/run.sh` calls
+each from C, after checking that its declarations are exactly the prototypes in the module's
+generated C. `tests/AsmExternalTests/Errors.lean` has one rejection per refused kind.
 
 ---
 
@@ -2329,6 +2414,9 @@ The rows of PLAN.md's table that milestone 1 makes true, and the rows it adds or
 | Our own checkers | the attribute, `Freeze.lean`'s `unreifyProgram`, the facet, `asm_extern_read` (its certificate-type reconstruction, axiom walk and decoding), `asm_extern_objcheck`, `asm_extern_imagecheck` (including the checked link invocation and caller-object recompilation of §3.4), `asm_extern_replay`. The subset check is *not* in this row: it is kernel-checked, and its meaning is tied to Kraken by §7's lemmas |
 | LLVM's decoder and the ISA documentation agree with hardware for the admitted rows | the per-row citations of §6.2 |
 | A native transfer to `S` meets `SysV.Call` | B1–B13 of §3.3, within the supported configuration of §3.4 |
+| A single-field structure is passed as its field (milestone 5c, §10.1) | **new.** Lean's C backend passes a structure with one relevant field as that field (`toImpureType`'s trivial-structure rule). Covers `Int8`–`Int64` (as their unsigned bits), `ISize`, `Char`, `Subtype` and user structures. The reader's final-signature check confirms the C type for each routine; the value is checked by the fixtures, from Lean and from C |
+| An enumeration is passed as its constructor index (milestone 5c, §10.1) | **new.** Lean's C backend represents a value of an enumeration as its constructor's index (`ctorIdx`), in the C type of `impureTypeForEnum`. The C type is checked as above; the index by the fixtures, on every constructor |
+| A `Prop` argument is erased (milestone 5c, §10.1) | **new.** No C parameter is passed for it. The guarantee is about calls whose arguments satisfy it; compiled code obtains such a call only with a proof (code that uses `sorry`, an axiom or `unsafe` can call with a false one, and then the result is not specified). The routine returns from every entry state, so a violated precondition cannot make it fault |
 | No other code of the image writes the routine's bytes, or the relocations and pointers that reach `S`, at run time | §1. The image's own code is trusted not to patch it (any FFI or linked C could, for example with `mprotect`); inline extern patterns cannot add such code (§8.3) |
 | The stack budget `d ≤ 128` lies in the red zone | B4a, B4b |
 | The supported CPU profile | x86-64-v1, the matrix of §6.2 |
@@ -2382,7 +2470,17 @@ must discharge it (§17). None is left to "later".
 | aligned constant loads | 16-byte `movaps .LC(%rip)`, which needs an alignment story for the data block | on demand |
 | natural alignment of scalar constants | have the object check require each constant load's target to be aligned to its width (with an aligned section start), replacing assumption B15 (`docs/floats.md` §4) | on demand |
 | `.byte` in `include_asm` | accept `.byte` so that constants can be written in the assembly file rather than as Lean `byteArray` directives (`docs/floats.md` §6.5) | on demand |
-| `Float` | binary64 arguments and results (`docs/floats.md` §3.3) | the follow-up to milestone 5 |
+| `Float` | binary64 arguments and results (`docs/floats.md` §3.3) | milestone 5c (done) |
+
+**Milestone-5c backlog** (§10.1). Recorded and not chased:
+
+| Item | What | When |
+|---|---|---|
+| preconditions in the call | put the `Prop` arguments into `CallSpec`'s precondition, so that a routine may fault when called against them (an unchecked `div`); needs a change to `Implements`, its non-vacuity lemma and every proof's entry | with milestone 8's bounds-checked reads |
+| type arguments | `(α : Type)` arguments, which are erased but put the function's type in `Type 1`; needs universe-polymorphic `SysVFn`, `Implements` and certificates | on demand |
+| structures over floats | a single-field structure over `Float32` or `Float` (an argument premise is then not total, as `SysVSSE` assumes) | on demand |
+| enumeration instances | a `deriving` handler for the `SysVScalar.enum` and `SysVScalar.ofField` instances | milestone 9 (ergonomics) |
+| `Unit` | a one-constructor type as an argument (ignored) or result (`rax = 1`, `lean_box(0)`) | on demand |
 | SDE difftest | every admitted SSE row under Intel SDE on several CPU models, with MXCSR status flags compared but not required | milestone 2's difftest |
 | FTZ/DAZ at start-up | an image-level check that no `crtfastmath.o`-style constructor changes MXCSR (today excluded by the configuration and link-input rules, `docs/floats.md` §4) | on demand |
 

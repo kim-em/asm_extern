@@ -67,10 +67,16 @@ jobs:
       - name: Reader timing
         run: cat .lake/build/asm_extern/lib/*/timing.json
 
-      # The Float32 fixtures (docs/floats.md §9) called from C with raw NaN bit patterns, which
-      # Lean's runtime cannot produce: any NaN in, exactly 0x7fc00000 out.
+      # The Float32 and Float fixtures (docs/floats.md §9) called from C with raw NaN bit patterns,
+      # which Lean's runtime cannot produce: any NaN in, exactly the canonical NaN out.
       - name: Raw-NaN harness
         run: tests/floats/run.sh
+
+      # The milestone-5c signatures (docs/soundness.md §10) called from C, with the prototypes
+      # checked against the generated C: enumerations, structures, signed types, `Char` and an
+      # erased `Prop` argument.
+      - name: Signatures from C
+        run: tests/signatures/run.sh
 
       - name: Object checker executable
         run: tests/objcheck/cli.sh

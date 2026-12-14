@@ -27,8 +27,10 @@ execution (`Implements.exists_run`). A program with no well-formed layout, such 
 defines a label twice, still satisfies `Implements` vacuously; the attribute rejects such programs,
 since its certificate (`AsmExternal.Certified`) includes a layout of the frozen program.
 
-The argument and result types are `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` and `USize`, all of
-which Lean passes unboxed in general-purpose registers. Arguments narrower than 64 bits only
+The integer-profile argument and result types are `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool`
+and `USize`, all of which Lean passes unboxed in general-purpose registers; the signed integers,
+`Char`, enumerations and single-field structures are added in the same way by their `SysVScalar`
+instances below (`docs/soundness.md` §10.1). Arguments narrower than 64 bits only
 determine the low bits of their register, and the result only needs to be in the low bits of
 `rax`, as in the psABI. The `@[asm_extern]` attribute accepts `USize` only where
 `System.Platform.numBits = 64` (`docs/soundness.md` §2.4).
