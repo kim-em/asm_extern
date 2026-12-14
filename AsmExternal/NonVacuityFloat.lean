@@ -24,6 +24,8 @@ open Kraken.X64
 open Kraken.X64.Stack
 open Std.ExtHashMap
 
+universe u
+
 @[expose] public section
 
 namespace AsmExternal
@@ -128,7 +130,7 @@ satisfying the call precondition (with the empty frame), from which every execut
 return address in a state satisfying the postcondition. This is for a signature whose arguments
 require nothing of memory (`hpre`, which `trivial` proves for every signature without object
 arguments); for borrowed objects, see `ImplementsFloat.exists_run_byteArray`. -/
-theorem ImplementsFloat.exists_run {α : Type} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
+theorem ImplementsFloat.exists_run {α : Sort u} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
     {f : α} {d k : Nat} (h : ImplementsFloat prog entry f d k) (hl : floatLayoutOk prog = true)
     (ra : Int64) (hpre : ∀ t sa, SysVFnF.Pre α (entryArgs t sa) ∅ := by intros; trivial) :
     ∃ (_ : WellFormedLayout prog) (hm : entry ∈ Kraken.Program.labels prog) (t : MachineData)
@@ -151,7 +153,7 @@ theorem ImplementsFloat.exists_run {α : Type} [SysVFnF α] {prog : Program} {en
   exact hpre _ _
 
 /-- Non-vacuity of the certificate. -/
-theorem CertifiedFloat.exists_run {α : Type} [SysVFnF α] {lit : Program} {entry : Kraken.Label}
+theorem CertifiedFloat.exists_run {α : Sort u} [SysVFnF α] {lit : Program} {entry : Kraken.Label}
     {f : α} {stack stackArgs : Nat} (c : CertifiedFloat lit entry f stack stackArgs) (ra : Int64)
     (hpre : ∀ t sa, SysVFnF.Pre α (entryArgs t sa) ∅ := by intros; trivial) :
     ∃ (_ : WellFormedLayout lit) (hm : entry ∈ Kraken.Program.labels lit) (t : MachineData)

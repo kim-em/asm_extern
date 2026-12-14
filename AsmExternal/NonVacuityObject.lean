@@ -31,6 +31,8 @@ open Kraken.X64
 open Kraken.X64.Stack
 open Std.ExtHashMap
 
+universe u
+
 @[expose] public section
 
 namespace AsmExternal
@@ -111,7 +113,7 @@ theorem objCall_satisfiable (p : Program) (hl : floatLayoutOk p = true) (d k : N
 /-- The call precondition of a signature whose first argument is a borrowed object holds at
 `objEntryState`, with the frame `Eq O`, for an object type with a value `x0` whose footprint at
 `objAddr` is `O`. -/
-theorem objCall_pre {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α) {O : Mem 64}
+theorem objCall_pre {α : Type} {β : Sort u} [SysVObj α] [SysVFnF β] (x0 : α) {O : Mem 64}
     (hx0 : SysVObj.At objAddr x0 O) (hO : ObjMemAbove O) (p : Program)
     (hl : floatLayoutOk p = true)
     (d k : Nat) (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64)
@@ -130,7 +132,7 @@ theorem objCall_pre {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α) {O : Mem 
 
 /-- A proof of `ImplementsFloat` for a signature whose first argument is a borrowed object gives
 an execution from `objEntryState`, in the layout `mkFloatLayout`. -/
-theorem ImplementsFloat.eventually_obj {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α)
+theorem ImplementsFloat.eventually_obj {α : Type} {β : Sort u} [SysVObj α] [SysVFnF β] (x0 : α)
     {O : Mem 64} (hx0 : SysVObj.At objAddr x0 O) (hO : ObjMemAbove O) {prog : Program}
     {entry : Kraken.Label} {f : α → β} {d k : Nat} (h : ImplementsFloat prog entry f d k)
     (hl : floatLayoutOk prog = true) (ra : Int64)
@@ -193,7 +195,7 @@ well-formed layout, `k` stack argument words, a memory `O` holding the footprint
 `ByteArray` at the address in `rdi`, and an entry state satisfying the call precondition with
 the frame `O`, from which every execution reaches the return address in a state satisfying the
 postcondition. -/
-theorem ImplementsFloat.exists_run_byteArray {β : Type} [SysVFnF β] {prog : Program}
+theorem ImplementsFloat.exists_run_byteArray {β : Sort u} [SysVFnF β] {prog : Program}
     {entry : Kraken.Label} {f : ByteArray → β} {d k : Nat} (h : ImplementsFloat prog entry f d k)
     (hl : floatLayoutOk prog = true) (ra : Int64)
     (hpre : ∀ a m, SysVFnF.Pre β a m := by intros; trivial) :

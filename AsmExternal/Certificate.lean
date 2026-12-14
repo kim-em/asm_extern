@@ -34,6 +34,8 @@ open Kraken.X64
 open Kraken.X64.Stack
 open Std.ExtHashMap
 
+universe u
+
 @[expose] public section
 
 namespace AsmExternal
@@ -54,7 +56,7 @@ def layoutOk (p : Program) : Bool :=
 /-- Everything the build relies on, about the literal program `lit`: it implements `f` under
 System V with stack budget `stack`, it is in the integer profile, and it has a well-formed
 layout (so `implements` is not vacuous). -/
-structure Certified {α : Type} [SysVFn α] (lit : Program) (entry : Kraken.Label) (f : α)
+structure Certified {α : Sort u} [SysVFn α] (lit : Program) (entry : Kraken.Label) (f : α)
     (stack : Nat) : Prop where
   implements : Implements lit entry f stack
   subset : IntProfile.admits lit entry = true
@@ -63,7 +65,7 @@ structure Certified {α : Type} [SysVFn α] (lit : Program) (entry : Kraken.Labe
 /-- **A certificate is about an execution.** For every return address, a certified program has a
 well-formed layout and an entry state satisfying the call precondition, from which every execution
 reaches the return address in a state satisfying the postcondition. -/
-theorem Certified.exists_run {α : Type} [SysVFn α] {lit : Program} {entry : Kraken.Label} {f : α}
+theorem Certified.exists_run {α : Sort u} [SysVFn α] {lit : Program} {entry : Kraken.Label} {f : α}
     {d : Nat} (c : Certified lit entry f d) (ra : Int64) :
     ∃ (_ : WellFormedLayout lit) (hm : entry ∈ Kraken.Program.labels lit) (t : MachineData),
       SysV.Call d emp ra t ∧
@@ -79,7 +81,7 @@ theorem Certified.exists_run {α : Type} [SysVFn α] {lit : Program} {entry : Kr
 for every well-formed layout, return address outside the program's span, and entry state meeting
 the call precondition, every execution runs to the first `ret`, and the state right after it
 satisfies the postcondition. -/
-theorem Certified.firstReturn {α : Type} [SysVFn α] {lit : Program} {entry : Kraken.Label} {f : α}
+theorem Certified.firstReturn {α : Sort u} [SysVFn α] {lit : Program} {entry : Kraken.Label} {f : α}
     {d : Nat} (c : Certified lit entry f d) [L : WellFormedLayout lit] (R : Mem 64 → Prop)
     (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra) (t : MachineData)
     (ht : SysV.Call d R ra t) :

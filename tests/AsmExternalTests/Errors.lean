@@ -46,7 +46,7 @@ def incNat_prototype (x : Nat) : Nat := x + 1
 /--
 error: asm_extern: unsupported type for argument `x`
   Nat
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments (with `ImplementsFloat`).
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, type arguments `(α : Type)`, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments (with `ImplementsFloat`).
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def incNat := incNat_prototype
@@ -108,15 +108,26 @@ Forcing a `Thunk` or waiting for a `Task` is a call into the runtime, which a le
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def thunk := thunk_prototype
 
+-- A type argument must be `(α : Type)`: not a type former, and not in another universe.
 set_option linter.unusedVariables false in
-def typeArg_prototype (α : Type) (x : UInt64) : UInt64 := x + 1
+def typeFormer_prototype (f : Type → Type) (x : UInt64) : UInt64 := x + 1
 /--
-error: asm_extern: argument `α` is a type
-  Type
-Type arguments are erased by the C backend, but they put the function's type in `Type 1`, which `Implements` does not support. `Prop` arguments are supported.
+error: asm_extern: argument `f` is a type
+  Type → Type
+Only an argument `(α : Type)` is supported as a type argument; it cannot be a result, and its type cannot be another universe or a type former.
 -/
 #guard_msgs in
-@[asm_extern Inc.inc_spec] def typeArg := typeArg_prototype
+@[asm_extern Inc.inc_spec] def typeFormer := typeFormer_prototype
+
+set_option linter.unusedVariables false in
+def typeOne_prototype (α : Type 1) (x : UInt64) : UInt64 := x + 1
+/--
+error: asm_extern: argument `α` is a type
+  Type 1
+Only an argument `(α : Type)` is supported as a type argument; it cannot be a result, and its type cannot be another universe or a type former.
+-/
+#guard_msgs in
+@[asm_extern Inc.inc_spec] def typeOne := typeOne_prototype
 
 def onlyProp_prototype (_h : True) : UInt64 := 1
 /--
@@ -129,7 +140,7 @@ def option_prototype (x : Option UInt64) : UInt64 := x.getD 0
 /--
 error: asm_extern: unsupported type for argument `x`
   Option UInt64
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments (with `ImplementsFloat`).
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, type arguments `(α : Type)`, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments (with `ImplementsFloat`).
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def option := option_prototype
@@ -142,7 +153,7 @@ def pair_prototype (p : Pair) : UInt64 := p.a + p.b
 /--
 error: asm_extern: unsupported type for argument `p`
   Pair
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments (with `ImplementsFloat`).
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, type arguments `(α : Type)`, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments (with `ImplementsFloat`).
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def pair := pair_prototype

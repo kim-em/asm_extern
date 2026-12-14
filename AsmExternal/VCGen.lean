@@ -187,7 +187,8 @@ meta def argBinders (f : Expr) : MetaM (Array (Name × Expr × Bool × Bool)) :=
                     ys.allM fun y => do isProp (← inferType y)))
             | _ => pure false
         | _ => pure false
-      out := out.push (n, α, ← isProp ty, enum)
+      -- A `Prop` or a type argument is erased: no register.
+      out := out.push (n, α, (← isProp ty) || ty.isSort, enum)
     return out
 
 /-- Run Kraken's `kstep` on `g` in `sym` mode, and return the goals it leaves.
@@ -967,7 +968,7 @@ meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) :
       if (List.range (maxBranches + 1)).any (branchHypName · == d.userName) then acc.push d.userName
       else acc
   evalTactic (← `(tactic|
-    simp (config := { zetaDelta := true }) only [argRegs, spec_arg, spec_pi, spec_prop,
+    simp (config := { zetaDelta := true }) only [argRegs, spec_arg, spec_pi, spec_prop, spec_type,
       spec_ret]))
   evalTactic (← `(tactic| asm_vcgen_norm))
   -- A narrow read of a narrow write: `(r.setWidth 32).setWidth 16` is `r.setWidth 16`.

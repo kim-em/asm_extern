@@ -54,6 +54,8 @@ holds there.
 
 open Kraken.X64
 
+universe u
+
 @[expose] public section
 
 namespace AsmExternal
@@ -164,7 +166,7 @@ instance instSysVObjArrayFloat : SysVObj (Array Float) := ⟨fun p a => leanArra
 /-- A borrowed object argument: the pointer in the next general-purpose argument register, or,
 when none is left, the next stack word. The caller's frame holds an object at it (`Pre`), and the
 result is `f` applied to the value the entry memory holds there (`Spec`). -/
-instance instSysVFnFArgObj {α β : Type} [SysVObj α] [SysVFnF β] : SysVFnF (α → β) :=
+instance instSysVFnFArgObj {α : Type} {β : Sort u} [SysVObj α] [SysVFnF β] : SysVFnF (α → β) :=
   ⟨fun f a s => match a.gpr, a.stk with
     | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFnF.Spec (f x) { a with gpr := rs } s
     | [], w :: ws => ∀ x : α, SysVObj.At w.toBitVec x a.mem → SysVFnF.Spec (f x) { a with stk := ws } s
@@ -175,7 +177,7 @@ instance instSysVFnFArgObj {α β : Type} [SysVObj α] [SysVFnF β] : SysVFnF (�
     | [], [] => True⟩
 
 /-- A borrowed object argument on which the rest of the type depends: as `instSysVFnFArgObj`. -/
-instance (priority := low) instSysVFnFArgObjPi {α : Type} {β : α → Type} [SysVObj α]
+instance (priority := low) instSysVFnFArgObjPi {α : Type} {β : α → Sort u} [SysVObj α]
     [∀ x, SysVFnF (β x)] : SysVFnF ((x : α) → β x) :=
   ⟨fun f a s => match a.gpr, a.stk with
     | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFnF.Spec (f x) { a with gpr := rs } s

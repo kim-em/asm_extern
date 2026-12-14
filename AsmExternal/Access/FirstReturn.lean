@@ -40,6 +40,8 @@ Termination comes from `Implements` itself: `admits` allows internal loops.
 open Kraken (Labels label! WellFormedLayout Layout)
 open Kraken.X64
 
+universe u
+
 @[expose] public section
 
 namespace AsmExternal.IntProfile
@@ -335,7 +337,7 @@ no data request, and keeps `rsp` and data memory at their entry values; that `re
 of a `ret` instruction) reads exactly the return slot and transfers to `ra` with `rsp + 8`; and
 the state right after it satisfies the postcondition of `Implements`. Termination comes from
 `Implements`: `admits` alone allows a routine that loops forever. -/
-theorem firstReturn {α : Type} [SysVFn α] {p : Program} {entry : Kraken.Label} {f : α} {d : Nat}
+theorem firstReturn {α : Sort u} [SysVFn α] {p : Program} {entry : Kraken.Label} {f : α} {d : Nat}
     (hadm : admits p entry = true) (himpl : Implements p entry f d) [L : WellFormedLayout p]
     (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr p ra)
     (t : MachineData) (ht : SysV.Call d R ra t) :

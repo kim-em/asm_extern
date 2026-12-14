@@ -33,6 +33,8 @@ The proof is a simulation (`Sub`) between the effect tree of one instruction in 
 small tree may correspond to anything, since the small run is known not to fail.
 -/
 
+universe u
+
 public section
 namespace AsmExternal.Frame
 
@@ -446,7 +448,7 @@ state `t` (whose memory need hold only the call's footprint), transferred to `Fr
 the same registers with any memory `X` added. Before its first `ret` the routine reads only what
 `readSpan` allows for the footprint memory `t.dmem` and writes only inside the reservation, and
 its outcomes are the outcomes of the run from `t` with `X` added. -/
-theorem CertifiedFloat.firstReturn_frame {α : Type} [SysVFnF α] {lit : Program}
+theorem CertifiedFloat.firstReturn_frame {α : Sort u} [SysVFnF α] {lit : Program}
     {entry : Kraken.Label} {f : α} {stack stackArgs : Nat}
     (c : CertifiedFloat lit entry f stack stackArgs)
     [L : WellFormedLayout lit] (R : Mem 64 → Prop) (ra : Int64)

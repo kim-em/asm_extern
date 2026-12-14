@@ -27,6 +27,8 @@ and for the result, how Lean's C backend passes it:
 * a structure with exactly one relevant field (the compiler's `hasTrivialImpureStructure?`):
   passed as that field, which must itself be classified, and not be `Float32` or `Float`;
 * a `Prop` argument: erased, with no C parameter;
+* a type argument `(α : Type)`: erased, with no C parameter. Later types may mention it (a
+  structure `S α` with one relevant field of a scalar type, say);
 * a borrowed (`@&`) argument of an object type of `Manifest.objectTypes` (`ByteArray`,
   `FloatArray`, `String`, and `Array T` for `T` one of `UInt8`, `UInt32`, `UInt64` and `Float`),
   passed as a `lean_object*` (`docs/objects.md`). An owned one is refused, and so is an object
@@ -40,7 +42,7 @@ certificate's type is checked against the declaration, not against the manifest.
 
 Everything else is refused, with the reason: `Unit` and other one-constructor types (boxed
 `lean_object*` carrying no information), monadic types, functions (closures), `Thunk` and `Task`,
-type arguments, and any type Lean passes as an object (`Nat`, `Option`, a structure with two
+type arguments other than `(α : Type)` (`Type 1`, `Type → Type`, a universe variable), and any type Lean passes as an object (`Nat`, `Option`, a structure with two
 relevant fields, …). The classification is not trusted: the reader compares the compiler's final
 signature with it (§10, part 2).
 -/
@@ -56,6 +58,7 @@ open Manifest
 def supported : String :=
   "UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, \
   enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, \
+  type arguments `(α : Type)`, \
   Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, \
   `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` \
   arguments (with `ImplementsFloat`)"
@@ -135,14 +138,14 @@ partial def classifyValue (ty : Expr) (what : MessageData) : MetaM (Param × Exp
       used. (`IO` and `EIO` results are allocated objects, and a `BaseIO` or `ST` function with a \
       scalar result is a pure function with an erased world token.)"
   let ty' ← whnfR ty
+  if ty'.isSort || (← isTypeFormerType ty') then
+    throwError "asm_extern: {what} is a type{indentExpr ty}\nOnly an argument `(α : Type)` is \
+      supported as a type argument; it cannot be a result, and its type cannot be another \
+      universe or a type former."
   if ty'.isForall then
     throwError "asm_extern: {what} is a function{indentExpr ty}\nLean passes a closure as a \
       `lean_object*`, and using it needs `lean_apply_*`, a call into the runtime, which a leaf \
       routine cannot make."
-  if ty'.isSort || (← isTypeFormerType ty') then
-    throwError "asm_extern: {what} is a type{indentExpr ty}\nType arguments are erased by the \
-      C backend, but they put the function's type in `Type 1`, which `Implements` does not \
-      support. `Prop` arguments are supported."
   let unsupported : MetaM (Param × Expr × Expr) :=
     throwError "asm_extern: unsupported type for {what}{indentExpr ty}\nSupported: {supported}."
   let .const n lvls := ty'.getAppFn | unsupported
@@ -213,6 +216,9 @@ partial def classify (ty : Expr) : MetaM Classified := do
       let what := m!"argument `{n}`"
       let entry ← if ← isProp a then
           pure ({ ty := .uint8, borrow, kind := .erased }, a.consumeMData, mkConst ``Unit)
+        else if (← whnfR a) == mkSort 1 then
+          -- `(α : Type)`, erased; its canonical type is `Type` itself.
+          pure ({ ty := .uint8, borrow, kind := .type }, mkSort 1, mkConst ``Unit)
         else
           let (p, t, i) ← classifyValue a what
           if p.kind == .object && !borrow then
