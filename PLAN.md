@@ -247,7 +247,7 @@ the prototype's name. The emitted source is derived from that entry:
 6. **The lowered signature.** The expected lowered signature (parameter and result types, scalar
    widths, borrow annotations) is recorded. The build fails if the compiler's final lowered
    declaration differs, including under `compiler.ignoreBorrowAnnotation`.
-7. `d` is a literal parameter of the statement, at most 128, and recorded in the manifest (and shown by `#asm_extern_info`, milestone 9).
+7. `d` is a literal parameter of the statement, at most 128, and recorded in the manifest (and shown by `#asm_extern_info`).
 
 The emitter writes `.text`, then the symbol as the entry label itself, with `.globl`, `.type` and
 `.size`. Every other label becomes a generated `.L` local label, so a label named `memcpy` cannot
