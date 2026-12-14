@@ -7,7 +7,8 @@ module
 
 public import AsmExternal
 
-/-! # `asm_vcgen`: branches, the goals it leaves, and the routines it rejects -/
+/-! # `asm_vcgen`: branches, the goals it leaves, the routines it rejects, and objects with type
+arguments -/
 
 open Kraken.X64 AsmExternal
 
@@ -66,7 +67,7 @@ f:
   ret⸩
 
 /--
-error: asm_vcgen: symbolic execution left a side condition it could not prove, most likely from a memory access. asm_vcgen handles routines whose only memory accesses are the `ret` and, in the float profile, loads from the routine's constants. The side condition:
+error: asm_vcgen: symbolic execution left a side condition it could not prove, most likely from a memory access. asm_vcgen handles routines whose only memory accesses are the `ret` and, in the float profile, loads from the routine's constants and its object arguments. The side condition:
   List UInt8
 -/
 #guard_msgs (drop info, check all) in
@@ -116,5 +117,30 @@ error: asm_vcgen: the goal must be `Implements prog entry f` or `ImplementsFloat
 -/
 #guard_msgs in
 example : 1 + 1 = 2 := by asm_vcgen
+
+/-- A routine with an object argument and a stack budget. -/
+def sizeProg : Program := ⸨prog|
+size:
+  movq 8(%rdi), %rax
+  ret⸩
+
+def size_prototype (a : @& ByteArray) : UInt64 := a.size.toUInt64
+
+/--
+error: asm_vcgen: a routine with object arguments must have no stack budget and no stack arguments
+-/
+#guard_msgs in
+example : ImplementsFloat (stack := 16) sizeProg "size" size_prototype := by asm_vcgen
+
+/-! ## Objects with a type argument, before or after -/
+
+def sizeT_prototype (_β : Type) (a : @& ByteArray) : UInt64 := a.size.toUInt64
+def sizeT'_prototype (a : @& ByteArray) (_β : Type) : UInt64 := a.size.toUInt64
+
+#guard_msgs (drop info, check all) in
+theorem sizeT_spec : ImplementsFloat sizeProg "size" sizeT_prototype := by asm_vcgen
+
+#guard_msgs (drop info, check all) in
+theorem sizeT'_spec : ImplementsFloat sizeProg "size" sizeT'_prototype := by asm_vcgen
 
 end AsmExternalTests.VCGen

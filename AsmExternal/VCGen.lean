@@ -10,6 +10,7 @@ public import Kraken.Tactics
 public import Kraken.X64.Sep
 public import AsmExternal.ABI.FloatStep
 public import AsmExternal.ABI.StackStep
+public import AsmExternal.ABI.Object
 public import Kraken.SeparationTactics
 public meta import Lean.Elab.Tactic.Grind.Main
 
@@ -41,6 +42,12 @@ both cases the side condition, that the access lies inside the constants, is the
 the load: `asm_vcgen` normalizes it to arithmetic on the registers that form the
 address, tries `omega` and `bv_omega`, and leaves it, tagged `bound`, if they do not close it. The
 functional goal of a `Float32` result is an equation on the low 32 bits of `xmm0`.
+
+With borrowed object arguments (`docs/objects.md`), the statement is started with
+`ImplementsFloat.introObj`, and each object's value is introduced under the binder's name with
+the facts that the call's precondition gives about the entry memory. A load from an object is
+read from the fact whose bytes hold its address, in the same way, and its bounds goal is tried
+with the branch conditions put in terms of the objects' fields.
 
 `asm_vcgen` then tries to close each functional goal with `simp` (unfolding the prototype),
 `simp_all` with the comparison lemmas of the fixed-width types, and `decide`, each within a small
@@ -138,6 +145,76 @@ theorem beq_uint16 (x y : UInt16) : (x == y) = (x.toBitVec == y.toBitVec) := rfl
 theorem beq_uint32 (x y : UInt32) : (x == y) = (x.toBitVec == y.toBitVec) := rfl
 theorem beq_uint64 (x y : UInt64) : (x == y) = (x.toBitVec == y.toBitVec) := rfl
 
+/-! ### Loads from objects -/
+
+theorem obj_slice_ex {bs : List UInt8} {base : BitVec 64} {R : Mem 64 → Prop} {m : Mem 64}
+    (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (h_len : bs.length ≤ 2 ^ 64) {addr o : BitVec 64}
+    (ho : addr - base = o) {n : Nat} (h_in : o.toNat + n ≤ bs.length) :
+    ∃ R' : Mem 64 → Prop, m =⋆ Eq (((bs.drop o.toNat).take n).At addr) ⋆ R' := by
+  subst ho
+  exact FloatStep.consts_slice_ex h_mem h_len h_in
+
+/-- The bytes at `addr`, at offset `o` into bytes `bs` that memory holds at `base`: the premise
+of `kstep`'s load lemma at an integer load from an object. -/
+theorem obj_slice {bs : List UInt8} {base : BitVec 64} {R : Mem 64 → Prop} {m : Mem 64}
+    (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (h_len : bs.length ≤ 2 ^ 64) {addr o : BitVec 64}
+    (ho : addr - base = o) {n : Nat} (h_in : o.toNat + n ≤ bs.length) :
+    m =⋆ Eq (((bs.drop o.toNat).take n).At addr) ⋆
+      Classical.choose (obj_slice_ex h_mem h_len ho h_in) :=
+  Classical.choose_spec (obj_slice_ex h_mem h_len ho h_in)
+
+/-- `FloatStep.load_consts` at offset `o` into bytes `bs` that memory holds at `base`: an SSE
+load from an object. -/
+theorem load_obj (s : MachineData) (addr base : BitVec 64) (w : Width)
+    (ret : w.type → MachineData → Effects) (bs : List UInt8) (R : Mem 64 → Prop)
+    (m : Mem 64) (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (hm : s.dmem = m)
+    (h_len : bs.length ≤ 2 ^ 64) {o : BitVec 64} (ho : addr - base = o)
+    (h_in : o.toNat + w.bytes ≤ bs.length) :
+    MachineData.load s addr w ret =
+      Kraken.require_access require_read_access addr (UInt64.ofNat w.bytes) (fun _ =>
+        ret (.ofInt w.bits (Int.ofBytes ((bs.drop o.toNat).take w.bytes))) s) := by
+  subst ho
+  exact FloatStep.load_consts s addr base w ret bs R m h_mem hm h_len h_in
+
+theorem toBytes_take (n : Nat) (x : Int) : (Int.toBytes n x).take n = Int.toBytes n x :=
+  List.take_of_length_le (by rw [Int.toBytes_length]; exact Nat.le_refl _)
+
+/-- A byte read: the byte at the offset, or `0` past the end. -/
+theorem ofInt_ofBytes_take_one (bs : List UInt8) :
+    BitVec.ofInt 8 (Int.ofBytes (bs.take 1)) = (bs[0]?.getD 0).toBitVec := by
+  cases bs with
+  | nil => rfl
+  | cons b bs =>
+    simp only [List.take_succ_cons, List.take_zero, Int.ofBytes_cons, List.getElem?_cons_zero,
+      Option.getD_some]
+    apply BitVec.eq_of_toNat_eq
+    have := b.toNat_lt
+    simp only [Int.ofBytes, List.foldr_nil, Int.zero_mul, Int.zero_add, BitVec.toNat_ofInt,
+      UInt8.toNat_toBitVec]
+    omega
+
+/-- A word field, read back: its value modulo `2 ^ 64`. -/
+theorem ofInt_ofBytes_toBytes (x : Int) :
+    BitVec.ofInt 64 (Int.ofBytes (Int.toBytes 8 x)) = BitVec.ofInt 64 x := by
+  rw [ofBytes_toBytes, Int.take]
+  simp [BitVec.ofInt]
+
+/-- A word of an array of words: the word at the index, or `0` past the end. -/
+theorem ofInt_ofBytes_wordBytes (ws : List UInt64) (i : Nat) :
+    BitVec.ofInt 64 (Int.ofBytes (((wordBytes ws).drop (8 * i)).take 8)) =
+      (ws[i]?.getD 0).toBitVec := by
+  by_cases hi : i < ws.length
+  · rw [wordBytes_slice ws i hi, ofInt_ofBytes_toBytes, List.getElem?_eq_getElem hi,
+      Option.getD_some, BitVec.ofInt_natCast]
+    simp
+  · rw [List.drop_eq_nil_of_le (by rw [wordBytes_length]; omega),
+      List.getElem?_eq_none (by omega)]
+    rfl
+
+theorem ofInt_ofBytes_wordBytes_zero (ws : List UInt64) :
+    BitVec.ofInt 64 (Int.ofBytes ((wordBytes ws).take 8)) = (ws[0]?.getD 0).toBitVec := by
+  simpa using ofInt_ofBytes_wordBytes ws 0
+
 end VCGen
 
 end AsmExternal
@@ -214,6 +291,33 @@ meta def branchHypName (n : Nat) : Name := Name.mkSimple s!"hb{n.toSubscriptStri
 
 /-- The largest number of `if`s `asm_vcgen` splits; a routine with more is most likely a loop. -/
 meta def maxBranches : Nat := 64
+
+/-- The values read from objects, in terms of the objects: a word field as its value, a byte as
+the byte at its index. -/
+meta def objNorm (loc : Option (TSyntax `Lean.Parser.Tactic.location) := none) : TacticM Unit := do
+  evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
+    [List.drop_zero, AsmExternal.VCGen.toBytes_take, AsmExternal.VCGen.ofInt_ofBytes_toBytes,
+     AsmExternal.VCGen.ofInt_ofBytes_take_one, List.getElem?_drop, Nat.add_zero,
+     AsmExternal.VCGen.ofInt_ofBytes_wordBytes, AsmExternal.VCGen.ofInt_ofBytes_wordBytes_zero,
+     BitVec.ofInt_add, BitVec.ofInt_natCast, BitVec.ofInt_ofNat, BitVec.add_sub_cancel,
+     Array.length_toList, ByteArray.size_data, BitVec.xor_self, BitVec.setWidth_zero,
+     decide_eq_false_iff_not] $[$loc]?))
+
+/-- The names of the branch hypotheses `hb₁`, `hb₂`, … in the context of `g`. -/
+meta def branchHyps (g : MVarId) : MetaM (Array Name) := g.withContext do
+  return (← getLCtx).foldl (init := #[]) fun acc d =>
+    if (List.range (maxBranches + 1)).any (branchHypName · == d.userName) then acc.push d.userName
+    else acc
+
+/-- The branch hypotheses `hb₁`, `hb₂`, … of the main goal, normalized as the functional goal is:
+register reads, and the values read from objects. -/
+meta def normBranchHyps : TacticM Unit := do
+  for h in ← branchHyps (← getMainGoal) do
+    if (← getGoals).isEmpty then return
+    let hid := mkIdent h
+    evalTactic (← `(tactic| asm_vcgen_norm at $hid:ident))
+    if (← getGoals).isEmpty then return
+    objNorm (← `(Lean.Parser.Tactic.location| at $hid:ident))
 
 /-- The instruction index that a side of a branch continues at, if it is a literal. -/
 meta def branchTarget? (side : Expr) : Option Nat := do
@@ -297,11 +401,15 @@ meta def normAddr : TacticM Unit := do
 /-- The bounds goal of a load, normalized: the offset of the address from the start of the
 constants, plus the access width, at most the number of data bytes. Tries `omega` and
 `bv_omega`; returns the goal if they do not close it. -/
-meta def boundGoal (g : MVarId) : TacticM (List MVarId) := do
+meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) := do
   setGoals [g]
+  if objs then
+    normBranchHyps
+    if (← getGoals).isEmpty then return []
   normAddr
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
-    [Width.bytes, List.length_cons, List.length_nil, Nat.zero_add]))
+    [Width.bytes, List.length_cons, List.length_nil, Nat.zero_add, Int.toBytes_length,
+     AsmExternal.wordBytes_length, Array.length_toList, ByteArray.size_data, List.length_map]))
   evalTactic (← `(tactic| asm_vcgen_norm))
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only [Nat.reduceAdd]))
   let gs ← getGoals
@@ -338,9 +446,123 @@ where
     unless ok do s.restore
     return ok
 
-/-- At a load that `kstep` stops at, rewrite it with `load_consts` against `h_consts`. Returns
-the goal to continue from and the bounds goals left, or `none` if `g` is not at a load. -/
-meta def loadStep (g : MVarId) : TacticM (Option (MVarId × List MVarId)) := do
+/-- The address `a` of a conjunct `Eq (bs.At a)`. -/
+meta def eqAtAddr? (atom : Expr) : Option Expr :=
+  if atom.isAppOfArity ``Eq 2 && atom.appArg!.isAppOfArity ``List.At 3 then
+    some atom.appArg!.appArg!
+  else none
+
+/-- A sum in `BitVec 64` as its summands other than literals, and the sum of its literals. -/
+meta partial def linTerms (e : Expr) : MetaM (Array Expr × Nat) := do
+  let e ← instantiateMVars e
+  if e.isAppOfArity ``HAdd.hAdd 6 then
+    let (a, c) ← linTerms (e.getArg! 4)
+    let (b, d) ← linTerms (e.getArg! 5)
+    return (a ++ b, c + d)
+  if let some ⟨_, v⟩ ← getBitVecValue? e then return (#[], v.toNat)
+  return (#[e], 0)
+
+/-- `xs` with one occurrence of each of `ys` removed, if each occurs. -/
+meta def removeEach (xs ys : Array Expr) : Option (Array Expr) :=
+  ys.foldlM (init := xs) fun xs y => do
+    let i ← xs.findIdx? (· == y)
+    return xs.eraseIdxIfInBounds i
+
+/-- Among the object facts `objs`, hypotheses `(Eq (bs.At base) ⋆ R) m`, the one to read a load
+at `addr` from: one whose base is part of the sum `addr`, with the most summands and then the
+largest literal part not above that of `addr`. Returns the fact, its base, and the offset
+`addr - base` as a sum. -/
+meta def pickObj (objs : Array Name) (addr m : Expr) : MetaM (Option (Expr × Expr × Expr)) := do
+  let (as, c) ← linTerms addr
+  let mut best : Option (Expr × Expr × Nat × Nat × Array Expr) := none
+  for n in objs do
+    let some d := (← getLCtx).findFromUserName? n | continue
+    let ty ← instantiateMVars d.type
+    unless ty.getAppFn.isConstOf ``Std.ExtHashMap.sep do continue
+    let some base := eqAtAddr? (ty.getArg! (ty.getAppNumArgs - 3)) | continue
+    unless ← isDefEq ty.appArg! m do continue
+    let (bs, cb) ← linTerms base
+    let some rest := removeEach as bs | continue
+    unless cb ≤ c do continue
+    let better := match best with
+      | none => true
+      | some (_, _, k, cb', _) => bs.size > k || (bs.size == k && cb > cb')
+    if better then best := some (d.toExpr, base, bs.size, cb, rest)
+  let some (h, base, _, cb, rest) := best | return none
+  let lit ← mkNumeral (mkApp (mkConst ``BitVec) (mkNatLit 64)) ((c - cb) % 2 ^ 64)
+  let o ← if h : 0 < rest.size then do
+      let sum ← rest[1:].foldlM (init := rest[0]) fun acc x => mkAdd acc x
+      if c == cb then pure sum else mkAdd sum lit
+    else pure lit
+  return some (h, base, o)
+
+/-- A proof of `addr - base = o`, for sums `addr`, `base` and `o` of the same summands and
+literals, by `bv_omega`. -/
+meta def offsetEq (addr base o : Expr) : TacticM Expr := do
+  let ty ← mkEq (← mkSub addr base) o
+  -- The widths of a load's address (`Width.type .W64`, …) as literals, for `bv_omega`.
+  let tyN ← Meta.transform ty (pre := fun e => do
+    if e.isAppOfArity ``Width.type 1 && e.appArg!.isConstOf ``Width.W64 then
+      return .done (mkApp (mkConst ``BitVec) (mkNatLit 64))
+    if e.isAppOfArity ``Width.bits 1 && e.appArg!.isConstOf ``Width.W64 then
+      return .done (mkNatLit 64)
+    if e.isAppOfArity ``Width.bytes 1 then
+      if let some n := (← whnfD e).rawNatLit? <|> (← whnfD e).nat? then return .done (mkNatLit n)
+    return .continue)
+  let g ← mkFreshExprMVar tyN
+  -- Without the machine state of the path, which `bv_omega` need not see.
+  let m ← g.mvarId!.tryClearMany ((← getLCtx).getFVarIds)
+  let gs ← getGoals
+  setGoals [m]
+  withMsg m!"could not compute the offset of a load from an object:{indentExpr ty}" do
+    evalTactic (← `(tactic| bv_omega))
+  setGoals gs
+  mkExpectedTypeHint (← instantiateMVars g) ty
+
+/-- The main goal `bs.length ≤ 2 ^ 64`, for the bytes `bs` of an object, from the bounds of its
+address. -/
+meta def objLen : TacticM Unit :=
+  withMsg m!"could not show that the bytes of an object fit in memory" do
+    evalTactic (← `(tactic| (
+      try simp only [Int.toBytes_length, AsmExternal.wordBytes_length, Array.length_toList,
+        ByteArray.size_data, List.length_map] at *
+      omega)))
+
+/-- At an integer load from an object, discharge the premises of `kstep`'s load lemma (the goals
+`sep` and `len`) from the object fact `h`, whose bytes start at `base`, with the offset `o` of the
+load's address `addr` from it. Returns the goal to continue from and the bounds goals left. -/
+meta def objLoad (sep len main : MVarId) (h base addr o : Expr) :
+    TacticM (MVarId × List MVarId) := do
+  let ho ← sep.withContext <| offsetEq addr base o
+  let (lem, xs, ok) ← sep.withContext do
+    let lem ← mkConstWithFreshMVarLevels ``AsmExternal.VCGen.obj_slice
+    let (xs, _, concl) ← forallMetaTelescopeReducing (← inferType lem)
+    let ok ← isDefEq xs[4]! h
+    let ok := ok && (← isDefEq xs[8]! ho)
+    return (lem, xs, ok && (← isDefEq concl (← sep.getType)))
+  unless ok do
+    throwError "asm_vcgen: could not frame an integer load from an object. The goal:\
+      {indentExpr (← instantiateMVars (← sep.getType))}"
+  sep.assign (mkAppN lem xs)
+  setGoals [xs[5]!.mvarId!]
+  objLen
+  let hin := xs[10]!.mvarId!
+  let ok ← len.withContext do
+    let pf ← mkAppM ``AsmExternal.FloatStep.slice_length #[.mvar hin]
+    if ← isDefEq (← inferType pf) (← len.getType) then len.assign pf; return true
+    return false
+  unless ok do throwError "asm_vcgen: internal error: the length of a load"
+  setGoals [main]
+  normAddr
+  let main ← getMainGoal
+  let bounds ← boundGoal hin (objs := true)
+  return (main, bounds)
+
+/-- At a load that `kstep` stops at, rewrite it with `load_consts` against `h_consts`, or against
+the object fact that holds the address (`pickObj`). Returns the goal to continue from and the
+bounds goals left, or `none` if `g` is not at a load. -/
+meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
+    TacticM (Option (MVarId × List MVarId)) := do
   let ty ← instantiateMVars (← g.getType)
   unless ty.isAppOfArity ``Kraken.Effects.All 3 do return none
   let e := ty.getArg! 2
@@ -350,8 +572,8 @@ meta def loadStep (g : MVarId) : TacticM (Option (MVarId × List MVarId)) := do
     return none
   setGoals [g]
   withMsg m!"could not rewrite a load from memory with the routine's constants. asm_vcgen \
-      handles loads from the constants, at `L(%rip)` or at `disp(%base,%index,scale)`. The goal:\
-      {indentExpr ty}" do
+      handles loads from the constants, at `L(%rip)` or at `disp(%base,%index,scale)`, and from \
+      object arguments. The goal:{indentExpr ty}" do
     if isMov then evalTactic (← `(tactic| rw [AsmExternal.FloatStep.movScalar_mem]))
     evalTactic (← `(tactic| first
       | rw [AsmExternal.FloatStep.addr_base_index]
@@ -359,26 +581,59 @@ meta def loadStep (g : MVarId) : TacticM (Option (MVarId × List MVarId)) := do
       | skip))
     evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
       [Reg64s.get64, AsmExternal.FloatStep.lea_rip, Int64.toBitVec_zero, BitVec.add_zero]))
-    let hc := mkIdent `h_consts
-    evalTactic (← `(tactic| rw [AsmExternal.FloatStep.load_consts (h_mem := $hc:ident) (hm := ?_)
-      (h_len := ?_) (h_in := ?_)]))
-  let main :: hm :: hlen :: bound :: rest ← getGoals
+  -- A load from an object argument: the object fact whose bytes hold the address.
+  let mut obj : Option (Expr × Expr) := none
+  unless objs.isEmpty do
+    normAddr
+    let g ← getMainGoal
+    let e ← instantiateMVars ((← g.getType).getArg! 2)
+    if e.isAppOf ``MachineData.load && e.getAppNumArgs ≥ 4 then
+      let args := e.getAppArgs
+      let (st, addr) := (args[args.size - 4]!, args[args.size - 3]!)
+      if let some (h, base, o) ← g.withContext do
+          pickObj objs addr (← mkAppM ``MachineData.dmem #[st]) then
+        let ho ← g.withContext <| offsetEq addr base o
+        obj := some (h, ho)
+  let main0 :: hm :: hlen :: bound :: rest ← (do
+      match obj with
+      | some (h, ho) =>
+        -- The object fact and the offset into its bytes, as hypotheses for `load_obj`.
+        let g ← getMainGoal
+        let hn ← g.withContext <| h.fvarId!.getUserName
+        let (_, g) ← g.withContext do (← g.assert `h_off (← inferType ho) ho).intro1P
+        setGoals [g]
+        let (hi, ho) := (mkIdent hn, mkIdent `h_off)
+        withMsg m!"could not rewrite a load from an object. The goal:{indentExpr ty}" do
+          evalTactic (← `(tactic| rw [AsmExternal.VCGen.load_obj (h_mem := $hi:ident) (hm := ?_)
+            (h_len := ?_) (ho := $ho:ident) (h_in := ?_)]))
+      | none =>
+        let hc := mkIdent `h_consts
+        withMsg m!"could not rewrite a load from memory with the routine's constants. asm_vcgen \
+            handles loads from the constants, at `L(%rip)` or at `disp(%base,%index,scale)`, and \
+            from object arguments. The goal:{indentExpr ty}" do
+          evalTactic (← `(tactic| rw [AsmExternal.FloatStep.load_consts (h_mem := $hc:ident)
+            (hm := ?_) (h_len := ?_) (h_in := ?_)]))
+      getGoals)
     | throwError "asm_vcgen: internal error: unexpected goals after `load_consts`"
   setGoals [hm]
   evalTactic (← `(tactic| rfl))
   setGoals [hlen]
-  evalTactic (← `(tactic| simp only [List.length_cons, List.length_nil]; omega))
+  if obj.isSome then objLen else
+    evalTactic (← `(tactic| simp only [List.length_cons, List.length_nil]; omega))
+  let main ← if obj.isSome then main0.tryClear (← main0.withContext do
+      return (← getLCtx).findFromUserName? `h_off |>.get!.fvarId) else pure main0
   setGoals [main]
   normAddr
-  let main ← getMainGoal
-  let bounds ← boundGoal bound
-  return some (main, bounds ++ rest)
+  let main' ← getMainGoal
+  let bounds ← boundGoal bound (objs := obj.isSome)
+  return some (main', bounds ++ rest)
 
 /-- At an integer load from the constants, `kstep` applies its load lemma and stops at its
 premises: the bytes at the address (a goal `(Eq (?bs.At addr) ⋆ ?R) m`) and their number. This
 discharges them from `h_consts` with `consts_slice`. Returns the goal to continue from and the
 bounds goals left, or `none` if `gs` is not of this form. -/
-meta def intLoad (gs : List MVarId) : TacticM (Option (MVarId × List MVarId)) := do
+meta def intLoad (gs : List MVarId) (objs : Array Name := #[]) :
+    TacticM (Option (MVarId × List MVarId)) := do
   let gs ← gs.filterM fun g => return !(← g.isAssigned)
   let mut sep? := none
   let mut len? := none
@@ -394,6 +649,16 @@ meta def intLoad (gs : List MVarId) : TacticM (Option (MVarId × List MVarId)) :
     return none
   let some hc ← main.withContext do return (← getLCtx).findFromUserName? `h_consts
     | return none
+  -- A load from an object argument.
+  let mut sep := sep
+  unless objs.isEmpty do
+    setGoals [sep]
+    normAddr
+    sep ← getMainGoal
+    let sty ← instantiateMVars (← sep.getType)
+    if let some addr := eqAtAddr? (sty.getArg! (sty.getAppNumArgs - 3)) then
+      if let some (h, base, o) ← sep.withContext (pickObj objs addr sty.appArg!) then
+        return some (← objLoad sep len main h base addr o)
   let (lem, xs, ok) ← sep.withContext do
     let lem ← mkConstWithFreshMVarLevels ``AsmExternal.FloatStep.consts_slice
     let (xs, _, concl) ← forallMetaTelescopeReducing (← inferType lem)
@@ -845,6 +1110,7 @@ meta def frameMem (g : MVarId) (st : StackState) (constsRw : TSyntax `tactic) : 
 loads are added to `bounds`. `stk` is the stack layout of the path, for a routine with a stack
 budget or stack arguments; each path ends with its own. -/
 meta partial def stepAll (g : MVarId) (branches : IO.Ref Nat) (bounds : IO.Ref (Array MVarId))
+    (objs : Array Name)
     (stk : Option StackState := none) (visited : List Nat := []) :
     TacticM (List (MVarId × Option StackState)) := do
   let s ← saveState
@@ -854,23 +1120,23 @@ meta partial def stepAll (g : MVarId) (branches : IO.Ref Nat) (bounds : IO.Ref (
     | .openFirst o n =>
       s.restore
       let (g', st', _) ← openSlot g st o n
-      return ← stepAll g' branches bounds (some st') visited
-    | .done g' st' => return ← stepAll g' branches bounds (some st') visited
+      return ← stepAll g' branches bounds objs (some st') visited
+    | .done g' st' => return ← stepAll g' branches bounds objs (some st') visited
     | .none => pure ()
-  if let some (g', bs) ← intLoad gs then
+  if let some (g', bs) ← intLoad gs objs then
     bounds.modify (· ++ bs.toArray)
-    return ← stepAll g' branches bounds stk visited
+    return ← stepAll g' branches bounds objs stk visited
   let mut out := #[]
   for g in gs do
     let ty ← instantiateMVars (← g.getType)
     if let some st := stk then
       if let some (gs', st') ← sseStack g st then
         for g' in gs' do
-          out := out ++ (← stepAll g' branches bounds (some st') visited)
+          out := out ++ (← stepAll g' branches bounds objs (some st') visited)
         continue
-    if let some (g', bs) ← loadStep g then
+    if let some (g', bs) ← loadStep g objs then
       bounds.modify (· ++ bs.toArray)
-      out := out ++ (← stepAll g' branches bounds stk visited)
+      out := out ++ (← stepAll g' branches bounds objs stk visited)
       continue
     if ty.isAppOfArity ``Kraken.Effects.All 3 && (ty.getArg! 2).isAppOfArity ``ite 5 then
       let c := (ty.getArg! 2).getArg! 1
@@ -878,11 +1144,11 @@ meta partial def stepAll (g : MVarId) (branches : IO.Ref Nat) (bounds : IO.Ref (
       -- A condition that `kstep` has already decided leaves one side only.
       if c.isConstOf ``False then
         evalTactic (← `(tactic| refine AsmExternal.VCGen.all_ite_false ?_))
-        out := out ++ (← stepAll (← getMainGoal) branches bounds stk visited)
+        out := out ++ (← stepAll (← getMainGoal) branches bounds objs stk visited)
         continue
       if c.isConstOf ``True then
         evalTactic (← `(tactic| refine AsmExternal.VCGen.all_ite_true ?_))
-        out := out ++ (← stepAll (← getMainGoal) branches bounds stk visited)
+        out := out ++ (← stepAll (← getMainGoal) branches bounds objs stk visited)
         continue
       let n := (← branches.get) + 1
       if n > maxBranches then
@@ -900,7 +1166,7 @@ meta partial def stepAll (g : MVarId) (branches : IO.Ref Nat) (bounds : IO.Ref (
                 twice). asm_vcgen handles routines without loops"
             pure (i :: visited)
           | none => pure visited
-        out := out ++ (← stepAll g' branches bounds stk visited)
+        out := out ++ (← stepAll g' branches bounds objs stk visited)
     else
       out := out.push (g, stk)
   return out.toList
@@ -923,7 +1189,8 @@ meta def frame (g : MVarId) (stk : Option StackState := none)
   unless ty.isAppOf ``Eventually do
     throwError "asm_vcgen: symbolic execution left a side condition it could not prove, most \
       likely from a memory access. asm_vcgen handles routines whose only memory accesses are the \
-      `ret` and, in the float profile, loads from the routine's constants. The side condition:{indentExpr ty}"
+      `ret` and, in the float profile, loads from the routine's constants and its object \
+      arguments. The side condition:{indentExpr ty}"
   let (hdf, hmem) := (mkIdent `h_df, mkIdent `h_mem)
   withMsg m!"symbolic execution stopped before the `ret`. asm_vcgen handles leaf routines that \
       Kraken's `kstep` runs to completion: no loops, calls, or memory accesses. The goal where \
@@ -1033,8 +1300,8 @@ meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) :
 /-- The functional goal of one path of a float-profile routine (`ImplementsFloat`): the
 arguments introduced under their names, register reads put in the form `asm_vcgen_norm` gives,
 and the result's low bits of `xmm0` (or `rax`) on the left. -/
-meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) :
-    TacticM (List MVarId) := do
+meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
+    (objs : Array Name := #[]) : TacticM (List MVarId) := do
   setGoals [g]
   evalTactic (← `(tactic|
     simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsOut,
@@ -1043,6 +1310,20 @@ meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) 
   let mut hyps : Array Ident := #[]
   for (n, α, erased, _) in args do
     let x := mkIdent n
+    if objs.contains n then
+      -- An object: the value that the entry memory holds, the one introduced at the entry.
+      let g ← getMainGoal
+      let g ← g.withContext do
+        let some hold := (← getLCtx).findFromUserName? (Name.mkSimple s!"h_{n}")
+          | throwError "asm_vcgen: internal error: no fact for `{n}`"
+        let (_, g) ← g.intro n
+        let (hx, g) ← g.intro1
+        g.withContext do
+          let e ← mkAppM ``SysVObj.Lawful.unique #[.fvar hx, hold.toExpr]
+          let (he, g) ← (← g.assert `h_eq (← inferType e) e).intro1P
+          subst (← g.clear hx) he
+      replaceMainGoal [g]
+      continue
     if erased then
       evalTactic (← `(tactic| intro $x:ident))
       continue
@@ -1067,6 +1348,15 @@ meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) 
   for hx in hyps do
     evalTactic (← `(tactic| try simp only [$hx:ident]))
   evalTactic (← `(tactic| asm_vcgen_norm))
+  -- The values read from objects, in the goal and in the branch conditions.
+  unless objs.isEmpty do
+    objNorm
+    normBranchHyps
+    if (← getGoals).isEmpty then return []
+    for hb in (← branchHyps (← getMainGoal)).map mkIdent do
+      for hx in hyps do
+        evalTactic (← `(tactic| try simp only [$hx:ident] at $hb:ident))
+        if (← getGoals).isEmpty then return []
   let g ← getMainGoal
   g.setTag .anonymous
   return [g]
@@ -1122,7 +1412,8 @@ meta def tryClose (g : MVarId) (f : Expr) (enums : Array Name) : TacticM (List M
   let enumIds := enums.map mkIdent
   let tacs := #[
     ← `(tactic| (simp [$[$unfold:ident],*, BitVec.add_comm, BitVec.mul_comm, BitVec.and_comm,
-        BitVec.or_comm, BitVec.xor_comm]; done)),
+        BitVec.or_comm, BitVec.xor_comm, UInt64.toBitVec_ofNat', UInt32.toBitVec_ofNat',
+        UInt16.toBitVec_ofNat', UInt8.toBitVec_ofNat', ByteArray.size_data]; done)),
     ← `(tactic| (simp_all [$[$unfold:ident],*, ← UInt64.toBitVec_inj, ← UInt32.toBitVec_inj,
         ← UInt16.toBitVec_inj, ← UInt8.toBitVec_inj, apply_ite UInt64.toBitVec,
         apply_ite UInt32.toBitVec, apply_ite UInt16.toBitVec, apply_ite UInt8.toBitVec,
@@ -1145,6 +1436,161 @@ meta def tryClose (g : MVarId) (f : Expr) (enums : Array Name) : TacticM (List M
     if ← closesWithin g tac then return []
   return [g]
 
+/-! ### Object arguments (`docs/objects.md`)
+
+`ImplementsFloat.introObj` gives a part of the entry memory that holds what the arguments require
+(`SysVFnF.Pre`): for each object argument, a value that the memory holds at its pointer. Each
+value is introduced under the name of the prototype's binder `x`, with `h_x`, that the entry
+memory holds it, and the facts that this unfolds to: `h_x_mem₁`, `h_x_mem₂`, … for the bytes
+(`(Eq (bs.At a) ⋆ R_x₁) t.dmem`, …), from which loads are read, and `h_x_1`, `h_x_2`, … for the others
+(the bounds of the object's address, and, for an array, its words). In the functional goal, the
+argument is the same value, by `SysVObj.Lawful.unique`. -/
+
+/-- Split `h : SysVFnF.Pre α (entryArgs t) m`, unfolded to conjunctions of `∃ x, SysVObj.At p x m`,
+into the values, named in order by `names`, and their facts. -/
+meta partial def destructPre (g : MVarId) (h : FVarId) (names : List Name)
+    (out : Array (Name × FVarId)) : MetaM (MVarId × List Name × Array (Name × FVarId)) :=
+  g.withContext do
+    let ty ← whnfR (← instantiateMVars (← h.getType))
+    if ty.isConstOf ``True then return (← g.clear h, names, out)
+    -- A type argument: what the rest requires holds for every type, and an object's fact does
+    -- not mention the type, so take `Unit`.
+    if let .forallE _ (.sort (.succ .zero)) _ _ := ty then
+      let pf := mkApp (.fvar h) (mkConst ``Unit)
+      let (fv, g') ← (← g.assert `h_pre (← inferType pf) pf).intro1P
+      return ← destructPre (← g'.clear h) fv names out
+    if ty.isAppOfArity ``And 2 then
+      let #[sg] ← g.cases h | throwError "asm_vcgen: internal error: the arguments' requirement"
+      let b := sg.fields[1]!.fvarId!
+      let (g, names, out) ← destructPre sg.mvarId sg.fields[0]!.fvarId! names out
+      -- The rest of a dependent signature: `∀ x, SysVObj.At p x m → …`, for the last value.
+      let (g, b) ← g.withContext do
+        let bty ← whnfR (← instantiateMVars (← b.getType))
+        let typeArg := match bty with
+          | .forallE _ (.sort (.succ .zero)) _ _ => true
+          | _ => false
+        if let (true, false, some (n, hw)) := (bty.isForall, typeArg, out.back?) then
+          let some w := (← getLCtx).findFromUserName? n
+            | throwError "asm_vcgen: internal error: no value `{n}`"
+          let pf := mkApp2 (.fvar b) w.toExpr (.fvar hw)
+          let (fv, g') ← (← g.assert `h_pre (← inferType pf) pf).intro1P
+          return (← g'.clear b, fv)
+        return (g, b)
+      return ← destructPre g b names out
+    if ty.isAppOfArity ``Exists 2 then
+      let n :: names := names
+        | throwError "asm_vcgen: internal error: more objects than object arguments"
+      let #[sg] ← g.cases h #[{ varNames := [n, n.appendBefore "h_pre_"] }]
+        | throwError "asm_vcgen: internal error: the arguments' requirement"
+      return (sg.mvarId, names, out.push (n, sg.fields[1]!.fvarId!))
+    return (g, names, out)
+
+/-- One step of unfolding an object fact: `SysVObj.At` to the representation of the type, and the
+representations to their conjuncts. -/
+meta def unfoldObj (ty : Expr) : MetaM (Option Expr) := do
+  let some c := ty.getAppFn.constName? | return none
+  if c == ``SysVObj.At then
+    let ty' ← withTransparency .instances <| whnf ty
+    return if ty' == ty then none else some ty'
+  if #[``leanByteArray, ``leanFloatArray, ``leanString, ``leanArray, ``Readable,
+      ``ObjAddr].contains c then
+    return (← unfoldDefinition? ty).map (·.headBeta)
+  return none
+
+/-- Split an object fact `h` about the value `x` into `h_x_mem₁`, … (the bytes, returned) and
+`h_x_1`, … (the rest). `k` counts the latter. -/
+meta partial def destructObj (g : MVarId) (h : FVarId) (x : Name) (mems : Array Name) (k : Nat) :
+    MetaM (MVarId × Array Name × Nat) := g.withContext do
+  let ty ← instantiateMVars (← h.getType)
+  if ty.getAppFn.isConstOf ``Std.ExtHashMap.sep then
+    let n := Name.mkSimple s!"h_{x}_mem{(mems.size + 1).toSubscriptString}"
+    return (← g.rename h n, mems.push n, k)
+  if let some ty' ← unfoldObj ty then
+    return ← destructObj (← g.replaceLocalDeclDefEq h ty') h x mems k
+  let ty ← whnfR ty
+  if ty.isAppOfArity ``And 2 then
+    let #[sg] ← g.cases h | throwError "asm_vcgen: internal error: an object fact"
+    let b := sg.fields[1]!.fvarId!
+    let (g, mems, k) ← destructObj sg.mvarId sg.fields[0]!.fvarId! x mems k
+    return ← destructObj g b x mems k
+  if ty.isAppOfArity ``Exists 2 then
+    let lam := ty.appArg!
+    -- The frame of the bytes `h_x_memᵢ` is `R_xᵢ`.
+    let w := if lam.isLambda && lam.bindingBody!.getAppFn.isConstOf ``Std.ExtHashMap.sep then
+        Name.mkSimple s!"R_{x}{(mems.size + 1).toSubscriptString}"
+      else lam.bindingName!
+    let #[sg] ← g.cases h #[{ varNames := [w, `h] }]
+      | throwError "asm_vcgen: internal error: an object fact"
+    let g ← sg.mvarId.rename sg.fields[0]!.fvarId! w
+    return ← destructObj g sg.fields[1]!.fvarId! x mems k
+  let n := Name.mkSimple s!"h_{x}_{k + 1}"
+  return (← g.rename h n, mems, k + 1)
+
+/-- After `ImplementsFloat.introObj`: from the requirement `hpre` on a part `m'` of the entry
+memory (`hpart : Part m' t.dmem`), the values of the object arguments `objs` and their facts.
+Returns the names of the facts about bytes, from which `intLoad` reads. -/
+meta def introObjects (objs : Array Name) (hpre hpart : Name) : TacticM (Array Name) := do
+  let hpreId := mkIdent hpre
+  evalTactic (← `(tactic| simp only [SysVFnF.Pre, entryArgs, argRegs] at $hpreId:ident))
+  let g ← getMainGoal
+  let (g, vals) ← g.withContext do
+    let some h := (← getLCtx).findFromUserName? hpre
+      | throwError "asm_vcgen: internal error: no requirement"
+    let (g, _, vals) ← destructPre g h.fvarId objs.toList #[]
+    return (g, vals)
+  let mut g := g
+  let mut mems := #[]
+  for (x, hw) in vals do
+    let hx := Name.mkSimple s!"h_{x}"
+    let (g', mems', k) ← g.withContext do
+      let some hp := (← getLCtx).findFromUserName? hpart
+        | throwError "asm_vcgen: internal error: no part"
+      let pf ← mkAppM ``SysVObj.Lawful.part #[.fvar hw, hp.toExpr]
+      let ty ← inferType pf
+      let (_, g) ← (← g.assert hx ty pf).intro1P
+      let g ← g.clear hw
+      let (h, g) ← (← g.assert `h_unf ty (← g.withContext do
+        return (← getLCtx).findFromUserName? hx |>.get!.toExpr)).intro1P
+      let (g, ms, k) ← destructObj g h x #[] 0
+      return (g, ms, k)
+    g := g'
+    mems := mems ++ mems'
+    -- An equation of lists (the words of a `FloatArray`) also as one of lengths, `h_x_len`.
+    let mut k := k
+    let lens ← g.withContext do
+      let mut out := #[]
+      for i in [1:k+1] do
+        let some d := (← getLCtx).findFromUserName? (Name.mkSimple s!"h_{x}_{i}") | continue
+        if let some (ty, _, _) := (← instantiateMVars d.type).eq? then
+          let ty ← whnfR ty
+          if ty.isAppOfArity ``List 1 then
+            out := out.push (← mkAppM ``congrArg
+              #[mkApp (mkConst ``List.length [0]) ty.appArg!, d.toExpr])
+      return out
+    for pf in lens do
+      let (_, g') ← g.withContext do
+        (← g.assert (Name.mkSimple s!"h_{x}_{k + 1}") (← inferType pf) pf).intro1P
+      g := g'
+      k := k + 1
+    -- The sizes in the other facts, as `ByteArray.size` and `Array.size`.
+    setGoals [g]
+    for i in [1:k+1] do
+      let hi := mkIdent (Name.mkSimple s!"h_{x}_{i}")
+      evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
+        [Array.length_toList, ByteArray.size_data, List.length_map] at $hi:ident))
+    g ← getMainGoal
+  g ← g.withContext do
+    let some hp := (← getLCtx).findFromUserName? hpart
+      | throwError "asm_vcgen: internal error: no part"
+    let mp ← instantiateMVars (← inferType hp.toExpr)
+    let g ← g.clear hp.fvarId
+    -- The part itself, if nothing else mentions it.
+    match mp.getArg! 0 with
+    | .fvar m => return (← g.tryClear m)
+    | _ => return g
+  replaceMainGoal [g]
+  return mems
+
 end AsmExternal.VCGen
 
 /-- `asm_vcgen` proves a goal `Implements prog entry f` up to its functional content.
@@ -1163,13 +1609,20 @@ bounds goal (the offset of the address from the constants, plus the width, at mo
 is closed by `omega` when it can be, and otherwise left first, tagged `bound`. For a `Float32`
 result the functional goal is about the low 32 bits of `xmm0`.
 
+With borrowed object arguments (`@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array T`; no
+stack budget or stack arguments), each object is introduced under its binder's name `x`, with
+`h_x`, that the entry memory holds it, `h_x_mem₁`, `h_x_mem₂`, … for its bytes and `h_x_1`,
+`h_x_2`, … for the other facts. Integer and SSE loads from an object read from these, and leave
+their bounds goals as for the constants. A field reads back as its value, a byte as
+`bs[i]?.getD 0`.
+
 If `simp` (unfolding `f`), `simp_all` or `decide` closes an equation quickly, `asm_vcgen` closes
 it. Otherwise the equation is left for `grind`, `bv_omega` or a short `simp` proof.
 
 `asm_vcgen` handles leaf routines that make no memory access other than the `ret` and, for
-`ImplementsFloat`, loads from the routine's constants, with the stack budget of the goal
-(`Implements prog entry f` has budget `0`; `Implements (stack := n) …` is accepted for a routine
-that does not use its reservation). A goal `System.Platform.numBits = 64 → Implements …` (a
+`ImplementsFloat`, loads from the routine's constants and its object arguments, with the stack
+budget of the goal (`Implements prog entry f` has budget `0`; `Implements (stack := n) …` is
+accepted for a routine that does not use its reservation). A goal `System.Platform.numBits = 64 → Implements …` (a
 `USize` or `ISize` spec, `docs/soundness.md` §2.4) has its premise introduced as `h_bits`. -/
 syntax (name := asmVcgen) "asm_vcgen" : tactic
 
@@ -1202,6 +1655,14 @@ elab_rules : tactic
       return n
     let (d, k) ← if float then pure (← natArg 5, ← natArg 6) else pure (0, 0)
     let stackMode := float && (d > 0 || k > 0)
+    -- The object arguments (`docs/objects.md`).
+    let objArgs ← if float then g.withContext <| args.filterMapM fun (n, α, _, _) => do
+        unless ← isDefEq (← inferType α) (mkSort Level.one) do return none
+        return if (← synthInstance? (mkApp (mkConst ``SysVObj) α)).isSome then some n else none
+      else pure #[]
+    if !objArgs.isEmpty && stackMode then
+      throwError "asm_vcgen: a routine with object arguments must have no stack budget and no \
+        stack arguments"
     -- 1. The entry state.
     withMsg (if float then m!"the entry label is not a label of the program, the stack budget \
         is above `maxStack`, or the number of stack arguments is above `maxStackArgs`" else
@@ -1210,6 +1671,8 @@ elab_rules : tactic
       if float && k > 0 then
         evalTactic (← `(tactic| refine ImplementsFloat.introArgs
           (spec := @fun _ R ra $(mkIdent `sa):ident $(mkIdent `hsa):ident => ?_)))
+      else if float && !objArgs.isEmpty then
+        evalTactic (← `(tactic| refine ImplementsFloat.introObj (spec := @fun _ R ra => ?_)))
       else if float then
         evalTactic (← `(tactic| refine ImplementsFloat.intro (spec := @fun _ R ra => ?_)))
       else
@@ -1227,9 +1690,17 @@ elab_rules : tactic
          rotate_left
          · exact absurd $hsa:ident (by simp)
          clear $hsa:ident)))
-    evalTactic (← `(tactic|
-      (rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-       rintro $t:ident ⟨-, $hdf:ident, $hmem:ident⟩)))
+    let mut objFacts := #[]
+    if objArgs.isEmpty then
+      evalTactic (← `(tactic|
+        (rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
+         rintro $t:ident ⟨-, $hdf:ident, $hmem:ident⟩)))
+    else
+      let (mp, hp, hpart) := (mkIdent `m_pre, mkIdent `h_pre, mkIdent `h_part)
+      evalTactic (← `(tactic|
+        (rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
+         rintro $t:ident ⟨⟨-, $hdf:ident, $hmem:ident⟩, $mp:ident, $hp:ident, $hpart:ident⟩)))
+      objFacts ← introObjects objArgs `h_pre `h_part
     let mut stk : Option StackState := none
     let mut constsRw : Option (TSyntax `tactic) := none
     if float then
@@ -1281,7 +1752,7 @@ elab_rules : tactic
            $litRw:tactic)))
     -- 2. Symbolic execution, to every `ret`.
     let bounds ← IO.mkRef #[]
-    let paths ← tryCatchRuntimeEx (stepAll (← getMainGoal) (← IO.mkRef 0) bounds stk) fun e => do
+    let paths ← tryCatchRuntimeEx (stepAll (← getMainGoal) (← IO.mkRef 0) bounds objFacts stk) fun e => do
       if e.isRuntime then
         throwError "asm_vcgen: symbolic execution ran out of resources ({e.toMessageData}). \
           asm_vcgen does not handle loops; a long straight-line routine may need a larger \
@@ -1292,7 +1763,7 @@ elab_rules : tactic
     -- 4. The functional goals.
     let mut out := #[]
     for g in fns do
-      for g' in ← (if float then functionalF g args else functional g args) do
+      for g' in ← (if float then functionalF g args objArgs else functional g args) do
         out := out ++
           (← tryClose g' f (args.filterMap fun (n, _, _, e) => if e then some n else none))
     setGoals ((← bounds.get) ++ out).toList

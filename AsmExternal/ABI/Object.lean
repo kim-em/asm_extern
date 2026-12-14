@@ -475,6 +475,72 @@ theorem SysV.Call.pre {d : Nat} {C S R P : Mem 64 → Prop} {ra : Int64} {t : Ma
   obtain ⟨m4, h4, p4⟩ := Part.right h3
   exact ⟨m4, h4.2, p4.trans (p3.trans (p2.trans p1))⟩
 
+/-- What a proof needs of an object representation: a larger memory also holds it, and it
+determines the value. `asm_vcgen` uses it to carry the objects of `SysVFnF.Pre` to the entry
+memory and to identify each argument with the value that memory holds. -/
+class SysVObj.Lawful (α : Type) [SysVObj α] : Prop where
+  part : ∀ {p : BitVec 64} {x : α} {m m' : Mem 64}, SysVObj.At p x m' → Part m' m →
+    SysVObj.At p x m
+  unique : ∀ {p : BitVec 64} {x y : α} {m : Mem 64}, SysVObj.At p x m → SysVObj.At p y m → x = y
+
+instance : SysVObj.Lawful ByteArray where
+  part h hp := leanByteArray.part h hp
+  unique {_ x y _} h h' := by
+    rcases x with ⟨⟨a⟩⟩
+    rcases y with ⟨⟨b⟩⟩
+    have e : a = b := leanByteArray.unique h h'
+    subst e
+    rfl
+
+instance : SysVObj.Lawful FloatArray where
+  part h hp := leanFloatArray.part h hp
+  unique {_ x y _} h h' := by
+    rcases x with ⟨⟨a⟩⟩
+    rcases y with ⟨⟨b⟩⟩
+    have e : a = b := leanFloatArray.unique h h'
+    subst e
+    rfl
+
+instance : SysVObj.Lawful String where
+  part h hp := leanString.part h hp
+  unique h h' := leanString.unique h h'
+
+theorem SysVObj.lawful_array {α : Type} [SysVBoxed α] [SysVObj (Array α)]
+    (hAt : ∀ p (a : Array α), SysVObj.At p a = leanArray p a.toList) (L : SysVBoxed.Lawful α) :
+    SysVObj.Lawful (Array α) where
+  part h hp := by rw [hAt] at h ⊢; exact leanArray.part L h hp
+  unique h h' := by
+    rw [hAt] at h h'
+    exact Array.toList_inj.mp (leanArray.unique L h h')
+
+instance : SysVObj.Lawful (Array UInt8) := SysVObj.lawful_array (fun _ _ => rfl) SysVBoxed.lawfulUInt8
+instance : SysVObj.Lawful (Array UInt32) :=
+  SysVObj.lawful_array (fun _ _ => rfl) SysVBoxed.lawfulUInt32
+instance : SysVObj.Lawful (Array UInt64) :=
+  SysVObj.lawful_array (fun _ _ => rfl) SysVBoxed.lawfulUInt64
+instance : SysVObj.Lawful (Array Float) := SysVObj.lawful_array (fun _ _ => rfl) SysVBoxed.lawfulFloat
+
+/-- `ImplementsFloat` for a routine with object arguments and no stack arguments: the frame is
+`Consts prog ⋆ R`, and a part of the entry memory holds what the arguments require
+(`SysVFnF.Pre`). This is the form `asm_vcgen` starts from. -/
+theorem ImplementsFloat.introObj {α : Sort u} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
+    {f : α} {stack : Nat} (hd : stack ≤ maxStack := by decide)
+    (h : entry ∈ Kraken.Program.labels prog := by decide)
+    (spec : ∀ [Kraken.WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64),
+      CallSpec prog entry ra
+        (fun t => SysV.Call stack (Consts prog ⋆ R) ra t ∧
+          ∃ m', SysVFnF.Pre α (entryArgs t) m' ∧ Part m' t.dmem)
+        (fun t s => SysV.Ret stack (Consts prog ⋆ R) ra t s ∧ SysVFnF.Spec f (entryArgs t) s) h) :
+    ImplementsFloat prog entry f stack 0 :=
+  ImplementsFloat.introPre hd (Nat.zero_le _) h fun R ra sa hsa t ht => by
+    obtain rfl := List.eq_nil_of_length_eq_zero hsa
+    have hpre := SysV.Call.pre ht
+    simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at ht ⊢
+    exact eventually_weaken _ _ _ _ (fun _ hst => ⟨hst.1, SysV.Ret.frame_mono (fun _ =>
+      Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ (h : WithPre R _ _) => h.1)) hst.2.1,
+        hst.2.2⟩)
+      (spec (WithPre R (SysVFnF.Pre α (entryArgs t))) ra t ⟨ht, hpre⟩)
+
 /-! ### Byte registers
 
 A byte load `movb …, %r8b` replaces the low byte of the register (`BitVec.replaceLow`), and an

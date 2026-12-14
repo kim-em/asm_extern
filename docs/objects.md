@@ -226,6 +226,22 @@ most one `ByteArray` at a pointer. For a `FloatArray` these are `leanFloatArray.
 `leanFloatArray.unique`, for a `String` `leanString.part` and `leanString.unique` (the size field
 gives the number of bytes, and the bytes give the string).
 
+`asm_vcgen` takes these steps (`ImplementsFloat.introObj`, for a routine without a stack budget or
+stack arguments). It introduces the value of each object argument `x` under the binder's name,
+with `h_x : SysVObj.At p x t.dmem` and the facts it unfolds to: `h_x_mem₁`, `h_x_mem₂`, … for
+the bytes (`(Eq (bs.At a) ⋆ R_xᵢ) t.dmem`), and `h_x_1`, `h_x_2`, … for the others (the bounds
+of `ObjAddr`, and for a `FloatArray` the words and their number). At an integer or SSE load, it
+reads from the fact whose address is part of the load's address (`pickObj`: the same registers,
+and the largest constant offset not above the load's), with the offset as a sum of registers and
+a constant. The bounds goal of the load (`offset + width ≤ bs.length`) is tried with `omega` and
+`bv_omega`, with the branch conditions in terms of the fields, and left, tagged `bound`, if they
+do not close it. A word field reads back as its value (`ofInt_ofBytes_toBytes`), a byte as
+`bs[i]?.getD 0`, and a word of a `FloatArray` at `8 * i` as `ws[i]?.getD 0`. In the functional
+goal the argument is identified with the introduced value by `SysVObj.Lawful.unique`.
+`byteSize`, `length64`, `sizeSum` and `byteAt` are proved this way, and `sizeXmm` reads the size
+field of a `ByteArray` with `movsd`. The boxes of an `Array` of `UInt64` or `Float` are not byte
+facts (they are under a `∀`), so `asm_vcgen` does not read them.
+
 ## 4. Locality
 
 `ImplementsFloat` quantifies over the frame `R`, and the first-return theorem
@@ -288,7 +304,10 @@ element type); for the empty `String` it is `m_size = 1` and `m_length = 0` (`em
 * **Aliased pair.** `sizeSum (a b : @& ByteArray) : UInt64` reads both size fields. Its
   specification is proved from two `leanByteArray` facts about the same memory, which nothing
   keeps apart, so it holds when `a` and `b` are the same object; `Main` and `tests/objects` call it
-  that way.
+  that way. It is proved by `asm_vcgen` and by hand (`sizeSum_spec_by_hand`).
+* **An indexed byte.** `byteAt (a : @& ByteArray) (i : UInt64) : UInt8` compares `i` with the
+  size and loads `movb 24(%rdi,%rsi), %al`. `asm_vcgen` closes the bounds goal from the branch
+  condition; `Main` calls it inside, at and past the end.
 * **Out-of-footprint read.** `readRc` loads `m_rc` (`movl (%rdi), %eax`). It passes the subset
   check (`readRc_admits`), and `readRc_not` proves that no specification holds of it: from the
   entry state of §5, its load leaves the memory.
@@ -443,4 +462,4 @@ loads, is no longer trusted: it is `CertifiedFloat.firstReturn_frame` (§4).
 | a proved `leadBytes = length` | a theorem that the number of non-continuation bytes of `s.toByteArray` is `s.length`, so that the agreement of `leadBytes` and `length64` that the fixtures test is also a consequence of the model | on demand |
 | owned objects, object results | `lean_dec`, `lean_is_exclusive`, in-place update, allocation; need an allocator contract and reference-count invariants | after milestone 8 |
 | the compacted form from C | build a compacted region from C (the compactor is not part of `lean.h`); today it is covered from Lean (§7) | on demand |
-| `asm_vcgen` for object loads | apply the object step lemmas at each load and leave the bounds as goals, as for the constants (F§6.3) | milestone 9 (ergonomics) |
+| `asm_vcgen` for more object loads | the boxes of an `Array UInt64` or `Array Float` (a load through an element word); objects together with a stack budget or stack arguments; an index offset `x * 8` as `8 * x.toNat` when the bounds goal gives that it does not wrap | on demand |

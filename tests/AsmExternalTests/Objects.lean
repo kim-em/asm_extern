@@ -16,7 +16,8 @@ import all Kraken.Mem
 
 * `sizeSum`, a routine with two borrowed `ByteArray` arguments that reads both size fields. Its
   precondition holds each object as a read-only fact about the same memory, so the two may be
-  the same object: `Main` and `tests/objects` call it with an aliased pair.
+  the same object: `Main` and `tests/objects` call it with an aliased pair. It is proved by
+  `asm_vcgen`, and also by hand.
 * Regressions for reads outside the footprint (`docs/objects.md` §6). Each of `readRc` (the
   reference count in the header), `readCross` (eight bytes from offset 12, across the end of
   `m_size`) and `readPast` (the first data byte of an empty array) passes the subset check, and
@@ -30,6 +31,9 @@ import all Kraken.Mem
   its number of characters (`m_length`), and the number of bytes that do not start with `10`,
   counted by a loop over the bytes. `readNul`, a read of the NUL after the bytes of a string that
   may be empty, cannot be proved.
+* `byteAt`, the byte at an index of a `ByteArray` or `0` past the end, and `sizeXmm`, the size
+  field read with an SSE load: loads from objects in `asm_vcgen`. `byteSize`, `length64`,
+  `sizeSum` and `byteAt` are proved by `asm_vcgen`.
 * The attribute's refusals of owned object arguments and of object results.
 -/
 
@@ -59,9 +63,12 @@ theorem size_of_bytes (n : Nat) (_hn : n < 2 ^ 64) :
   simp only [Int.take, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
   omega
 
-/-- `sizeSum` adds the two size fields. The proof reads each from its own `leanByteArray` fact;
+/-- `sizeSum` adds the two size fields. `asm_vcgen` reads each from its own `leanByteArray` fact;
 nothing relates the two pointers. -/
-theorem sizeSum_spec : ImplementsFloat sizeSumProg "sizeSum" sizeSum_prototype := by
+theorem sizeSum_spec : ImplementsFloat sizeSumProg "sizeSum" sizeSum_prototype := by asm_vcgen
+
+/-- The same, by hand: the steps `asm_vcgen` takes. -/
+theorem sizeSum_spec_by_hand : ImplementsFloat sizeSumProg "sizeSum" sizeSum_prototype := by
   refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
   obtain rfl := List.eq_nil_of_length_eq_zero hsa
@@ -799,51 +806,7 @@ byteSize:
 theorem byteSize_admits : FloatProfile.admits byteSizeProg "byteSize" = true := by decide +kernel
 
 theorem byteSize_spec : ImplementsFloat byteSizeProg "byteSize" byteSize_prototype := by
-  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
-  intro _ R ra sa hsa
-  obtain rfl := List.eq_nil_of_length_eq_zero hsa
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  intro t hcall
-  obtain ⟨m0, ⟨⟨s0, hs0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
-  have hs := hs0.part hpart
-  obtain ⟨hal, hdf, hmem⟩ := hcall
-  simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
-  obtain ⟨⟨-, -, hpn⟩, ⟨Rs, hsz⟩, -⟩ := hs
-  have h_ret : t.dmem =⋆ RetCell ra t.regs.rsp.toBitVec ⋆
-      (Owned 0 (t.regs.rsp.toBitVec - 0#64) ⋆ (Consts byteSizeProg ⋆ R)) :=
-    Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono
-      (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono (fun _ h => h)
-        (fun _ (h : WithPre R _ _) => h.1) h) h) hmem
-  sym =>
-  kstep 1
-  case h_mem => tactic => simp (config := { zetaDelta := true }); exact hsz
-  case h_len => exact Int.toBytes_length _ _
-  kstep 2
-  tactic =>
-  refine .done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
-    exact Owned.intro h_ret (Int.toBytes_length _ _)
-  · intro x hx
-    have hxs : x = s0 := hx.unique (hs0.part hpart)
-    subst hxs
-    change Holds _ _
-    rw [holds_uint64]
-    apply UInt64.toBitVec_inj.mp
-    have e : BitVec.ofInt 64 (Int.ofBytes (Int.toBytes 8 (↑x.toByteArray.size + 1))) =
-        BitVec.ofNat 64 (x.toByteArray.size + 1) := by
-      apply BitVec.eq_of_toNat_eq
-      rw [ofBytes_toBytes]
-      simp only [Int.take, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
-      omega
-    simp (config := { zetaDelta := true }) only [Nat.shiftRight_zero, BitVec.ofNat_toNat,
-      BitVec.setWidth_eq, e]
-    apply BitVec.eq_of_toNat_eq
-    simp only [byteSize_prototype, String.utf8ByteSize, BitVec.toNat_sub, BitVec.toNat_ofNat,
-      Nat.toUInt64_eq, UInt64.toNat_toBitVec, UInt64.toNat_ofNat']
-    have h1 : (1 : BitVec 64).toNat = 1 := rfl
-    omega
+  asm_vcgen
 
 def length64_prototype (s : @& String) : UInt64 := s.length.toUInt64
 
@@ -856,46 +819,7 @@ length64:
 theorem length64_admits : FloatProfile.admits length64Prog "length64" = true := by decide +kernel
 
 theorem length64_spec : ImplementsFloat length64Prog "length64" length64_prototype := by
-  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
-  intro _ R ra sa hsa
-  obtain rfl := List.eq_nil_of_length_eq_zero hsa
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
-  intro t hcall
-  obtain ⟨m0, ⟨⟨s0, hs0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
-  have hs := hs0.part hpart
-  obtain ⟨hal, hdf, hmem⟩ := hcall
-  simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
-  obtain ⟨-, -, ⟨Rl, hlen⟩, -⟩ := hs
-  have h_ret : t.dmem =⋆ RetCell ra t.regs.rsp.toBitVec ⋆
-      (Owned 0 (t.regs.rsp.toBitVec - 0#64) ⋆ (Consts length64Prog ⋆ R)) :=
-    Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono
-      (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono (fun _ h => h)
-        (fun _ (h : WithPre R _ _) => h.1) h) h) hmem
-  sym =>
-  kstep 1
-  case h_mem => tactic => simp (config := { zetaDelta := true }); exact hlen
-  case h_len => exact Int.toBytes_length _ _
-  kstep 1
-  tactic =>
-  refine .done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
-  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
-  · simp (config := { zetaDelta := true })
-  · simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
-    exact Owned.intro h_ret (Int.toBytes_length _ _)
-  · intro x hx
-    have hxs : x = s0 := hx.unique (hs0.part hpart)
-    subst hxs
-    change Holds _ _
-    rw [holds_uint64]
-    apply UInt64.toBitVec_inj.mp
-    simp (config := { zetaDelta := true }) only
-    apply BitVec.eq_of_toNat_eq
-    rw [BitVec.toNat_ofInt, ofBytes_toBytes]
-    simp only [Int.take, length64_prototype, Nat.toUInt64_eq, UInt64.toNat_toBitVec,
-      UInt64.toNat_ofNat']
-    have e : ((x.length : Int) % 2 ^ (8 * 8) % ((2 ^ 64 : Nat) : Int)) = ((x.length % 2 ^ 64 : Nat) : Int) := by
-      omega
-    rw [e, Int.toNat_natCast]
+  asm_vcgen
 
 /-- Reads the byte after the last one of a `String` that may be empty: its NUL terminator, which
 is outside the footprint. -/
@@ -931,6 +855,51 @@ theorem readNul_not (f : String → UInt8) : ¬ ImplementsFloat readNul "readNul
   simp only [hn] at hstep
   split at hstep <;> exact hstep
 
+/-! ## Loads with an index, and an SSE load
+
+`asm_vcgen` reads the byte at `24 + i` from the bytes of the array. The bounds goal of the load
+follows from the branch, and is closed; the functional goals are left. -/
+
+def byteAt_prototype (a : @& ByteArray) (i : UInt64) : UInt8 :=
+  if h : i.toNat < a.size then a[i.toNat] else 0
+
+def byteAtProg : Program := ⸨prog|
+byteAt:
+  xorl %eax, %eax
+  movq 8(%rdi), %rcx
+  cmpq %rcx, %rsi
+  jae done
+  movb 24(%rdi,%rsi), %al
+done:
+  ret
+⸩
+
+theorem byteAt_admits : FloatProfile.admits byteAtProg "byteAt" = true := by decide +kernel
+
+theorem byteAt_spec : ImplementsFloat byteAtProg "byteAt" byteAt_prototype := by
+  asm_vcgen
+  · have h0 : ¬ i.toNat < a.size := by have := UInt64.toNat_toBitVec i; bv_omega
+    simp [byteAt_prototype, h0]
+  · have h0 : i.toNat < a.size := by have := UInt64.toNat_toBitVec i; bv_omega
+    simp [byteAt_prototype, h0]
+    rfl
+
+def sizeXmm_prototype (a : @& ByteArray) : UInt64 := a.size.toUInt64
+
+/-- The size field, read through `xmm0`: an SSE load from an object. -/
+def sizeXmmProg : Program := ⸨prog|
+sizeXmm:
+  movsd 8(%rdi), %xmm0
+  movq %xmm0, %rax
+  ret
+⸩
+
+theorem sizeXmm_admits : FloatProfile.admits sizeXmmProg "sizeXmm" = true := by decide +kernel
+
+theorem sizeXmm_spec : ImplementsFloat sizeXmmProg "sizeXmm" sizeXmm_prototype := by
+  asm_vcgen
+
+@[asm_extern byteAt_spec] def byteAt := byteAt_prototype
 @[asm_extern byteSize_spec] def byteSize := byteSize_prototype
 @[asm_extern length64_spec] def length64 := length64_prototype
 @[asm_extern leadBytes_spec] def leadBytes := leadBytes_prototype

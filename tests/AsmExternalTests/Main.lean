@@ -251,6 +251,12 @@ unsafe def main : IO UInt32 := do
   check "sizeSum small small" (Objects.sizeSum small small) 6
   check "sizeSum large large" (Objects.sizeSum large large) 200000
   check "sizeSum empty empty" (Objects.sizeSum .empty .empty) 0
+  check "byteAt small 0" (Objects.byteAt small 0) 1
+  check "byteAt small 2" (Objects.byteAt small 2) 3
+  check "byteAt small 3" (Objects.byteAt small 3) 0
+  check "byteAt small max" (Objects.byteAt small 0xFFFFFFFFFFFFFFFF) 0
+  check "byteAt large 99999" (Objects.byteAt large 99999) 7
+  check "byteAt empty 0" (Objects.byteAt .empty 0) 0
   -- Borrowed `FloatArray`s: fixed values, every length up to 600 (random bit patterns; objects on
   -- both sides of the small-object limit, 4096 bytes, at 509 elements), large arrays, NaNs
   -- computed at run time, and arrays in a compacted region.
