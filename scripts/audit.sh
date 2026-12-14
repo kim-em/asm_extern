@@ -64,11 +64,9 @@ CHALLENGE_EXPECTED_MESSAGES=(
 )
 # The manual's agent-challenge chapter, whose prose names `sorry` (the Lean code it elaborates
 # builds with `warningAsError`, so a real `sorry` there fails the build), and the placeholder
-# files it shows as source until the setup files land (never built).
+# stand-in solution file it shows until the runs are done (never built).
 MANUAL_FILES=(
   manual/Manual/Agent.lean
-  manual/placeholders/RSqrtFast.lean
-  manual/placeholders/CbrtExact.lean
   manual/placeholders/RSqrtFastSolved.lean
 )
 
