@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import AsmExternal.Manifest
+import AsmExternal.Classify
 import AsmExternal.Freeze
 import AsmExternal.ObjCheck.Json
 import Lean.Compiler.ExternAttr
@@ -41,9 +42,12 @@ for a `module`). The request carries no digests. The reader:
 3. for each routine `X`:
    - parses the manifest (strictly), and checks that its `decl`, `module`, `symbol`
      (`X.mangle "asm_extern_"`) and `certificate` are `X`'s;
+   - classifies `X`'s type (`AsmExternal.Classify`, the attribute's code) and requires the
+     manifest's signature to be the result;
    - requires `X._asm_verified` to be a theorem whose type is equal (`Expr.eqv`) to the type
-     rebuilt from the manifest, `@Certified α inst lit elit X n` (`@CertifiedFloat …` for the
-     profile `float-v1`), with `α` and `inst` from the signature (`Manifest.certifiedType`) and `lit = reifyProgram` of the manifest's program;
+     rebuilt from the manifest and the classification, `@Certified α inst lit elit X n`
+     (`@CertifiedFloat …` for the profile `float-v1`), with the canonical `α` and `inst`
+     (`Manifest.certifiedTypeOf`) and `lit = reifyProgram` of the manifest's program;
    - walks the certificate's dependency closure in the imported environment (no precomputed
      summaries) and requires that its only axioms are `propext`, `Classical.choice` and
      `Quot.sound`;
@@ -232,6 +236,7 @@ def impureCType? : Expr → Option String
   | .const ``UInt64 [] => some "uint64_t"
   | .const ``USize [] => some "size_t"
   | .const ``Float32 [] => some "float"
+  | .const ``Float [] => some "double"
   | _ => none
 
 /-- The first directive at which two programs differ. -/
@@ -259,6 +264,14 @@ def impureSignature (env : Environment) (decl : Name) :
   let (s, _) ← (Compiler.LCNF.getImpureSignature? decl).toIO
     { fileName := "<asm_extern_read>", fileMap := default } { env }
   return s
+
+/-- Classify `ty` in `env` (`AsmExternal.Classify.classify`). -/
+def classifyIn (env : Environment) (ty : Expr) : IO (Except String Classify.Classified) := do
+  try
+    let (c, _) ← ((Classify.classify ty).run').toIO
+      { fileName := "<asm_extern_read>", fileMap := default } { env }
+    return .ok c
+  catch e => return .error (toString e)
 
 /-- The text of a final signature, in the manifest's notation. -/
 def impureText (s : Compiler.LCNF.Signature .impure) : String :=
@@ -289,11 +302,25 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
     fail s!"the manifest of `{x}` records the symbol `{m.symbol}`, but `{x}` maps to `{sym}`"
   unless Sha256.ofString m.source == m.sourceSha256 do
     fail s!"the manifest of `{x}` records a source whose digest is not `sourceSha256`"
+  -- The declaration's type, classified as the attribute does, against the manifest.
+  let some (.defnInfo d) := env.find? x | fail s!"`{x}` is not a definition"
+  let r ← (ExceptT.lift (classifyIn env d.type) : ExceptT String IO _)
+  let cls ← match r with
+    | .ok c => pure c
+    | .error e => fail s!"the type of `{x}` cannot be classified: {e}"
+  -- Borrow bits are compared below, with their own message.
+  let unborrowed (s : Manifest.Signature) :=
+    { s with params := s.params.map fun (p : Manifest.Param) => { p with borrow := false } }
+  unless unborrowed cls.sig == unborrowed m.signature do
+    fail s!"the manifest of `{x}` records the signature `{m.signature.text}`, but the type of \
+      `{x}` gives `{cls.sig.text}`"
+  let (α, inst) := cls.fn (m.profile == .float)
   -- The certificate, and its type against the manifest.
   let some (.thmInfo cert) := env.find? cname
     | fail s!"the certificate `{cname}` is not a theorem"
   unless cert.levelParams.isEmpty do fail s!"the certificate `{cname}` is universe polymorphic"
-  let expectedType := Manifest.certifiedType m.signature (reifyProgram m.program) m.entry x m.stack m.profile
+  let expectedType :=
+    Manifest.certifiedTypeOf α inst (reifyProgram m.program) m.entry x m.stack m.profile
   unless cert.type == expectedType do
     let where_ := match cert.type.getAppFn, cert.type.getAppArgs with
       | .const n [], #[_, _, lit, _, _, _] =>
@@ -332,7 +359,6 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
     fail s!"the manifest of `{x}` records the `include_asm` inputs [{paths m.inputs}], but its spec \
       reads [{paths inputs}]"
   -- The prototype, and the extern registration.
-  let some (.defnInfo d) := env.find? x | fail s!"`{x}` is not a definition"
   match d.value.eta with
   | .const p [] =>
     unless p == m.prototype do
@@ -359,16 +385,20 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   -- The final signature (§10, part 2).
   let some fs ← impureSignature env x
     | fail s!"`{x}` has no final signature (it was not compiled)"
+  let impure (p : Manifest.Param) : Expr :=
+    if p.kind == .erased then mkConst ``lcErased else mkConst p.ty.impureName
   let ok := fs.params.size == m.signature.params.size &&
     (fs.params.zip m.signature.params).all (fun (q, p) =>
-      q.type.consumeMData == mkConst p.ty.impureName && q.borrow == p.borrow) &&
+      q.type.consumeMData == impure p && q.borrow == p.borrow) &&
     fs.type == mkConst m.signature.result.impureName
   unless ok do
     fail s!"the final signature of `{x}` is `{impureText fs}`, but the manifest expects \
       `{m.signature.text (impure := true)}`"
   -- The C prototype that Lean's C backend writes for this signature (`EmitC`), derived here.
+  -- Erased parameters have no C parameter (`paramsWithoutErased`).
   let some res := impureCType? fs.type | fail s!"`{x}` has an unsupported final result type"
-  let some ps := fs.params.mapM (impureCType? ·.type.consumeMData)
+  let some ps := (fs.params.filter (·.type.consumeMData != mkConst ``lcErased)).mapM
+      (impureCType? ·.type.consumeMData)
     | fail s!"`{x}` has an unsupported final parameter type"
   let cPrototype := s!"{res} {sym}({", ".intercalate ps.toList});"
   unless cPrototype == m.cPrototype do

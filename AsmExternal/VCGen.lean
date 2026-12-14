@@ -61,6 +61,16 @@ theorem holds_usize (r : UInt64) (x : USize) : Holds r x ↔ r = x.toUInt64 := b
   show r.toBitVec.setWidth 64 = x.toUInt64.toBitVec ↔ _
   rw [BitVec.setWidth_eq, UInt64.toBitVec_inj]
 
+/-- A register holds an `Int64` exactly when it is its bits. -/
+theorem holds_int64_eq (r : UInt64) (x : Int64) : Holds r x ↔ r = x.toUInt64 := by
+  show r.toBitVec.setWidth 64 = x.toBitVec ↔ _
+  rw [BitVec.setWidth_eq, ← Int64.toBitVec_toUInt64, UInt64.toBitVec_inj]
+
+/-- A register holds an `ISize` exactly when it is its sign extension. -/
+theorem holds_isize (r : UInt64) (x : ISize) : Holds r x ↔ r = x.toInt64.toUInt64 := by
+  show r.toBitVec.setWidth 64 = x.toInt64.toBitVec ↔ _
+  rw [BitVec.setWidth_eq, ← Int64.toBitVec_toUInt64, UInt64.toBitVec_inj]
+
 namespace VCGen
 
 /-- A branch of the routine: both sides of an `if` in Kraken's effects. -/
@@ -152,15 +162,30 @@ meta def withMsg {β : Type} (msg : MessageData) (x : TacticM β) : TacticM β :
   try Term.withoutErrToSorry x
   catch e => throwError "asm_vcgen: {msg}\n\n{e.toMessageData}"
 
-/-- The names and types of the prototype's arguments, from the binders of its type. Unnamed
-binders become `x1`, `x2`, …. -/
-meta def argBinders (f : Expr) : MetaM (Array (Name × Expr)) := do
+/-- The names of the prototype's arguments, from the binders of its type, their types, whether
+each is a proof (an erased `Prop` argument), and whether it is an enumeration (an inductive type,
+other than `Bool`, whose constructors have no relevant fields), on which `tryClose` may case
+split. Unnamed binders become `x1`, `x2`, …. -/
+meta def argBinders (f : Expr) : MetaM (Array (Name × Expr × Bool × Bool)) := do
   forallTelescopeReducing (← inferType f) fun xs _ => do
     let mut out := #[]
     for x in xs, i in [0:xs.size] do
       let n ← x.fvarId!.getUserName
       let n := if n.hasMacroScopes || n.isAnonymous then Name.mkSimple s!"x{i+1}" else n
-      out := out.push (n, ← instantiateMVars (← inferType x))
+      let α ← instantiateMVars (← inferType x)
+      let ty ← whnfR α
+      let enum ← match ty with
+        | .const c [] =>
+          if c == ``Bool then pure false
+          else match (← getEnv).find? c with
+            | some (.inductInfo info) =>
+              pure (info.numParams == 0 && info.numIndices == 0 && info.ctors.length ≥ 2 &&
+                (← info.ctors.allM fun c => do
+                  forallTelescopeReducing (← getConstInfoCtor c).type fun ys _ =>
+                    ys.allM fun y => do isProp (← inferType y)))
+            | _ => pure false
+        | _ => pure false
+      out := out.push (n, α, ← isProp ty, enum)
     return out
 
 /-- Run Kraken's `kstep` on `g` in `sym` mode, and return the goals it leaves.
@@ -482,28 +507,41 @@ meta def frame (g : MVarId) : TacticM MVarId := do
 
 
 /-- The functional goal of one path, with its argument names and types. -/
-meta def functional (g : MVarId) (args : Array (Name × Expr)) : TacticM (List MVarId) := do
+meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) :
+    TacticM (List MVarId) := do
   setGoals [g]
   let branchHyps ← g.withContext do
     return (← getLCtx).foldl (init := #[]) fun acc d =>
       if (List.range (maxBranches + 1)).any (branchHypName · == d.userName) then acc.push d.userName
       else acc
   evalTactic (← `(tactic|
-    simp (config := { zetaDelta := true }) only [argRegs, spec_arg, spec_ret]))
+    simp (config := { zetaDelta := true }) only [argRegs, spec_arg, spec_pi, spec_prop,
+      spec_ret]))
   evalTactic (← `(tactic| asm_vcgen_norm))
+  -- A narrow read of a narrow write: `(r.setWidth 32).setWidth 16` is `r.setWidth 16`.
+  evalTactic (← `(tactic|
+    simp (config := { failIfUnchanged := false }) (disch := decide) only
+      [BitVec.setWidth_setWidth_of_le]))
   let mut keep : Array Name := #[]
-  for (n, α) in args do
+  for (n, _, erased, _) in args do
     let x := mkIdent n
+    if erased then
+      -- A `Prop` argument: no register, only the hypothesis.
+      evalTactic (← `(tactic| intro $x:ident))
+      keep := keep.push n
+      continue
     let hn := n.appendBefore "h"
     let hx := mkIdent hn
     evalTactic (← `(tactic| intro $x:ident $hx:ident))
-    if α.isConstOf ``UInt64 then
-      evalTactic (← `(tactic| rw [holds_uint64] at $hx:ident))
-    else if α.isConstOf ``USize then
-      evalTactic (← `(tactic| rw [holds_usize] at $hx:ident))
-    else
-      evalTactic (← `(tactic|
-        simp only [holds_iff_setWidth, SysVScalar.width, SysVScalar.encode] at $hx:ident))
+    -- A structure is held as its field; a 64-bit type gives an equation for the register, and a
+    -- narrower one an equation for its low bits.
+    evalTactic (← `(tactic| try simp only [holds_subtype, holds_ofField] at $hx:ident))
+    evalTactic (← `(tactic| first
+      | rw [holds_uint64] at $hx:ident
+      | rw [holds_usize] at $hx:ident
+      | rw [holds_int64_eq] at $hx:ident
+      | rw [holds_isize] at $hx:ident
+      | simp only [holds_iff_setWidth, SysVScalar.width, SysVScalar.encode] at $hx:ident))
     evalTactic (← `(tactic| try simp only [$hx:ident]))
     keep := keep.push n
     let g ← getMainGoal
@@ -517,14 +555,14 @@ meta def functional (g : MVarId) (args : Array (Name × Expr)) : TacticM (List M
     let hid := mkIdent h
     evalTactic (← `(tactic| asm_vcgen_norm at $hid:ident))
     if (← getGoals).isEmpty then return []
-    for (n, _) in args do
+    for (n, _, _, _) in args do
       let hx := mkIdent (n.appendBefore "h")
       evalTactic (← `(tactic| try simp only [$hx:ident] at $hid:ident))
       if (← getGoals).isEmpty then return []
     keep := keep.push h
   evalTactic (← `(tactic|
-    simp only [holds_iff_setWidth, SysVScalar.width, SysVScalar.encode, BitVec.setWidth_eq,
-      AsmExternal.VCGen.toUInt8_toBitVec_inj,
+    simp only [spec_ret, holds_subtype, holds_ofField, holds_iff_setWidth, SysVScalar.width,
+      SysVScalar.encode, BitVec.setWidth_eq, AsmExternal.VCGen.toUInt8_toBitVec_inj,
       AsmExternal.VCGen.setWidth_replaceLow_8, AsmExternal.VCGen.setWidth_replaceLow_16,
       AsmExternal.VCGen.setWidth_replaceLow_32]))
   -- Clear the machine state where the goal no longer needs it.
@@ -541,15 +579,19 @@ meta def functional (g : MVarId) (args : Array (Name × Expr)) : TacticM (List M
 /-- The functional goal of one path of a float-profile routine (`ImplementsFloat`): the
 arguments introduced under their names, register reads put in the form `asm_vcgen_norm` gives,
 and the result's low bits of `xmm0` (or `rax`) on the left. -/
-meta def functionalF (g : MVarId) (args : Array (Name × Expr)) : TacticM (List MVarId) := do
+meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) :
+    TacticM (List MVarId) := do
   setGoals [g]
   evalTactic (← `(tactic|
     simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsOut,
       SysVSSE.encode, SysVSSE.width, List.map, argRegs, holds_iff_setWidth, SysVScalar.width,
       SysVScalar.encode]))
   let mut hyps : Array Ident := #[]
-  for (n, α) in args do
+  for (n, α, erased, _) in args do
     let x := mkIdent n
+    if erased then
+      evalTactic (← `(tactic| intro $x:ident))
+      continue
     let hx := mkIdent (n.appendBefore "h")
     evalTactic (← `(tactic| intro $x:ident $hx:ident))
     if α.isConstOf ``UInt64 then
@@ -559,7 +601,8 @@ meta def functionalF (g : MVarId) (args : Array (Name × Expr)) : TacticM (List 
         SysVScalar.width, SysVScalar.encode, SysVSSE.width, SysVSSE.decode] at $hx:ident))
     hyps := hyps.push hx
   evalTactic (← `(tactic| simp (config := { zetaDelta := true, failIfUnchanged := false }) only
-    [AsmExternal.FloatStep.get512_set512_self, AsmExternal.FloatStep.low_replaceLow]))
+    [AsmExternal.FloatStep.get512_set512_self, AsmExternal.FloatStep.low_replaceLow,
+     AsmExternal.FloatStep.low_replaceLow64]))
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
     [Nat.shiftRight_zero, BitVec.ofNat_toNat, BitVec.setWidth_setWidth_of_le,
      BitVec.setWidth_eq]))
@@ -614,10 +657,11 @@ meta def closesWithin (g : MVarId) (tac : TSyntax `tactic) : TacticM Bool := do
 
 /-- Try to close the functional goal `g` with `simp` (unfolding the prototype `f`, if it is a
 constant), with `simp_all` and the comparison lemmas of the fixed-width types, or with `decide`. -/
-meta def tryClose (g : MVarId) (f : Expr) : TacticM (List MVarId) := do
+meta def tryClose (g : MVarId) (f : Expr) (enums : Array Name) : TacticM (List MVarId) := do
   let unfold : Array Ident := match f.getAppFn.constName? with
     | some n => #[mkIdent n]
     | none => #[]
+  let enumIds := enums.map mkIdent
   let tacs := #[
     ← `(tactic| (simp [$[$unfold:ident],*, BitVec.add_comm, BitVec.mul_comm, BitVec.and_comm,
         BitVec.or_comm, BitVec.xor_comm]; done)),
@@ -630,6 +674,15 @@ meta def tryClose (g : MVarId) (f : Expr) : TacticM (List MVarId) := do
         AsmExternal.VCGen.beq_uint16, AsmExternal.VCGen.beq_uint32,
         AsmExternal.VCGen.beq_uint64]; done)),
     ← `(tactic| decide)]
+  -- With enumeration arguments: one case per constructor.
+  let mut tacs := tacs
+  unless enums.isEmpty do
+    tacs := tacs.push (← `(tactic|
+      ($[all_goals cases $enumIds:ident];*
+       all_goals first
+         | decide
+         | (simp [$[$unfold:ident],*]; done)
+         | (simp [$[$unfold:ident],*]; decide))))
   for tac in tacs do
     if ← closesWithin g tac then return []
   return [g]
@@ -714,5 +767,6 @@ elab_rules : tactic
     let mut out := #[]
     for g in fns do
       for g' in ← (if float then functionalF g args else functional g args) do
-        out := out ++ (← tryClose g' f)
+        out := out ++
+          (← tryClose g' f (args.filterMap fun (n, _, _, e) => if e then some n else none))
     setGoals ((← bounds.get) ++ out).toList

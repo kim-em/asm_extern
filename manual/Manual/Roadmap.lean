@@ -22,8 +22,10 @@ acceptance criteria for each milestone, in
 # Limitations today
 
  * *x86-64 Linux only*, ELF images, with the toolchain `v4.37.0-rc2`.
- * *Integer types only*: `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` and `USize`, at most six
-   arguments, and one result.
+ * *Scalar signatures only*: the unsigned and signed integer types, `Bool`, `Char`, `Float32`,
+   `Float`, enumerations, single-field structures and `Subtype` over these, and erased `Prop`
+   arguments; at most six arguments of each register class, and one result. Type arguments,
+   `Unit`, closures, monadic types and boxed values are rejected.
  * *Leaf routines*: register operands only, no calls, no indirect jumps, no stack frame beyond
    the 128-byte red zone.
  * *`USize` proofs must hold at both widths.* The kernel cannot reduce `System.Platform.numBits`,

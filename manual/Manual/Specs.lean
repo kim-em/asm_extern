@@ -156,11 +156,88 @@ literal. The build emits assembly from the literal alone.
 # Supported signatures
 
 `@[asm_extern spec] def foo := P` needs `foo` to be defined as its prototype `P` (or its
-eta-expansion), with 1 to 6 arguments of type `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` or
-`USize` (optionally borrowed, `@&`), and a result of one of these types.
-Arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, and the result in `rax`.
-We hope to support many more signatures in future, including floating-point values and Lean
-objects (see {ref "roadmap"}[the roadmap]).
+eta-expansion). Each argument and the result must have one of the types below, and arguments may
+be borrowed (`@&`).
+
+| Lean type | Passed as (C type) | Register |
+|---|---|---|
+| `UInt8`, `UInt16`, `UInt32`, `UInt64` | `uint8_t` … `uint64_t` | general-purpose |
+| `Bool` | `uint8_t`, 0 or 1 | general-purpose |
+| `USize` | `size_t` | general-purpose |
+| `Int8`, `Int16`, `Int32`, `Int64` | the unsigned type of the same width: the two's-complement bits | general-purpose |
+| `ISize` | `size_t` | general-purpose |
+| `Char` | `uint32_t`, the scalar value | general-purpose |
+| an enumeration | `uint8_t` (fewer than 256 constructors), `uint16_t` or `uint32_t`: the constructor index | general-purpose |
+| a structure with one relevant field, such as `Subtype` | the field | the field's |
+| a `Prop` | nothing: the argument is erased | none |
+| `Float32` | `float` | `xmm`, low 32 bits |
+| `Float` | `double` | `xmm`, low 64 bits |
+
+Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, at most six of them, and an
+integer result in `rax`. `Float32` and `Float` arguments go in `xmm0`–`xmm7`, counted separately,
+and need the float profile: the spec states `ImplementsFloat` instead of `Implements`, and a
+`Float32` or `Float` result is in `xmm0`. There must be at least one argument that is not a
+`Prop`. `USize` and `ISize` are accepted only when `System.Platform.numBits` is 64.
+
+An *enumeration* is an inductive type with at least two constructors, none of which takes an
+argument other than a proof. A *structure with one relevant field* has exactly one field that is
+not a proof or a type; the field must have an integer type from this table (possibly another such
+structure). Both need an instance of `SysVScalar` that says how they are passed. The library has
+one for `Ordering` and for `Subtype`; for your own types, write it with `SysVScalar.enum` or
+`SysVScalar.ofField`:
+
+```lean
+inductive Color | red | green | blue
+
+instance : SysVScalar Color := .enum Color 8 Color.ctorIdx
+
+structure Meters where
+  val : UInt64
+
+instance : SysVScalar Meters := .ofField Meters.val
+```
+
+The width given to `.enum` is 8, 16 or 32, as in the table, and the index is the type's
+`ctorIdx`. The attribute checks that the instance is this one.
+
+A `Prop` argument costs nothing at the call, and its proof is a hypothesis in the functional goal.
+In this routine, `movl` keeps only the low 32 bits, which is right because of `h`:
+
+```lean
+def low32_prototype (x : UInt64) (_h : x.toNat < 2 ^ 32) : UInt64 := x
+
+def low32Prog : Program := ⸨prog|
+low32:
+  movl %edi, %eax
+  ret⸩
+
+theorem low32_spec : Implements low32Prog "low32" low32_prototype := by
+  asm_vcgen
+  simp only [low32_prototype]
+  apply BitVec.eq_of_toNat_eq
+  simp at _h ⊢
+  omega
+
+@[asm_extern low32_spec] def low32 := low32_prototype
+```
+
+The proposition is a hypothesis of the result only. The routine must still return, without
+faulting, for every value of the argument registers, so it cannot use the hypothesis to skip a
+check that keeps it from faulting (a division by zero, say). A `Subtype` argument works the same
+way, with the property in the argument's type.
+
+Some types are refused, with an error that says why:
+
+ * `Unit`, and any other type with one constructor and no relevant fields, is passed as a boxed
+   `lean_object*` that carries no information.
+ * A monadic type such as `IO UInt64` or `BaseIO UInt64`: write the prototype as a pure function
+   and lift it with `pure` where it is used.
+ * A function argument (a closure), `Thunk` or `Task`: using one needs a call into the runtime,
+   which a routine cannot make.
+ * A type argument such as `(α : Type)`: it is erased, but it moves the function's type into
+   `Type 1`, which `Implements` does not support.
+ * Any other type, such as `Nat`, `Option UInt64` or a structure with two fields, is passed as a
+   `lean_object*`. Lean objects are on {ref "roadmap"}[the roadmap].
 
 The program must be in the _integer profile_: register operands only, no writes to `rsp`, no
 calls or indirect jumps, x86-64-v1 instructions, unique labels, and a final `ret`.

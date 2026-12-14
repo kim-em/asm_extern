@@ -4,11 +4,12 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 
 The raw-NaN harness of `docs/floats.md` §9. It calls the `Float32` fixtures of
-`tests/AsmExternalTests/Float.lean` through their C symbols, linked from the module's
-object-checked aggregate, with argument bit patterns that Lean's runtime cannot produce (signalling
-NaNs, NaNs with either sign and any payload), and checks the returned bits: exactly 0x7fc00000 for
-a NaN result, bit-exact otherwise. Bits are moved with `memcpy`, so no floating-point operation
-touches them on the way in or out.
+`tests/AsmExternalTests/Float.lean`, and the `Float` one of `Float64.lean`, through their C
+symbols, linked from the modules' object-checked aggregates, with argument bit patterns that Lean's
+runtime cannot produce (signalling NaNs, NaNs with either sign and any payload), and checks the
+returned bits: exactly 0x7fc00000 for a NaN result (0x7ff8000000000000 for `Float`), bit-exact
+otherwise. Bits are moved with `memcpy`, so no floating-point operation touches them on the way in
+or out.
 */
 #include <stdint.h>
 #include <stdio.h>
@@ -17,11 +18,30 @@ touches them on the way in or out.
 float asm_extern_AsmExternalTests_Float_fabs(float);
 float asm_extern_AsmExternalTests_Float_fmin(float, float);
 float asm_extern_AsmExternalTests_Float_fminOne(float);
+double asm_extern_AsmExternalTests_Float64_fabs64(double);
 
 static float of_bits(uint32_t b) { float f; memcpy(&f, &b, 4); return f; }
 static uint32_t to_bits(float f) { uint32_t b; memcpy(&b, &f, 4); return b; }
 
 static int is_nan(uint32_t b) { return (b & 0x7fffffffu) > 0x7f800000u; }
+
+static double of_bits64(uint64_t b) { double f; memcpy(&f, &b, 8); return f; }
+static uint64_t to_bits64(double f) { uint64_t b; memcpy(&b, &f, 8); return b; }
+
+static uint64_t exp_fabs64(uint64_t a) {
+  uint64_t m = a & 0x7fffffffffffffffull;
+  return m > 0x7ff0000000000000ull ? 0x7ff8000000000000ull : m;
+}
+
+/* The same for `Float` (binary64): any NaN in, exactly 0x7ff8000000000000 out. */
+static const uint64_t pats64[] = {
+  0x7ff0000000000001ull, 0xfff0000000000001ull, 0x7ff4000000000000ull, 0xfff4000000000000ull,
+  0x7ff7ffffffffffffull, 0x7ff8000000000000ull, 0xfff8000000000000ull, 0x7ff8000000000001ull,
+  0xfffa123456789abcull, 0x7fffffffffffffffull, 0xffffffffffffffffull,
+  0x0000000000000000ull, 0x8000000000000000ull, 0x7ff0000000000000ull, 0xfff0000000000000ull,
+  0x0000000000000001ull, 0x800fffffffffffffull, 0x3ff0000000000000ull, 0xbff0000000000000ull,
+  0x7fefffffffffffffull, 0xffefffffffffffffull,
+};
 
 /* The order key: a monotone map from non-NaN patterns to unsigned integers (-0 below +0). */
 static uint32_t key(uint32_t b) { return (b & 0x80000000u) ? ~b : (b | 0x80000000u); }
@@ -68,6 +88,16 @@ int main(void) {
         printf("fmin(0x%08x, 0x%08x) = 0x%08x, expected 0x%08x\n", a, b, r, exp_fmin(a, b));
         failures++;
       }
+    }
+  }
+  for (int i = 0; i < (int)(sizeof pats64 / sizeof pats64[0]); i++) {
+    uint64_t a = pats64[i];
+    uint64_t r = to_bits64(asm_extern_AsmExternalTests_Float64_fabs64(of_bits64(a)));
+    checks++;
+    if (r != exp_fabs64(a)) {
+      printf("fabs64(0x%016llx) = 0x%016llx, expected 0x%016llx\n", (unsigned long long)a,
+             (unsigned long long)r, (unsigned long long)exp_fabs64(a));
+      failures++;
     }
   }
   printf("rawnan: %d checks, %d failures\n", checks, failures);

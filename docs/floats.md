@@ -4,8 +4,8 @@
 
 Status: design gate for milestone 5 (PLAN.md, *Process → Design gates*). It extends
 `docs/soundness.md` (cited as S§n) and changes nothing there for the integer profile: `int-v1`
-routines, their statement, certificate and checks are untouched. Scope: **`Float32` only**.
-`Float` (binary64) is designed for (§3.3) but not implemented. Snippets marked **[elaborated]**
+routines, their statement, certificate and checks are untouched. Scope: **`Float32`**.
+`Float` (binary64) was designed for here (§3.3) and added in milestone 5c. Snippets marked **[elaborated]**
 were type-checked against Lean `v4.37.0-rc2` and the pinned Kraken (`kim-em/kraken`
 `combined/asm-external` @ `26491e4ee`: AeneasVerif/kraken#359, #360, #361 and the SSE scalar
 branch, with hardwarefloat at `6e4f0bc`). Unmarked snippets are specifications that PR 5b implements.
@@ -170,12 +170,20 @@ test (`ucomiss`, or integer tests on the bits) and a load of `0x7fc00000` from i
 (§6). The `fabs` and `fmin` fixtures do (§9). This is the cost of the "out" rule, and it is
 deliberate.
 
-### 3.3 `Float` (follow-up, not implemented)
+### 3.3 `Float` (milestone 5c)
 
-`instance : SysVSSE Float := ⟨64, fun b => Float.ofBits (UInt64.ofBitVec b), fun x =>
-x.toBits.toBitVec⟩`; canonical NaN `0x7ff8000000000000`; C `double`; the same counters. The
-admitted `sd` rows (§5) already exist for it. What is missing is the signature row, the
-`Float64Bits` lemmas and fixtures.
+```lean
+instance instSysVSSEFloat : SysVSSE Float :=
+  ⟨64, fun b => Float.ofBits (UInt64.ofBitVec b), fun x => x.toBits.toBitVec⟩
+```
+
+`Float` is C `double`, in the low 64 bits of an xmm register, with the same counters as
+`Float32` (§2.2). In `v4.37.0-rc2`, `Float` is a structure over `Float.Model`, the binary64
+counterpart of `Float32.Model`, so the rule is the same: any NaN encoding in, exactly
+`0x7ff8000000000000` (`Float.nan.toBits`, checked by `decide` in §3.1) out.
+`AsmExternal/ABI/FloatBits.lean` gives the binary64 versions of §3.1's lemmas, proved the same
+way (`F64.isNaNBits`, `F64.canon`, `F64.toBits_ofBits`, `F64.ofBits_toBits`, `F64.canon_toBits`,
+`F64.toBits_abs`). The `sd` rows of §5 were already admitted. The fixture is `fabs64` (§9).
 
 ## 4. MXCSR, x87 and preserved state
 
@@ -414,6 +422,7 @@ item.
 | Lean type | C type | LCNF pure / impure type | Class | Canonical instance |
 |---|---|---|---|---|
 | `Float32` | `float` | `Float32` / `Float32` | SSE | `instSysVSSEFloat32` |
+| `Float` (milestone 5c) | `double` | `Float` / `Float` | SSE | `instSysVSSEFloat` |
 
 - **Attribute (S§12).** Check 1 accepts `ImplementsFloat prog entry f stack` too, and selects the
   profile from it. Check 5 counts INTEGER (≤ 6) and SSE (≤ 8) parameters separately, arity ≥ 1,
@@ -483,6 +492,7 @@ Accepted, proved, object- and image-checked, replayed (`tests/AsmExternalTests/F
 | `pick : UInt32 → Float32`, entry `i &&& 3` of a 4-entry `Float32` table | `andl $3,%edi; leaq .LT(%rip),%rax; movss (%rax,%rdi,4),%xmm0; ret` | `asm_vcgen` (the bounds goal closed by `omega`), then a case split on the masked index |
 | `nib : UInt32 → UInt32`, entry `i &&& 3` of a `UInt32` table after a 4-byte prefix | `andl $3,%edi; leaq .LT(%rip),%rcx; movl 4(%rcx,%rdi,4),%eax; ret` | the same, with an integer load and a displacement |
 | `one : Float32 → Float32`, the constant `1.0` | `movss .LC1(%rip),%xmm0; ret` | `asm_vcgen`, then `decide` |
+| `fabs64 : Float → Float := Float.abs` (milestone 5c, `Float64.lean`) | as `fabs`, in 64 bits: `movq`, `movabsq` masks, `cmpq`, `jbe` | `F64.toBits_abs` |
 
 The table fixtures are in `tests/AsmExternalTests/FloatTable.lean`; the test executable checks
 them on every index, and on indices with high bits set.
@@ -490,7 +500,8 @@ them on every index, and on indices with high bits set.
 Raw NaNs: a C harness (`tests/floats/rawnan.c`), linked with the module's object-checked
 aggregate, copies signalling and quiet NaNs of both signs and several payloads into the argument
 registers (as `float`s built from bits), and checks that the returned bits are exactly
-`0x7fc00000` for every NaN result and bit-exact otherwise. The Lean runtime cannot do this test:
+`0x7fc00000` for every NaN result and bit-exact otherwise; since milestone 5c, the same for
+`fabs64` with `double`s and `0x7ff8000000000000`. The Lean runtime cannot do this test:
 compiled `Float32.ofBits` already replaces every NaN by a quiet NaN, and compiled `toBits`
 returns `0x7fc00000` for any NaN, so the image-checked test executable checks values only
 (results against the prototypes, on ordinary values and on NaN).

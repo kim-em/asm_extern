@@ -10,6 +10,7 @@ public import AsmExternal.Include
 public meta import AsmExternal.Certify
 public meta import AsmExternal.Include
 public meta import AsmExternal.Manifest
+public meta import AsmExternal.Classify
 public meta import Lean.Compiler.ExternAttr
 public meta import Lean.Compiler.ExportAttr
 public meta import Lean.Compiler.CSimpAttr
@@ -38,9 +39,11 @@ In the order of `docs/soundness.md` §12, it checks that:
 3. kernel checking is not disabled;
 4. `foo_spec` depends only on `propext`, `Classical.choice` and `Quot.sound`;
 5. `foo` is defined as a constant `P` (the *prototype*, up to eta), whose type is supported
-   (`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool`, `USize`, and `Float32` in the float profile;
-   at least one argument, since a nullary extern is declared as a C variable, and at most six
-   integer and eight `Float32` ones, counted separately; `USize` only when the elaborating Lean reports
+   (`AsmExternal.Classify`: the scalar types `UInt8`…`UInt64`, `Bool`, `USize`, `Int8`…`Int64`,
+   `ISize` and `Char`, enumerations, structures with one relevant field, erased `Prop`
+   arguments, and `Float32` and `Float` in the float profile; at least one argument that is not
+   erased, since a nullary extern is declared as a C variable, and at most six integer and eight
+   SSE ones, counted separately; `USize` and `ISize` only when the elaborating Lean reports
    `System.Platform.numBits = 64`, `docs/soundness.md` §2.4); the spec's type and
    calling-convention instance are the canonical ones for `foo`'s type, and `f` is definitionally
    equal to `foo`;
@@ -141,49 +144,22 @@ meta register_option asm_extern.testing.recordPrototype : String := {
 
 /-! ## Types and signatures -/
 
-/-- The scalar type `ty`, after `whnfR` (so reducible aliases are accepted). -/
-meta def scalarOf? (ty : Expr) : MetaM (Option Manifest.Scalar) := do
-  let ty ← whnfR ty
-  match ty with
-  | .const n [] => return Manifest.Scalar.ofLeanName? n
-  | _ => return none
-
-meta def supported : String :=
-  "UInt8, UInt16, UInt32, UInt64, Bool, USize, and Float32 (with `ImplementsFloat`)"
-
 /-- The platform width that the elaborating Lean reports (`System.Platform.numBits`, computed by
 the runtime), or 32 under `asm_extern.testing.assume32Bit`. -/
 meta def platformBits : MetaM Nat := do
   if asm_extern.testing.assume32Bit.get (← getOptions) then return 32
   return System.Platform.numBits
 
-/-- `USize` is accepted only on a 64-bit platform (`docs/soundness.md` §2.4): its canonical
-encoding is the zero extension to 64 bits, which covers every register value only when
+/-- `USize` and `ISize` are accepted only on a 64-bit platform (`docs/soundness.md` §2.4): their
+canonical encoding is the extension to 64 bits, which covers every register value only when
 `System.Platform.numBits = 64` (`usize_toUInt64_surj`). -/
 meta def checkUSizePlatform (decl : Name) (sig : Manifest.Signature) : MetaM Unit := do
-  unless sig.result == .usize || sig.params.any (·.ty == .usize) do return
+  let some t := (sig.passed.push sig.resultParam).find? (·.ty.isPlatformWidth) | return
   let bits ← platformBits
   unless bits == 64 do
-    throwError "asm_extern: `{decl}` has `USize` in its signature, but this Lean reports \
-      `System.Platform.numBits = {bits}`; `USize` is supported only where it is 64 bits wide"
-
-/-- The expected signature of a declaration of type `ty` (`docs/soundness.md` §10), and the binder
-names. A parameter is borrowed exactly when its binder type is marked `@&`. -/
-meta partial def signatureOf (ty : Expr) : MetaM (Manifest.Signature × Array Name) := do
-  let rec go (ty : Expr) (ps : Array Manifest.Param) (ns : Array Name) :
-      MetaM (Manifest.Signature × Array Name) := do
-    match ← whnfR ty with
-    | .forallE n a b _ =>
-      if b.hasLooseBVars then
-        throwError "asm_extern: dependent function types are not supported:{indentExpr ty}"
-      let some s ← scalarOf? a
-        | throwError "asm_extern: unsupported argument type{indentExpr a}\nSupported: {supported}."
-      go b (ps.push { ty := s, borrow := isMarkedBorrowed a }) (ns.push n)
-    | r =>
-      let some s ← scalarOf? r
-        | throwError "asm_extern: unsupported result type{indentExpr r}\nSupported: {supported}."
-      return ({ params := ps, result := s }, ns)
-  go ty #[] #[]
+    throwError "asm_extern: `{decl}` has `{t.ty.leanName}` in its signature, but this Lean reports \
+      `System.Platform.numBits = {bits}`; `{t.ty.leanName}` is supported only where it is 64 bits \
+      wide"
 
 /-- The stack budget `e` of `spec`, which must be a raw natural-number literal `n` or exactly
 `@OfNat.ofNat Nat n (instOfNatNat n)` with `n` a raw literal. Any other instance is rejected: a
@@ -248,9 +224,16 @@ meta def checkLowering (decl : Name) (sym : String) (sig : Manifest.Signature)
     let p := sig.params[i]
     let q := lowered.params[i]!
     let name := names[i]!
-    unless q.type.consumeMData == mkConst p.ty.leanName do
+    -- The compiler's pure type: the type itself for a scalar or an enumeration, the structure
+    -- applied to its (partly erased) parameters, or `lcErased` for a proof.
+    let ok := match p.kind with
+      | .scalar => q.type.consumeMData == mkConst p.ty.leanName
+      | .enum => q.type.consumeMData == mkConst p.type
+      | .struct => q.type.consumeMData.getAppFn.constName? == some p.type
+      | .erased => q.type.consumeMData == mkConst ``lcErased
+    unless ok do
       throwError "asm_extern: the compiler lowers parameter `{name}` of `{decl}` to the type\
-        {indentExpr q.type}\nbut its type is `{p.ty.leanName}`"
+        {indentExpr q.type}\nbut its type is `{p.leanText}`"
     unless q.borrow == p.borrow do
       let how (b : Bool) := if b then "borrowed" else "owned"
       let why := if ignoreBorrow then " (`compiler.ignoreBorrowAnnotation` is set)" else ""
@@ -318,27 +301,31 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   auditAxioms spec
   -- Check 5: the prototype and the type.
   let proto ← prototypeOf decl info.value
-  let (sig, names) ← signatureOf info.type
-  if sig.params.isEmpty then
-    throwError "asm_extern: `{decl}` takes no arguments. Nullary functions are not supported: \
-      Lean's C backend declares a nullary extern as a variable, not a function."
+  let cls ← Classify.classify info.type
+  let (sig, names) := (cls.sig, cls.names)
+  if sig.passed.isEmpty then
+    if sig.params.isEmpty then
+      throwError "asm_extern: `{decl}` takes no arguments. Nullary functions are not supported: \
+        Lean's C backend declares a nullary extern as a variable, not a function."
+    throwError "asm_extern: `{decl}` takes only `Prop` arguments, which are erased, so its C \
+      function has no parameters. Nullary functions are not supported."
   if !float && sig.hasSSE then
-    throwError "asm_extern: `{decl}` has `Float32` in its signature, which the integer profile \
-      does not support: state the spec as `AsmExternal.ImplementsFloat prog entry f (stack := d)`"
+    throwError "asm_extern: `{decl}` has `Float32` or `Float` in its signature, which the integer \
+      profile does not support: state the spec as \
+      `AsmExternal.ImplementsFloat prog entry f (stack := d)`"
   let (nInt, nSSE) := sig.counts
   if nInt > 6 then
     throwError "asm_extern: `{decl}` takes {nInt} integer arguments; at most 6 are \
       passed in registers"
   if nSSE > 8 then
-    throwError "asm_extern: `{decl}` takes {nSSE} `Float32` arguments; at most 8 are \
+    throwError "asm_extern: `{decl}` takes {nSSE} `Float32` and `Float` arguments; at most 8 are \
       passed in registers"
   checkUSizePlatform decl sig
   let some protoInfo := env.find? proto | throwError "asm_extern: unknown constant `{proto}`"
   unless ← isDefEq protoInfo.type info.type do
     throwError "asm_extern: the prototype `{proto}` of `{decl}` has type{indentExpr protoInfo.type}\n\
       but `{decl}` has type{indentExpr info.type}"
-  let canonTy := sig.fnType
-  let canonical := if float then sig.fnInstF else sig.fnInst
+  let (canonTy, canonical) := cls.fn float
   unless ← isDefEq α info.type do
     throwError "asm_extern: `{spec}` is about a function of type{indentExpr α}\n\
       but `{decl}` has type{indentExpr info.type}"
@@ -384,7 +371,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     else sig
   let cProto := if asm_extern.testing.perturbPrototype.get opts then
       let wrong := if sig.result == .uint32 then "uint64_t" else "uint32_t"
-      s!"{wrong} {sym}({", ".intercalate (sig.params.toList.map (·.ty.cType))});"
+      s!"{wrong} {sym}({", ".intercalate (sig.passed.toList.map (·.ty.cType))});"
     else sig.cPrototype sym
   let protoRecorded := match asm_extern.testing.recordPrototype.get opts with
     | "" => proto

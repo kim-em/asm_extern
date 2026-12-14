@@ -27,8 +27,10 @@ execution (`Implements.exists_run`). A program with no well-formed layout, such 
 defines a label twice, still satisfies `Implements` vacuously; the attribute rejects such programs,
 since its certificate (`AsmExternal.Certified`) includes a layout of the frozen program.
 
-The argument and result types are `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` and `USize`, all of
-which Lean passes unboxed in general-purpose registers. Arguments narrower than 64 bits only
+The integer-profile argument and result types are `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool`
+and `USize`, all of which Lean passes unboxed in general-purpose registers; the signed integers,
+`Char`, enumerations and single-field structures are added in the same way by their `SysVScalar`
+instances below (`docs/soundness.md` §10.1). Arguments narrower than 64 bits only
 determine the low bits of their register, and the result only needs to be in the low bits of
 `rax`, as in the psABI. The `@[asm_extern]` attribute accepts `USize` only where
 `System.Platform.numBits = 64` (`docs/soundness.md` §2.4).
@@ -60,6 +62,43 @@ instance instSysVScalarBool : SysVScalar Bool := ⟨8, fun b => b.toUInt8.toBitV
 `System.Platform.numBits`, which the kernel cannot reduce. -/
 instance instSysVScalarUSize : SysVScalar USize := ⟨64, fun u => u.toUInt64.toBitVec⟩
 
+/-! ### Signed integers and `Char`
+
+Lean passes each of these as its single field (`docs/soundness.md` §10): `Int8`–`Int64` as their
+two's-complement bits, `ISize` as a `size_t`, and `Char` as its scalar value, a `uint32_t`. -/
+
+instance instSysVScalarInt8 : SysVScalar Int8 := ⟨8, Int8.toBitVec⟩
+instance instSysVScalarInt16 : SysVScalar Int16 := ⟨16, Int16.toBitVec⟩
+instance instSysVScalarInt32 : SysVScalar Int32 := ⟨32, Int32.toBitVec⟩
+instance instSysVScalarInt64 : SysVScalar Int64 := ⟨64, Int64.toBitVec⟩
+/-- `ISize` is encoded through its sign extension to 64 bits, as `USize` is through its zero
+extension; at 64 bits both are the identity on the bits. -/
+instance instSysVScalarISize : SysVScalar ISize := ⟨64, fun i => i.toInt64.toBitVec⟩
+/-- Lean passes `Char` as `uint32_t`, its scalar value. -/
+instance instSysVScalarChar : SysVScalar Char := ⟨32, fun c => c.val.toBitVec⟩
+
+/-! ### Enumerations and single-field structures -/
+
+/-- The encoding of an enumeration (an inductive type whose constructors have no relevant
+fields): Lean passes it as the index of its constructor, in a `uint8_t`, `uint16_t` or `uint32_t`
+(`w = 8`, `16` or `32`). The canonical instance uses `idx := α.ctorIdx`. An enumeration needs an
+instance written out, for example `instance : SysVScalar E := .enum E 8 E.ctorIdx`. -/
+abbrev SysVScalar.enum (α : Type) (w : Nat) (idx : α → Nat) : SysVScalar α :=
+  ⟨w, fun e => BitVec.ofNat w (idx e)⟩
+
+instance instSysVScalarOrdering : SysVScalar Ordering := .enum Ordering 8 Ordering.ctorIdx
+
+/-- The encoding of a structure with exactly one relevant field (the others are proofs or
+types): Lean passes it as that field. The canonical instance uses `proj` the field's projection.
+A structure needs an instance written out, for example `instance : SysVScalar W := .ofField W.x`;
+`Subtype` has one. -/
+abbrev SysVScalar.ofField {σ τ : Type} [SysVScalar τ] (proj : σ → τ) : SysVScalar σ :=
+  ⟨SysVScalar.width τ, fun s => SysVScalar.encode (proj s)⟩
+
+instance instSysVScalarSubtype {τ : Type} {p : τ → Prop} [SysVScalar τ] :
+    SysVScalar (Subtype p) :=
+  .ofField Subtype.val
+
 /-- The register `r` holds `v` in its low bits. -/
 def Holds {α : Type} [SysVScalar α] (r : UInt64) (v : α) : Prop :=
   r.toBitVec.setWidth (SysVScalar.width α) = SysVScalar.encode v
@@ -76,6 +115,20 @@ instance instSysVFnArg {α β : Type} [SysVScalar α] [SysVFn β] : SysVFn (α �
   ⟨fun f args r => match args with
     | [] => False
     | a :: as => ∀ x : α, Holds a x → SysVFn.Spec (f x) as r⟩
+
+/-- An argument on which the rest of the type depends, for example through a later `Prop`
+argument: as `instSysVFnArg`. -/
+instance (priority := low) instSysVFnPi {α : Type} {β : α → Type} [SysVScalar α]
+    [∀ x, SysVFn (β x)] : SysVFn ((x : α) → β x) :=
+  ⟨fun f args r => match args with
+    | [] => False
+    | a :: as => ∀ x : α, Holds a x → SysVFn.Spec (f x) as r⟩
+
+/-- A `Prop` argument is erased: Lean's C backend passes nothing for it, so it consumes no
+register. The spec holds under every proof of it, so the routine may assume it. -/
+instance instSysVFnProp {P : Prop} {β : P → Type} [∀ h, SysVFn (β h)] :
+    SysVFn ((h : P) → β h) :=
+  ⟨fun f args r => ∀ h : P, SysVFn.Spec (f h) args r⟩
 
 /-- The integer argument registers, in order. -/
 def argRegs (t : MachineData) : List UInt64 :=
@@ -123,12 +176,57 @@ theorem Implements.intro {α : Type} [SysVFn α] {prog : Program} {entry : Krake
     (as : List UInt64) (r : UInt64) :
     SysVFn.Spec f (a :: as) r ↔ ∀ x : α, Holds a x → SysVFn.Spec (f x) as r := .rfl
 
+@[simp] theorem spec_pi {α : Type} {β : α → Type} [SysVScalar α] [∀ x, SysVFn (β x)]
+    (f : (x : α) → β x) (a : UInt64) (as : List UInt64) (r : UInt64) :
+    @SysVFn.Spec _ instSysVFnPi f (a :: as) r ↔ ∀ x : α, Holds a x → SysVFn.Spec (f x) as r :=
+  .rfl
+
+@[simp] theorem spec_prop {P : Prop} {β : P → Type} [∀ h, SysVFn (β h)] (f : (h : P) → β h)
+    (args : List UInt64) (r : UInt64) :
+    SysVFn.Spec f args r ↔ ∀ h : P, SysVFn.Spec (f h) args r := .rfl
+
 @[simp] theorem holds_uint64 (r x : UInt64) : Holds r x ↔ r = x := by
   simp [Holds, SysVScalar.width, SysVScalar.encode, UInt64.toBitVec_inj]
 
 @[simp] theorem holds_uint32 (r : UInt64) (x : UInt32) : Holds r x ↔ r.toUInt32 = x := by
   simp only [Holds, SysVScalar.width, SysVScalar.encode, ← UInt32.toBitVec_inj,
     UInt64.toBitVec_toUInt32]
+
+theorem holds_uint8 (r : UInt64) (x : UInt8) : Holds r x ↔ r.toUInt8 = x := by
+  simp only [Holds, SysVScalar.width, SysVScalar.encode, ← UInt8.toBitVec_inj,
+    UInt64.toBitVec_toUInt8]
+
+theorem holds_uint16 (r : UInt64) (x : UInt16) : Holds r x ↔ r.toUInt16 = x := by
+  simp only [Holds, SysVScalar.width, SysVScalar.encode, ← UInt16.toBitVec_inj,
+    UInt64.toBitVec_toUInt16]
+
+@[simp] theorem holds_int64 (r : UInt64) (x : Int64) : Holds r x ↔ r.toInt64 = x := by
+  simp only [Holds, SysVScalar.width, SysVScalar.encode, BitVec.setWidth_eq, ← Int64.toBitVec_inj,
+    UInt64.toBitVec_toInt64]
+
+@[simp] theorem holds_int32 (r : UInt64) (x : Int32) : Holds r x ↔ r.toUInt32.toInt32 = x := by
+  simp only [Holds, SysVScalar.width, SysVScalar.encode, ← Int32.toBitVec_inj,
+    UInt32.toBitVec_toInt32, UInt64.toBitVec_toUInt32]
+
+@[simp] theorem holds_int16 (r : UInt64) (x : Int16) : Holds r x ↔ r.toUInt16.toInt16 = x := by
+  simp only [Holds, SysVScalar.width, SysVScalar.encode, ← Int16.toBitVec_inj,
+    UInt16.toBitVec_toInt16, UInt64.toBitVec_toUInt16]
+
+@[simp] theorem holds_int8 (r : UInt64) (x : Int8) : Holds r x ↔ r.toUInt8.toInt8 = x := by
+  simp only [Holds, SysVScalar.width, SysVScalar.encode, ← Int8.toBitVec_inj,
+    UInt8.toBitVec_toInt8, UInt64.toBitVec_toUInt8]
+
+@[simp] theorem holds_char (r : UInt64) (c : Char) : Holds r c ↔ r.toUInt32 = c.val :=
+  holds_uint32 r c.val
+
+@[simp] theorem holds_subtype {τ : Type} {p : τ → Prop} [SysVScalar τ] (r : UInt64)
+    (s : Subtype p) : Holds r s ↔ Holds r s.val := .rfl
+
+theorem holds_enum {α : Type} {w : Nat} {idx : α → Nat} (r : UInt64) (e : α) :
+    @Holds α (.enum α w idx) r e ↔ r.toBitVec.setWidth w = BitVec.ofNat w (idx e) := .rfl
+
+theorem holds_ofField {σ τ : Type} [SysVScalar τ] {proj : σ → τ} (r : UInt64) (s : σ) :
+    @Holds σ (.ofField proj) r s ↔ Holds r (proj s) := .rfl
 
 /-- At 64 bits, every register value is the encoding of some `USize`, so the argument premise
 `Holds r u` of a `USize` argument is never empty. -/

@@ -232,8 +232,10 @@ Known limitations:
   into those libraries are calls into another component. A reference to a routine of an
   imported module is rejected (`docs/soundness.md` §9.3).
 
-Only x86-64 Linux (ELF) is supported, with `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` and
-`USize` arguments (at most six) and results.
+Only x86-64 Linux (ELF) is supported. Arguments (at most six integer and eight floating-point
+ones) and results are scalars: `UInt8`–`UInt64`, `Bool`, `USize`, `Int8`–`Int64`, `ISize`, `Char`,
+enumerations, structures with one relevant field (such as `Subtype`), and `Float32` and `Float`;
+`Prop` arguments are erased (`docs/soundness.md` §10.1).
 
 ## Trusted base (milestone 1)
 
@@ -250,7 +252,8 @@ Only x86-64 Linux (ELF) is supported, with `UInt8`, `UInt16`, `UInt32`, `UInt64`
 | LLVM's disassembler (`llvm-objdump`, `llvm-readobj` 15) | decodes each routine's object for the object check |
 | The `@[asm_extern]` attribute, the `asm_extern.read` and `asm_extern.o` facets, `asm_extern_read`, `asm_extern_objcheck`, `lake run asm_extern_imagecheck` and `asm_extern_imagecheck`, `lake run asm_extern_replay` and `asm_extern_replay` | each could wrongly accept. (The subset check is not in this row: the kernel evaluates it on the literal) |
 | Lean's compiler, including its call-site substitutions | which Lean calls of `foo` compile to a call of the assembly |
-| Lean's C ABI for `UInt8`–`UInt64`, `Bool`, `USize` (as `size_t`) and `Float32` (as `float`) | maps arguments and results to registers (`Float32` in the low 32 bits of `xmm0`–`xmm7`, counted independently of the integer registers, the result in `xmm0`; `docs/floats.md` §4). For `USize`, that the runtime's `System.Platform.numBits` is 64 (the attribute and the configuration check test it, and the probe tests that `size_t` is 64 bits) |
+| Lean's C ABI for `UInt8`–`UInt64`, `Bool`, `USize` (as `size_t`), `Float32` (as `float`) and `Float` (as `double`) | maps arguments and results to registers (`Float32` and `Float` in the low 32 or 64 bits of `xmm0`–`xmm7`, counted independently of the integer registers, the result in `xmm0`; `docs/floats.md` §4). For `USize` and `ISize`, that the runtime's `System.Platform.numBits` is 64 (the attribute and the configuration check test it, and the probe tests that `size_t` is 64 bits) |
+| Lean's representation of the types of `docs/soundness.md` §10.1 | a structure with one relevant field (`Int8`–`Int64`, `ISize`, `Char`, `Subtype`, user structures) is passed as that field, an enumeration as its constructor index, and a `Prop` argument not at all. The reader checks the C type against the compiler's final signature for every routine; the value is what the fixtures test |
 | No other code in the image writes the routine's bytes, or what reaches it, at run time | the image check shows what the file maps, not what the process does later: any FFI or C linked into the image could patch the routine (with `mprotect`, say), and so could a function that an inline extern pattern calls. The reader's inline guard is a token and parenthesis filter, not a C parser: it rejects braces, `;`, string and character literals, `#` other than `#N`, preprocessor and attribute keywords, `asm`, `typeof` and unbalanced parentheses, so a pattern cannot add file-scope C or name a routine in pieces; an expression it allows can still call functions with side effects (`docs/soundness.md` §8.3) |
 | A real call meets Kraken's `SysV.Call`, including that the `d ≤ 128` bytes below `rsp` (the red zone) are usable by the callee | the call precondition assumes it |
 | For `float-v1` routines with indexed loads: that their reads stay inside the constants for a real call's memory, not only for the call's footprint (`docs/floats.md` §6.3, §10) | the first-return theorem places each read in the constants or in the memory at entry, and the proof's bounds goals in the constants when memory is just the footprint; a locality lemma for Kraken's semantics, which would carry this to any larger memory, is not proved. The result and the absence of faults do not depend on it |
@@ -316,9 +319,10 @@ check the executable, replay its certificates, and run the checked copy.
 For tampered build state (outside §1.1), the defence is to do all three from a clean checkout.
 
 **Declaring a routine.** `@[asm_extern foo_spec] def foo := P` requires `foo` to be defined as its
-executable prototype: a constant `P` (or its eta-expansion), of a type with 1 to 6 arguments of
-type `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool` or `USize` (optionally borrowed, `@&`), and a
-result of one of these types. `USize` is accepted only when `System.Platform.numBits` is 64, and
+executable prototype: a constant `P` (or its eta-expansion), of a type with at least one
+argument that is not a proof, of the types listed above (optionally borrowed, `@&`), and a result
+of one of these types (the manual's "Supported signatures" has the table). `USize` and `ISize` are
+accepted only when `System.Platform.numBits` is 64, and
 its spec is about the zero extension to 64 bits (`Holds r x` is `r = x.toUInt64`), so it must hold
 at both platform widths (see the limitations above). The certificate is about `foo`, and so about
 `P`.

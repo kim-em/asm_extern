@@ -16,6 +16,7 @@ public import AsmExternal.Include
 public import AsmExternal.Access
 public import AsmExternal.ABI.Float
 public import AsmExternal.ABI.Float32Bits
+public import AsmExternal.ABI.FloatBits
 public import AsmExternal.ABI.FloatStep
 public import AsmExternal.FloatProfile
 public import AsmExternal.CertifiedFloat
@@ -26,4 +27,5 @@ public import AsmExternal.ObjCheck
 public import AsmExternal.ImageCheck
 public import AsmExternal.Sha256
 public import AsmExternal.Manifest
+public import AsmExternal.Classify
 public import AsmExternal.VCGen
