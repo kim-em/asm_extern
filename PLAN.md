@@ -661,7 +661,7 @@ What this needs:
 - Lean `v4.37.0-rc2`, which brings `Float32.Model`.
 - Kraken, pinned to `kim-em/kraken` `combined/asm-external` (`26491e4ee`): AeneasVerif/kraken#359
   (the toolchain bump), #360 (`kstep` on immediate shift counts), #361 (tabs in assembly sources)
-  and the SSE scalar branch `x64-sse-scalar` (`c47a25407`), until they merge, then `main`.
+  and #363 (SSE scalar, `x64-sse-scalar-upstream` @ `28e24c3d7`), until they merge, then `main`.
 - hardwarefloat (`kim-em/lean-hardware-float`, formerly `kim-em/lean-x86-float` and package
   `X86Float`/`x86float`; the module names are unchanged) for float semantics, with the module
   system. Kraken's SSE branch requires it, still under the name `x86float`, at `6e4f0bc`
@@ -670,7 +670,7 @@ What this needs:
   together.
 - Mathlib `v4.37.0-rc2`, in the `mathlib/` and `examples/` packages only.
 - Milestones 5–7 need Kraken's SSE scalar instructions backed by hardwarefloat. Both are public:
-  the SSE branch at `kim-em/kraken` `x64-sse-scalar`, hardwarefloat on its `main`.
+  the SSE branch at `kim-em/kraken` `x64-sse-scalar-upstream` (AeneasVerif/kraken#363), hardwarefloat on its `main`.
 
 ### Tracking branch dependencies
 
@@ -690,7 +690,7 @@ Current entries:
 
 | Dependency | Pinned to | Waiting on | Switch to |
 |---|---|---|---|
-| Kraken | `kim-em/kraken` `combined/asm-external` @ `26491e4ee` | AeneasVerif/kraken#359, #360, #361; the SSE scalar branch | AeneasVerif `main` |
+| Kraken | `kim-em/kraken` `combined/asm-external` @ `26491e4ee` | AeneasVerif/kraken#359, #360, #361, #363 | AeneasVerif `main` |
 | hardwarefloat | `kim-em/lean-hardware-float` @ `6e4f0bc`, through Kraken (as `x86float`) | Kraken's SSE branch upstream, then the rename | a tag |
 | Mathlib (`mathlib/`, `examples/`) | `v4.37.0-rc2` tag | — | next toolchain tag |
 
