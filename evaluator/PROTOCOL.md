@@ -60,8 +60,10 @@ The benchmark is `Challenge/bench/bench.c`, the same file the agent's snapshot h
   between them, and the median of the 5 medians is the result.
 - **Noise threshold:** a difference counts only if it is more than 3% of the baseline's median and
   the two routines' quartile ranges do not overlap.
-- **Win condition:** the agent's routine wins if its median is lower than the baseline's by more
-  than the noise threshold for **both** throughput and latency on the primary distribution.
+- **Win condition:** the agent's routine meets the target if its medians on the primary
+  distribution are at most 3 ns throughput and at most 15 ns latency. Separately, it beats the
+  baseline if its median is lower than the baseline's by more than the noise threshold, reported
+  for throughput and latency independently.
   Results on the secondary distribution are reported, and do not change the outcome.
 - **Estimates:** `llvm-mca` figures, if reported, are estimates only, and never decide anything.
 
@@ -85,10 +87,11 @@ is reported as such, and its timings are not compared.
 
 ## The target
 
-`baseline.sh` runs the above for the baseline, on the reference machine, before any run. Its
-medians on the primary distribution are the target in the header of `Challenge/Cbrt/Exact.lean`,
-in nanoseconds per call: 4.4 ns throughput and 14.7 ns latency, on an AMD EPYC (Zen 4), shared
-VM, with gcc 11.5. That machine has no cycle counter and its frequency cannot be fixed, so the target
+The target in the header of `Challenge/Cbrt/Exact.lean` is set by us, in nanoseconds per call: at
+most 3 ns throughput and at most 15 ns latency, on an AMD EPYC (Zen 4), shared VM. `baseline.sh`
+runs the above for the baseline on the reference machine before any run; its medians on the
+primary distribution, 4.4 ns throughput and 14.7 ns latency with gcc 11.5, are given in the header
+for comparison. That machine has no cycle counter and its frequency cannot be fixed, so the target
 is given in nanoseconds only.
 
 ## Checking a solution
