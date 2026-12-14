@@ -23,21 +23,9 @@ The kernel reasons about the Lean definition while the compiled program runs the
 Lean does not check that the two agree.
 If they differ, theorems about the definition say nothing about the program that runs.
 
-`asm_external` adds that check.
-You write a function in x86-64 assembly and prove, against the x86-64 semantics of
-[Kraken](https://github.com/AeneasVerif/kraken), that the assembly computes a Lean definition.
-`@[asm_extern]` then makes compiled code call the assembly.
-If the proof does not check, the attribute refuses the declaration.
-
-# Why you might want it
-
- * You have a hot inner function and want the exact instructions you wrote, or the exact ones a C
-   compiler printed, and want to prove things about it.
- * You want a foreign function with a proof that it computes its Lean definition.
- * You want to see how a proof about machine code connects to a compiled Lean binary.
-
-Lean's kernel, `simp`, `decide` and all proofs still see the Lean definition.
-Only code generation changes, and only after a theorem connects the assembly to the definition.
+`@[asm_extern]` lets us replace a definition's compiled code with x86-64 assembly, but with the guarantee of a proof!
+We use the x86-64 semantics of
+[Kraken](https://github.com/AeneasVerif/kraken).
 
 # A first example
 
