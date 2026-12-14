@@ -1,0 +1,5 @@
+Challenge/Cbrt/Exact.lean:47:4: error: declaration uses `sorry`
+Challenge/Cbrt/Exact.lean:48:4: error: declaration uses `sorry`
+Challenge/Cbrt/Exact.lean:49:8: error: declaration uses `sorry`
+Challenge/Cbrt/Exact.lean:50:2: error: asm_extern: `cbrt_spec` depends on `sorry`
+Challenge/Cbrt/Exact.lean:52:8: error: declaration uses `sorry`

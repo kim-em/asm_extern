@@ -1196,8 +1196,32 @@ input_dir siphash_sources where
   srcDir := "examples/SipHash"
   root := `SipHashDemo
 
-/-! ## Example 3: the frozen contract definitions (`Challenge/README.md`) -/
+/-! ## Example 3 (`Challenge/README.md`)
+
+The frozen contract definitions are the library `Challenge`. The setup files
+`Challenge/RSqrt/Fast.lean` and `Challenge/Cbrt/Exact.lean` do not build until they are solved, so
+they are the separate library `ChallengeSolution`, which is not a default target; `lake exe check`
+builds it, with the executable `challenge_main` that calls both routines. -/
 
 @[default_target] lean_lib Challenge where
-  roots := #[`Challenge]
-  globs := #[.andSubmodules `Challenge]
+  -- Explicit modules, so that the setup files are not part of this library.
+  roots := #[`Challenge.Contract]
+  globs := #[.one `Challenge, .one `Challenge.Value, .one `Challenge.Round, .one `Challenge.Contract]
+
+lean_lib ChallengeSolution where
+  roots := #[`Challenge.RSqrt.Fast, `Challenge.Cbrt.Exact, `Challenge.Main]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-- An executable that calls both routines: the linked-image check runs on it. -/
+lean_exe challenge_main where
+  root := `Challenge.Main
+
+/-- `lake exe check`: the checker of example 3 (`Challenge/Check.lean`). -/
+lean_exe check where
+  root := `Challenge.Check
+
+/-- The relaxed contracts of the completed fixture in `tests/challenge/`. -/
+@[default_target] lean_lib ChallengeFixture where
+  srcDir := "tests/challenge"
+  roots := #[`ChallengeFixture]

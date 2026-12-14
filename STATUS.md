@@ -11,7 +11,7 @@ See [PLAN.md](PLAN.md) for the full description and acceptance criteria of each 
 | 4 | Example 2, release 0.1 | example 2 (SipHash-1-3, [`examples/SipHash`](examples/SipHash/README.md)) in review; release 0.1 not started |
 | 5 | Float ABI | in progress: Kraken pinned to `combined/asm-external` (#359, #360, #361 and the SSE scalar branch), with hardwarefloat through it; design note [docs/floats.md](docs/floats.md) (5a); the `float-v1` profile for `Float32` (5b: statement, subset, access rule and first return, certificate, non-vacuity, emitter, object, reader, image and replay checks; `fabs`, `fmin` and `fminOne` proved and image-checked, raw-NaN C harness) in review |
 | 6 | Float reals (Mathlib) | not started |
-| 7 | Example 3 | the contract definitions, in exact rational form ([`Challenge/`](Challenge/README.md)), in review; `Frugal` is a placeholder until milestone 5 |
+| 7 | Example 3 | in progress: the contract definitions, in exact rational form ([`Challenge/`](Challenge/README.md)), merged. In review: `Frugal` over the `float-v1` instructions; the setup files `Challenge/RSqrt/Fast.lean` and `Challenge/Cbrt/Exact.lean` (their expected failures checked by `tests/challenge/setup.sh`); the completed fixture against relaxed contracts (`tests/challenge/`); the checker `lake exe check`; the benchmark harness `Challenge/bench/`; and `evaluator/` (the benchmark protocol, the `cr_cbrtf` baseline, the exact oracle and `snapshot.sh`). The target placeholders in `Challenge/Cbrt/Exact.lean` are filled in from the baseline measured on the reference machine |
 | 8 | Lean objects | not started |
 | 9 | Ergonomics | not started |
 | 10 | Release 1.0 | not started |

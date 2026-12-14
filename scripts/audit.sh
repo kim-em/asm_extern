@@ -51,9 +51,16 @@ done
 REJECTION_FIXTURES=(
   tests/AsmExternalTests/Errors.lean
 )
-# The challenge setup files of example 3 (PLAN.md, milestone 7), distributed with `sorry`s for
-# the agent to fill in. There are none yet; milestone 7 lists them here.
+# The challenge setup files of example 3, distributed with `sorry`s for the agent to fill in
+# (tests/challenge/setup.sh checks that they fail with exactly the expected messages).
 CHALLENGE_SETUP_FILES=(
+  Challenge/RSqrt/Fast.lean
+  Challenge/Cbrt/Exact.lean
+)
+# The messages those setup files must fail with, which quote them.
+CHALLENGE_EXPECTED_MESSAGES=(
+  tests/challenge/Fast.expected
+  tests/challenge/Exact.expected
 )
 # The manual's agent-challenge chapter, whose prose names `sorry` (the Lean code it elaborates
 # builds with `warningAsError`, so a real `sorry` there fails the build), and the placeholder
@@ -88,7 +95,7 @@ if [ "$only" != "lean" ]; then
   echo "== audit: sources (sorry, native, override) in $root"
   allow=()
   for f in "${REJECTION_FIXTURES[@]}" ${CHALLENGE_SETUP_FILES[@]+"${CHALLENGE_SETUP_FILES[@]}"} \
-      "${MANUAL_FILES[@]}"; do
+      "${CHALLENGE_EXPECTED_MESSAGES[@]}" "${MANUAL_FILES[@]}"; do
     allow+=(--allow-sorry "$f")
   done
   if ! list_files | while read -r f; do
