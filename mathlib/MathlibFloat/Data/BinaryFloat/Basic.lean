@@ -38,6 +38,8 @@ This file reads the fields of an encoding and gives its real value.
 * `Float.Model.Format.absValue_strictMonoOn`: on encodings with a clear sign bit, `absValue` is
   strictly increasing, so the order of the finite ones is the order of their values (for the
   NaN encodings, `absValue` is meaningless).
+* `Float.Model.Format.absValue_mul_add`: the encodings of the multiples of the quantum of a
+  binade.
 * `Float.Model.Format.absValue_infEnc`: the value `absValue` gives to the encoding of `+∞` is
   `2 ^ (emax + 1)`, the value that the next binade would start with.
 
@@ -122,12 +124,37 @@ theorem trailingSig_lt (n : ℕ) : F.trailingSig n < 2 ^ F.mantissaBitsWithoutIm
 theorem sign_le_one (n : ℕ) : F.sign n ≤ 1 :=
   Nat.le_of_lt_succ (Nat.mod_lt _ (by norm_num))
 
+theorem mul_add_lt {e m : ℕ} (he : e < 2 ^ F.exponentBits)
+    (hm : m < 2 ^ F.mantissaBitsWithoutImplicit) :
+    e * 2 ^ F.mantissaBitsWithoutImplicit + m <
+      2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) := by
+  rw [pow_add]
+  nlinarith
+
+theorem trailingSig_mul_add (e : ℕ) {m : ℕ} (hm : m < 2 ^ F.mantissaBitsWithoutImplicit) :
+    F.trailingSig (e * 2 ^ F.mantissaBitsWithoutImplicit + m) = m := by
+  rw [trailingSig, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt hm]
+
+theorem biasedExp_mul_add {e m : ℕ} (he : e < 2 ^ F.exponentBits)
+    (hm : m < 2 ^ F.mantissaBitsWithoutImplicit) :
+    F.biasedExp (e * 2 ^ F.mantissaBitsWithoutImplicit + m) = e := by
+  rw [biasedExp, add_comm, Nat.add_mul_div_right _ _ (Nat.two_pow_pos _), Nat.div_eq_of_lt hm,
+    zero_add, Nat.mod_eq_of_lt he]
+
 /-- Below the sign bit, the biased exponent is the quotient by `2 ^ t`. -/
 theorem biasedExp_eq_div {n : ℕ}
     (hn : n < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit)) :
     F.biasedExp n = n / 2 ^ F.mantissaBitsWithoutImplicit := by
   refine Nat.mod_eq_of_lt (Nat.div_lt_of_lt_mul ?_)
   rwa [← pow_add, add_comm]
+
+/-- Every encoding is its biased exponent field times `2 ^ t` plus its trailing significand
+field, below the sign bit. -/
+theorem biasedExp_mul_add_trailingSig {n : ℕ}
+    (hn : n < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit)) :
+    F.biasedExp n * 2 ^ F.mantissaBitsWithoutImplicit + F.trailingSig n = n := by
+  rw [biasedExp_eq_div hn, trailingSig, mul_comm]
+  exact Nat.div_add_mod n _
 
 theorem sign_eq_zero {n : ℕ} (hn : n < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit)) :
     F.sign n = 0 := by
@@ -173,6 +200,17 @@ theorem toReal_of_sign_eq_zero {n : ℕ} (hf : F.IsFinite n) (hs : F.sign n = 0)
 theorem toReal_of_sign_eq_one {n : ℕ} (hf : F.IsFinite n) (hs : F.sign n = 1) :
     F.toReal n = -F.absValue n := by
   simp [toReal, hf, hs]
+
+/-- Setting the sign bit negates the value. -/
+theorem toReal_two_pow_add {n : ℕ}
+    (hn : n < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit)) :
+    F.toReal (2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) + n) = -F.toReal n := by
+  by_cases hf : F.IsFinite n
+  · rw [toReal_of_sign_eq_one (isFinite_two_pow_add.2 hf) (sign_two_pow_add hn),
+      absValue_two_pow_add, toReal_of_sign_eq_zero hf (sign_eq_zero hn)]
+  · have hf' : ¬ F.IsFinite (2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) + n) :=
+      fun h => hf (isFinite_two_pow_add.1 h)
+    simp [toReal, hf, hf']
 
 theorem abs_toReal {n : ℕ} (hf : F.IsFinite n) : |F.toReal n| = F.absValue n := by
   unfold toReal
@@ -271,6 +309,56 @@ theorem absValue_le_absValue_iff {m n : ℕ}
     F.absValue m ≤ F.absValue n ↔ m ≤ n :=
   absValue_strictMonoOn.le_iff_le hm hn
 
+/-- The encodings `j * 2 ^ t + m` with `m ≤ 2 ^ (t + 1)`, and `m ≥ 2 ^ t` unless `j = 0`, are
+the multiples `m` of the quantum `2 ^ (j + 1 - bias - t)`: those of the binade of biased
+exponent `j + 1`, its upper end, and for `j = 0` the subnormals. -/
+theorem absValue_mul_add {j m : ℕ} (hm : m ≤ 2 ^ (F.mantissaBitsWithoutImplicit + 1))
+    (hj : j = 0 ∨ 2 ^ F.mantissaBitsWithoutImplicit ≤ m)
+    (hn : j * 2 ^ F.mantissaBitsWithoutImplicit + m <
+      2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit)) :
+    F.absValue (j * 2 ^ F.mantissaBitsWithoutImplicit + m) =
+      m * 2 ^ ((j : ℤ) + 1 - F.exponentBias - F.mantissaBitsWithoutImplicit) := by
+  have hT := Nat.two_pow_pos F.mantissaBitsWithoutImplicit
+  have h2 : 2 ^ (F.mantissaBitsWithoutImplicit + 1) = 2 * 2 ^ F.mantissaBitsWithoutImplicit :=
+    by rw [pow_succ]; ring
+  have hb : ∀ {e' m' : ℕ}, m' < 2 ^ F.mantissaBitsWithoutImplicit →
+      e' * 2 ^ F.mantissaBitsWithoutImplicit + m' <
+        2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) →
+      F.biasedExp (e' * 2 ^ F.mantissaBitsWithoutImplicit + m') = e' ∧
+        F.trailingSig (e' * 2 ^ F.mantissaBitsWithoutImplicit + m') = m' := by
+    intro e' m' hm' hn'
+    refine ⟨?_, trailingSig_mul_add _ hm'⟩
+    rw [biasedExp_eq_div hn', add_comm, Nat.add_mul_div_right _ _ hT, Nat.div_eq_of_lt hm',
+      zero_add]
+  rcases Nat.lt_or_ge m (2 ^ F.mantissaBitsWithoutImplicit) with h | h
+  · rcases hj with rfl | hj
+    · obtain ⟨he, ht⟩ := hb h hn
+      rw [absValue, he, ht, ite_eq_left rfl]
+      push_cast
+      ring_nf
+    · omega
+  rcases Nat.lt_or_ge m (2 ^ (F.mantissaBitsWithoutImplicit + 1)) with h' | h'
+  · have e : j * 2 ^ F.mantissaBitsWithoutImplicit + m =
+        (j + 1) * 2 ^ F.mantissaBitsWithoutImplicit + (m - 2 ^ F.mantissaBitsWithoutImplicit) := by
+      rw [add_mul, one_mul]; omega
+    rw [e] at hn ⊢
+    obtain ⟨he, ht⟩ := hb (by omega) hn
+    rw [absValue, he, ht, ite_eq_right (by omega), Nat.cast_sub h]
+    push_cast
+    ring_nf
+  · have hm' : m = 2 ^ (F.mantissaBitsWithoutImplicit + 1) := le_antisymm hm h'
+    have e : j * 2 ^ F.mantissaBitsWithoutImplicit + m =
+        (j + 2) * 2 ^ F.mantissaBitsWithoutImplicit + 0 := by
+      rw [add_mul, hm', pow_succ]; ring
+    rw [e] at hn ⊢
+    obtain ⟨he, ht⟩ := hb hT hn
+    rw [absValue, he, ht, ite_eq_right (by omega), hm', pow_succ]
+    push_cast
+    rw [show ((j : ℤ) + 2 - F.exponentBias - F.mantissaBitsWithoutImplicit) =
+      ((j : ℤ) + 1 - F.exponentBias - F.mantissaBitsWithoutImplicit) + 1 by ring,
+      zpow_add_one₀ (by norm_num)]
+    ring
+
 /-! ### The encoding of `+∞` -/
 
 theorem infEnc_lt : F.infEnc < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) := by
@@ -307,6 +395,10 @@ theorem isFinite_iff_lt_infEnc {n : ℕ}
     rw [he] at h₁
     rw [mul_comm] at h
     omega
+
+theorem toReal_of_lt_infEnc {n : ℕ} (hn : n < F.infEnc) : F.toReal n = F.absValue n :=
+  toReal_of_sign_eq_zero ((isFinite_iff_lt_infEnc (hn.trans infEnc_lt)).2 hn)
+    (sign_eq_zero (hn.trans infEnc_lt))
 
 /-- The value of the encoding of `+∞`, read as if it were finite, is `2 ^ (emax + 1)`. -/
 theorem absValue_infEnc :

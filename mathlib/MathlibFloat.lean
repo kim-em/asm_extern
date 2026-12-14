@@ -9,3 +9,5 @@ public import MathlibFloat.Data.BinaryFloat.Basic
 public import MathlibFloat.Data.BinaryFloat.Round
 public import MathlibFloat.Data.Float32.Basic
 public import MathlibFloat.Data.Float32.Round
+public import MathlibFloat.Data.Float.Basic
+public import MathlibFloat.Data.Float.Round

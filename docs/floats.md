@@ -603,13 +603,60 @@ the `sd` instructions, `Int32.toFloat`/`Int64.toFloat` and the canonical NaN
 - `cvtss2sd`, `cvtsd2ss`: Lean's `Float32.toFloat` and `Float.toFloat32` are `opaque` in core
   (no model), so there is nothing to prove them equal to.
 - Fused multiply-add: not in `float-v1` (x86-64-v1 has no FMA), although `Float32.fma` has a model.
-- The connection to the real numbers of `MathlibFloat` (`Float32.toReal`,
-  `Real.toNearestFloat32`), for example `toReal (x + y) = toNearestFloat32 (toReal x + toReal y)`
-  for finite results that do not overflow. It needs hardwarefloat's rational rounding
-  (`Spec.round`) shown equal to `MathlibFloat`'s rounding of reals, in a package that depends on
-  both. That is the next step of this item.
 
 The `Float32.toInt32`, `Int32.toFloat32` and similar conversions are defined in core by their
 models but in a `public section` without `@[expose]`, so their bodies are not visible to an
 importing module; `FloatBridge/Float32.lean` and `Float64.lean` read them with
 `import all Init.Data.SInt.Float32` (resp. `Init.Data.SInt.Float`).
+
+### 13.1 Over the reals
+
+The package `floatreal/` (library `FloatReal`) states the operations of the table over `ℝ`, with
+`MathlibFloat`'s `Float32.toReal`, `Float32.IsFinite` and `Real.toNearestFloat32` (round to nearest,
+ties to even, overflowing to `±∞`), and their binary64 counterparts `Float.toReal`,
+`Float.IsFinite` and `Real.toNearestFloat`. It requires both `asm_external` (for the bridge and
+hardwarefloat) and `asm_external_mathlib` (for `MathlibFloat` and Mathlib); `asm_external` does not
+depend on Mathlib, and `MathlibFloat` depends on Mathlib only. Its declarations use no axiom beyond
+`propext`, `Classical.choice` and `Quot.sound` (`floatreal/scripts/Axioms.lean`, run in CI).
+
+**The rounding.** `AsmExternal.FloatReal.toNat_encode_round`: for every core format `F` with at
+least two trailing significand bits and every rational `q`, the encoding of hardwarefloat's
+`round (x86 F) .nearestEven q` is `Real.toNearest F (q : ℝ)`. Both are characterized as the
+nearest representable value, with ties to even and overflow at the same threshold
+(`X86Float.round_nearestEven_spec` and `Real.toNearestAbs_eq_of_forall`, the latter in
+`MathlibFloat`). The square root, which hardwarefloat computes by an integer square root at the
+quantum of the result's binade, is `Real.toNearest F (√x)` (`toNat_sqrtPos`). The generic
+statements for `Spec.add`, `Spec.sub`, `Spec.mul`, `Spec.div`, `Spec.sqrt`, `Spec.ofInt` and
+`Spec.toInt?` are in `FloatReal/Ops.lean`; `FloatReal/Float32.lean` and `Float64.lean` instantiate
+them for Lean's types (through the bridge of the table above) and for `X86Float.F32`/`F64`.
+
+**Reading the statements.** The theorems are in the namespace `AsmExternal.FloatReal`, with
+`x y : Float32` finite (`hx : x.IsFinite`, `hy : y.IsFinite`) and `r ↦ r.toNearestFloat32`
+written `rnd`. Each Lean statement `x + y = rnd (x.toReal + y.toReal)` is an equality of
+`Float32`s, so the result is `±∞` exactly when the exact value overflows, which
+`Real.toNearestFloat32_isFinite_iff` puts at `|r| < 2 ^ 128 - 2 ^ 103`. The hardware statements
+(namespace `F32`) take bit patterns `a b : BitVec 32` with `Format.binary32.IsFinite a.toNat`
+and give the result's bits, `F32.add a b = (rnd (toReal a + toReal b)).toBits.toBitVec`, where
+`toReal a` is `Format.binary32.toReal a.toNat`. The binary64 statements are the same with
+`Float`, `Real.toNearestFloat`, `F64`, the `sd` instructions, the threshold `2 ^ 1024 - 2 ^ 970`
+and the sign bit `0x8000000000000000`.
+
+| Instruction | Lean | Theorems (`Float32.*`, `F32.*`) | What is proved, for finite operands |
+|---|---|---|---|
+| `addss` | `x + y` | `add_eq_toNearestFloat32`, `toBits_add_of_eq_zero`, `toReal_add`, `isFinite_add_iff`, `F32.add_eq` | `x + y = rnd (x.toReal + y.toReal)` if the sum is not `0`; an exact zero sum is `-0` if both operands are `-0` and `+0` otherwise; `(x + y).toReal = (rnd (x.toReal + y.toReal)).toReal` always; finite iff the sum is below the threshold in absolute value |
+| `subss` | `x - y` | `sub_eq_toNearestFloat32`, `toBits_sub_of_eq_zero`, `toReal_sub`, `isFinite_sub_iff`, `F32.sub_eq` | the same with the difference; an exact zero difference is `-0` iff `x` is `-0` and `y` is `+0` |
+| `mulss` | `x * y` | `mul_eq_toNearestFloat32`, `toBits_mul_of_eq_zero`, `toReal_mul`, `isFinite_mul_iff`, `F32.mul_eq` | the same with the product; a zero product has the exclusive or of the sign bits |
+| `divss` | `x / y` | `div_eq_toNearestFloat32`, `toBits_div_of_eq_zero`, `toReal_div`, `isFinite_div_iff`, `toBits_div_zero`, `isNaN_div_zero`, `F32.div_eq` | for `y.toReal ≠ 0`: the same with the quotient, and `0 / y` has the exclusive or of the sign bits; for `y.toReal = 0`: `x / y` is `±∞` (exclusive or of the signs) if `x.toReal ≠ 0`, and a NaN if `x.toReal = 0` |
+| `sqrtss` | `x.sqrt` | `sqrt_eq_toNearestFloat32`, `sqrt_of_toReal_eq_zero`, `isNaN_sqrt_of_neg`, `toReal_sqrt`, `F32.sqrt_eq` | `x.sqrt = rnd (√x.toReal)` if `0 < x.toReal`; `x.sqrt = x` for `±0`; a NaN if `x.toReal < 0` |
+| `cvtsi2ss` (32-bit source) | `Int32.toFloat32` | `Int32.toFloat32_eq`, `F32.ofInt32_eq` | `n.toFloat32 = rnd n.toInt` |
+| `cvtsi2ss` (64-bit source) | `Int64.toFloat32` | `Int64.toFloat32_eq`, `F32.ofInt64_eq` | `n.toFloat32 = rnd n.toInt` |
+| `cvttss2si` (32-bit destination) | `Float32.toInt32` | `toInt_toInt32`, `toInt32_of_le`, `toInt32_of_le_neg` | for `-2 ^ 31 - 1 < x.toReal < 2 ^ 31`: `x.toInt32.toInt` is `⌈x.toReal⌉` if `x.toReal < 0` and `⌊x.toReal⌋` otherwise (truncation toward zero); `Int32.maxValue` from `2 ^ 31` up, `Int32.minValue` from `-2 ^ 31 - 1` down |
+| `cvttss2si` (64-bit destination) | `Float32.toInt64` | `toInt_toInt64`, `toInt64_of_le`, `toInt64_of_le_neg` | the same at 64 bits |
+
+For the hardware conversion to an integer, `Spec.toInt?` in terms of the real value is
+`toInt?_eq_some` and `toInt?_eq_none` (`FloatReal/Ops.lean`); with `F32.toInt32_ofBits` and
+`F32.toInt32_ofBits_of_none` of the table above they give `cvttss2si`'s result.
+
+What is not stated over the reals: the comparisons, `minss`/`maxss` and the NaN results, which the
+table above already states in Lean's terms (`<`, `≤`, `==`, `isNaN`) without rounding;
+`cvtss2sd`/`cvtsd2ss`, for which there is no Lean model.
