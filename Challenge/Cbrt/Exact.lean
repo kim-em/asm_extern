@@ -21,7 +21,7 @@ Rules:
   instruction bytes (immediates included), measured on the linked image, padding included.
 * `lake build Challenge.Cbrt.Exact` and `lake exe check` must succeed.
 
-Target: at most 3 ns per call in throughput and at most 15 ns per call in latency on an AMD EPYC
+Target: at most 3 ns per call in throughput and at most 14 ns per call in latency on an AMD EPYC
 (Zen 4), shared VM, measured with `Challenge/bench/run.sh`. For comparison, `cr_cbrtf` at CORE-MATH
 e47f6991 (gcc 11.5 -O3 -march=x86-64) measures 4.4 ns and 14.7 ns there. The same `cr_cbrtf` code
 ships as `cbrtf` in glibc 2.41 and later. -/

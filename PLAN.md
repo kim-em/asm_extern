@@ -545,7 +545,7 @@ the published setup files switch to the `toReal` form.
   input; here it must be proved.
 - **The target is stated in absolute numbers.** Before the runs, we measure `cr_cbrtf` under the
   benchmark protocol on the reference machine. The header comment then gives the goal as a
-  throughput and a latency in nanoseconds on that named CPU, set by us (3 ns and 15 ns), with
+  throughput and a latency in nanoseconds on that named CPU, set by us (3 ns and 14 ns), with
   the `cr_cbrtf` figures for comparison. The
   agent's snapshot has a benchmark harness that times *its own* routine under the same protocol,
   but no baseline code, source or object.
@@ -780,7 +780,7 @@ Decided:
   ≤ 0.00176 under `Frugal`: no square root, reciprocal or division instructions, no memory
   accesses, no calls, at most 16 instructions. `Exact` asks for a cube root correctly rounded on every
   `Float32`, meeting absolute throughput and latency targets on a reference machine (decided
-  2026-12-14: at most 3 ns and 15 ns per call, against 4.4 ns and 14.7 ns for CORE-MATH's
+  2026-12-14: at most 3 ns and 14 ns per call, against 4.4 ns and 14.7 ns for CORE-MATH's
   `cr_cbrtf`). Both proofs are analytic.
 - The runs use a snapshot with the agents' web tools disabled, and no time limit (decided
   2026-12-14, replacing a network-isolated container and a fixed budget). The agent gets a
