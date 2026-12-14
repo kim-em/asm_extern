@@ -20,8 +20,9 @@ pointing at `2^33` and an empty `ByteArray`'s footprint there (its eight `m_size
 precondition is satisfiable, and a proof of `ImplementsFloat` is about at least one execution.
 
 The run itself is `ImplementsFloat.eventually_obj`, for any object type with a value whose
-footprint at `2^33` is those eight bytes: the empty `ByteArray` and the empty `FloatArray`
-(`leanFloatArray_empty`) both are.
+footprint at `2^33` is a memory `O` at or above `2^33` (`ObjMemAbove`): for the empty
+`ByteArray` and the empty `FloatArray` (`leanFloatArray_empty`) the eight bytes above, for the
+empty `String` `emptyStringMem` (`m_size = 1`, `m_length = 0`, `leanString_empty`).
 -/
 
 open Kraken (WellFormedLayout)
@@ -46,10 +47,21 @@ theorem leanByteArray_empty : leanByteArray objAddr [] emptyObjMem := by
     have he : (Eq (∅ : Mem 64)) = emp := funext fun _ => propext ⟨fun h => h.symm, fun h => h.symm⟩
     rw [this, he, emp_sep]
 
-/-- The entry state, with `rdi = objAddr` and the object's footprint added. -/
-def objEntryState (p : Program) (d k : Nat) (ra : Int64) : MachineData :=
+/-- An object memory at or above `objAddr`, where `floatEntryState` has nothing. -/
+def ObjMemAbove (O : Mem 64) : Prop := ∀ a ∈ O, 2 ^ 33 ≤ a.toNat
+
+theorem emptyObjMem_above : ObjMemAbove emptyObjMem := by
+  intro a ha
+  simp only [emptyObjMem, objAddr, mem_At_iff, Int.toBytes_length] at ha
+  obtain ⟨i, hi, rfl⟩ := ha
+  bv_omega
+
+/-- The entry state, with `rdi = objAddr` and the object's footprint `O` added (by default that
+of an empty array). -/
+def objEntryState (p : Program) (d k : Nat) (ra : Int64) (O : Mem 64 := emptyObjMem) :
+    MachineData :=
   let t := floatEntryState p d k ra
-  { t with regs := { t.regs with rdi := .ofNat (2 ^ 33) }, dmem := t.dmem.union emptyObjMem }
+  { t with regs := { t.regs with rdi := .ofNat (2 ^ 33) }, dmem := t.dmem.union O }
 
 theorem floatEntryState_lt (p : Program) (hl : floatLayoutOk p = true) (d k : Nat)
     (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64) (a : BitVec 64)
@@ -70,14 +82,13 @@ theorem floatEntryState_lt (p : Program) (hl : floatLayoutOk p = true) (d k : Na
   · bv_omega
 
 theorem floatEntryState_disjoint (p : Program) (hl : floatLayoutOk p = true) (d k : Nat)
-    (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64) :
-    (floatEntryState p d k ra).dmem.inter emptyObjMem = ∅ := by
+    (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64) {O : Mem 64}
+    (hO : ObjMemAbove O) : (floatEntryState p d k ra).dmem.inter O = ∅ := by
   rw [eq_empty_iff_forall_not_mem]; intro a
   rw [inter_eq, mem_inter_iff]; rintro ⟨h1, h2⟩
   have := floatEntryState_lt p hl d k hd hk ra a h1
-  simp only [emptyObjMem, objAddr, mem_At_iff, Int.toBytes_length] at h2
-  obtain ⟨i, hi, rfl⟩ := h2
-  bv_omega
+  have := hO a h2
+  omega
 
 /-- A memory `m` satisfying `P`, with the disjoint memory `O` added, satisfies `P ⋆ Eq O`. -/
 theorem sep_union_of_disjoint {P : Mem 64 → Prop} {m O : Mem 64} (h : P m)
@@ -85,29 +96,31 @@ theorem sep_union_of_disjoint {P : Mem 64 → Prop} {m O : Mem 64} (h : P m)
   ⟨m, O, rfl, hd, h, rfl⟩
 
 theorem objCall_satisfiable (p : Program) (hl : floatLayoutOk p = true) (d k : Nat)
-    (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64) :
+    (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64) {O : Mem 64}
+    (hO : ObjMemAbove O) :
     SysV.Call d (@Consts p (mkFloatLayout p hl) ⋆
-      (StackArgs (List.replicate k 0) (objEntryState p d k ra).regs.rsp.toBitVec ⋆
-        Eq emptyObjMem)) ra (objEntryState p d k ra) := by
+      (StackArgs (List.replicate k 0) (objEntryState p d k ra O).regs.rsp.toBitVec ⋆
+        Eq O)) ra (objEntryState p d k ra O) := by
   have ht := floatCall_satisfiable p hl d k hd hk ra
   refine ⟨ht.1, ht.2.1, ?_⟩
-  have h := sep_union_of_disjoint ht.2.2 (floatEntryState_disjoint p hl d k hd hk ra)
+  have h := sep_union_of_disjoint ht.2.2 (floatEntryState_disjoint p hl d k hd hk ra hO)
   simp only [sep_emp, sep_assoc] at h
   exact h
 
 /-- The call precondition of a signature whose first argument is a borrowed object holds at
-`objEntryState`, with the frame `Eq emptyObjMem`, for an object type with a value `x0` whose
-footprint at `objAddr` is `emptyObjMem` (an empty array). -/
-theorem objCall_pre {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α)
-    (hx0 : SysVObj.At objAddr x0 emptyObjMem) (p : Program) (hl : floatLayoutOk p = true)
+`objEntryState`, with the frame `Eq O`, for an object type with a value `x0` whose footprint at
+`objAddr` is `O`. -/
+theorem objCall_pre {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α) {O : Mem 64}
+    (hx0 : SysVObj.At objAddr x0 O) (hO : ObjMemAbove O) (p : Program)
+    (hl : floatLayoutOk p = true)
     (d k : Nat) (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64)
     (hpre : ∀ a m, SysVFnF.Pre β a m) :
     SysV.Call d (@Consts p (mkFloatLayout p hl) ⋆
-      (StackArgs (List.replicate k 0) (objEntryState p d k ra).regs.rsp.toBitVec ⋆
-        WithPre (Eq emptyObjMem) (SysVFnF.Pre (α → β)
-          (entryArgs (objEntryState p d k ra) (List.replicate k 0))))) ra
-      (objEntryState p d k ra) := by
-  have ht := objCall_satisfiable p hl d k hd hk ra
+      (StackArgs (List.replicate k 0) (objEntryState p d k ra O).regs.rsp.toBitVec ⋆
+        WithPre (Eq O) (SysVFnF.Pre (α → β)
+          (entryArgs (objEntryState p d k ra O) (List.replicate k 0))))) ra
+      (objEntryState p d k ra O) := by
+  have ht := objCall_satisfiable p hl d k hd hk ra hO
   refine ⟨ht.1, ht.2.1, ?_⟩
   refine sep_mono (fun _ h => h) (fun _ h => sep_mono (fun _ h => h) (fun _ h => sep_mono
     (fun _ h => h) (fun _ h => sep_mono (fun _ h => h) (fun m hm => ⟨hm, ?_⟩) h) h) h) ht.2.2
@@ -117,7 +130,7 @@ theorem objCall_pre {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α)
 /-- A proof of `ImplementsFloat` for a signature whose first argument is a borrowed object gives
 an execution from `objEntryState`, in the layout `mkFloatLayout`. -/
 theorem ImplementsFloat.eventually_obj {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α)
-    (hx0 : SysVObj.At objAddr x0 emptyObjMem) {prog : Program}
+    {O : Mem 64} (hx0 : SysVObj.At objAddr x0 O) (hO : ObjMemAbove O) {prog : Program}
     {entry : Kraken.Label} {f : α → β} {d k : Nat} (h : ImplementsFloat prog entry f d k)
     (hl : floatLayoutOk prog = true) (ra : Int64)
     (hpre : ∀ a m, SysVFnF.Pre β a m := by intros; trivial) :
@@ -125,19 +138,47 @@ theorem ImplementsFloat.eventually_obj {α β : Type} [SysVObj α] [SysVFnF β] 
       Eventually (step1 (@Kraken.Program.toExecutable _ _ prog (mkFloatLayout prog hl).toLayout))
         (fun st => st.pc = ra ∧
           SysV.Ret d (@Consts prog (mkFloatLayout prog hl) ⋆ (StackArgs (List.replicate k 0)
-            (objEntryState prog d k ra).regs.rsp.toBitVec ⋆ Eq emptyObjMem)) ra
-            (objEntryState prog d k ra) st.data ∧
-          SysVFnF.Spec f (entryArgs (objEntryState prog d k ra) (List.replicate k 0)) st.data)
-        ⟨objEntryState prog d k ra,
+            (objEntryState prog d k ra O).regs.rsp.toBitVec ⋆ Eq O)) ra
+            (objEntryState prog d k ra O) st.data ∧
+          SysVFnF.Spec f (entryArgs (objEntryState prog d k ra O) (List.replicate k 0)) st.data)
+        ⟨objEntryState prog d k ra O,
           ((@Kraken.Program.toExecutable _ _ prog (mkFloatLayout prog hl).toLayout).labels.label?
             entry).get (@Kraken.label?_isSome_of_mem _ _ _ (mkFloatLayout prog hl).toLayout _ hm)⟩ := by
   obtain ⟨hd, hk, hm, hspec⟩ := h
   letI := mkFloatLayout prog hl
-  exact ⟨hm, hspec (Eq emptyObjMem) ra (List.replicate k 0) (by simp) _
-    (objCall_pre x0 hx0 prog hl d k hd hk ra hpre)⟩
+  exact ⟨hm, hspec (Eq O) ra (List.replicate k 0) (by simp) _
+    (objCall_pre x0 hx0 hO prog hl d k hd hk ra hpre)⟩
 
 theorem leanFloatArray_empty : leanFloatArray objAddr [] emptyObjMem :=
   ⟨⟨by decide, by decide, by decide⟩, leanByteArray_empty.2.1, [], rfl, leanByteArray_empty.2.2⟩
+
+/-- The footprint of the empty `String` at `objAddr`: `m_size = 1` (the NUL alone) at
+`objAddr + 8` and `m_length = 0` at `objAddr + 24`. -/
+def emptyStringMem : Mem 64 :=
+  ((Int.toBytes 8 1).At (objAddr + 8)).union ((Int.toBytes 8 0).At (objAddr + 24))
+
+theorem emptyStringMem_above : ObjMemAbove emptyStringMem := by
+  intro a ha
+  simp only [emptyStringMem, objAddr, union_eq, mem_union_iff, mem_At_iff,
+    Int.toBytes_length] at ha
+  rcases ha with ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩ <;> bv_omega
+
+theorem leanString_empty : leanString objAddr "" emptyStringMem := by
+  have hd :
+      ((Int.toBytes 8 1).At (objAddr + 8)).inter ((Int.toBytes 8 0).At (objAddr + 24)) = ∅ := by
+    rw [eq_empty_iff_forall_not_mem]; intro a
+    rw [inter_eq, mem_inter_iff]
+    simp only [objAddr, mem_At_iff, Int.toBytes_length]
+    rintro ⟨⟨i, hi, rfl⟩, ⟨j, hj, h⟩⟩
+    bv_omega
+  have h := sep_union_of_disjoint (P := Eq ((Int.toBytes 8 1).At (objAddr + 8))) rfl hd
+  refine ⟨⟨by decide, by decide, by decide⟩, ⟨_, h⟩,
+    ⟨Eq ((Int.toBytes 8 1).At (objAddr + 8)), ?_⟩, ⟨Eq emptyStringMem, ?_⟩⟩
+  · rw [sep_comm] at h; exact h
+  · have : ("".toByteArray.data.toList : List UInt8).At (objAddr + 32) = ∅ := by
+      simp [List.At]
+    have he : (Eq (∅ : Mem 64)) = emp := funext fun _ => propext ⟨fun h => h.symm, fun h => h.symm⟩
+    rw [this, he, emp_sep]
 
 /-- **Non-vacuity of the float statement with a borrowed `ByteArray`.** A proof of
 `ImplementsFloat` for a signature whose first argument is a borrowed `ByteArray` (and whose other
@@ -159,10 +200,11 @@ theorem ImplementsFloat.exists_run_byteArray {β : Type} [SysVFnF β] {prog : Pr
           SysV.Ret d (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ Eq O)) ra t st.data ∧
           SysVFnF.Spec f (entryArgs t sa) st.data)
         ⟨t, (prog.toExecutable.labels.label? entry).get (Kraken.label?_isSome_of_mem hm)⟩ := by
-  obtain ⟨hm, hev⟩ := ImplementsFloat.eventually_obj ByteArray.empty leanByteArray_empty h hl ra hpre
+  obtain ⟨hm, hev⟩ :=
+    ImplementsFloat.eventually_obj ByteArray.empty leanByteArray_empty emptyObjMem_above h hl ra hpre
   have hd := h.1
   have hk := h.2.1
   exact ⟨mkFloatLayout prog hl, hm, _, _, _, by simp, leanByteArray_empty,
-    objCall_satisfiable prog hl _ _ hd hk ra, hev⟩
+    objCall_satisfiable prog hl _ _ hd hk ra emptyObjMem_above, hev⟩
 
 end AsmExternal

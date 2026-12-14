@@ -2123,8 +2123,8 @@ generated C. `tests/AsmExternalTests/Errors.lean` has one rejection per refused 
 
 ### 10.2 Borrowed objects (milestone 8)
 
-A borrowed (`@&`) argument of a type of `Manifest.objectTypes` (today `ByteArray` and
-`FloatArray`) is a `lean_object*`, an INTEGER argument, in the float profile only. Owned object arguments and object
+A borrowed (`@&`) argument of a type of `Manifest.objectTypes` (today `ByteArray`,
+`FloatArray` and `String`) is a `lean_object*`, an INTEGER argument, in the float profile only. Owned object arguments and object
 results are refused. The model, the statement (`SysVFnF.Pre`, `WithPre`), the manifest's kind
 `object` (version 3), the lowering and prototype checks and the fixtures are in
 `docs/objects.md`.
@@ -2453,7 +2453,8 @@ The rows of PLAN.md's table that milestone 1 makes true, and the rows it adds or
 | No other code of the image writes the routine's bytes, or the relocations and pointers that reach `S`, at run time | §1. The image's own code is trusted not to patch it (any FFI or linked C could, for example with `mprotect`); inline extern patterns cannot add such code (§8.3) |
 | The stack budget `d ≤ 128` lies in the red zone | B4a, B4b. Since milestone 8a, `float-v1` routines store into the reservation and reload what they stored, so these also cover that its contents survive between the routine's own instructions (no signal handler or other code of the thread writes there; `docs/stack.md` §5) |
 | Stack arguments are where the psABI puts them (milestone 8a) | **new.** B16: the arguments beyond the registers of their class are in the eightbytes above the return slot, in argument order. The count `k` is checked against the signature by the attribute and the reader; the placement is checked from C and from Lean by the fixtures (`docs/stack.md` §5, §8) |
-| The layout of borrowed objects (milestone 8) | **new.** The offsets and field types of `lean.h`'s `lean_sarray_object` for `ByteArray` and `FloatArray`, and for `FloatArray` that `double` is binary64 stored little-endian (`docs/objects.md` §2), asserted against the toolchain's `lean.h` by `tests/abi`; the runtime's objects (each allocation path, the compacted form) are compared with the model by `tests/objects`, `lake test` and the FNV-1a demo |
+| The layout of borrowed objects (milestone 8) | **new.** The offsets and field types of `lean.h`'s `lean_sarray_object` for `ByteArray` and `FloatArray` and of `lean_string_object` for `String`, and for `FloatArray` that `double` is binary64 stored little-endian (`docs/objects.md` §2), asserted against the toolchain's `lean.h` by `tests/abi`; the runtime's objects (each allocation path, the compacted form) are compared with the model by `tests/objects`, `lake test` and the FNV-1a demo |
+| The `String` invariant (milestone 8) | **new.** A `String` object holds well-formed UTF-8, with `m_size` its number of bytes plus one and `m_length` its number of characters (`docs/objects.md` §3, §9). Lean's runtime keeps it and Lean's code relies on it; `tests/objects` and `lake test` check it for the runtime's constructors, for strings built by Lean code and for compacted strings |
 | A borrowed object is live, 8-byte aligned, and its footprint does not change during the call (milestone 8) | **new.** The precondition describes the footprint (`m_size` and the data, not the header) as part of the caller's memory at entry, and the postcondition requires it unchanged (`docs/objects.md` §9). The header's `m_rc` may change, and is never read: `CertifiedFloat.firstReturn_frame` proves that a run in any larger memory reads only what the run in the footprint reads (`docs/objects.md` §4) |
 | The supported CPU profile | x86-64-v1, the matrix of §6.2 |
 

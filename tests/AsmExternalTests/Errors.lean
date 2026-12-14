@@ -46,7 +46,7 @@ def incNat_prototype (x : Nat) : Nat := x + 1
 /--
 error: asm_extern: unsupported type for argument `x`
   Nat
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray` and `@& FloatArray` arguments (with `ImplementsFloat`).
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray` and `@& String` arguments (with `ImplementsFloat`).
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def incNat := incNat_prototype
@@ -129,7 +129,7 @@ def option_prototype (x : Option UInt64) : UInt64 := x.getD 0
 /--
 error: asm_extern: unsupported type for argument `x`
   Option UInt64
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray` and `@& FloatArray` arguments (with `ImplementsFloat`).
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray` and `@& String` arguments (with `ImplementsFloat`).
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def option := option_prototype
@@ -142,7 +142,7 @@ def pair_prototype (p : Pair) : UInt64 := p.a + p.b
 /--
 error: asm_extern: unsupported type for argument `p`
   Pair
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray` and `@& FloatArray` arguments (with `ImplementsFloat`).
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray` and `@& String` arguments (with `ImplementsFloat`).
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def pair := pair_prototype

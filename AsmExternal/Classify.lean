@@ -28,8 +28,8 @@ and for the result, how Lean's C backend passes it:
   passed as that field, which must itself be classified, and not be `Float32` or `Float`;
 * a `Prop` argument: erased, with no C parameter;
 * a borrowed (`@&`) argument of an object type of `Manifest.objectTypes` (`ByteArray`,
-  `FloatArray`), passed as a `lean_object*` (`docs/objects.md`). An owned one is refused, and so is an object result: both
-  need the runtime (`lean_dec`, an allocator).
+  `FloatArray`, `String`), passed as a `lean_object*` (`docs/objects.md`). An owned one is
+  refused, and so is an object result: both need the runtime (`lean_dec`, an allocator).
 
 It builds the canonical type and instance of each (`Manifest.Canon`): the scalar's constant and
 instance; `SysVScalar.enum E w E.ctorIdx`; `SysVScalar.ofField proj` with the field's canonical
@@ -55,8 +55,8 @@ open Manifest
 def supported : String :=
   "UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, \
   enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, \
-  Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray` and `@& FloatArray` \
-  arguments (with `ImplementsFloat`)"
+  Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray` and \
+  `@& String` arguments (with `ImplementsFloat`)"
 
 /-- A classified declaration type: the expected signature, the binder names, and the canonical
 entries (with earlier parameters as loose bound variables). -/

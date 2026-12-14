@@ -53,19 +53,45 @@ def randomFloats (n : Nat) (x : UInt64) : FloatArray := Id.run do
     a := a.push (Float.ofBits x)
   return a
 
-/-- Writes `as` to `path` with Lean's compactor (`saveModuleData`, as for `.olean` files), reads
-it back (`readModuleData`) and returns the arrays as they lie in the compacted region, and whether
-the region is a memory mapping of the file. The region is never freed. -/
-unsafe def compacted (path : System.FilePath) (as : Array FloatArray) :
-    IO (Array FloatArray × Bool) := do
+/-- Writes `fs` and `ss` to `path` with Lean's compactor (`saveModuleData`, as for `.olean`
+files), reads them back (`readModuleData`) and returns the objects as they lie in the compacted
+region, and whether the region is a memory mapping of the file. The region is never freed. One
+region holds both: a second region read by the same process was read into memory rather than
+mapped. -/
+unsafe def compacted (path : System.FilePath) (fs : Array FloatArray) (ss : Array String) :
+    IO (Array FloatArray × Array String × Bool) := do
   let entries : Array (Lean.Name × Array Lean.EnvExtensionEntry) :=
-    #[(`floats, as.map unsafeCast)]
+    #[(`floats, fs.map unsafeCast), (`strings, ss.map unsafeCast)]
   Lean.saveModuleData path `AsmExternalTests.compacted
     { isModule := false, imports := #[], constNames := #[], constants := #[],
       extraConstNames := #[], entries }
   let (d, region) ← Lean.readModuleData path
-  let some (_, es) := d.entries[0]? | throw (IO.userError "compacted: no entries")
-  return (es.map unsafeCast, region.isMemoryMapped)
+  let #[(_, fs'), (_, ss')] := d.entries | throw (IO.userError "compacted: unexpected entries")
+  return (fs'.map unsafeCast, ss'.map unsafeCast, region.isMemoryMapped)
+
+/-- A string of `n` pseudo-random characters of one to four bytes, built with `String.push`. -/
+def randomString (n : Nat) (x : UInt64) : String := Id.run do
+  let mut s := ""
+  let mut x := x
+  for _ in [0:n] do
+    x := x ^^^ (x <<< 13)
+    x := x ^^^ (x >>> 7)
+    x := x ^^^ (x <<< 17)
+    let c : UInt64 := match x % 4 with
+      | 0 => (x >>> 8) % 0x80
+      | 1 => (0x80 : UInt64) + (x >>> 8) % 0x780
+      | 2 => (0xe000 : UInt64) + (x >>> 8) % 0x2000
+      | _ => (0x10000 : UInt64) + (x >>> 8) % 0x100000
+    s := s.push (Char.ofNat c.toNat)
+  return s
+
+/-- The three `String` routines against Lean: `byteSize` is `utf8ByteSize`, and `length64` (the
+`m_length` field) and `leadBytes` (counted from the bytes) are both the number of characters,
+here `s.toList.length`, which decodes the bytes. -/
+def stringOk (s : String) : Bool :=
+  Objects.byteSize s == s.utf8ByteSize.toUInt64 &&
+    Objects.length64 s == s.toList.length.toUInt64 &&
+    Objects.leadBytes s == s.toList.length.toUInt64
 
 unsafe def main : IO UInt32 := do
   let failures ← IO.mkRef 0
@@ -206,19 +232,42 @@ unsafe def main : IO UInt32 := do
   let nans : FloatArray := ⟨#[z / z, z / z, -(z / z), 1.0]⟩
   check "xorBits of computed NaNs" (Objects.xorBits nans) (Objects.xorBits_prototype nans)
   check "xorBits #[0/0]" (Objects.xorBits ⟨#[z / z]⟩) 0x7ff8000000000000
-  let originals := #[⟨#[]⟩, randomFloats 1 11, randomFloats 100 12, randomFloats 509 13,
+  -- (The arrays in a compacted region are checked with the strings below.)
+  -- Borrowed `String`s: literals (whose `m_length` the compiler computes), strings built by
+  -- `push`, `++`, `intercalate`, `map`, `replace`, `fromUTF8?` and `ofList`, objects on both
+  -- sides of the small-object limit, and strings in a compacted region.
+  let literals := ["", "a", "é", "€", "𝔸", "L∃∀N", "a\x00b", "\x00", "日本語のテキスト",
+    "\uE000\u07FF\u0800\uFFFF𐀀"]
+  for s in literals do
+    check s!"String routines on the literal {repr s}" (stringOk s) true
+  check "byteSize \"L∃∀N\"" (Objects.byteSize "L∃∀N") 8
+  check "length64 \"L∃∀N\"" (Objects.length64 "L∃∀N") 4
+  check "leadBytes \"L∃∀N\"" (Objects.leadBytes "L∃∀N") 4
+  let lengths := List.range 300 ++ [1000, 1020, 1030, 4000, 4100, 100000]
+  let built := lengths.map fun n => randomString n (n.toUInt64 + 3)
+  let derived := built.flatMap fun s =>
+    [s ++ s, " ".intercalate [s, "x", s], s.map Char.toUpper, s.replace "a" "日本",
+      (String.fromUTF8? s.toUTF8).getD "?", String.ofList s.toList.reverse]
+  let bad := (built ++ derived).filter (!stringOk ·)
+  check s!"String routines on {built.length + derived.length} built strings" bad.length 0
+  -- A compacted region with `FloatArray`s and `String`s.
+  let floatOriginals := #[⟨#[]⟩, randomFloats 1 11, randomFloats 100 12, randomFloats 509 13,
     randomFloats 510 14, randomFloats 100000 15]
+  let stringOriginals := (literals ++ built.take 40 ++ [randomString 100000 9]).toArray
   let (h, path) ← IO.FS.createTempFile
   h.truncate
-  let (cs, mapped) ← compacted path originals
+  let (cfs, css, mapped) ← compacted path floatOriginals stringOriginals
   IO.FS.removeFile path
   IO.println s!"compacted region: \
     {if mapped then "a read-only mapping of the file" else "read into memory"}"
-  check "compacted arrays" cs.size originals.size
-  for (c, o) in cs.zip originals do
+  check "compacted arrays" cfs.size floatOriginals.size
+  for (c, o) in cfs.zip floatOriginals do
     check s!"xorBits of a compacted {o.size}-element array"
       (Objects.xorBits c == Objects.xorBits_prototype o &&
         c.data.map Float.toBits == o.data.map Float.toBits) true
+  check "compacted strings" css.size stringOriginals.size
+  check "String routines on the compacted strings"
+    ((css.zip stringOriginals).all fun (c, o) => stringOk c && c == o) true
   let n ← failures.get
   if n == 0 then
     IO.println "all checks passed"

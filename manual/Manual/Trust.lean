@@ -184,11 +184,17 @@ The guarantee rests on the following trusted components and assumptions (§14):
   * It decides which Lean calls of `foo` become calls of the assembly.
 *
   * Lean's C ABI for the supported types
-  * It maps arguments and results to registers, and a borrowed `ByteArray` or `FloatArray` to a
-    pointer to an object laid out as in `lean.h`: its size at offset 8 and its elements from
-    offset 24 (for a `FloatArray`, binary64 values stored little-endian). The offsets
+  * It maps arguments and results to registers, and a borrowed `ByteArray`, `FloatArray` or
+    `String` to a pointer to an object laid out as in `lean.h`: its size at offset 8 and its
+    elements from offset 24 (for a `FloatArray`, binary64 values stored little-endian; for a
+    `String`, the number of characters at offset 24 and the bytes from offset 32). The offsets
     are asserted against the toolchain's `lean.h`, and the runtime's objects are compared with the
     model by fixtures.
+*
+  * A `String` object holds well-formed UTF-8, and its stored lengths are right
+  * Lean's runtime keeps this invariant and Lean's own code relies on it (`String.length` reads
+    the stored number of characters). The fixtures check it for the runtime's constructors, for
+    strings built by Lean code and for compacted strings.
 *
   * A borrowed object is live and unchanged during the call
   * The call precondition describes the object's size field and bytes, not its header, as part
