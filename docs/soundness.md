@@ -2072,6 +2072,15 @@ in `Type 1`); structures over `Float32` or `Float`; a declaration whose only arg
 (its C function has no parameters, so it is nullary for §10's arity rule); and every other type,
 which Lean passes as an object.
 
+Two names in the canonical instances come from metadata that a user can change, and both are
+checked rather than trusted. `E.ctorIdx` can be written by hand when `genCtorIdx` is off, so
+`checkCtorIdx` requires it to have type `E → Nat` and to be definitionally the compiler's index
+(`ConstructorVal.cidx`) on each constructor, applied to proofs of its fields. Since every value of
+`E` is a constructor, this fixes the function. The projection named by the structure's metadata can
+be registered as any function, so `checkProjFn` requires its value to be `fun ps s => s.i`
+(`Expr.proj` of the field the compiler passes). `tests/AsmExternalTests/Errors.lean` has one
+rejected case of each.
+
 **Manifest.** Version 2. Each parameter and the result records its `kind` (`scalar`, `enum`,
 `struct`, `erased`), the name of the enumeration or structure type, the scalar row it is passed
 as (`lean`) and its C type (`""` for an erased parameter). The expected C prototype omits erased
@@ -2414,8 +2423,8 @@ The rows of PLAN.md's table that milestone 1 makes true, and the rows it adds or
 | Our own checkers | the attribute, `Freeze.lean`'s `unreifyProgram`, the facet, `asm_extern_read` (its certificate-type reconstruction, axiom walk and decoding), `asm_extern_objcheck`, `asm_extern_imagecheck` (including the checked link invocation and caller-object recompilation of §3.4), `asm_extern_replay`. The subset check is *not* in this row: it is kernel-checked, and its meaning is tied to Kraken by §7's lemmas |
 | LLVM's decoder and the ISA documentation agree with hardware for the admitted rows | the per-row citations of §6.2 |
 | A native transfer to `S` meets `SysV.Call` | B1–B13 of §3.3, within the supported configuration of §3.4 |
-| A single-field structure is passed as its field (milestone 5c, §10.1) | **new.** Lean's C backend passes a structure with one relevant field as that field (`toImpureType`'s trivial-structure rule). Covers `Int8`–`Int64` (as their unsigned bits), `ISize`, `Char`, `Subtype` and user structures. The reader's final-signature check confirms the C type for each routine; the value is checked by the fixtures, from Lean and from C |
-| An enumeration is passed as its constructor index (milestone 5c, §10.1) | **new.** Lean's C backend represents a value of an enumeration as its constructor's index (`ctorIdx`), in the C type of `impureTypeForEnum`. The C type is checked as above; the index by the fixtures, on every constructor |
+| A single-field structure is passed as its field (milestone 5c, §10.1) | **new.** Lean's C backend passes a structure with one relevant field as that field (`toImpureType`'s trivial-structure rule). Covers `Int8`–`Int64` (as their unsigned bits), `ISize`, `Char`, `Subtype` and user structures. The reader's final-signature check confirms the C type for each routine; that the instance's projection is the field's `Expr.proj` by `checkProjFn` (§10.1); the value is checked by the fixtures, from Lean and from C |
+| An enumeration is passed as its constructor index (milestone 5c, §10.1) | **new.** Lean's C backend represents a value of an enumeration as its constructor's index (`ctorIdx`), in the C type of `impureTypeForEnum`. The C type is checked as above; that `ctorIdx` is the compiler's index (`cidx`) by `checkCtorIdx` (§10.1); the index in the register by the fixtures, on every constructor |
 | A `Prop` argument is erased (milestone 5c, §10.1) | **new.** No C parameter is passed for it. The guarantee is about calls whose arguments satisfy it; compiled code obtains such a call only with a proof (code that uses `sorry`, an axiom or `unsafe` can call with a false one, and then the result is not specified). The routine returns from every entry state, so a violated precondition cannot make it fault |
 | No other code of the image writes the routine's bytes, or the relocations and pointers that reach `S`, at run time | §1. The image's own code is trusted not to patch it (any FFI or linked C could, for example with `mprotect`); inline extern patterns cannot add such code (§8.3) |
 | The stack budget `d ≤ 128` lies in the red zone | B4a, B4b |
