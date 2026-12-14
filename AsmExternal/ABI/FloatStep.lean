@@ -6,6 +6,7 @@ Authors: Kim Morrison
 module
 
 public import AsmExternal.ABI.Float
+public import AsmExternal.Access.Float.Defs
 public import Kraken.X64.Sep
 public import Kraken.Tactics
 
@@ -18,6 +19,11 @@ definitions it needs to its unfolding set, and proves the lemmas a proof uses at
 * `movScalar_rip_load`: `movss L(%rip), %xmm` reads the four bytes at `L` from a separation-logic
   premise. It is applied with `rw` where `kstep` stops (`MachineData.movScalar` is deliberately
   not unfolded by `kstep`, so that the load stays in this form).
+* `load_consts`: a load at any address `addr` whose offset from the start of the constants leaves
+  room for the access reads the constants at that offset. Its one side condition,
+  `(addr - base).toNat + n ≤ length`, is the bounds obligation of an indexed load
+  (`docs/floats.md` §6.2): arithmetic on the registers that form the address.
+* `consts_eq`: the routine's constants as one `List.At`, for a separation-logic premise.
 * `get512_set512_self`, `get512_set512_ne`, `low_replaceLow`: the low 32 bits of an xmm
   register after a scalar write.
 -/
@@ -83,5 +89,65 @@ theorem movScalar_rip_load {_ : Labels} (s : MachineData) (d : AvxReg .W128) (l 
   simp only [MachineData.movScalar, RegOrMem.interp]
   subst hm
   rw [rip_addr, load_sep s _ .W32 _ bs R h_mem h_len]
+
+/-- `Consts p` is the data bytes at the address of the first data directive. -/
+theorem consts_eq (p : Program) [Kraken.WellFormedLayout p] :
+    Consts p = Eq ((dataBytes p).At (p.toExecutable.addrOf (dataIdx p)).toBitVec) := by
+  funext m
+  exact propext eq_comm
+
+/-- **A load from the constants at a computed address.** If memory holds the bytes `bs` at
+`base`, a `w`-byte load at `addr` with `(addr - base).toNat + w.bytes ≤ bs.length` (the bounds
+obligation) issues one read of `w` bytes at `addr` and continues with the bytes of `bs` at that
+offset. -/
+theorem load_consts (s : MachineData) (addr base : BitVec 64) (w : Width)
+    (ret : w.type → MachineData → Effects) (bs : List UInt8) (R : DataMem → Prop)
+    (m : DataMem) (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (hm : s.dmem = m)
+    (h_len : bs.length ≤ 2 ^ 64) (h_in : (addr - base).toNat + w.bytes ≤ bs.length) :
+    MachineData.load s addr w ret =
+      require_access require_read_access addr (UInt64.ofNat w.bytes) (fun _ =>
+        ret (.ofInt w.bits (Int.ofBytes ((bs.drop (addr - base).toNat).take w.bytes))) s) := by
+  subst hm
+  obtain ⟨R', hR'⟩ := FloatProfile.hasConsts_sub ⟨R, h_mem⟩ h_len _ _ h_in
+  have ha : base + BitVec.ofNat 64 (addr - base).toNat = addr := by
+    rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, BitVec.add_comm, BitVec.sub_add_cancel]
+  rw [ha] at hR'
+  exact load_sep s addr w ret _ R' hR' (by simp only [List.length_take, List.length_drop]; omega)
+
+/-- `movss`/`movsd` from memory, as the load it performs. -/
+theorem movScalar_mem {_ : Labels} (s : MachineData) (n : Width) (d : AvxReg .W128)
+    (a : AddrExpr) (p : Std.Rco Int64) (next : MachineData → Effects) :
+    @MachineData.movScalar _ ⟨.W64⟩ s n (.avx d) (.mem a) p next =
+      s.load (((@AddrExpr.interp _ ⟨.W64⟩ a s.regs p)).zeroExtend 64) n
+        (fun v s => next (s.setAvxLegacyReg d (v.zeroExtend _))) := rfl
+
+/-- The address `disp(%base,%index,scale)` at 64-bit addressing. -/
+theorem addr_base_index {_ : Labels} (regs : Reg64s) (b i : Reg64) (sc : Width) (d : Int64)
+    (p : Std.Rco Int64) :
+    ((@AddrExpr.interp _ ⟨.W64⟩ ⟨some (.reg b), some ⟨i, sc⟩, .int64 d⟩ regs p).zeroExtend 64 :
+      BitVec 64) = regs.get64 b + regs.get64 i * BitVec.ofNat 64 sc.bytes + d.toBitVec := by
+  simp only [AddrExpr.interp, ConstExpr.interp!, BitVec.toAddressSize, BitVec.signed, Width.bits,
+    BitVec.setWidth_eq]
+  rw [BitVec.ofInt_add, BitVec.ofInt_add, BitVec.ofInt_mul, BitVec.ofInt_toInt,
+    BitVec.ofInt_toInt, ← Int64.toInt_toBitVec, BitVec.ofInt_toInt]
+  simp [BitVec.take]
+
+/-- The address `disp(%base)` at 64-bit addressing. -/
+theorem addr_base {_ : Labels} (regs : Reg64s) (b : Reg64) (d : Int64) (p : Std.Rco Int64) :
+    ((@AddrExpr.interp _ ⟨.W64⟩ ⟨some (.reg b), none, .int64 d⟩ regs p).zeroExtend 64 :
+      BitVec 64) = regs.get64 b + d.toBitVec := by
+  simp only [AddrExpr.interp, ConstExpr.interp!, BitVec.toAddressSize, BitVec.signed, Width.bits,
+    BitVec.setWidth_eq]
+  rw [BitVec.ofInt_add, BitVec.ofInt_add, BitVec.ofInt_toInt, ← Int64.toInt_toBitVec,
+    BitVec.ofInt_toInt]
+  simp [BitVec.take]
+
+/-- The value `lea L(%rip), %reg` writes, as Kraken's `kstep` leaves it: the address of `L`. -/
+theorem lea_rip (a l : Int64) :
+    BitVec.setWidth 64 (BitVec.ofInt 64 a.toInt + BitVec.ofInt 64 0 + BitVec.ofInt 64 (l - a).toInt) =
+      l.toBitVec := by
+  simp only [← Int64.toInt_toBitVec, BitVec.ofInt_toInt, Int64.toBitVec_sub, BitVec.setWidth_eq]
+  simp only [BitVec.ofInt_ofNat, BitVec.add_zero]
+  rw [BitVec.add_comm, BitVec.sub_add_cancel]
 
 end AsmExternal.FloatStep
