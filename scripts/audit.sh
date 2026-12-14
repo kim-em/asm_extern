@@ -62,9 +62,9 @@ CHALLENGE_EXPECTED_MESSAGES=(
   tests/challenge/Fast.expected
   tests/challenge/Exact.expected
 )
-# Drafts of the setup files with the contracts over the reals (milestone 6), kept under `docs/`
-# until the switch; nothing builds them.
-CHALLENGE_DRAFT_SETUP_FILES=(
+# The setup files of the form of the contracts not in use (`Challenge.Check.form`), kept under
+# `docs/` for comparison; nothing builds them (tests/challenge/other-form.sh checks them).
+CHALLENGE_OTHER_FORM_SETUP_FILES=(
   docs/example3-real/RSqrt/Fast.lean
   docs/example3-real/Cbrt/Exact.lean
 )
@@ -99,7 +99,7 @@ if [ "$only" != "lean" ]; then
   echo "== audit: sources (sorry, native, override) in $root"
   allow=()
   for f in "${REJECTION_FIXTURES[@]}" ${CHALLENGE_SETUP_FILES[@]+"${CHALLENGE_SETUP_FILES[@]}"} \
-      "${CHALLENGE_DRAFT_SETUP_FILES[@]}" "${CHALLENGE_EXPECTED_MESSAGES[@]}" "${MANUAL_FILES[@]}"; do
+      "${CHALLENGE_OTHER_FORM_SETUP_FILES[@]}" "${CHALLENGE_EXPECTED_MESSAGES[@]}" "${MANUAL_FILES[@]}"; do
     allow+=(--allow-sorry "$f")
   done
   if ! list_files | while read -r f; do

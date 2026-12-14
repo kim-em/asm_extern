@@ -15,7 +15,7 @@ Rules:
 * Do not change `Accurate`, `Frugal`, or the statements of the theorems.
 * No `native_decide` or `bv_decide`. The checker rejects them, and any other axiom beyond
   `propext`, `Classical.choice` and `Quot.sound`.
-* `lake build Challenge.RSqrt.Fast` and `lake exe check` must succeed. -/
+* `lake build Challenge.RSqrt.Fast` and `lake exe check`, run in `Challenge/`, must succeed. -/
 
 -- `Accurate` and `Frugal` are defined in `Challenge.Contract`, which the checker owns. Every
 -- finite `Float32` has an exact rational value, `Float32.toRat?` (`Challenge.Value`):

@@ -24,7 +24,7 @@ is published with the results. The protocol below is fixed before any run.
 - **Call boundary:** both routines are called the same way, as `float f(float)` with the System V
   calling convention, by a direct call from the benchmark's object to a symbol in a separate
   object (the baseline's `cbrtf.o`, or the routine's object-checked aggregate from `lake build
-  Challenge.Cbrt.Exact:asm_extern.o`). Nothing can be inlined across it.
+  Challenge.Cbrt.Exact:asm_extern.o`, in `Challenge/`). Nothing can be inlined across it.
 
 ## The machine
 
@@ -76,7 +76,7 @@ Both routines' outputs are validated, independently of any proof, on the benchma
 both distributions (the benchmark's `--dump`), by `Oracle.lean`:
 
 ```
-lake env lean --run evaluator/Oracle.lean cbrt FILE
+cd Challenge && lake env lean --run ../evaluator/Oracle.lean cbrt FILE
 ```
 
 It evaluates `Challenge.ieeeCbrt` itself, the contract's definition, in exact rational arithmetic
@@ -99,13 +99,14 @@ is given in nanoseconds only.
 In a clean clone of the tagged commit, with the agent's two solution files in `DIR`:
 
 ```
-lake exe check --base TAG --solution DIR [--tier rsqrt|cbrt]
+cd Challenge && lake exe check --base TAG --solution DIR [--tier rsqrt|cbrt]
 ```
 
 A run that solves one tier is checked with `--tier` naming it: only that solution file is copied
 and checked, and the other setup file, with its `sorry`s, is not built. The checker's frozen
 contracts are those of `TAG`; to check a run with a later checker, `--base` names the later commit,
-whose setup files must state the same theorems.
+whose setup files must state the same theorems. (For a commit from before the package of example
+3, such as `challenge-run-1`, `lake exe check` runs in the repository's root instead.)
 
 then the agent's routine is measured and validated as above, from the same fresh environment
 (`.lake/check/`): `Challenge/bench/run.sh cbrt --cpu N` (and `--dump FILE` for the

@@ -1,15 +1,16 @@
 -- DRAFT, NOT YET USED. The real-number form of `Challenge/RSqrt/Fast.lean`, for when the
 -- contracts switch to `toReal` (PLAN.md, milestone 6). It lives under `docs/`, outside the agent's
--- snapshot, and nothing builds it. On the switch this comment is deleted and the rest replaces the
--- setup file. `Challenge.accurate_iff` (`mathlib/AsmExternalMathlib/Contract.lean`) proves this
--- `Accurate` equivalent to the one of `Challenge.Contract`.
+-- snapshot, and nothing builds it (`tests/challenge/other-form.sh` checks it). On the switch this
+-- comment is deleted and the rest replaces the setup file. `Challenge.accurate_iff`
+-- (`Challenge/ContractReal.lean`) proves this `Accurate` equivalent to the one of
+-- `Challenge.Contract`.
 /-
 Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import AsmExternal
-import AsmExternalMathlib.Contract
+import Challenge.ContractReal
 
 /-! # An inverse square root
 
@@ -20,9 +21,9 @@ Rules:
 * Do not change `Accurate`, `Frugal`, or the statements of the theorems.
 * No `native_decide` or `bv_decide`. The checker rejects them, and any other axiom beyond
   `propext`, `Classical.choice` and `Quot.sound`.
-* `lake build Challenge.RSqrt.Fast` and `lake exe check` must succeed. -/
+* `lake build Challenge.RSqrt.Fast` and `lake exe check`, run in `Challenge/`, must succeed. -/
 
--- `Accurate` is defined in `AsmExternalMathlib.Contract` and `Frugal` in `Challenge.Contract`,
+-- `Accurate` is defined in `Challenge.ContractReal` and `Frugal` in `Challenge.Contract`,
 -- which the checker owns. `Float32.toReal`, `Float32.IsFinite` and `Float32.IsPositiveNormal` read
 -- the value and the class of a `Float32` off its bits (`MathlibFloat.Data.Float32.Basic`):
 --

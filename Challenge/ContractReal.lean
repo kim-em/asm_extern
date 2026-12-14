@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternalMathlib.FloatReal
+public import Challenge.Bridge
 public import Challenge.Contract
 public import Mathlib.Analysis.SpecialFunctions.Pow.Real
 
@@ -17,7 +17,8 @@ its rational form:
 * `Challenge.ieeeCbrt_eq : Challenge.ieeeCbrt x = ChallengeReal.ieeeCbrt x`;
 * `Challenge.accurate_iff : Challenge.Accurate f ↔ ChallengeReal.Accurate f`.
 
-The setup files do not use this file yet.
+They are frozen definitions, owned by the checker: `lake exe check` checks the setup files against
+the form in use (`Challenge.Check.form`).
 -/
 
 @[expose] public section

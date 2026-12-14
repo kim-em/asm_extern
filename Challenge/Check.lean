@@ -12,6 +12,7 @@ import Kraken.X64.PrintATT
 import AsmExternal.Manifest
 import AsmExternal.Freeze
 import Challenge.Contract
+import Challenge.ContractReal
 import ChallengeFixture
 
 /-!
@@ -21,13 +22,15 @@ import ChallengeFixture
 lake exe check [--fixture] [--base REV] [--solution DIR] [--tier rsqrt|cbrt]
 ```
 
-It builds a fresh environment in `.lake/check/`: the repository at the commit `REV` (default
-`HEAD`), as `git archive` gives it, with the dependency checkouts of `.lake/packages` (each must be
-at the revision of the commit's `lake-manifest.json`, with no tracked file changed), and only the
-two solution files copied in, `Challenge/RSqrt/Fast.lean` and `Challenge/Cbrt/Exact.lean` from
-`DIR` (default: this repository). With `--fixture` they are the completed fixture of
-`tests/challenge/` instead, checked against its relaxed statements. Nothing else of the working
-tree is used, so the library, the contracts and this checker are those of `REV`.
+run in `Challenge/`, the package of example 3. It builds a fresh environment in the repository's
+`.lake/check/`: the repository at the commit `REV` (default `HEAD`), as `git archive` gives it,
+with the dependency checkouts of the package (those of `mathlib/.lake/packages` that the commit's
+`Challenge/lake-manifest.json` pins; each must be at the pinned revision, with no tracked file
+changed), and only the two solution files copied in, `Challenge/RSqrt/Fast.lean` and
+`Challenge/Cbrt/Exact.lean` from `DIR` (default: this repository). With `--fixture` they are the
+completed fixture of `tests/challenge/` instead, checked against its relaxed statements. Nothing
+else of the working tree is used, so the library, the contracts and this checker are those of
+`REV`.
 
 With `--tier rsqrt` (or `--tier cbrt`) only that tier is checked: only its solution file is copied
 in, and everything below concerns that routine alone, with the executable `challenge_main_rsqrt`
@@ -36,7 +39,10 @@ not built, so its `sorry`s do not matter. Without `--tier`, both tiers are check
 
 In that environment it builds `challenge_main` and runs `check --inspect` (this file, built
 there), which imports the solution modules and confirms that:
-- each theorem states exactly its statement, over the frozen contracts of `Challenge.Contract`;
+- each theorem states exactly its statement, over the frozen contracts of the form in use
+  (`form`): `ChallengeReal.Accurate` and `ChallengeReal.ieeeCbrt` of `Challenge.ContractReal`
+  over the reals, or `Challenge.Accurate` and `Challenge.ieeeCbrt` of `Challenge.Contract` in exact
+  rational arithmetic; and `Challenge.Frugal` in both;
 - the theorems are about the very declaration, literal program, entry and symbol that
   `@[asm_extern]` registered: the manifest and certificate of `rsqrt` and `cbrt` name them, and
   the kernel finds `rsqrt_prog` and `cbrt_prog` equal to the certified literals;
@@ -93,11 +99,6 @@ def Tier.module : Tier → Name
   | .rsqrt => `Challenge.RSqrt.Fast
   | .cbrt => `Challenge.Cbrt.Exact
 
-/-- The solution file of the tier, and where the fixture keeps its version. -/
-def Tier.files : Tier → String × String
-  | .rsqrt => ("Challenge/RSqrt/Fast.lean", "tests/challenge/RSqrt/Fast.lean")
-  | .cbrt => ("Challenge/Cbrt/Exact.lean", "tests/challenge/Cbrt/Exact.lean")
-
 /-- The executable that calls the routines of `tiers`: `challenge_main` for both. -/
 def mainExe (tiers : List Tier) : String :=
   match tiers with
@@ -113,16 +114,45 @@ def forallEq (f g : Name) : Expr :=
     (mkApp3 (mkConst ``Eq [1]) (mkConst ``Float32) (.app (mkConst f) (.bvar 0))
       (.app (mkConst g) (.bvar 0))) .default
 
+/-- The two forms of the contracts: over the reals, and in exact rational arithmetic. -/
+inductive Form where
+  | real
+  | rational
+  deriving DecidableEq
+
+/-- The form the setup files state, and so the one checked. The other form's setup files are kept
+in `docs/example3-real/` or `docs/example3-rational/`, for comparison. -/
+def form : Form := .rational
+
+/-- The directory of the fixture's solution files for each form, in `tests/challenge/`. -/
+def Form.fixtureDir : Form → String
+  | .real => "real"
+  | .rational => "rational"
+
 /-- The theorems a solution of the tier must prove, with their statements. -/
-def statements (fixture : Bool) : Tier → List (Name × Expr)
-  | .rsqrt =>
-    [(`rsqrt_accurate,
-       app (if fixture then ``ChallengeFixture.AccurateRelaxed else ``Challenge.Accurate) `rsqrt),
+def statements (fixture : Bool) (tier : Tier) : List (Name × Expr) :=
+  match tier, fixture, form with
+  | .rsqrt, true, .real =>
+    [(`rsqrt_accurate, app ``ChallengeFixture.AccurateRelaxedReal `rsqrt),
      (`rsqrt_frugal, app ``Challenge.Frugal `rsqrt_prog)]
-  | .cbrt =>
-    [(`cbrt_correct,
-       if fixture then app ``ChallengeFixture.CbrtRelaxed `cbrt
-       else forallEq `cbrt ``Challenge.ieeeCbrt)]
+  | .rsqrt, true, .rational =>
+    [(`rsqrt_accurate, app ``ChallengeFixture.AccurateRelaxed `rsqrt),
+     (`rsqrt_frugal, app ``Challenge.Frugal `rsqrt_prog)]
+  | .rsqrt, false, .real =>
+    [(`rsqrt_accurate, app ``ChallengeReal.Accurate `rsqrt),
+     (`rsqrt_frugal, app ``Challenge.Frugal `rsqrt_prog)]
+  | .rsqrt, false, .rational =>
+    [(`rsqrt_accurate, app ``Challenge.Accurate `rsqrt),
+     (`rsqrt_frugal, app ``Challenge.Frugal `rsqrt_prog)]
+  | .cbrt, true, .real => [(`cbrt_correct, app ``ChallengeFixture.CbrtRelaxedReal `cbrt)]
+  | .cbrt, true, .rational => [(`cbrt_correct, app ``ChallengeFixture.CbrtRelaxed `cbrt)]
+  | .cbrt, false, .real => [(`cbrt_correct, forallEq `cbrt ``ChallengeReal.ieeeCbrt)]
+  | .cbrt, false, .rational => [(`cbrt_correct, forallEq `cbrt ``Challenge.ieeeCbrt)]
+
+/-- The solution file of the tier, and where the fixture keeps its version. -/
+def Tier.files : Tier → String × String
+  | .rsqrt => ("Challenge/RSqrt/Fast.lean", s!"tests/challenge/{form.fixtureDir}/RSqrt/Fast.lean")
+  | .cbrt => ("Challenge/Cbrt/Exact.lean", s!"tests/challenge/{form.fixtureDir}/Cbrt/Exact.lean")
 
 /-- The resource rules of `cbrt`. -/
 def maxDataBytes : Nat := 1024
@@ -263,6 +293,10 @@ def run (cmd : String) (args : Array String) (cwd : System.FilePath) : CheckM St
       {"\n".intercalate (lines.drop (lines.length - 60))}"
   return out.stdout
 
+/-- Where the package of example 3 keeps its dependency checkouts, relative to the repository
+(its `packagesDir`). -/
+def packagesDir : System.FilePath := "mathlib" / ".lake" / "packages"
+
 /-- The fresh environment: the commit `base`, its pinned dependencies, the solution files. -/
 def prepare (repo env : System.FilePath) (base : String) (solution : System.FilePath)
     (fixture : Bool) (tiers : List Tier) : CheckM Unit := do
@@ -270,24 +304,28 @@ def prepare (repo env : System.FilePath) (base : String) (solution : System.File
   IO.FS.createDirAll env
   discard <| run "sh" #["-c", "git -C \"$1\" archive \"$2\" | tar -x -C \"$3\"", "sh",
     repo.toString, base, env.toString] repo
-  -- The dependency checkouts, at the revisions the commit pins.
-  let manifest ← match Json.parse (← IO.FS.readFile (env / "lake-manifest.json")) with
+  -- The dependency checkouts, at the revisions the commit pins. The `path` dependencies
+  -- (`asm_external_mathlib`, `asm_external`) are part of the archive.
+  let manifestFile := env / "Challenge" / "lake-manifest.json"
+  let manifest ← match Json.parse (← IO.FS.readFile manifestFile) with
     | .ok j => pure j
-    | .error e => throw s!"cannot read lake-manifest.json: {e}"
+    | .error e => throw s!"cannot read Challenge/lake-manifest.json: {e}"
   let some (.arr pkgs) := (manifest.getObjVal? "packages").toOption
-    | throw "lake-manifest.json has no packages"
-  IO.FS.createDirAll (env / ".lake" / "packages")
+    | throw "Challenge/lake-manifest.json has no packages"
+  IO.FS.createDirAll (env / packagesDir)
   for p in pkgs do
+    if (p.getObjValAs? String "type").toOption == some "path" then continue
     let (.ok name, .ok rev) := (p.getObjValAs? String "name", p.getObjValAs? String "rev")
       | throw s!"bad package entry {p.compress}"
-    let src := repo / ".lake" / "packages" / name
+    let src := repo / packagesDir / name
     let head := (← run "git" #["-C", src.toString, "rev-parse", "HEAD"] repo).trimAscii.toString
     unless head == rev do
       throw s!"the dependency `{name}` is at {head}, but `{base}` pins {rev}"
     let changed ← run "git" #["-C", src.toString, "status", "--porcelain", "--untracked-files=no"]
       repo
     unless changed.isEmpty do throw s!"the dependency `{name}` has changed files:\n{changed}"
-    discard <| run "cp" #["-a", src.toString, (env / ".lake" / "packages").toString] repo
+    -- A reflink copy where the file system supports it: Mathlib's build is several GB.
+    discard <| run "cp" #["-a", "--reflink=auto", src.toString, (env / packagesDir).toString] repo
   -- Only the solution files of the tiers checked.
   for (dest, fixtureSrc) in tiers.map Tier.files do
     let src := if fixture then repo / fixtureSrc else solution / dest
@@ -297,22 +335,24 @@ def driver (fixture : Bool) (base : String) (solution? : Option System.FilePath)
     (tiers : List Tier) : CheckM Unit := do
   let repo : System.FilePath :=
     (← run "git" #["rev-parse", "--show-toplevel"] ".").trimAscii.toString
-  let env := repo / ".lake" / "check"
+  let root := repo / ".lake" / "check"
+  let env := root / "Challenge"
   let solution := solution?.getD repo
   let exe := mainExe tiers
-  IO.println s!"check: preparing {env} from `{base}`{if fixture then " (the fixture)" else ""}, \
+  IO.println s!"check: preparing {root} from `{base}`{if fixture then " (the fixture)" else ""}, \
     tiers: {", ".intercalate (tiers.map Tier.name)}"
-  prepare repo env base solution fixture tiers
-  IO.println s!"check: building (lake build {exe} check)"
+  prepare repo root base solution fixture tiers
+  IO.println s!"check: building (lake build {exe} check, in Challenge/)"
   discard <| run "lake" #["build", exe, "check"] env
-  let report := env / "report.json"
+  let report := root / "report.json"
   let out ← run "lake" (#["env", ".lake/build/bin/check", "--inspect", report.toString] ++
     (if fixture then #["--fixture"] else #[]) ++
     (tiers.toArray.flatMap fun t => #["--tier", t.name])) env
   IO.print out
   IO.println s!"check: linked-image check (lake run asm_extern_imagecheck {exe})"
   discard <| run "lake" #["run", "asm_extern_imagecheck", exe] env
-  let dir := env / ".lake" / "build" / "asm_extern" / "image" / "exe" / "asm_external" / exe
+  let dir := env / ".lake" / "build" / "asm_extern" / "image" / "exe" / "asm_external_challenge" /
+    exe
   let image ← match Json.parse (← IO.FS.readFile (dir / "image.json")) with
     | .ok j => pure j
     | .error e => throw s!"cannot read the image record: {e}"

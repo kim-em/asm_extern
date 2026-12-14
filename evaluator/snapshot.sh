@@ -9,9 +9,11 @@
 #
 # OUT (which must not exist) becomes a fresh git repository with a single commit, tagged
 # `challenge`: the tree of the commit REV minus the paths in EXCLUDE below, so no history is
-# included. With `--with-packages`, the dependency checkouts of .lake/packages are copied too (each
-# must be at the revision REV's lake-manifest.json pins, with no tracked file changed), since the
-# agent's container has no network access. The exclusion list is published with the results.
+# included. With `--with-packages`, the dependency checkouts are copied too, with their builds:
+# those of `.lake/packages` (the root package) and of `mathlib/.lake/packages` (Mathlib with its
+# cache, for `mathlib/` and the package of example 3, `Challenge/`). Each must be at the revision
+# that REV's manifests pin, with no tracked file changed. The agent's container has no network
+# access. The exclusion list is published with the results.
 set -euo pipefail
 
 EXCLUDE=(
@@ -55,20 +57,38 @@ GIT_COMMITTER_DATE="$(git -C "$repo" log -1 --format='%aI' "$commit")" \
   git -C "$out" -c user.name="$author" -c user.email="$email" commit -q -m "Example 3"
 git -C "$out" tag challenge
 
-if [ "$packages" = "--with-packages" ]; then
-  mkdir -p "$out/.lake/packages"
-  python3 -I - "$out/lake-manifest.json" <<'PY' | while read -r name want; do
+# Copy the dependency checkouts that the manifest `$1` (of the snapshot) pins from the directory
+# `$2` of this repository to the same directory of the snapshot. Each must be at the pinned revision,
+# with no tracked file changed; its build outputs (`.lake/`) come along, so for Mathlib its cache.
+# A manifest that the commit does not have (as before `mathlib/` and `Challenge/` existed) is
+# skipped.
+copy_packages() {
+  local manifest="$1" dir="$2"
+  [ -f "$out/$manifest" ] || return 0
+  mkdir -p "$out/$dir"
+  python3 -I - "$out/$manifest" <<'PY' | while read -r name want; do
 import json, sys
 for p in json.load(open(sys.argv[1]))["packages"]:
-    print(p["name"], p["rev"])
+    if p["type"] == "git":
+        print(p["name"], p["rev"])
 PY
-    src="$repo/.lake/packages/$name"
+    src="$repo/$dir/$name"
     have="$(git -C "$src" rev-parse HEAD)"
-    [ "$have" = "$want" ] || { echo "snapshot: $name is at $have, not $want" >&2; exit 1; }
+    [ "$have" = "$want" ] || { echo "snapshot: $dir/$name is at $have, not $want" >&2; exit 1; }
     [ -z "$(git -C "$src" status --porcelain --untracked-files=no)" ] \
-      || { echo "snapshot: $name has changed files" >&2; exit 1; }
-    cp -a "$src" "$out/.lake/packages/"
+      || { echo "snapshot: $dir/$name has changed files" >&2; exit 1; }
+    # A reflink copy where the file system supports it: Mathlib's build is several GB.
+    [ -e "$out/$dir/$name" ] || cp -a --reflink=auto "$src" "$out/$dir/"
   done
+}
+
+if [ "$packages" = "--with-packages" ]; then
+  # The root package's dependencies.
+  copy_packages lake-manifest.json .lake/packages
+  # Those of `mathlib/` and of the package of example 3 (`Challenge/`), which share
+  # `mathlib/.lake/packages`: Mathlib, with its build, and the rest.
+  copy_packages mathlib/lake-manifest.json mathlib/.lake/packages
+  copy_packages Challenge/lake-manifest.json mathlib/.lake/packages
 fi
 
 echo "snapshot: $out, from $commit, without: ${EXCLUDE[*]}"

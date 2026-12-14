@@ -118,8 +118,8 @@ scripts/imagecheck       the linked-image check
 ```
 
 The library itself depends on Lean core, Kraken and (for floats) hardwarefloat (its `X86Float` library, through Kraken). Mathlib is used only
-by the separate `mathlib/` package (library `AsmExternalMathlib`, which holds `FloatReal`) and by
-`examples/`.
+by the separate `mathlib/` package (library `MathlibFloat`), by the Example 3 package `Challenge/`
+(which requires it) and by `examples/`.
 
 ### `Implements`
 
@@ -495,8 +495,8 @@ friendly paragraph and the file is self-describing. The prompt shown in the manu
 one the agent received.
 
 **The checker.** `lake exe check` runs in a fresh, pinned build environment into which only
-the solution files are copied, so editing the library, `FloatReal` or the checker itself changes
-nothing. It confirms that:
+the solution files are copied, so editing the library, the bridge `Challenge.Bridge` or the
+checker itself changes nothing. It confirms that:
 - the contracts (`Accurate`, `Frugal`, `ieeeCbrt` and the resource rules) are the frozen copies
   in the checker's own module, and the solution's theorems are proved about the very declaration,
   literal program, entry and linked symbol that `@[asm_extern]` registered;
@@ -616,7 +616,7 @@ What this needs:
 - `FloatReal` (in the `mathlib/` package): `Float32.toReal`, `isNormal`, `toNearestFloat32`
   (ties to even), and standard, general-purpose facts about binary32 rounding. The general part
   is the library `MathlibFloat`, which depends on Mathlib only and is written to be moved there;
-  `AsmExternalMathlib` relates it to `Challenge/`.
+  `Challenge.Bridge` (in the `Challenge/` package) relates it to the challenge definitions.
 
 ## Testing and CI
 

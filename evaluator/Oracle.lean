@@ -8,14 +8,17 @@ import Challenge.Contract
 /-! # The exact oracle of the benchmark protocol
 
 ```
-lake env lean --run evaluator/Oracle.lean cbrt|rsqrt FILE
+lake env lean --run ../evaluator/Oracle.lean cbrt|rsqrt FILE
 ```
+
+run in `Challenge/`, the package of example 3.
 
 `FILE` is a dump of the benchmark (`Challenge/bench/bench.c --dump`): one input and one output per
 line, as hexadecimal bit patterns. For `cbrt`, each output must be `Challenge.ieeeCbrt` of the
 input, bit for bit (a NaN as any NaN encoding, since C passes NaNs through unchanged); for
 `rsqrt`, each output must satisfy the inequality of `Challenge.Accurate` for its input. Both are
-evaluated from the contract's own definitions, in exact rational arithmetic. -/
+evaluated from the contract's own definitions, in exact rational arithmetic. The contracts over the
+reals are equivalent to these (`Challenge.ieeeCbrt_eq`, `Challenge.accurate_iff`). -/
 
 open Challenge
 

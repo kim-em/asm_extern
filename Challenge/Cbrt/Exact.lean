@@ -19,7 +19,7 @@ Rules:
 * No calls, and no jumps out of the program. At most 1 KiB of read-only data, counted as the
   bytes of the data directives in the program, and at most 4 KiB of code, counted as encoded
   instruction bytes (immediates included), measured on the linked image, padding included.
-* `lake build Challenge.Cbrt.Exact` and `lake exe check` must succeed.
+* `lake build Challenge.Cbrt.Exact` and `lake exe check`, run in `Challenge/`, must succeed.
 
 Target: at most 3 ns per call in throughput and at most 14 ns per call in latency on an AMD EPYC
 (Zen 4), shared VM, measured with `Challenge/bench/run.sh`. For comparison, `cr_cbrtf` at CORE-MATH
