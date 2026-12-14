@@ -87,8 +87,8 @@ is reported as such, and its timings are not compared.
 
 `baseline.sh` runs the above for the baseline, on the reference machine, before any run. Its
 medians on the primary distribution are the target in the header of `Challenge/Cbrt/Exact.lean`,
-in nanoseconds per call: 4.4 ns throughput and 14.7 ns latency, on an AMD EPYC 9R14 (shared VM),
-with gcc 11.5. That machine has no cycle counter and its frequency cannot be fixed, so the target
+in nanoseconds per call: 4.4 ns throughput and 14.7 ns latency, on an AMD EPYC (Zen 4), shared
+VM, with gcc 11.5. That machine has no cycle counter and its frequency cannot be fixed, so the target
 is given in nanoseconds only.
 
 ## Checking a solution
