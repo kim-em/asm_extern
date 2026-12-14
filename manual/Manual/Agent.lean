@@ -128,7 +128,7 @@ TODO: replace the stand-in with each solution file, pinned to the commit of its 
    It fixes the reference routine and how it is compiled, the machine and its settings, the
    inputs, the warm-up, the repetitions, the statistic and the noise threshold, and checks the
    outputs of both routines against an exact reference. The target is a median of at most 3 ns
-   throughput and at most 15 ns latency.
+   throughput and at most 14 ns latency.
  * *Proof and speed are reported separately.* A proved routine that is slower than the target is
    reported as a result.
 
