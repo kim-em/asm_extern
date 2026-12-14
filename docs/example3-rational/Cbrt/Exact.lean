@@ -1,15 +1,16 @@
--- DRAFT, NOT YET USED. The real-number form of `Challenge/Cbrt/Exact.lean`, for when the
--- contracts switch to `toReal` (PLAN.md, milestone 6). It lives under `docs/`, outside the agent's
--- snapshot, and nothing builds it (`tests/challenge/other-form.sh` checks it). On the switch this
--- comment is deleted and the rest replaces the setup file. `Challenge.ieeeCbrt_eq`
--- (`Challenge/ContractReal.lean`) proves this `ieeeCbrt` equal to the one of `Challenge.Contract`.
+-- RATIONAL FORM, KEPT FOR COMPARISON, NOT USED. The form of `Challenge/Cbrt/Exact.lean` with the
+-- contracts in exact rational arithmetic (`Challenge.Contract`), the one of the runs at the tag
+-- `challenge-run-1`. It lives under `docs/`, outside the agent's snapshot, and nothing builds it
+-- (`tests/challenge/other-form.sh` checks it). `Challenge.ieeeCbrt_eq`
+-- (`Challenge/ContractReal.lean`) proves its `ieeeCbrt` equal to the one of
+-- `Challenge.ContractReal`.
 /-
 Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import AsmExternal
-import Challenge.ContractReal
+import Challenge.Contract
 
 /-! # A correctly rounded cube root
 
@@ -31,24 +32,23 @@ Target: at most 3 ns per call in throughput and at most 14 ns per call in latenc
 e47f6991 (gcc 11.5 -O3 -march=x86-64) measures 4.4 ns and 14.7 ns there. The same `cr_cbrtf` code
 ships as `cbrtf` in glibc 2.41 and later. -/
 
--- `ieeeCbrt` is defined in `Challenge.ContractReal`, which the checker owns.
--- `Float32.toReal` and `Float32.IsFinite` read the value and the class of a `Float32` off its
--- bits (`MathlibFloat.Data.Float32.Basic`), and `toNearestFloat32` rounds a real number to
--- nearest `Float32` with ties to even, overflowing to `±∞` (`MathlibFloat.Data.Float32.Round`):
+-- `ieeeCbrt` is defined in `Challenge.Contract`, which the checker owns. Every finite `Float32`
+-- has an exact rational value, `Float32.toRat?` (`Challenge.Value`), and `roundNearestEvenCut`
+-- (`Challenge.Round`) rounds a real number, given by its rational cuts, to nearest binary32 with
+-- ties to even:
 --
--- /-- The real cube root: the unique `y` with `y ^ 3 = v`. -/
--- def cubeRoot (v : ℝ) : ℝ :=
---   if 0 ≤ v then v ^ (3⁻¹ : ℝ) else -((-v) ^ (3⁻¹ : ℝ))
---
--- /-- The cube root, correctly rounded to nearest `Float32` with ties to even.
+-- /-- The cube root, correctly rounded to nearest binary32 with ties to even.
 -- * `±0 ↦ ±0` and `±∞ ↦ ±∞`, keeping the sign;
 -- * `NaN ↦ NaN`;
--- * every other `x`, including negative and subnormal ones, maps to the real `y` with
---   `y ^ 3 = x.toReal`, rounded to nearest, ties to even. -/
+-- * every other `x`, including negative and subnormal ones, has a value `v ≠ 0`, and maps to the
+--   real `y` with `y³ = v` rounded to nearest, ties to even. That `y` is given by its cuts
+--   `q ↦ q³ < v` and `q ↦ v < q³`. -/
 -- def ieeeCbrt (x : Float32) : Float32 :=
---   if x.IsFinite ∧ x.toReal ≠ 0 then toNearestFloat32 (cubeRoot x.toReal) else x
+--   match x.toRat? with
+--   | none => x
+--   | some v => if v = 0 then x else roundNearestEvenCut (fun q => q ^ 3 < v) (fun q => v < q ^ 3)
 
-open ChallengeReal
+open Challenge
 
 def cbrt_prototype : Float32 → Float32 := sorry
 def cbrt_prog : Program := sorry

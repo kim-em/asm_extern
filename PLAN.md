@@ -440,8 +440,7 @@ calling-convention spec and the accuracy contract. We don't tell it how.
 
 ```lean
 import AsmExternal
-import AsmExternalMathlib.FloatReal   -- Float32.toReal, isPositiveNormal, toNearestFloat32
-import Challenge.Contract
+import Challenge.ContractReal
 
 /-! # An inverse square root
 
@@ -452,26 +451,30 @@ Rules:
 * Do not change `Accurate`, `Frugal`, or the statements of the theorems.
 * No `native_decide` or `bv_decide`. The checker rejects them, and any other axiom beyond
   `propext`, `Classical.choice` and `Quot.sound`.
-* `lake build` and `lake exe check` must succeed. -/
+* `lake build Challenge.RSqrt.Fast` and `lake exe check`, run in `Challenge/`, must succeed. -/
 
--- `Accurate` and `Frugal` are defined in `Challenge.Contract`, which the checker owns:
+-- `Accurate` is defined in `Challenge.ContractReal` and `Frugal` in `Challenge.Contract`,
+-- which the checker owns. `Float32.toReal`, `Float32.IsFinite` and `Float32.IsPositiveNormal` read
+-- the value and the class of a `Float32` off its bits (`MathlibFloat.Data.Float32.Basic`):
 --
--- /-- On positive normal inputs, the output is positive and finite, with relative error at
--- most `0.00176`. -/
+-- /-- On positive normal inputs, the output is positive and finite, with relative error at most
+-- `0.00176`. -/
 -- def Accurate (f : Float32 → Float32) : Prop :=
---   ∀ x : Float32, x.isPositiveNormal →
---     (f x).isFinite ∧ 0 < (f x).toReal ∧
---     |(f x).toReal * Real.sqrt x.toReal - 1| ≤ 0.00176
+--   ∀ x : Float32, x.IsPositiveNormal →
+--     (f x).IsFinite ∧ 0 < (f x).toReal ∧ |(f x).toReal * Real.sqrt x.toReal - 1| ≤ 0.00176
 --
 -- /-- No square root, reciprocal square root, reciprocal or division instructions (any width,
 -- scalar or packed); no memory accesses besides the final `ret`; no calls; at most 16
 -- instructions in total. Anything else Kraken models is allowed. -/
 -- def Frugal (p : Program) : Prop :=
---   p.instructionCount ≤ 16 ∧ ∀ i ∈ p.instructions, i.isFrugal
+--   (instructions p).length ≤ 16 ∧ ∀ i ∈ instructions p, frugalInstr i = true
+
+open ChallengeReal
+open Challenge (Frugal)
 
 def rsqrt_prototype : Float32 → Float32 := sorry
 def rsqrt_prog : Program := sorry
-theorem rsqrt_spec : AsmExternal.Implements rsqrt_prog "rsqrt" rsqrt_prototype := sorry
+theorem rsqrt_spec : AsmExternal.ImplementsFloat rsqrt_prog "rsqrt" rsqrt_prototype := sorry
 @[asm_extern rsqrt_spec] def rsqrt := rsqrt_prototype
 
 theorem rsqrt_accurate : Accurate rsqrt := sorry
@@ -485,10 +488,11 @@ The prompt, in full, is the same for both setup files:
 > also need to write, and then prove (analytically, using Mathlib) the theorem saying it takes
 > the right values on all floats.
 
-For the first runs (decided 2026-12-14), with the contracts in exact rational arithmetic and no
-Mathlib in the snapshot, the prompt names its file in place of "this Lean file" and drops ", using
-Mathlib". When the contracts switch to `toReal` (milestone 6, as soon as it is ready), the runs are
-redone with "using Mathlib" restored.
+The prompt names its file in place of "this Lean file". The first runs (tag `challenge-run-1`,
+decided 2026-12-14) had the contracts in exact rational arithmetic, no Mathlib in the snapshot, and
+the prompt without ", using Mathlib". The contracts are now stated with `toReal` (milestone 6), and
+the runs are redone with the prompt above. The rational form of the setup files is kept in
+`docs/example3-rational/` for comparison.
 
 The rules live in the file's header comment, not in the prompt, so the prompt stays a single
 friendly paragraph and the file is self-describing. The prompt shown in the manual is exactly the

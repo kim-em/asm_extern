@@ -122,7 +122,7 @@ inductive Form where
 
 /-- The form the setup files state, and so the one checked. The other form's setup files are kept
 in `docs/example3-real/` or `docs/example3-rational/`, for comparison. -/
-def form : Form := .rational
+def form : Form := .real
 
 /-- The directory of the fixture's solution files for each form, in `tests/challenge/`. -/
 def Form.fixtureDir : Form → String

@@ -65,8 +65,8 @@ CHALLENGE_EXPECTED_MESSAGES=(
 # The setup files of the form of the contracts not in use (`Challenge.Check.form`), kept under
 # `docs/` for comparison; nothing builds them (tests/challenge/other-form.sh checks them).
 CHALLENGE_OTHER_FORM_SETUP_FILES=(
-  docs/example3-real/RSqrt/Fast.lean
-  docs/example3-real/Cbrt/Exact.lean
+  docs/example3-rational/RSqrt/Fast.lean
+  docs/example3-rational/Cbrt/Exact.lean
 )
 # The manual's agent-challenge chapter, whose prose names `sorry` (the Lean code it elaborates
 # builds with `warningAsError`, so a real `sorry` there fails the build), and the placeholder

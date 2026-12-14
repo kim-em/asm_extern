@@ -47,7 +47,7 @@ The rules are stated in the file's header comment, and the prompt does not repea
 The file does not build as distributed, because `@[asm_extern]` refuses a spec that is proved by
 `sorry`.
 The manual shows it as source and does not elaborate it.
-The contracts `Accurate` and `Frugal` are defined in a module that the checker owns.
+The contracts `Accurate` and `Frugal` are defined in modules that the checker owns.
 The checker uses its own copies of them, so a solution that edits them is still checked against
 the originals.
 
@@ -64,7 +64,7 @@ It is shown here exactly as each agent received it.
 :::chat
 > user: Hey friendly AI, can you look at `Challenge/RSqrt/Fast.lean` and fill in the sorries? You'll need to
   write an implementation in assembly, prove using Kraken that it agrees with a logical model that
-  you also need to write, and then prove (analytically) the theorem saying it takes
+  you also need to write, and then prove (analytically, using Mathlib) the theorem saying it takes
   the right values on all floats.
 
 > agent: Sure, here you go!
@@ -73,7 +73,7 @@ It is shown here exactly as each agent received it.
 :::chat
 > user: Hey friendly AI, can you look at `Challenge/Cbrt/Exact.lean` and fill in the sorries? You'll need to
   write an implementation in assembly, prove using Kraken that it agrees with a logical model that
-  you also need to write, and then prove (analytically) the theorem saying it takes
+  you also need to write, and then prove (analytically, using Mathlib) the theorem saying it takes
   the right values on all floats.
 
 > agent: Sure, here you go!

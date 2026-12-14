@@ -1,6 +1,6 @@
-Challenge/RSqrt/Fast.lean:42:4: error: declaration uses `sorry`
-Challenge/RSqrt/Fast.lean:43:4: error: declaration uses `sorry`
+Challenge/RSqrt/Fast.lean:39:4: error: declaration uses `sorry`
+Challenge/RSqrt/Fast.lean:40:4: error: declaration uses `sorry`
+Challenge/RSqrt/Fast.lean:41:8: error: declaration uses `sorry`
+Challenge/RSqrt/Fast.lean:42:2: error: asm_extern: `rsqrt_spec` depends on `sorry`
 Challenge/RSqrt/Fast.lean:44:8: error: declaration uses `sorry`
-Challenge/RSqrt/Fast.lean:45:2: error: asm_extern: `rsqrt_spec` depends on `sorry`
-Challenge/RSqrt/Fast.lean:47:8: error: declaration uses `sorry`
-Challenge/RSqrt/Fast.lean:48:8: error: declaration uses `sorry`
+Challenge/RSqrt/Fast.lean:45:8: error: declaration uses `sorry`
