@@ -601,7 +601,8 @@ meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) 
         SysVScalar.width, SysVScalar.encode, SysVSSE.width, SysVSSE.decode] at $hx:ident))
     hyps := hyps.push hx
   evalTactic (← `(tactic| simp (config := { zetaDelta := true, failIfUnchanged := false }) only
-    [AsmExternal.FloatStep.get512_set512_self, AsmExternal.FloatStep.low_replaceLow]))
+    [AsmExternal.FloatStep.get512_set512_self, AsmExternal.FloatStep.low_replaceLow,
+     AsmExternal.FloatStep.low_replaceLow64]))
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
     [Nat.shiftRight_zero, BitVec.ofNat_toNat, BitVec.setWidth_setWidth_of_le,
      BitVec.setWidth_eq]))
