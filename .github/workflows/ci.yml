@@ -79,10 +79,10 @@ jobs:
       - name: Signatures from C
         run: tests/signatures/run.sh
 
-      # Borrowed `ByteArray`s, `FloatArray`s and `String`s from C (docs/objects.md §7): objects
-      # from the runtime's allocators and constructors match the models `leanByteArray`,
-      # `leanFloatArray` and `leanString`, and the verified routines run on objects in a read-only
-      # mapping next to inaccessible pages.
+      # Borrowed `ByteArray`s, `FloatArray`s, `String`s and arrays of scalars from C
+      # (docs/objects.md §7): objects from the runtime's allocators and constructors match the
+      # models `leanByteArray`, `leanFloatArray`, `leanString` and `leanArray`, and the verified
+      # routines run on objects in a read-only mapping next to inaccessible pages.
       - name: Objects from C
         run: tests/objects/run.sh
 

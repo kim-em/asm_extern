@@ -248,7 +248,7 @@ meta def checkLowering (decl : Name) (sym : String) (sig : Manifest.Signature)
       | .enum => q.type.consumeMData == mkConst p.type
       | .struct => q.type.consumeMData.getAppFn.constName? == some p.type
       | .erased => q.type.consumeMData == mkConst ``lcErased
-      | .object => q.type.consumeMData == mkConst p.type
+      | .object => q.type.consumeMData == Manifest.objectTypeExpr p.type
     unless ok do
       throwError "asm_extern: the compiler lowers parameter `{name}` of `{decl}` to the type\
         {indentExpr q.type}\nbut its type is `{p.leanText}`"

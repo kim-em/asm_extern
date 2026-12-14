@@ -145,6 +145,27 @@ ABI_ASSERT(40, ABI_HAS_TYPE(&lean_string_size, size_t (*)(b_lean_obj_arg)) &&
 ABI_ASSERT(41, ABI_HAS_TYPE(&lean_string_cstr, char const *(*)(b_lean_obj_arg)),
            "lean_string_cstr returns a pointer to the bytes");
 
+/* An `Array` is a `lean_array_object` (`leanArray`): `m_size` at offset 8, a `size_t`, and the
+   element words, `lean_object*`, from offset 24. A boxed `UInt64` or `Float` (`boxedWord`) is a
+   constructor object with no object fields, whose scalar field is at offset 8 (`m_objs`,
+   followed by no objects); a `UInt32` box on a 64-bit platform is `lean_box`, a scalar. */
+ABI_ASSERT(42, offsetof(lean_array_object, m_size) == 8, "lean_array_object.m_size is at offset 8");
+ABI_ASSERT(43, ABI_HAS_TYPE(((lean_array_object *)0)->m_size, size_t),
+           "lean_array_object.m_size is a size_t");
+ABI_ASSERT(44, offsetof(lean_array_object, m_capacity) == 16,
+           "lean_array_object.m_capacity is at offset 16");
+ABI_ASSERT(45, offsetof(lean_array_object, m_data) == 24,
+           "lean_array_object.m_data is at offset 24");
+ABI_ASSERT(46, ABI_HAS_TYPE(((lean_array_object *)0)->m_data[0], lean_object *),
+           "lean_array_object.m_data has lean_object* elements");
+ABI_ASSERT(47, offsetof(lean_ctor_object, m_objs) == 8 && sizeof(lean_ctor_object) == 8,
+           "a constructor's fields start at offset 8");
+ABI_ASSERT(48, ABI_HAS_TYPE(&lean_box_uint64, lean_obj_res (*)(uint64_t)) &&
+                   ABI_HAS_TYPE(&lean_box_float, lean_obj_res (*)(double)),
+           "lean_box_uint64 and lean_box_float box into an object");
+ABI_ASSERT(49, ABI_HAS_TYPE(&lean_box_uint32, lean_obj_res (*)(uint32_t)) && sizeof(void *) == 8,
+           "lean_box_uint32 takes its 64-bit branch (lean_box)");
+
 /* The number of assertions, for `run.sh`. */
-#define ABI_ASSERTIONS 41
+#define ABI_ASSERTIONS 49
 _Static_assert(ABI_NEGATE >= 0 && ABI_NEGATE <= ABI_ASSERTIONS, "abi: ABI_NEGATE names no assertion");

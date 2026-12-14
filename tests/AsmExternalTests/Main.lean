@@ -25,6 +25,7 @@ import AsmExternalTests.Float64
 import AsmExternalTests.Signatures
 import AsmExternalTests.StackMem
 import AsmExternalTests.Objects
+import AsmExternalTests.Arrays
 import Lean.Environment
 
 /-! # Runs the linked assembly and checks its results
@@ -53,21 +54,41 @@ def randomFloats (n : Nat) (x : UInt64) : FloatArray := Id.run do
     a := a.push (Float.ofBits x)
   return a
 
-/-- Writes `fs` and `ss` to `path` with Lean's compactor (`saveModuleData`, as for `.olean`
-files), reads them back (`readModuleData`) and returns the objects as they lie in the compacted
-region, and whether the region is a memory mapping of the file. The region is never freed. One
-region holds both: a second region read by the same process was read into memory rather than
-mapped. -/
-unsafe def compacted (path : System.FilePath) (fs : Array FloatArray) (ss : Array String) :
-    IO (Array FloatArray × Array String × Bool) := do
-  let entries : Array (Lean.Name × Array Lean.EnvExtensionEntry) :=
-    #[(`floats, fs.map unsafeCast), (`strings, ss.map unsafeCast)]
+/-- Writes the groups of objects `gs` to `path` with Lean's compactor (`saveModuleData`, as for
+`.olean` files), reads them back (`readModuleData`) and returns the objects as they lie in the
+compacted region, and whether the region is a memory mapping of the file. The region is never
+freed. One region holds all the groups: a second region read by the same process was read into
+memory rather than mapped. -/
+unsafe def compacted (path : System.FilePath) (gs : Array (Array Lean.EnvExtensionEntry)) :
+    IO (Array (Array Lean.EnvExtensionEntry) × Bool) := do
+  let entries := gs.mapIdx fun i g => (Lean.Name.mkSimple s!"group{i}", g)
   Lean.saveModuleData path `AsmExternalTests.compacted
     { isModule := false, imports := #[], constNames := #[], constants := #[],
       extraConstNames := #[], entries }
   let (d, region) ← Lean.readModuleData path
-  let #[(_, fs'), (_, ss')] := d.entries | throw (IO.userError "compacted: unexpected entries")
-  return (fs'.map unsafeCast, ss'.map unsafeCast, region.isMemoryMapped)
+  unless d.entries.size == gs.size do throw (IO.userError "compacted: unexpected entries")
+  return (d.entries.map (·.2), region.isMemoryMapped)
+
+/-- `n` pseudo-random words from the seed `x`. -/
+def randomWords (n : Nat) (x : UInt64) : Array UInt64 := Id.run do
+  let mut a := Array.emptyWithCapacity n
+  let mut x := x
+  for _ in [0:n] do
+    x := x ^^^ (x <<< 13)
+    x := x ^^^ (x >>> 7)
+    x := x ^^^ (x <<< 17)
+    a := a.push x
+  return a
+
+/-- The four array routines against their prototypes, on arrays built from the same words. -/
+def arraysOk (ws : Array UInt64) : Bool :=
+  let u8 := ws.map (·.toUInt8)
+  let u32 := ws.map (·.toUInt32)
+  let fl := ws.map Float.ofBits
+  Arrays.sumU8 u8 == Arrays.sumU8_prototype u8 &&
+    Arrays.sumU32 u32 == Arrays.sumU32_prototype u32 &&
+    Arrays.sumU64 ws == Arrays.sumU64_prototype ws &&
+    Arrays.xorF fl == Arrays.xorF_prototype fl
 
 /-- A string of `n` pseudo-random characters of one to four bytes, built with `String.push`. -/
 def randomString (n : Nat) (x : UInt64) : String := Id.run do
@@ -233,6 +254,29 @@ unsafe def main : IO UInt32 := do
   check "xorBits of computed NaNs" (Objects.xorBits nans) (Objects.xorBits_prototype nans)
   check "xorBits #[0/0]" (Objects.xorBits ⟨#[z / z]⟩) 0x7ff8000000000000
   -- (The arrays in a compacted region are checked with the strings below.)
+  -- Borrowed arrays of scalars: fixed values (literals, which the compiler may build as
+  -- persistent objects), every length up to 600 from random words, large arrays, an array whose
+  -- elements are all one box (`replicate`), boxes of values computed at run time, NaNs with
+  -- random payloads and computed NaNs, and arrays in a compacted region (below).
+  check "sumU8 #[]" (Arrays.sumU8 #[]) 0
+  check "sumU8 #[1, 2, 255]" (Arrays.sumU8 #[1, 2, 255]) 258
+  check "sumU32 #[0xFFFFFFFF, 1]" (Arrays.sumU32 #[0xFFFFFFFF, 1]) 0x100000000
+  check "sumU64 #[2^63, 2^63, 5]" (Arrays.sumU64 #[0x8000000000000000, 0x8000000000000000, 5]) 5
+  check "sumU64 #[0xFFFFFFFFFFFFFFFF]" (Arrays.sumU64 #[0xFFFFFFFFFFFFFFFF]) 0xFFFFFFFFFFFFFFFF
+  check "xorF #[]" (Arrays.xorF #[]) 0
+  check "xorF #[1.0, -2.0]" (Arrays.xorF #[1.0, -2.0]) 0xFFF0000000000000
+  let lengths := List.range 601 ++ [65536, 1000000]
+  let bad := lengths.filter fun n => !arraysOk (randomWords n (n.toUInt64 + 31))
+  check s!"array routines agree with the prototypes on {lengths.length} arrays" bad.length 0
+  let one ← IO.mkRef (0x8000000000000001 : UInt64)
+  let w ← one.get
+  check "sumU64 of one shared box" (Arrays.sumU64 (Array.replicate 1001 (w + 2)))
+    (0x8000000000000003 * 1001)
+  check "sumU32 of shared scalars" (Arrays.sumU32 (Array.replicate 1001 (w.toUInt32 + 2))) 3003
+  let fnans : Array Float := #[z / z, -(z / z), Float.ofBits 0x7ff0000000000001,
+    Float.ofBits 0xfff0000deadbeef1, 1.0]
+  check "xorF of NaNs" (Arrays.xorF fnans) (Arrays.xorF_prototype fnans)
+  check "xorF #[0/0]" (Arrays.xorF #[z / z]) 0x7ff8000000000000
   -- Borrowed `String`s: literals (whose `m_length` the compiler computes), strings built by
   -- `push`, `++`, `intercalate`, `map`, `replace`, `fromUTF8?` and `ofList`, objects on both
   -- sides of the small-object limit, and strings in a compacted region.
@@ -250,13 +294,27 @@ unsafe def main : IO UInt32 := do
       (String.fromUTF8? s.toUTF8).getD "?", String.ofList s.toList.reverse]
   let bad := (built ++ derived).filter (!stringOk ·)
   check s!"String routines on {built.length + derived.length} built strings" bad.length 0
-  -- A compacted region with `FloatArray`s and `String`s.
+  -- A compacted region with `FloatArray`s, `String`s and arrays of scalars.
   let floatOriginals := #[⟨#[]⟩, randomFloats 1 11, randomFloats 100 12, randomFloats 509 13,
     randomFloats 510 14, randomFloats 100000 15]
   let stringOriginals := (literals ++ built.take 40 ++ [randomString 100000 9]).toArray
+  let wordOriginals := #[#[], randomWords 1 21, randomWords 100 22, randomWords 1000 23,
+    Array.replicate 50 0x8000000000000001]
+  let u8Originals := wordOriginals.map (·.map (·.toUInt8))
+  let u32Originals := wordOriginals.map (·.map (·.toUInt32))
+  let flOriginals := wordOriginals.map (·.map Float.ofBits)
   let (h, path) ← IO.FS.createTempFile
   h.truncate
-  let (cfs, css, mapped) ← compacted path floatOriginals stringOriginals
+  let (gs, mapped) ← compacted path #[floatOriginals.map unsafeCast,
+    stringOriginals.map unsafeCast, u8Originals.map unsafeCast, u32Originals.map unsafeCast,
+    wordOriginals.map unsafeCast, flOriginals.map unsafeCast]
+  let #[cfs, css, cu8, cu32, cu64, cfl] := gs | throw (IO.userError "compacted: groups")
+  let cfs : Array FloatArray := cfs.map unsafeCast
+  let css : Array String := css.map unsafeCast
+  let cu8 : Array (Array UInt8) := cu8.map unsafeCast
+  let cu32 : Array (Array UInt32) := cu32.map unsafeCast
+  let cu64 : Array (Array UInt64) := cu64.map unsafeCast
+  let cfl : Array (Array Float) := cfl.map unsafeCast
   IO.FS.removeFile path
   IO.println s!"compacted region: \
     {if mapped then "a read-only mapping of the file" else "read into memory"}"
@@ -268,6 +326,22 @@ unsafe def main : IO UInt32 := do
   check "compacted strings" css.size stringOriginals.size
   check "String routines on the compacted strings"
     ((css.zip stringOriginals).all fun (c, o) => stringOk c && c == o) true
+  check "compacted arrays of scalars" [cu8.size, cu32.size, cu64.size, cfl.size]
+    (List.replicate 4 wordOriginals.size)
+  for i in [0:wordOriginals.size] do
+    let n := wordOriginals[i]!.size
+    check s!"sumU8 of a compacted {n}-element array"
+      (Arrays.sumU8 cu8[i]! == Arrays.sumU8_prototype u8Originals[i]! && cu8[i]! == u8Originals[i]!)
+      true
+    check s!"sumU32 of a compacted {n}-element array"
+      (Arrays.sumU32 cu32[i]! == Arrays.sumU32_prototype u32Originals[i]! &&
+        cu32[i]! == u32Originals[i]!) true
+    check s!"sumU64 of a compacted {n}-element array"
+      (Arrays.sumU64 cu64[i]! == Arrays.sumU64_prototype wordOriginals[i]! &&
+        cu64[i]! == wordOriginals[i]!) true
+    check s!"xorF of a compacted {n}-element array"
+      (Arrays.xorF cfl[i]! == Arrays.xorF_prototype flOriginals[i]! &&
+        cfl[i]!.map Float.toBits == flOriginals[i]!.map Float.toBits) true
   let n ← failures.get
   if n == 0 then
     IO.println "all checks passed"

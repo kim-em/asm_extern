@@ -177,6 +177,7 @@ be borrowed (`@&`).
 | `@& ByteArray` (borrowed) | `lean_object*` | general-purpose (a pointer) |
 | `@& FloatArray` (borrowed) | `lean_object*` | general-purpose (a pointer) |
 | `@& String` (borrowed) | `lean_object*` | general-purpose (a pointer) |
+| `@& Array T` (borrowed), `T` one of `UInt8`, `UInt32`, `UInt64`, `Float` | `lean_object*` | general-purpose (a pointer) |
 
 Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, at most six of them, and an
 integer result in `rax`. In the float profile, the arguments for which no register of their class
@@ -208,6 +209,14 @@ UTF-8 bytes start at offset 32. In the spec it is `leanString p s`: the bytes ar
 `s.toByteArray`, `m_size` is `s.utf8ByteSize + 1` and `m_length` is `s.length`. A loop over the
 bytes runs to `m_size - 1`, not to `m_length`, which is smaller as soon as a character takes more
 than one byte. The NUL is not part of the footprint, so a routine may not read it.
+
+A borrowed `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` or `@& Array Float` has its
+size at offset 8 and, from offset 24, one eight-byte word per element, the element boxed as
+Lean boxes it. A `UInt8` or `UInt32` word is the scalar `2 * x + 1`, so the routine shifts it
+right by one. A `UInt64` or `Float` word is a pointer to a box whose eight bytes at offset 8 are
+the value; the routine may read those bytes but not the box's header. In the spec it is
+`leanArray p xs`, with `xs = a.toList`; as in a `FloatArray`, a `Float` box may hold any NaN
+pattern. Two elements may share a box.
 
 An *enumeration* is an inductive type with at least two constructors, none of which takes an
 argument other than a proof. A *structure with one relevant field* has exactly one field that is
@@ -267,8 +276,8 @@ Some types are refused, with an error that says why:
  * A type argument such as `(α : Type)`: it is erased, but it moves the function's type into
    `Type 1`, which `Implements` does not support.
  * Any other type, such as `Nat`, `Option UInt64` or a structure with two fields, is passed as a
-   `lean_object*`. Borrowed `ByteArray`, `FloatArray` and `String` arguments are supported
-   (above); other Lean objects are on {ref "roadmap"}[the roadmap].
+   `lean_object*`. Borrowed `ByteArray`, `FloatArray`, `String` and `Array UInt8`, `UInt32`,
+   `UInt64` and `Float` arguments are supported (above); other Lean objects are on {ref "roadmap"}[the roadmap].
 
 The program must be in the _integer profile_: register operands only, no writes to `rsp`, no
 calls or indirect jumps, x86-64-v1 instructions, unique labels, and a final `ret`.

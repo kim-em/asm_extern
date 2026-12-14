@@ -5,9 +5,9 @@ Authors: Kim Morrison
 */
 
 /*
-The runtime-to-model fixture for borrowed `ByteArray`s, `FloatArray`s and `String`s
-(`docs/objects.md` §7), linked by `run.sh` with the object-checked aggregates of `FNV1a` and
-`AsmExternalTests.Objects` and with Lean's runtime.
+The runtime-to-model fixture for borrowed `ByteArray`s, `FloatArray`s, `String`s and arrays of
+scalars (`docs/objects.md` §7), linked by `run.sh` with the object-checked aggregates of `FNV1a`,
+`AsmExternalTests.Objects` and `AsmExternalTests.Arrays` and with Lean's runtime.
 
 1. For objects allocated by the runtime (`lean_alloc_sarray`) with sizes on both sides of
    mimalloc's small-size limit `MI_SMALL_SIZE_MAX` and of `LEAN_MAX_SMALL_OBJECT_SIZE`, so through
@@ -25,10 +25,19 @@ The runtime-to-model fixture for borrowed `ByteArray`s, `FloatArray`s and `Strin
    at most 7 bytes (for a multiple of 8, exactly) before an inaccessible page, and the header
    (`m_rc` and the rest of the first eight bytes) on an inaccessible page. A routine that reads only the
    footprint runs there.
+4. Arrays of `UInt8`, `UInt32`, `UInt64` and `Float` from the runtime (`lean_alloc_array`, and
+   `lean_array_push` from an empty array, which reallocates), with elements boxed as Lean's
+   compiler boxes them (`lean_box`, `lean_box_uint32`, `lean_box_uint64`, `lean_box_float`) and
+   some boxes shared between elements, at sizes on both sides of the allocators' limits, checked
+   against the model `leanArray p xs` from the bytes alone, and `sumU8`, `sumU32`, `sumU64` and
+   `xorF` against references in C. Two negative controls: a scalar box where a `UInt64` box
+   belongs, and a pointer where a `UInt8` scalar belongs, are rejected by the check. Arrays and
+   boxes placed by hand in a read-only mapping, with the header of the array or of a box on an
+   inaccessible page, or the element words against one.
 
 The compacted form (objects in an `.olean`-style region) is covered from Lean, by
 `examples/FNV1a/FNV1aDemo.lean` for `ByteArray` and by `tests/AsmExternalTests/Main.lean` for
-`FloatArray` and `String`.
+`FloatArray`, `String` and the arrays of scalars.
 */
 
 #define _DEFAULT_SOURCE /* MAP_ANONYMOUS */
@@ -52,6 +61,10 @@ uint64_t asm_extern_AsmExternalTests_Objects_xorBits(lean_object*);
 uint64_t asm_extern_AsmExternalTests_Objects_byteSize(lean_object*);
 uint64_t asm_extern_AsmExternalTests_Objects_length64(lean_object*);
 uint64_t asm_extern_AsmExternalTests_Objects_leadBytes(lean_object*);
+uint64_t asm_extern_AsmExternalTests_Arrays_sumU8(lean_object*);
+uint64_t asm_extern_AsmExternalTests_Arrays_sumU32(lean_object*);
+uint64_t asm_extern_AsmExternalTests_Arrays_sumU64(lean_object*);
+uint64_t asm_extern_AsmExternalTests_Arrays_xorF(lean_object*);
 
 static int failures = 0;
 
@@ -438,6 +451,200 @@ static void mapped_string(size_t n, int header_guarded) {
   munmap(base, span);
 }
 
+
+/* ---- Arrays of scalars ---- */
+
+enum kind { K_U8, K_U32, K_U64, K_FLOAT };
+static const char *kind_name[] = {"Array UInt8", "Array UInt32", "Array UInt64", "Array Float"};
+
+static uint64_t load64(const unsigned char *a) {
+  uint64_t v = 0;
+  for (int i = 0; i < 8; i++) v |= (uint64_t)a[i] << (8 * i);
+  return v;
+}
+
+/* The model `leanArray p xs`, read back from the bytes at `p`, for elements whose values (for a
+   `Float`, the stored bit patterns) are `vals[0 .. n)`: a nonzero 8-aligned `p`, `n` as eight
+   little-endian bytes at `p + 8`, and from `p + 24` one word `w` per element: for `UInt8` and
+   `UInt32`, `w = 2 * x + 1` (`boxedScalar`); for `UInt64` and `Float`, a nonzero 8-aligned `w`
+   whose eight bytes at `w + 8` are the value (`boxedWord`). */
+static int matches_array(const unsigned char *p, enum kind k, const uint64_t *vals, size_t n) {
+  if (p == NULL || (uintptr_t)p % 8 != 0 || (uintptr_t)p + 24 + 8 * n < (uintptr_t)p ||
+      load64(p + 8) != n)
+    return 0;
+  for (size_t i = 0; i < n; i++) {
+    uint64_t w = load64(p + 24 + 8 * i);
+    if (k == K_U8 || k == K_U32) {
+      if (w != 2 * vals[i] + 1) return 0;
+    } else {
+      if (w == 0 || w % 8 != 0 || w + 16 < w || load64((const unsigned char *)w + 8) != vals[i])
+        return 0;
+    }
+  }
+  return 1;
+}
+
+/* The prototypes of the four routines, on the values. */
+static uint64_t array_ref(enum kind k, const uint64_t *vals, size_t n) {
+  if (k == K_FLOAT) return xor_ref(vals, n);
+  uint64_t s = 0;
+  for (size_t i = 0; i < n; i++) s += vals[i];
+  return s;
+}
+
+static uint64_t array_routine(enum kind k, lean_object *o) {
+  switch (k) {
+  case K_U8: return asm_extern_AsmExternalTests_Arrays_sumU8(o);
+  case K_U32: return asm_extern_AsmExternalTests_Arrays_sumU32(o);
+  case K_U64: return asm_extern_AsmExternalTests_Arrays_sumU64(o);
+  default: return asm_extern_AsmExternalTests_Arrays_xorF(o);
+  }
+}
+
+static void check_array(const unsigned char *p, enum kind k, const uint64_t *vals, size_t n,
+                        const char *where) {
+  char what[200];
+  snprintf(what, sizeof what, "%zu-element %s %s: memory is leanArray", n, kind_name[k], where);
+  int ok = matches_array(p, k, vals, n);
+  check(ok, what);
+  if (!ok) return;
+  snprintf(what, sizeof what, "%zu-element %s %s: the routine", n, kind_name[k], where);
+  check(array_routine(k, (lean_object *)p) == array_ref(k, vals, n), what);
+}
+
+/* The value of element `i` (for a `Float`, its bit pattern, a NaN with a random sign and payload
+   for every seventh). */
+static uint64_t elem_value(enum kind k, uint64_t x, size_t i) {
+  switch (k) {
+  case K_U8: return x & 0xff;
+  case K_U32: return x & 0xffffffff;
+  case K_U64: return x;
+  default: return float_word(x, i);
+  }
+}
+
+/* The element boxed as Lean's compiler boxes it. */
+static lean_object *box_elem(enum kind k, uint64_t v) {
+  switch (k) {
+  case K_U8: return lean_box((size_t)v);
+  case K_U32: return lean_box_uint32((uint32_t)v);
+  case K_U64: return lean_box_uint64(v);
+  default: {
+    double d;
+    memcpy(&d, &v, 8);
+    return lean_box_float(d);
+  }
+  }
+}
+
+/* An array of `n` elements from the runtime: `lean_alloc_array` filled in place, or
+   (`pushed`) `lean_array_push` from `lean_mk_empty_array()`. Every fifth element shares the box
+   of the one before. */
+static void runtime_array(size_t n, enum kind k, int pushed) {
+  uint64_t *vals = malloc(8 * n + 8);
+  lean_object *o = pushed ? lean_mk_empty_array() : lean_alloc_array(n, n);
+  uint64_t x = n * 4 + k + 1;
+  for (size_t i = 0; i < n; i++) {
+    x = next(x);
+    lean_object *b;
+    if (i % 5 == 4) {
+      vals[i] = vals[i - 1];
+      b = pushed ? lean_array_get_core(o, i - 1) : lean_array_cptr(o)[i - 1];
+      lean_inc(b);
+    } else {
+      vals[i] = elem_value(k, x, i);
+      b = box_elem(k, vals[i]);
+    }
+    if (pushed)
+      o = lean_array_push(o, b);
+    else
+      lean_array_cptr(o)[i] = b;
+  }
+  char where[80];
+  snprintf(where, sizeof where, "(%s, %zu-byte object)",
+           pushed ? "lean_array_push" : "lean_alloc_array", 24 + 8 * lean_array_capacity(o));
+  check_array((const unsigned char *)o, k, vals, n, where);
+  free(vals);
+  lean_dec(o);
+}
+
+/* Negative controls: the model check rejects an `Array UInt64` holding a scalar box (as for a
+   `UInt8`), and an `Array UInt8` holding a pointer to a box. */
+static void array_controls(void) {
+  uint64_t v = 5;
+  lean_object *a = lean_alloc_array(1, 1);
+  lean_array_cptr(a)[0] = lean_box(5);
+  check(!matches_array((const unsigned char *)a, K_U64, &v, 1),
+        "the model check rejects an Array UInt64 holding a scalar box");
+  lean_dec(a);
+  lean_object *b = lean_alloc_array(1, 1);
+  lean_array_cptr(b)[0] = lean_box_uint64(5);
+  check(!matches_array((const unsigned char *)b, K_U8, &v, 1),
+        "the model check rejects an Array UInt8 holding a pointer");
+  lean_dec(b);
+}
+
+/* The footprint of an array of `n` elements in a fresh read-only mapping: the array's header on
+   an inaccessible page (`header_guarded`), or its words ending where an inaccessible page
+   begins. For `UInt64` and `Float`, `n_boxes` boxes (the element `i` points to box `i % n_boxes`,
+   so boxes are shared when `n > n_boxes`) follow another inaccessible page, the header of box 0
+   on it; the other box headers are junk. */
+static void mapped_array(size_t n, enum kind k, int header_guarded) {
+  long page = sysconf(_SC_PAGESIZE);
+  int boxed = k == K_U64 || k == K_FLOAT;
+  size_t n_boxes = boxed ? (n < 64 ? n : 64) : 0;
+  size_t arr_pages = (24 + 8 * n + page - 1) / page + 2;
+  size_t box_pages = boxed ? (16 * n_boxes + page - 1) / page + 1 : 0;
+  size_t span = (arr_pages + box_pages) * page;
+  unsigned char *base = mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
+                             -1, 0);
+  if (base == MAP_FAILED) {
+    check(0, "mmap");
+    return;
+  }
+  unsigned char *arr_end = base + arr_pages * page; /* the last array page is inaccessible */
+  unsigned char *p = header_guarded ? base + page - 8 : arr_end - page - 24 - 8 * n;
+  if ((uintptr_t)p % 8 != 0) p -= (uintptr_t)p % 8;
+  unsigned char *boxes = arr_end + page - 8; /* box 0's header on the page at arr_end */
+  uint64_t *vals = malloc(8 * n + 8);
+  uint64_t *bvals = malloc(8 * n_boxes + 8);
+  uint64_t x = n * 4 + k + 77;
+  for (size_t j = 0; j < n_boxes; j++) {
+    x = next(x);
+    bvals[j] = elem_value(k, x, j);
+    memset(boxes + 16 * j, 0xCD, 8);
+    for (int b = 0; b < 8; b++) boxes[16 * j + 8 + b] = (uint8_t)(bvals[j] >> (8 * b));
+  }
+  for (int i = 0; i < 8; i++) p[8 + i] = (uint8_t)((uint64_t)n >> (8 * i));
+  memset(p + 16, 0xAB, 8); /* m_capacity: not read */
+  for (size_t i = 0; i < n; i++) {
+    uint64_t w;
+    if (boxed) {
+      vals[i] = bvals[i % n_boxes];
+      w = (uint64_t)(uintptr_t)(boxes + 16 * (i % n_boxes));
+    } else {
+      x = next(x);
+      vals[i] = elem_value(k, x, i);
+      w = 2 * vals[i] + 1;
+    }
+    for (int b = 0; b < 8; b++) p[24 + 8 * i + b] = (uint8_t)(w >> (8 * b));
+  }
+  if (!header_guarded) memset(p, 0xCD, 8);
+  mprotect(base, span, PROT_READ);
+  mprotect(header_guarded ? base : arr_end - page, page, PROT_NONE);
+  if (boxed) mprotect(arr_end, page, PROT_NONE);
+  char what[200], where[160];
+  snprintf(where, sizeof where, "in a read-only mapping, %s%s",
+           header_guarded ? "header on an inaccessible page" : "words against an inaccessible page",
+           boxed ? ", a box header on an inaccessible page" : "");
+  snprintf(what, sizeof what, "%zu-element %s %s: the pages fault", n, kind_name[k], where);
+  check(faults(header_guarded ? p : arr_end - page) && (!boxed || faults(arr_end)), what);
+  check_array(p, k, vals, n, where);
+  free(vals);
+  free(bvals);
+  munmap(base, span);
+}
+
 int main(void) {
   setvbuf(stdout, NULL, _IONBF, 0);
   lean_initialize_runtime_module();
@@ -463,6 +670,22 @@ int main(void) {
     mapped_string(smapped[i], 0);
     mapped_string(smapped[i], 1);
   }
+  /* Object sizes on both sides of the allocators' limits, in whole element words. */
+  size_t elems[] = {0, 1, 2, 13, (MI_SMALL_SIZE_MAX - 24) / 8, (MI_SMALL_SIZE_MAX - 24) / 8 + 1,
+                    (LEAN_MAX_SMALL_OBJECT_SIZE - 24) / 8,
+                    (LEAN_MAX_SMALL_OBJECT_SIZE - 24) / 8 + 1, 8192, 125000};
+  for (int k = K_U8; k <= K_FLOAT; k++) {
+    for (size_t i = 0; i < sizeof elems / sizeof elems[0]; i++) {
+      runtime_array(elems[i], (enum kind)k, 0);
+      runtime_array(elems[i], (enum kind)k, 1);
+    }
+    size_t amapped[] = {0, 1, 13, 512, 10000};
+    for (size_t i = 0; i < sizeof amapped / sizeof amapped[0]; i++) {
+      mapped_array(amapped[i], (enum kind)k, 0);
+      mapped_array(amapped[i], (enum kind)k, 1);
+    }
+  }
+  array_controls();
   if (failures == 0) {
     printf("all checks passed\n");
     return 0;
