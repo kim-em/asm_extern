@@ -9,6 +9,7 @@ import Manual.QuickStart
 import Manual.Specs
 import Manual.Trust
 import Manual.Examples
+import Manual.Agent
 import Manual.Roadmap
 
 open Verso.Genre Manual
@@ -31,5 +32,7 @@ function, and have compiled Lean code call it, with the proof checked before any
 {include 1 Manual.Trust}
 
 {include 1 Manual.Examples}
+
+{include 1 Manual.Agent}
 
 {include 1 Manual.Roadmap}

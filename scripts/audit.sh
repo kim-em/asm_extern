@@ -55,6 +55,15 @@ REJECTION_FIXTURES=(
 # the agent to fill in. There are none yet; milestone 7 lists them here.
 CHALLENGE_SETUP_FILES=(
 )
+# The manual's agent-challenge chapter, whose prose names `sorry` (the Lean code it elaborates
+# builds with `warningAsError`, so a real `sorry` there fails the build), and the placeholder
+# files it shows as source until the setup files land (never built).
+MANUAL_FILES=(
+  manual/Manual/Agent.lean
+  manual/placeholders/RSqrtFast.lean
+  manual/placeholders/CbrtExact.lean
+  manual/placeholders/RSqrtFastSolved.lean
+)
 
 # The audit's own files, which name the forbidden tokens or contain them on purpose.
 is_audit_file() {
@@ -78,7 +87,8 @@ failed=0
 if [ "$only" != "lean" ]; then
   echo "== audit: sources (sorry, native, override) in $root"
   allow=()
-  for f in "${REJECTION_FIXTURES[@]}" ${CHALLENGE_SETUP_FILES[@]+"${CHALLENGE_SETUP_FILES[@]}"}; do
+  for f in "${REJECTION_FIXTURES[@]}" ${CHALLENGE_SETUP_FILES[@]+"${CHALLENGE_SETUP_FILES[@]}"} \
+      "${MANUAL_FILES[@]}"; do
     allow+=(--allow-sorry "$f")
   done
   if ! list_files | while read -r f; do
