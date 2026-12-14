@@ -15,7 +15,7 @@ import all Kraken.X64.BitVec
 /-!
 # Borrowed Lean objects (`docs/objects.md`)
 
-An `@&` argument of a type that Lean passes as an object (`ByteArray`, …) is a pointer
+An `@&` argument of a type that Lean passes as an object (`ByteArray`, `FloatArray`, …) is a pointer
 `p : lean_object*`, in the next INTEGER register (or stack word). The callee may only read the
 object, so the model is a read-only permission, not owned memory:
 
@@ -27,8 +27,13 @@ object, so the model is a read-only permission, not owned memory:
   `m_rc`, which other threads may change), not `m_capacity` at `p + 16`, and not the bytes after
   the last element. The pointer is 8-byte aligned, not null, and the footprint does not wrap
   around the address space.
+* `leanFloatArray p xs m`: a `FloatArray` with elements `xs` at `p` (`lean_sarray_object` with
+  eight-byte elements): `m_size` at `p + 8` is `xs.length`, and at `p + 24` are words `ws`, eight
+  little-endian bytes each, with `ws.map Float.ofBits = xs`. As for a `Float` argument
+  (`docs/floats.md` §3.1), any binary64 encoding of an element may be stored, in particular a NaN
+  with any sign and payload, so a routine must give the same result for all of them.
 * `SysVObj α`: the representation of an object type, `At p x m`. For `ByteArray` it is
-  `leanByteArray p x.data.toList m`.
+  `leanByteArray p x.data.toList m`, for `FloatArray` `leanFloatArray p x.data.toList m`.
 
 An object argument contributes to both parts of `SysVFnF`: `Pre` asks that the caller's frame
 holds some value of the type at the pointer, and `Spec` holds for every value the entry memory
@@ -58,6 +63,18 @@ def leanByteArray (p : BitVec 64) (bs : List UInt8) (m : Mem 64) : Prop :=
   ObjAddr p (24 + bs.length) ∧ Readable (Int.toBytes 8 bs.length) (p + 8) m ∧
     Readable bs (p + 24) m
 
+/-- 64-bit words as bytes, eight little-endian bytes each. -/
+def wordBytes (ws : List UInt64) : List UInt8 :=
+  ws.flatMap fun w => Int.toBytes 8 w.toNat
+
+/-- The memory holds a Lean `FloatArray` at `p` whose elements are `xs` (`lean_sarray_object` with
+element size 8): `m_size = xs.length` at `p + 8` and, at `p + 24`, one binary64 encoding of each
+element (`docs/floats.md` §3.1, as for a `Float` argument): words `ws` with
+`Float.ofBits ws[i] = xs[i]`. A NaN element may be stored with any sign and payload. -/
+def leanFloatArray (p : BitVec 64) (xs : List Float) (m : Mem 64) : Prop :=
+  ObjAddr p (24 + 8 * xs.length) ∧ Readable (Int.toBytes 8 xs.length) (p + 8) m ∧
+    ∃ ws : List UInt64, ws.map Float.ofBits = xs ∧ Readable (wordBytes ws) (p + 24) m
+
 /-- The representation of a Lean type that is passed as a borrowed object: `At p x m` says that
 the memory `m` holds, readable, an object at `p` representing `x`. -/
 class SysVObj (α : Type) where
@@ -65,6 +82,9 @@ class SysVObj (α : Type) where
 
 /-- A `ByteArray` is a `lean_sarray_object` of bytes. -/
 instance instSysVObjByteArray : SysVObj ByteArray := ⟨fun p b => leanByteArray p b.data.toList⟩
+
+/-- A `FloatArray` is a `lean_sarray_object` of binary64 values. -/
+instance instSysVObjFloatArray : SysVObj FloatArray := ⟨fun p a => leanFloatArray p a.data.toList⟩
 
 /-- A borrowed object argument: the pointer in the next general-purpose argument register, or,
 when none is left, the next stack word. The caller's frame holds an object at it (`Pre`), and the
@@ -199,6 +219,77 @@ theorem leanByteArray.unique {p : BitVec 64} {bs bs' : List UInt8} {m : Mem 64}
     have p1 := p.isLt
     omega
   exact h.2.2.unique h'.2.2 hl (by have := p.isLt; omega)
+
+theorem wordBytes_length (ws : List UInt64) : (wordBytes ws).length = 8 * ws.length := by
+  induction ws with
+  | nil => rfl
+  | cons w ws ih =>
+    simp only [wordBytes, List.flatMap_cons, List.length_append, Int.toBytes_length,
+      List.length_cons] at ih ⊢
+    rw [ih]; omega
+
+theorem wordBytes_cons (w : UInt64) (ws : List UInt64) :
+    wordBytes (w :: ws) = Int.toBytes 8 w.toNat ++ wordBytes ws := rfl
+
+/-- The eight bytes of word `i`. -/
+theorem wordBytes_slice (ws : List UInt64) (i : Nat) (hi : i < ws.length) :
+    ((wordBytes ws).drop (8 * i)).take 8 = Int.toBytes 8 ws[i].toNat := by
+  induction ws generalizing i with
+  | nil => simp at hi
+  | cons w ws ih =>
+    rw [wordBytes_cons]
+    cases i with
+    | zero => simp [Int.toBytes_length]
+    | succ i =>
+      rw [show 8 * (i + 1) = 8 + 8 * i by omega, ← List.drop_drop,
+        List.drop_left' (Int.toBytes_length _ _)]
+      exact ih i (by simp at hi; omega)
+
+theorem toBytes_toNat_inj {v w : UInt64}
+    (h : Int.toBytes 8 v.toNat = Int.toBytes 8 w.toNat) : v = w := by
+  have e := congrArg Int.ofBytes h
+  rw [ofBytes_toBytes, ofBytes_toBytes] at e
+  simp only [Int.take] at e
+  have hv := v.toNat_lt
+  have hw := w.toNat_lt
+  exact UInt64.toNat_inj.mp (by omega)
+
+theorem wordBytes_inj : ∀ {vs ws : List UInt64}, vs.length = ws.length →
+    wordBytes vs = wordBytes ws → vs = ws
+  | [], [], _, _ => rfl
+  | v :: vs, w :: ws, hl, h => by
+    rw [wordBytes_cons, wordBytes_cons] at h
+    obtain ⟨h1, h2⟩ := List.append_inj h (by simp [Int.toBytes_length])
+    rw [toBytes_toNat_inj h1, wordBytes_inj (by simpa using hl) h2]
+
+theorem leanFloatArray.mono {p : BitVec 64} {xs : List Float} {m m' : Mem 64}
+    {Q : Mem 64 → Prop} (h : leanFloatArray p xs m) (hm : m' =⋆ Eq m ⋆ Q) :
+    leanFloatArray p xs m' :=
+  let ⟨ws, hws, hr⟩ := h.2.2
+  ⟨h.1, h.2.1.mono hm rfl, ws, hws, hr.mono hm rfl⟩
+
+theorem leanFloatArray.part {p : BitVec 64} {xs : List Float} {m m' : Mem 64}
+    (h : leanFloatArray p xs m') (hp : Part m' m) : leanFloatArray p xs m :=
+  let ⟨_, hF⟩ := hp; h.mono hF
+
+/-- The size field determines the number of elements, and then the encodings are determined: the
+memory holds at most one `FloatArray` at `p`. -/
+theorem leanFloatArray.unique {p : BitVec 64} {xs ys : List Float} {m : Mem 64}
+    (h : leanFloatArray p xs m) (h' : leanFloatArray p ys m) : xs = ys := by
+  have hn := h.1.2.2
+  have hn' := h'.1.2.2
+  have hl : xs.length = ys.length := by
+    have e := h.2.1.unique h'.2.1 (by simp [Int.toBytes_length]) (by simp [Int.toBytes_length])
+    have e2 := congrArg Int.ofBytes e
+    rw [ofBytes_toBytes, ofBytes_toBytes] at e2
+    simp only [Int.take] at e2
+    have p1 := p.isLt
+    omega
+  obtain ⟨vs, rfl, hv⟩ := h.2.2
+  obtain ⟨ws, rfl, hw⟩ := h'.2.2
+  simp only [List.length_map] at hl hn hn'
+  rw [wordBytes_inj hl (hv.unique hw (by simp [wordBytes_length, hl])
+    (by rw [wordBytes_length]; have := p.isLt; omega))]
 
 /-- What the arguments require of the caller's frame (`SysVFnF.Pre`) holds in a part of the entry
 memory. -/

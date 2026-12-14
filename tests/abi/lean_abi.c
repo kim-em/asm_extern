@@ -26,6 +26,7 @@ that assertion's message: so every assertion is compiled, and is not vacuous.
 */
 
 #include <lean/lean.h>
+#include <float.h>
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -112,7 +113,16 @@ ABI_ASSERT(28, ABI_HAS_TYPE(&lean_sarray_size, size_t (*)(b_lean_obj_arg)),
            "lean_sarray_size returns a size_t");
 ABI_ASSERT(29, ABI_HAS_TYPE(&lean_sarray_cptr, uint8_t *(*)(lean_object *)),
            "lean_sarray_cptr returns a pointer to bytes");
+/* `FloatArray` is a `lean_sarray_object` with eight-byte `double` elements (`leanFloatArray`):
+   element `i` at offset `24 + 8 * i`, an IEEE binary64 encoding stored little-endian, the words
+   of the model's `wordBytes`. */
+ABI_ASSERT(30, sizeof(double) == 8 && _Alignof(double) <= 8, "double is 8 bytes, 8-aligned at most");
+ABI_ASSERT(31, DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021,
+           "double is IEEE binary64");
+ABI_ASSERT(32, __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "values are stored little-endian");
+ABI_ASSERT(33, ABI_HAS_TYPE(&lean_float_array_cptr, double *(*)(b_lean_obj_arg)),
+           "lean_float_array_cptr returns a pointer to doubles");
 
 /* The number of assertions, for `run.sh`. */
-#define ABI_ASSERTIONS 29
+#define ABI_ASSERTIONS 33
 _Static_assert(ABI_NEGATE >= 0 && ABI_NEGATE <= ABI_ASSERTIONS, "abi: ABI_NEGATE names no assertion");
