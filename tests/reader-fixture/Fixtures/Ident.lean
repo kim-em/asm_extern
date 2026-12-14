@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternal
+public import AsmExtern
 import Kraken.Tactics
 import Kraken.X64.Sep
 
@@ -13,7 +13,7 @@ import Kraken.X64.Sep
 `rdi` to `rax` through general-purpose registers (used by the `include_asm` fixtures 9a and 9b,
 whose `.s` file is edited between builds). -/
 
-open Kraken.X64 Kraken.X64.Stack AsmExternal
+open Kraken.X64 Kraken.X64.Stack AsmExtern
 
 public section
 

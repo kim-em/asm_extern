@@ -6,22 +6,22 @@
 # scalars (`docs/objects.md` §7), after `lake build`: `objects.c`, compiled against the
 # toolchain's `lean.h` (with the system C compiler: it needs the C library's headers, which the
 # toolchain's does not ship), linked by the toolchain's `leanc` with the object-checked aggregates
-# of `FNV1a`, `AsmExternalTests.Objects` and `AsmExternalTests.Arrays` and with Lean's runtime,
+# of `FNV1a`, `AsmExternTests.Objects` and `AsmExternTests.Arrays` and with Lean's runtime,
 # and run.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 prefix="$(lean --print-prefix)"
 cc="$prefix/bin/leanc"
 fnv=.lake/build/asm_extern/FNV1a/asm_extern.o
-objs=.lake/build/asm_extern/AsmExternalTests.Objects/asm_extern.o
-arrs=.lake/build/asm_extern/AsmExternalTests.Arrays/asm_extern.o
+objs=.lake/build/asm_extern/AsmExternTests.Objects/asm_extern.o
+arrs=.lake/build/asm_extern/AsmExternTests.Arrays/asm_extern.o
 for f in "$fnv" "$objs" "$arrs"; do
   [ -f "$f" ] || { echo "objects: $f is missing; run lake build first" >&2; exit 1; }
 done
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-gen=(.lake/build/ir/FNV1a.c .lake/build/ir/AsmExternalTests/Objects.c
-  .lake/build/ir/AsmExternalTests/Arrays.c)
+gen=(.lake/build/ir/FNV1a.c .lake/build/ir/AsmExternTests/Objects.c
+  .lake/build/ir/AsmExternTests/Arrays.c)
 pat='^[a-z0-9_]+ asm_extern_[A-Za-z0-9_]+\(.*\);$'
 grep -hE "$pat" "${gen[@]}" | sort > "$out/generated"
 grep -hE "$pat" tests/objects/objects.c | sort > "$out/declared"

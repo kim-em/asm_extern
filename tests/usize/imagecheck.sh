@@ -12,8 +12,8 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 check=.lake/build/bin/asm_extern_imagecheck
-demo=.lake/build/asm_extern/image/exe/asm_external/asm_extern_demo
-xor=asm_extern_AsmExternalTests_USizeRoutines_usizeXor
+demo=.lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo
+xor=asm_extern_AsmExternTests_USizeRoutines_usizeXor
 fail=0
 
 # `request NAME [PYTHON]`: the checked request, with its report in `$work`, edited by PYTHON (on
@@ -49,9 +49,9 @@ reject() { # NAME EXPECTED-MESSAGE
 
 request checked
 accept checked "\`asm_extern_demo\` is image-checked"
-for s in "$xor" asm_extern_AsmExternalTests_USizeRoutines_usizeToUInt64 \
-    asm_extern_AsmExternalTests_USizeRoutines_usizeZero asm_extern_AsmExternalTests_USizeRoutines_usizeAdd \
-    asm_extern_AsmExternalTests_USizeRoutines_usizeMul; do
+for s in "$xor" asm_extern_AsmExternTests_USizeRoutines_usizeToUInt64 \
+    asm_extern_AsmExternTests_USizeRoutines_usizeZero asm_extern_AsmExternTests_USizeRoutines_usizeAdd \
+    asm_extern_AsmExternTests_USizeRoutines_usizeMul; do
   if python3 -I -c "
 import json, sys
 r = json.load(open(sys.argv[1]))
@@ -63,13 +63,13 @@ assert any(x['symbol'] == sys.argv[2] and 'address' in x for x in r['routines'])
   fi
 done
 
-# The caller `AsmExternalTests.Main` with the `USize` routine declared over `uint64_t`.
-main_c=.lake/build/ir/AsmExternalTests/Main.c
+# The caller `AsmExternTests.Main` with the `USize` routine declared over `uint64_t`.
+main_c=.lake/build/ir/AsmExternTests/Main.c
 grep -qxF "size_t $xor(size_t, size_t);" "$main_c" ||
   { echo "FAIL: $main_c does not declare \`size_t $xor(size_t, size_t);\`"; exit 1; }
 sed "s/^size_t $xor(size_t, size_t);\$/uint64_t $xor(uint64_t, uint64_t);/" "$main_c" \
   > "$work/Main.c"
-request uint64 "[c.update(c=work + '/Main.c') for c in r['callers'] if c['module'] == ['AsmExternalTests', 'Main']]"
-reject uint64 "declares \`uint64_t $xor(uint64_t, uint64_t);\`, but the final signature of \`AsmExternalTests.USizeRoutines.usizeXor\` gives \`size_t $xor(size_t, size_t);\`"
+request uint64 "[c.update(c=work + '/Main.c') for c in r['callers'] if c['module'] == ['AsmExternTests', 'Main']]"
+reject uint64 "declares \`uint64_t $xor(uint64_t, uint64_t);\`, but the final signature of \`AsmExternTests.USizeRoutines.usizeXor\` gives \`size_t $xor(size_t, size_t);\`"
 
 exit $fail

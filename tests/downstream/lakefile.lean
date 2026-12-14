@@ -6,15 +6,15 @@ Authors: Kim Morrison
 import Lake
 open Lake DSL System
 
-/-! A downstream package using `asm_external` exactly as a user would: one `module_data`
+/-! A downstream package using `asm_extern` exactly as a user would: one `module_data`
 declaration and the `asm_extern.o` native facet on its library. -/
 
-package asm_external_downstream where
+package asm_extern_downstream where
   -- Share the parent package's dependency checkouts, so that Kraken is built only once.
   packagesDir := "../../.lake/packages"
   leanOptions := #[⟨`warningAsError, true⟩]
 
-require asm_external from ".." / ".."
+require asm_extern from ".." / ".."
 
 module_data asm_extern.o : FilePath
 
@@ -26,8 +26,8 @@ lean_lib Downstream where
 @[default_target] lean_exe downstream where
   root := `Main
 
-/-! Executables with the names of `asm_external`'s checkers. The facets resolve their checkers in
-the `asm_external` package, and so do the scripts `asm_extern_imagecheck` and `asm_extern_replay`, so these
+/-! Executables with the names of `asm_extern`'s checkers. The facets resolve their checkers in
+the `asm_extern` package, and so do the scripts `asm_extern_imagecheck` and `asm_extern_replay`, so these
 are never built or run: if they were, the build would fail. -/
 
 lean_exe asm_extern_read where

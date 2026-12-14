@@ -1,4 +1,4 @@
-# asm_external: verified assembly behind Lean's `@[extern]`
+# asm_extern: verified assembly behind Lean's `@[extern]`
 
 ## Goal
 
@@ -96,7 +96,7 @@ The README carries this table, and every PR that changes the trusted base must u
 ## Architecture
 
 ```
-AsmExternal/
+AsmExtern/
   Spec.lean              Implements, ImplementsWith, argument/result classes
   ABI/Scalar.lean        UInt8..UInt64, Bool, USize in general-purpose registers
   ABI/Float.lean         Float32/Float in xmm registers; any NaN in, canonical NaN out
@@ -150,7 +150,7 @@ What it does not say, and how the profile covers it:
   a real call from compiled Lean code produces such a state is a trusted-base row, with each
   fact it relies on written down.
 - **Non-vacuity.** `Implements` is stated so that `d` cannot be chosen to make the precondition
-  impossible. A lemma proved once in `AsmExternal` exhibits a state satisfying `SysV.Call` for
+  impossible. A lemma proved once in `AsmExtern` exhibits a state satisfying `SysV.Call` for
   every `d ≤ 128`, and the attribute constructs a `WellFormedLayout` for the literal program
   (unique labels, every referenced label defined), so a program with no layout is rejected rather
   than vacuously proved.
@@ -310,7 +310,7 @@ proof. `asm_vcgen` will:
 1. apply `Implements.intro` with the program's `d`, read from the statement;
 2. unfold `CallSpec`, introduce the entry state and run Kraken's `sym => kstep` to the `ret`;
 3. discharge the frame obligations (return-address round-trip, `rsp`, direction flag, saved
-   registers, frame memory) using lemmas proved once in `AsmExternal`;
+   registers, frame memory) using lemmas proved once in `AsmExtern`;
 4. normalize the argument/result relation with the `Holds` simp set, and leave the purely
    functional goal (a `BitVec` or `Float32` equation) for `grind`, `omega`/`bv_omega`, `simp` or `decide`.
 
@@ -323,7 +323,7 @@ The target is `by asm_vcgen` for straight-line leaf functions. Loops come in two
 ### `asm_extern def`
 
 This is the single-command form, in the spirit of [alloy](https://github.com/tydeu/lean4-alloy)
-(`AsmExternal/Command.lean`, milestone 9):
+(`AsmExtern/Command.lean`, milestone 9):
 
 ```lean
 asm_extern def popcount (x : UInt64) : UInt64 := popcount_prototype x
@@ -446,7 +446,7 @@ calling-convention spec and the accuracy contract. We don't tell it how.
 **The setup file is all the agent gets.** `Challenge/RSqrt/Fast.lean`:
 
 ```lean
-import AsmExternal
+import AsmExtern
 import Challenge.ContractReal
 
 /-! # An inverse square root
@@ -481,7 +481,7 @@ open Challenge (Frugal)
 
 def rsqrt_prototype : Float32 → Float32 := sorry
 def rsqrt_prog : Program := sorry
-theorem rsqrt_spec : AsmExternal.ImplementsFloat rsqrt_prog "rsqrt" rsqrt_prototype := sorry
+theorem rsqrt_spec : AsmExtern.ImplementsFloat rsqrt_prog "rsqrt" rsqrt_prototype := sorry
 @[asm_extern rsqrt_spec] def rsqrt := rsqrt_prototype
 
 theorem rsqrt_accurate : Accurate rsqrt := sorry
@@ -716,7 +716,7 @@ Current entries:
 
 ## Process
 
-- **Repository.** `kim-em/asm_external`, public. The first commit is this file. All later work
+- **Repository.** `kim-em/asm_extern`, public. The first commit is this file. All later work
   arrives as PRs.
 - **Who does what.**
   - Implementation is by Claude subagents, each in its own git worktree on its own branch, with a
@@ -813,8 +813,9 @@ Decided:
 - Signatures (decided 2026-12-14): first the scalar rows of milestone 5c, then stack memory
   (milestone 8a), then borrowed objects (milestone 8). Multiple results, returned objects, `IO`
   results, closures and bignum contents stay out of scope.
-- The names are the repository and Lake package `asm_external`, the library `AsmExternal`, and the attribute
-  `@[asm_extern]`.
+- The names are the repository and Lake package `asm_extern`, the library `AsmExtern`, and the attribute
+  `@[asm_extern]` (renamed on 2026-12-14 from `asm_external` and
+  `AsmExternal`, so that the names agree).
 
 ## Non-goals
 

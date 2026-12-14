@@ -1,7 +1,10 @@
-# asm_external: verified assembly behind Lean's `@[extern]`
+# asm_extern: verified assembly behind Lean's `@[extern]`
+
+Formerly `asm_external` (renamed on 2026-12-14, so that the names agree with the attribute
+`@[asm_extern]`).
 
 Lean's `@[extern "sym"]` replaces a definition's compiled code with a call to a foreign symbol,
-and Lean does not check that the two agree. With `asm_external`, you write the function in x86-64
+and Lean does not check that the two agree. With `asm_extern`, you write the function in x86-64
 assembly and prove with [Kraken](https://github.com/AeneasVerif/kraken) that the assembly computes
 the Lean definition; compiled code then calls the assembly.
 
@@ -23,7 +26,7 @@ checks (see [Status](#status) and [the three build levels](#the-three-build-leve
 
 ## Demo
 
-The smallest example, from [`tests/AsmExternalTests/Double.lean`](tests/AsmExternalTests/Double.lean):
+The smallest example, from [`tests/AsmExternTests/Double.lean`](tests/AsmExternTests/Double.lean):
 
 ```lean
 asm_extern def double (x : UInt64) : UInt64 := x + x
@@ -47,11 +50,11 @@ the calling convention (return address, stack, direction flag, callee-saved regi
 caller's memory), and reduces the rest to an equation in `BitVec` about the arguments, here
 `x.toBitVec + x.toBitVec = (double.prototype x).toBitVec`. It closes that equation with `simp`;
 when `simp` cannot, the equation is left for a closing tactic such as `grind`. The same proof
-written out step by step is in [the manual](https://kim-em.github.io/asm_external/specs/) and in
+written out step by step is in [the manual](https://kim-em.github.io/asm_extern/specs/) and in
 `double_spec'` in the test file.
 
 **A larger example: [SipHash-1-3](examples/SipHash/README.md)** (walked through in
-[the manual](https://kim-em.github.io/asm_external/examples/#siphash)). It applies the same method
+[the manual](https://kim-em.github.io/asm_extern/examples/#siphash)). It applies the same method
 to the 86 instructions clang writes for the keyed hash that Rust's hash maps use, read unedited
 from clang's `.s` file. The prototype is the algorithm from the paper; the proof is `asm_vcgen`, one
 `simp` and `grind`, and checks in about 6 seconds. Clang reorders operations, fuses
@@ -79,7 +82,7 @@ On x86-64 Linux, with [elan](https://github.com/leanprover/elan), GNU binutils, 
 `export PATH=/usr/lib/llvm-15/bin:$PATH`):
 
 ```
-git clone https://github.com/kim-em/asm_external && cd asm_external
+git clone https://github.com/kim-em/asm_extern && cd asm_extern
 lake build                                       # every proof, subset check and object check
 lake exe siphash_demo                            # SipHash: test vectors, comparison, timing
 lake exe fnv1a_demo                              # FNV-1a over ByteArrays: vectors, allocators, timing
@@ -89,13 +92,13 @@ lake test                                        # the test suite, `double` incl
 ```
 
 **The manual**, a guide from a first routine to what is checked and trusted, is at
-<https://kim-em.github.io/asm_external/>. Its source is the Verso document in [`manual/`](manual);
+<https://kim-em.github.io/asm_extern/>. Its source is the Verso document in [`manual/`](manual);
 build it with `cd manual && lake build && lake exe manual`, which writes the HTML to
 `manual/_out/html-multi`.
 
 ## Status
 
-`asm_external` is pre-release. It is a port of a working prototype to Lean `v4.37.0-rc2`. The soundness hardening
+`asm_extern` is pre-release. It is a port of a working prototype to Lean `v4.37.0-rc2`. The soundness hardening
 of milestone 1 is done; the adversarial ABI tests, proof automation and documentation described in
 [PLAN.md](PLAN.md) are still to come. Progress is
 tracked in [STATUS.md](STATUS.md), and branch dependencies in [DEPENDENCIES.md](DEPENDENCIES.md).
@@ -112,7 +115,7 @@ proofs, bound to that image. All of it assumes, as the whole design does, the th
 partial state left by genuine earlier builds, including Lake's artifact-cache restores of them.
 Out of scope: files in `.lake` written by anything other than Lake and the facets (a substituted
 checker executable, a hand-written C file or `.olean` with a matching Lake hash); lakefile code
-written to subvert the checks (a package alias that rebinds `asm_external`, a replaced facet); and
+written to subvert the checks (a package alias that rebinds `asm_extern`, a replaced facet); and
 files modified while a build runs. The defence against tampered build state is a clean build from
 source in a fresh checkout followed by `lake run asm_extern_replay`, which also re-type-checks
 each certificate's closure against the modules it pins. The `.olean` files Lake reports are taken
@@ -121,7 +124,7 @@ replay reduces).
 
 - **The statement is bounded and non-vacuous in the model.** The stack budget is part of
   `Implements` (`Implements (stack := d) prog entry f`, with `d ≤ 128`, the red zone), and
-  `AsmExternal.Implements.exists_run` shows that, given a well-formed layout, a proof of
+  `AsmExtern.Implements.exists_run` shows that, given a well-formed layout, a proof of
   `Implements` yields an actual run of the model from a state satisfying the call precondition to
   the postcondition.
 - **The certificate is a kernel-checked theorem about the literal.** For `@[asm_extern foo_spec]
@@ -132,9 +135,9 @@ replay reduces).
   integer profile `int-v1`: register operands only, no `rsp` writes, no calls or indirect jumps,
   x86-64-v1, closed, unique labels that are plain assembler identifiers, ending in `ret`), a
   well-formed layout of the literal, and the certificate
-  `foo._asm_verified : AsmExternal.Certified <literal> "<entry>" foo d`.
-  `AsmExternal.Certified.exists_run` turns a certificate into a run of the model, and
-  `AsmExternal.Certified.firstReturn` (the first-return theorem, `AsmExternal.Access`) shows that,
+  `foo._asm_verified : AsmExtern.Certified <literal> "<entry>" foo d`.
+  `AsmExtern.Certified.exists_run` turns a certificate into a run of the model, and
+  `AsmExtern.Certified.firstReturn` (the first-return theorem, `AsmExtern.Access`) shows that,
   for a return address outside the program's span, every execution runs to the routine's first
   `ret` without data requests other than reading the return slot, and that the state right after
   it satisfies the postcondition. All of these are
@@ -143,12 +146,12 @@ replay reduces).
   `Classical.choice` and `Quot.sound` is an error.
 - **Logical replay.** `lake run asm_extern_replay [MODULE…]` re-runs kernel checking on the
   dependency closure of the certificates of the given modules (by default, every built module of
-  the root package, except those under `AsmExternal`), against a base environment of the pinned
-  modules (`Init`, `Std`, `Lean`, `Kraken`, `AsmExternal`), one process per module, and audits the
+  the root package, except those under `AsmExtern`), against a base environment of the pinned
+  modules (`Init`, `Std`, `Lean`, `Kraken`, `AsmExtern`), one process per module, and audits the
   axioms again. The certificates are the ones the reader's inventory lists (each with the hash of
   its type), not theorems selected by name, and every `.olean` file replayed outside the toolchain
   must be one the reader read, with the same SHA-256. The base is loaded from the toolchain and
-  the build directories of the `Kraken` and `asm_external` packages, not through `LEAN_PATH`, and
+  the build directories of the `Kraken` and `asm_extern` packages, not through `LEAN_PATH`, and
   a module whose imports resolve to another copy of a pinned module is rejected. This catches a
   declaration that skipped kernel checking. It writes a replay record per module, with the
   SHA-256 of every `.olean` part it loaded (the toolchain's included), under
@@ -222,12 +225,12 @@ Known limitations:
   image check.
 - **`#eval` runs the prototype.** `#eval` and `#eval!` of a term that names an
   `@[asm_extern]` declaration warn that the verified assembly is not run, and use the Lean
-  prototype in its place (`AsmExternal/Eval.lean`; in a `module`, the prototype's module needs a
+  prototype in its place (`AsmExtern/Eval.lean`; in a `module`, the prototype's module needs a
   `meta import`); `#reduce` warns likewise. Only compiled executables run the assembly. A call
   through another definition is refused when that definition is in the same module, and otherwise
   fails with Lean's "could not find native implementation" error.
 - **The ISA documentation is trusted.** The table that ties each admitted instruction row to the
-  Intel SDM and AMD APM was checked against named editions (`AsmExternal/Access/Rows.lean`,
+  Intel SDM and AMD APM was checked against named editions (`AsmExtern/Access/Rows.lean`,
   `docs/soundness.md` §6.2); that the manuals describe the hardware, and that Kraken matches them
   on the admitted rows, stays in the trusted base. `btc` is outside the profile: the APM leaves ZF
   undefined after it, but Kraken keeps ZF.
@@ -263,9 +266,9 @@ owned objects and object results are not supported.
 |---|---|
 | Lean's kernel | checks every proof and every declaration the attribute generates; for replayed modules, re-checks each certificate's closure against the pinned modules |
 | Kraken's x86-64 semantics, and hardwarefloat's binary32/binary64 specification that its SSE rows call | the spec is stated in it |
-| Provenance of `.olean` files | every contributing `.olean` was produced with kernel checking on. For modules checked by `lake run asm_extern_replay`, this is reduced to the pinned modules (`Init`, `Std`, `Lean`, `Kraken` with hardwarefloat's `X86Float`, `AsmExternal`) |
+| Provenance of `.olean` files | every contributing `.olean` was produced with kernel checking on. For modules checked by `lake run asm_extern_replay`, this is reduced to the pinned modules (`Init`, `Std`, `Lean`, `Kraken` with hardwarefloat's `X86Float`, `AsmExtern`) |
 | The elaborating process while the program is evaluated | the freeze runs the program's compiled code once; a wrong value is rejected by the kernel, but a corrupted process could store an unchecked declaration (which replay re-checks) |
-| `AsmExternal.unreifyProgram`, and the compiled code of Init, Std, Lean and Kraken that runs the reader and the object checker | decode the certified literal that the object is compared with. (The emitter `AsmExternal.Emit.emit` is no longer in this row: an object it misprints fails the object check) |
+| `AsmExtern.unreifyProgram`, and the compiled code of Init, Std, Lean and Kraken that runs the reader and the object checker | decode the certified literal that the object is compared with. (The emitter `AsmExtern.Emit.emit` is no longer in this row: an object it misprints fails the object check) |
 | GNU `as` and `ld` | `as` assembles the printed source, but the object check compares its output with the literal; `ld -r` builds each module's aggregate, which the aggregate check compares with the checked objects |
 | The toolchain's linker (LLD) and the dynamic loader | LLD links the image (Lake's link command); the image check reads its link map, input trace and symbol trace, and checks the image's bytes, symbols, segments and dynamic relocations, but trusts that the loader maps the file as its program headers say |
 | The toolchain's C compiler | compiles callers; the image check requires each caller object to be its deterministic recompilation with the checked arguments, but trusts that the code passes the right registers |
@@ -283,7 +286,7 @@ owned objects and object results are not supported.
 ## Using it from another package
 
 ```lean
-require asm_external from git "https://github.com/kim-em/asm_external" @ "main"
+require asm_extern from git "https://github.com/kim-em/asm_extern" @ "main"
 
 module_data asm_extern.o : FilePath
 
@@ -297,9 +300,9 @@ objects, and links them into every executable that imports the module. It runs t
 per library, on every module of the library, so every module of a library with this facet must
 build. [`tests/downstream`](tests/downstream) is a complete example package. In it,
 ```
-lake run asm_extern_imagecheck downstream        # image-checked: .lake/build/asm_extern/image/exe/asm_external_downstream/downstream/
+lake run asm_extern_imagecheck downstream        # image-checked: .lake/build/asm_extern/image/exe/asm_extern_downstream/downstream/
 lake run asm_extern_replay --image downstream    # replay-checked: .../downstream/replay.json
-.lake/build/asm_extern/image/exe/asm_external_downstream/downstream/elf/downstream
+.lake/build/asm_extern/image/exe/asm_extern_downstream/downstream/elf/downstream
 ```
 check the executable, replay its certificates, and run the checked copy.
 
@@ -325,8 +328,8 @@ check the executable, replay its certificates, and run the checked copy.
   `image.json` to be the record of that target (kind, package and name), the checked image and
   the inventory of the image check's reader run to still have the digests in `image.json`, and
   the image's routines, retained or discarded, to be exactly the inventory's. It takes the pinned
-  `Kraken` through `asm_external`'s own dependency on it, which must not be the root package and
-  must be a clean git checkout at the revision `asm_external`'s manifest pins, and the toolchain
+  `Kraken` through `asm_extern`'s own dependency on it, which must not be the root package and
+  must be a clean git checkout at the revision `asm_extern`'s manifest pins, and the toolchain
   to be the one recorded in `image.json` (commit and sysroot). It replays every module with a
   routine, with exactly the certificates of that inventory, importing exactly the `.olean` files
   Lake's build results named for the reader (the parts outside the toolchain with the SHA-256 the
@@ -344,7 +347,7 @@ For tampered build state (outside §1.1), the defence is to do all three from a 
 manifest). It reads files only, and checks nothing.
 
 **Declaring a routine.** `asm_extern def foo … := body implemented_by prog at "entry" proof p`
-(`AsmExternal/Command.lean`) adds `foo.prototype := body`, `foo.prog := prog` (unless `prog` is a
+(`AsmExtern/Command.lean`) adds `foo.prototype := body`, `foo.prog := prog` (unless `prog` is a
 name), `foo.spec`, stated as `Implements` or, when the signature needs it or `(profile := float)`
 is given, `ImplementsFloat`, and `@[asm_extern foo.spec] def foo := foo.prototype`; `(stack := d)`
 sets the budget. It only writes declarations, which the attribute checks as below.

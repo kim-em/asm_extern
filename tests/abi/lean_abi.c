@@ -5,7 +5,7 @@ Authors: Kim Morrison
 */
 
 /*
-The facts of `lean.h` and of the C ABI that asm_external relies on, as static assertions,
+The facts of `lean.h` and of the C ABI that asm_extern relies on, as static assertions,
 compiled by `tests/abi/run.sh` with the toolchain's C compiler (`leanc`, as Lake compiles Lean's
 C) against the toolchain's `lean.h`.
 

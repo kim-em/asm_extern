@@ -6,11 +6,11 @@ Authors: Kim Morrison
 import Lake
 open Lake DSL System
 
-/-! A root package that is itself named `Kraken`. Lake resolves `asm_external`'s dependency
+/-! A root package that is itself named `Kraken`. Lake resolves `asm_extern`'s dependency
 `Kraken` to it (a dependency is resolved to any package of the workspace with its name), so a
 replay that found its base by name would use this package as the pinned Kraken. -/
 
 package Kraken where
   packagesDir := "../../.lake/packages"
 
-require asm_external from ".." / ".."
+require asm_extern from ".." / ".."

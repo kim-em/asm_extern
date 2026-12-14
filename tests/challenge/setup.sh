@@ -9,7 +9,7 @@
 # package of example 3 (`Challenge/`).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-(cd Challenge && lake build AsmExternal Challenge > /dev/null)
+(cd Challenge && lake build AsmExtern Challenge > /dev/null)
 failed=0
 for f in Challenge/RSqrt/Fast.lean Challenge/Cbrt/Exact.lean; do
   expected="tests/challenge/$(basename "$f" .lean).expected"

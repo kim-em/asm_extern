@@ -5,8 +5,8 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternalTests.Inc
-import all AsmExternalTests.Inc
+public import AsmExternTests.Inc
+import all AsmExternTests.Inc
 
 /-! # A routine for the leftover-aggregate fixture
 
@@ -17,6 +17,6 @@ public section
 
 namespace Stale
 
-@[asm_extern AsmExternalTests.Inc.inc_spec] def inc := AsmExternalTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc_spec] def inc := AsmExternTests.Inc.inc_prototype
 
 end Stale

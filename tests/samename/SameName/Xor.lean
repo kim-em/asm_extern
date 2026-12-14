@@ -5,9 +5,9 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternal
+public import AsmExtern
 
-open Kraken.X64 Kraken.X64.Stack AsmExternal
+open Kraken.X64 Kraken.X64.Stack AsmExtern
 
 /-! # An `@[asm_extern]` function defined in a downstream package -/
 

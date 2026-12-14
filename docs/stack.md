@@ -160,17 +160,17 @@ proved by hand.
 
 ## 8. Fixtures
 
-- `tests/AsmExternalTests/StackMem.lean`: `mix` (three spills and reloads at widths 8 and 4 under
+- `tests/AsmExternTests/StackMem.lean`: `mix` (three spills and reloads at widths 8 and 4 under
   register pressure), `wsum` (a weighted sum of eight `UInt64`, two on the stack) and `xspill`
   (spills through `movsd`/`movss`, reloaded into integer registers), each proved by `asm_vcgen`
   (with two lines of arithmetic for `mix` and `xspill`), registered with `@[asm_extern]`, called by
   the test executable, and replayed; the rejections of a store to the return address, below the
   reservation, to a stack argument, and of a write to `rsp`, by `asm_vcgen` and by the emitter;
   and a specification whose `stackArgs` disagrees with the signature, refused by the attribute.
-- `tests/AsmExternalTests/Signatures.lean`: `stackMix`, with six integer and nine `Float`
+- `tests/AsmExternTests/Signatures.lean`: `stackMix`, with six integer and nine `Float`
   arguments and two more integer arguments, three of them on the stack, called from C by
   `tests/signatures/run.sh`.
-- `tests/AsmExternalTests/ObjCheck.lean`: emitted and object-checked stack forms at every width,
+- `tests/AsmExternTests/ObjCheck.lean`: emitted and object-checked stack forms at every width,
   both displacement sizes, edited and reversed operands, the emitter's rejections, and agreement
   of the emitter's checks with `FloatProfile.instr` for several budgets.
 

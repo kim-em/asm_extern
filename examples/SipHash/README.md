@@ -116,4 +116,4 @@ all checks passed
 ```
 
 The image-checked copy, the one the guarantee is about, is
-`.lake/build/asm_extern/image/exe/asm_external/siphash_demo/elf/siphash_demo`.
+`.lake/build/asm_extern/image/exe/asm_extern/siphash_demo/elf/siphash_demo`.

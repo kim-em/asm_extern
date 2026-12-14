@@ -10,12 +10,12 @@ open Lake DSL System
 routine, built into an executable and into a shared library (the provider of the binding
 fixtures), a library of callers, and fixture 4e. `run.sh` drives them. -/
 
-package asm_external_image_fixture where
+package asm_extern_image_fixture where
   -- Share the parent package's dependency checkouts, so that Kraken is built only once.
   packagesDir := "../../.lake/packages"
   leanOptions := #[⟨`warningAsError, true⟩]
 
-require asm_external from ".." / ".."
+require asm_extern from ".." / ".."
 
 /-- A dependency with a library named `Caller` too (see `SameLibApp.lean`). -/
 require samelib from "samelib"

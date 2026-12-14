@@ -39,7 +39,7 @@ bytes. Each byte load leaves the goal that the byte lies inside `bs`, which foll
 condition `rdx < rcx`.
 
 The object's header, with its reference count, is not in the precondition, so the routine cannot
-be proved if it reads it (`tests/AsmExternalTests/Objects.lean` has such regressions). For a real
+be proved if it reads it (`tests/AsmExternTests/Objects.lean` has such regressions). For a real
 call, whose memory is the whole process, `CertifiedFloat.firstReturn_frame` shows that the run
 reads only what a run in the object's footprint would read.
 

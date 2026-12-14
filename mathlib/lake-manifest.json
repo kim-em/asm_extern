@@ -91,6 +91,6 @@
    "inputRev": "v4.37.0-rc2",
    "inherited": true,
    "configFile": "lakefile.toml"}],
- "name": "asm_external_mathlib",
+ "name": "asm_extern_mathlib",
  "lakeDir": ".lake",
  "fixedToolchain": false}

@@ -4,20 +4,20 @@
 #
 # The C side of the milestone-5c signatures (`docs/soundness.md` §10), after `lake build`: check
 # that the prototypes `sigs.c` declares are exactly those in the generated C of
-# `AsmExternalTests.Signatures`, then link `sigs.c` with the module's object-checked aggregate and
+# `AsmExternTests.Signatures`, then link `sigs.c` with the module's object-checked aggregate and
 # run it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-agg=.lake/build/asm_extern/AsmExternalTests.Signatures/asm_extern.o
-gen=.lake/build/ir/AsmExternalTests/Signatures.c
+agg=.lake/build/asm_extern/AsmExternTests.Signatures/asm_extern.o
+gen=.lake/build/ir/AsmExternTests/Signatures.c
 for f in "$agg" "$gen"; do
   [ -f "$f" ] || { echo "signatures: $f is missing; run lake build first" >&2; exit 1; }
 done
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-grep -E '^[a-z0-9_]+ asm_extern_AsmExternalTests_Signatures_[A-Za-z0-9_]+\(.*\);$' "$gen" \
+grep -E '^[a-z0-9_]+ asm_extern_AsmExternTests_Signatures_[A-Za-z0-9_]+\(.*\);$' "$gen" \
   | sort > "$out/generated"
-grep -E '^[a-z0-9_]+ asm_extern_AsmExternalTests_Signatures_[A-Za-z0-9_]+\(.*\);$' \
+grep -E '^[a-z0-9_]+ asm_extern_AsmExternTests_Signatures_[A-Za-z0-9_]+\(.*\);$' \
   tests/signatures/sigs.c | sort > "$out/declared"
 if ! diff -u "$out/generated" "$out/declared"; then
   echo "signatures: the prototypes in sigs.c differ from the generated C" >&2

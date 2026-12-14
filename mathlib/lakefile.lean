@@ -6,9 +6,9 @@ Authors: Kim Morrison
 import Lake
 open Lake DSL
 
-/-! # `asm_external_mathlib`: binary floating point over the reals
+/-! # `asm_extern_mathlib`: binary floating point over the reals
 
-A separate package, so that `asm_external` itself does not depend on Mathlib. Its library
+A separate package, so that `asm_extern` itself does not depend on Mathlib. Its library
 `MathlibFloat` depends on Mathlib only. It is written to Mathlib's conventions so that it can be
 moved there: `MathlibFloat.X` is meant to become `Mathlib.X`. Example 3 (`Challenge/`) relates it
 to its exact rational definitions.
@@ -17,7 +17,7 @@ Its dependency checkouts, `.lake/packages`, are also those of the package of exa
 (`Challenge/lakefile.lean`), so that Mathlib and its cache are there only once.
 -/
 
-package asm_external_mathlib where
+package asm_extern_mathlib where
   leanOptions := #[⟨`warningAsError, true⟩, ⟨`autoImplicit, false⟩]
 
 require mathlib from git "https://github.com/leanprover-community/mathlib4" @ "v4.37.0-rc2"

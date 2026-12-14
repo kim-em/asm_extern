@@ -49,7 +49,7 @@ done
 # The rejection fixtures: `#guard_msgs` tests of the attribute's refusal of a spec proved by
 # `sorry`.
 REJECTION_FIXTURES=(
-  tests/AsmExternalTests/Errors.lean
+  tests/AsmExternTests/Errors.lean
 )
 # The challenge setup files of example 3, distributed with `sorry`s for the agent to fill in
 # (tests/challenge/setup.sh checks that they fail with exactly the expected messages).
@@ -107,7 +107,7 @@ if [ "$only" != "lean" ]; then
       case "$f" in *.md) continue ;; esac
       printf '%s\n' "$f"
     done | python3 -I "$repo/scripts/audit_sources.py" "$root" "${allow[@]}" \
-      --library AsmExternal.lean --library AsmExternal/ --library AsmExternalTools/; then
+      --library AsmExtern.lean --library AsmExtern/ --library AsmExternTools/; then
     failed=1
   fi
 fi
@@ -133,8 +133,8 @@ example_modules() {
 
 if [ "$only" != "sources" ]; then
   audit_exe="$repo/.lake/build/bin/asm_extern_audit"
-  lib_mods="$(modules "$root" . AsmExternal.lean AsmExternal AsmExternalTools)"
-  test_mods="$(modules "$root" tests AsmExternalTests)"
+  lib_mods="$(modules "$root" . AsmExtern.lean AsmExtern AsmExternTools)"
+  test_mods="$(modules "$root" tests AsmExternTests)"
   # The examples: each is a library of this package whose source directory is examples/NAME.
   example_mods="$(example_modules "$root")"
   ds_mods="$(modules "$root" tests/downstream Downstream Main.lean)"
@@ -145,8 +145,8 @@ if [ "$only" != "sources" ]; then
       if printf '%s\n' $2 | grep -qxF "$m"; then printf '+%s\n' "$m"; fi
     done
   }
-  repo_mods="$(modules "$repo" . AsmExternal.lean AsmExternal AsmExternalTools)
-$(modules "$repo" tests AsmExternalTests)
+  repo_mods="$(modules "$repo" . AsmExtern.lean AsmExtern AsmExternTools)
+$(modules "$repo" tests AsmExternTests)
 $(example_modules "$repo")"
   repo_ds="$(modules "$repo" tests/downstream Downstream Main.lean)"
   # shellcheck disable=SC2046

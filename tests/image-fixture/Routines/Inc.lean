@@ -5,8 +5,8 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternalTests.Inc
-import all AsmExternalTests.Inc
+public import AsmExternTests.Inc
+import all AsmExternTests.Inc
 
 /-! # The routine of the image fixtures, and an entry point for C consumers -/
 
@@ -14,7 +14,7 @@ public section
 
 namespace Routines
 
-@[asm_extern AsmExternalTests.Inc.inc_spec] def inc := AsmExternalTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc_spec] def inc := AsmExternTests.Inc.inc_prototype
 
 /-- Called by the C consumers of the shared library (`consumers/consumer.c`). It calls the routine
 from inside the shared library, so the call binds to the routine's hidden definition there. -/

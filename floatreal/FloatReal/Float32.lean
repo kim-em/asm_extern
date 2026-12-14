@@ -18,14 +18,14 @@ exact zero results have the IEEE 754 signs (`toBits_add_of_eq_zero` etc.). `Int3
 `Int64.toFloat32` round the integer, and `Float32.toInt32`/`toInt64` truncate toward zero in
 range. The same statements hold for hardwarefloat's `X86Float.F32`, the semantics of `addss`,
 `subss`, `mulss`, `divss`, `sqrtss`, `cvtsi2ss` and `cvttss2si` (namespace
-`AsmExternal.FloatReal.F32`); the bridge `AsmExternal.FloatBridge` relates the two.
+`AsmExtern.FloatReal.F32`); the bridge `AsmExtern.FloatBridge` relates the two.
 -/
 
 @[expose] public section
 
-open X86Float Float.Model AsmExternal.FloatBridge
+open X86Float Float.Model AsmExtern.FloatBridge
 
-namespace AsmExternal.FloatReal
+namespace AsmExtern.FloatReal
 
 theorem hM32 : 2 ≤ Format.binary32.mantissaBitsWithoutImplicit := by decide
 
@@ -445,4 +445,4 @@ theorem Int64.toFloat32_eq (n : Int64) : n.toFloat32 = (n.toInt : ℝ).toNearest
   rfl
 
 
-end AsmExternal.FloatReal
+end AsmExtern.FloatReal

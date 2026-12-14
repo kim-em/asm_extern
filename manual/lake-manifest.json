@@ -3,7 +3,7 @@
  "packages":
  [{"type": "path",
    "scope": "",
-   "name": "asm_external",
+   "name": "asm_extern",
    "manifestFile": "lake-manifest.json",
    "inherited": false,
    "dir": "..",
@@ -89,6 +89,6 @@
    "inputRev": "main",
    "inherited": true,
    "configFile": "lakefile.lean"}],
- "name": "asm_external_manual",
+ "name": "asm_extern_manual",
  "lakeDir": ".lake",
  "fixedToolchain": false}

@@ -11,7 +11,7 @@ import Kraken.X64.Sep
 
 The reader recomputes the inputs from the spec's statement and rejects the manifest. -/
 
-open Kraken.X64 Kraken.X64.Stack AsmExternal Fixtures
+open Kraken.X64 Kraken.X64.Stack AsmExtern Fixtures
 
 namespace Cases.DropInputs
 

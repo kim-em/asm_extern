@@ -5,8 +5,8 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternalTests.Inc
-import all AsmExternalTests.Inc
+public import AsmExternTests.Inc
+import all AsmExternTests.Inc
 
 /-! # A configuration fixture: see the library `WeakLink` in `lakefile.lean` -/
 
@@ -14,6 +14,6 @@ public section
 
 namespace Cases.WeakLink
 
-@[asm_extern AsmExternalTests.Inc.inc_spec] def f := AsmExternalTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc_spec] def f := AsmExternTests.Inc.inc_prototype
 
 end Cases.WeakLink

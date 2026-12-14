@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
-import AsmExternalTests.Inc
+import AsmExternTests.Inc
 
 /-! # A false spec, added without kernel checking
 
@@ -12,16 +12,16 @@ import AsmExternalTests.Inc
 was skipped, and `#print axioms` reports only the standard axioms. `lake run asm_extern_replay` must reject the
 certificate of `ReplayFixtures.Use`, which depends on it. This library is not a default target. -/
 
-open Lean Elab Command AsmExternal
+open Lean Elab Command AsmExtern
 
 elab "add_unchecked_spec" : command => liftTermElabM do
-  let ty ← Term.elabTerm (← `(Implements AsmExternalTests.Inc.prog "inc" (fun x : UInt64 => x + 2)))
+  let ty ← Term.elabTerm (← `(Implements AsmExternTests.Inc.prog "inc" (fun x : UInt64 => x + 2)))
     none
   Term.synthesizeSyntheticMVarsNoPostponing
   let ty ← instantiateMVars ty
   withOptions (fun o => debug.skipKernelTC.set o true) do
     addDecl (.thmDecl { name := `ReplayFixtures.bad_spec, levelParams := [], type := ty,
-                        value := mkConst ``AsmExternalTests.Inc.inc_spec })
+                        value := mkConst ``AsmExternTests.Inc.inc_spec })
 
 add_unchecked_spec
 

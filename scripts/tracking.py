@@ -38,7 +38,7 @@ EXCLUDED_PREFIXES = ("tests/tracking/",)
 
 
 def marker(ref):
-    return f"<!-- asm_external dependency tracking: {ref} -->"
+    return f"<!-- asm_extern dependency tracking: {ref} -->"
 
 
 class Gh:

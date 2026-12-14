@@ -76,7 +76,7 @@ expect_fail JointFault \
   'asm_extern: the certificate type of `Cases.JointFault.f` does not match its manifest (directive 2)' \
   "$(facet JointFault)"
 expect_fail WrongPrototype \
-  'asm_extern: `Cases.WrongPrototype.f` is defined as `AsmExternalTests.Inc.inc_prototype`, but its manifest records the prototype `AsmExternalTests.Inc.prog`' \
+  'asm_extern: `Cases.WrongPrototype.f` is defined as `AsmExternTests.Inc.inc_prototype`, but its manifest records the prototype `AsmExternTests.Inc.prog`' \
   "$(facet WrongPrototype)"
 expect_fail DropCertificate \
   'asm_extern: `Cases.DropCertificate.f` is registered as `asm_extern_Cases_DropCertificate_f`, which uses the reserved prefix `asm_extern_`, but has no certificate' \
@@ -315,7 +315,7 @@ expect_reader_fail wrong-parts \
 python3 - "$request" "$work/nodep.json" <<'EOF'
 import json, sys
 r = json.load(open(sys.argv[1]))
-r["modules"] = [m for m in r["modules"] if m["module"] != ["AsmExternalTests", "Inc"]]
+r["modules"] = [m for m in r["modules"] if m["module"] != ["AsmExternTests", "Inc"]]
 json.dump(r, open(sys.argv[2], "w"))
 EOF
 LEAN_PATH="$(cd ../.. && pwd)/.lake/build/lib/lean" \
@@ -362,13 +362,13 @@ expect_fail SiblingFlag \
   'asm_extern: C compiler option `-Dasm_extern_Cases_Ok_f=evil_f` is not allowed (library `Sibling` has it in `moreLeancArgs`' \
   -R -K cfg=Sibling "$(facet Ok)"
 expect_fail PackageFlag \
-  'asm_extern: C compiler option `-DPKG_FLAG=1` is not allowed (package `asm_external_reader_fixture` has it in `moreLeancArgs`' \
+  'asm_extern: C compiler option `-DPKG_FLAG=1` is not allowed (package `asm_extern_reader_fixture` has it in `moreLeancArgs`' \
   -R -K pkgFlag=1 "$(facet Ok)"
 expect_fail ExecutableFlag \
   'asm_extern: `weakLeancArgs` must be empty (executable `needs_demo` has `-mabi=ms`)' \
   -R -K exeFlag=1 "$(facet Ok)"
 expect_fail Bootstrap \
-  'asm_extern: package `asm_external_reader_fixture` sets `bootstrap := true`, so Lake compiles its C against the headers in' \
+  'asm_extern: package `asm_extern_reader_fixture` sets `bootstrap := true`, so Lake compiles its C against the headers in' \
   -R -K bootstrap=1 "$(facet Ok)"
 expect_ok Ok-reconfigured -R "$(facet Ok)"
 # A cross-target C compiler: the toolchain's own clang, targeting AArch64.

@@ -3,22 +3,22 @@ Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
-import AsmExternalTests.Inc
+import AsmExternTests.Inc
 
 /-! # Correspondence: a hand-written triple whose certificate is a definition, not a theorem -/
 
-open Lean Elab Command AsmExternal
+open Lean Elab Command AsmExtern
 
 namespace Cases.NonTheorem
 
 axiom cheat : False
 
-@[extern "asm_extern_Cases_NonTheorem_f"] def f := AsmExternalTests.Inc.inc_prototype
+@[extern "asm_extern_Cases_NonTheorem_f"] def f := AsmExternTests.Inc.inc_prototype
 
 /-- Add the certificate and the manifest of `f`, by hand. -/
 elab "hand_written_triple" : command => liftTermElabM do
   let decl := `Cases.NonTheorem.f
-  let prog ← unsafe Meta.evalExpr Program (mkConst ``Program) (mkConst ``AsmExternalTests.Inc.prog)
+  let prog ← unsafe Meta.evalExpr Program (mkConst ``Program) (mkConst ``AsmExternTests.Inc.prog)
   let sig : Manifest.Signature :=
     { params := #[{ ty := .uint64, borrow := false }], result := .uint64 }
   let sym := decl.mangle "asm_extern_"
@@ -37,7 +37,7 @@ elab "hand_written_triple" : command => liftTermElabM do
   let m : Manifest.Manifest := {
     module := `Cases.NonTheorem, decl := decl, symbol := sym, stack := 0, entry := "inc",
     program := prog, signature := sig, cPrototype := sig.cPrototype sym,
-    prototype := ``AsmExternalTests.Inc.inc_prototype, spec := ``cheat,
+    prototype := ``AsmExternTests.Inc.inc_prototype, spec := ``cheat,
     certificate := Name.str decl "_asm_verified", inputs := #[], source := src,
     sourceSha256 := Sha256.ofString src }
   let some text := m.render.toOption | throwError "cannot render"

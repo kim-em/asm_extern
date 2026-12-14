@@ -9,11 +9,11 @@ open Lake DSL System
 /-! A package whose certificate depends on a spec that skipped kernel checking. It builds, since
 the attribute cannot tell, and `lake run asm_extern_replay` must fail on it. CI runs it. -/
 
-package asm_external_replay_fixture where
+package asm_extern_replay_fixture where
   -- Share the parent package's dependency checkouts, so that Kraken is built only once.
   packagesDir := "../../.lake/packages"
 
-require asm_external from ".." / ".."
+require asm_extern from ".." / ".."
 
 @[default_target] lean_lib ReplayFixtures where
   globs := #[.submodules `ReplayFixtures]

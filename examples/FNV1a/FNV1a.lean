@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternal
+public import AsmExtern
 import Kraken.SeparationTactics
 import Kraken.Tactics
 
@@ -31,7 +31,7 @@ from the loop condition `rdx < m_size`.
 -/
 
 open Kraken (WellFormedLayout)
-open Kraken.X64 Kraken.X64.Stack AsmExternal
+open Kraken.X64 Kraken.X64.Stack AsmExtern
 
 public section
 
@@ -141,8 +141,8 @@ theorem loop_body [WellFormedLayout prog] (s : MachineData) (bs : List UInt8) (i
     kstep 1
     case h_mem => tactic =>
       simp (config := { zetaDelta := true })
-      exact AsmExternal.FloatStep.consts_slice h (by omega) hin'
-    case h_len => exact AsmExternal.FloatStep.slice_length hin'
+      exact AsmExtern.FloatStep.consts_slice h (by omega) hin'
+    case h_len => exact AsmExtern.FloatStep.slice_length hin'
     kstep 4
     tactic =>
     refine .done _ ⟨rfl, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, .inr ⟨hlt, rfl, ?_, ?_⟩⟩

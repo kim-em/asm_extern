@@ -1,5 +1,5 @@
 # Builds the Verso manual in `manual/` and publishes it to GitHub Pages
-# (https://kim-em.github.io/asm_external/).
+# (https://kim-em.github.io/asm_extern/).
 name: Pages
 
 on:

@@ -35,7 +35,7 @@ open Verso.Genre.Manual
 namespace Manual.SourceFile
 
 /-- The repository on GitHub. -/
-def repoUrl : String := "https://github.com/kim-em/asm_external"
+def repoUrl : String := "https://github.com/kim-em/asm_extern"
 
 /-! ## Finding and eliding declaration bodies -/
 

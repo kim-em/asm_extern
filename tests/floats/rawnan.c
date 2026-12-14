@@ -4,7 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 
 The raw-NaN harness of `docs/floats.md` §9. It calls the `Float32` fixtures of
-`tests/AsmExternalTests/Float.lean`, and the `Float` one of `Float64.lean`, through their C
+`tests/AsmExternTests/Float.lean`, and the `Float` one of `Float64.lean`, through their C
 symbols, linked from the modules' object-checked aggregates, with argument bit patterns that Lean's
 runtime cannot produce (signalling NaNs, NaNs with either sign and any payload), and checks the
 returned bits: exactly 0x7fc00000 for a NaN result (0x7ff8000000000000 for `Float`), bit-exact
@@ -15,10 +15,10 @@ or out.
 #include <stdio.h>
 #include <string.h>
 
-float asm_extern_AsmExternalTests_Float_fabs(float);
-float asm_extern_AsmExternalTests_Float_fmin(float, float);
-float asm_extern_AsmExternalTests_Float_fminOne(float);
-double asm_extern_AsmExternalTests_Float64_fabs64(double);
+float asm_extern_AsmExternTests_Float_fabs(float);
+float asm_extern_AsmExternTests_Float_fmin(float, float);
+float asm_extern_AsmExternTests_Float_fminOne(float);
+double asm_extern_AsmExternTests_Float64_fabs64(double);
 
 static float of_bits(uint32_t b) { float f; memcpy(&f, &b, 4); return f; }
 static uint32_t to_bits(float f) { uint32_t b; memcpy(&b, &f, 4); return b; }
@@ -68,13 +68,13 @@ int main(void) {
   int failures = 0, checks = 0;
   for (int i = 0; i < n; i++) {
     uint32_t a = pats[i];
-    uint32_t r = to_bits(asm_extern_AsmExternalTests_Float_fabs(of_bits(a)));
+    uint32_t r = to_bits(asm_extern_AsmExternTests_Float_fabs(of_bits(a)));
     checks++;
     if (r != exp_fabs(a)) {
       printf("fabs(0x%08x) = 0x%08x, expected 0x%08x\n", a, r, exp_fabs(a));
       failures++;
     }
-    r = to_bits(asm_extern_AsmExternalTests_Float_fminOne(of_bits(a)));
+    r = to_bits(asm_extern_AsmExternTests_Float_fminOne(of_bits(a)));
     checks++;
     if (r != exp_fmin(a, 0x3f800000u)) {
       printf("fminOne(0x%08x) = 0x%08x, expected 0x%08x\n", a, r, exp_fmin(a, 0x3f800000u));
@@ -82,7 +82,7 @@ int main(void) {
     }
     for (int j = 0; j < n; j++) {
       uint32_t b = pats[j];
-      r = to_bits(asm_extern_AsmExternalTests_Float_fmin(of_bits(a), of_bits(b)));
+      r = to_bits(asm_extern_AsmExternTests_Float_fmin(of_bits(a), of_bits(b)));
       checks++;
       if (r != exp_fmin(a, b)) {
         printf("fmin(0x%08x, 0x%08x) = 0x%08x, expected 0x%08x\n", a, b, r, exp_fmin(a, b));
@@ -92,7 +92,7 @@ int main(void) {
   }
   for (int i = 0; i < (int)(sizeof pats64 / sizeof pats64[0]); i++) {
     uint64_t a = pats64[i];
-    uint64_t r = to_bits64(asm_extern_AsmExternalTests_Float64_fabs64(of_bits64(a)));
+    uint64_t r = to_bits64(asm_extern_AsmExternTests_Float64_fabs64(of_bits64(a)));
     checks++;
     if (r != exp_fabs64(a)) {
       printf("fabs64(0x%016llx) = 0x%016llx, expected 0x%016llx\n", (unsigned long long)a,

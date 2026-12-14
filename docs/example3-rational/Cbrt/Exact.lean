@@ -9,7 +9,7 @@ Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
-import AsmExternal
+import AsmExtern
 import Challenge.Contract
 
 /-! # A correctly rounded cube root
@@ -52,7 +52,7 @@ open Challenge
 
 def cbrt_prototype : Float32 → Float32 := sorry
 def cbrt_prog : Program := sorry
-theorem cbrt_spec : AsmExternal.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype := sorry
+theorem cbrt_spec : AsmExtern.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype := sorry
 @[asm_extern cbrt_spec] def cbrt := cbrt_prototype
 
 theorem cbrt_correct : ∀ x : Float32, cbrt x = ieeeCbrt x := sorry

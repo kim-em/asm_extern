@@ -19,7 +19,7 @@ file := "quick-start"
 %%%
 
 This chapter builds a small package, `MyLib`, with one verified routine: a 64-bit exclusive or.
-It follows [`tests/downstream`](https://github.com/kim-em/asm_external/tree/main/tests/downstream),
+It follows [`tests/downstream`](https://github.com/kim-em/asm_extern/tree/main/tests/downstream),
 a complete example package that CI builds and runs on every change.
 
 # What you need
@@ -42,7 +42,7 @@ open Lake DSL System
 
 package my_package
 
-require asm_external from git "https://github.com/kim-em/asm_external" @ "main"
+require asm_extern from git "https://github.com/kim-em/asm_extern" @ "main"
 
 module_data asm_extern.o : FilePath
 
@@ -59,7 +59,7 @@ file against the proved program, and links the result into every executable that
 module.
 Every module of a library with this facet must build.
 
-Then run `lake update` to fetch `asm_external` and Kraken.
+Then run `lake update` to fetch `asm_extern` and Kraken.
 
 # The routine
 
@@ -68,9 +68,9 @@ Create `MyLib/Xor.lean`:
 ```
 module
 
-public import AsmExternal
+public import AsmExtern
 
-open Kraken.X64 AsmExternal
+open Kraken.X64 AsmExtern
 
 public section
 
@@ -99,7 +99,7 @@ The same four declarations can be written out by hand:
 
 ```lean -show
 namespace Manual.QuickStart
-open Kraken.X64 AsmExternal
+open Kraken.X64 AsmExtern
 ```
 
 ```lean

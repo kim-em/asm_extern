@@ -9,8 +9,8 @@ import Lean.Util.Path
 import Lean.Compiler.ExternAttr
 import Lean.Compiler.NameMangling
 import Kraken.X64.PrintATT
-import AsmExternal.Manifest
-import AsmExternal.Freeze
+import AsmExtern.Manifest
+import AsmExtern.Freeze
 import Challenge.Contract
 import Challenge.ContractReal
 import ChallengeFixture
@@ -56,7 +56,7 @@ a short report: per routine, the instruction count, the data and code bytes, and
 every instruction outside the `Frugal` rule.
 -/
 
-open Lean AsmExternal
+open Lean AsmExtern
 
 namespace Challenge.Check
 
@@ -305,7 +305,7 @@ def prepare (repo env : System.FilePath) (base : String) (solution : System.File
   discard <| run "sh" #["-c", "git -C \"$1\" archive \"$2\" | tar -x -C \"$3\"", "sh",
     repo.toString, base, env.toString] repo
   -- The dependency checkouts, at the revisions the commit pins. The `path` dependencies
-  -- (`asm_external_mathlib`, `asm_external`) are part of the archive.
+  -- (`asm_extern_mathlib`, `asm_extern`) are part of the archive.
   let manifestFile := env / "Challenge" / "lake-manifest.json"
   let manifest ← match Json.parse (← IO.FS.readFile manifestFile) with
     | .ok j => pure j
@@ -351,7 +351,7 @@ def driver (fixture : Bool) (base : String) (solution? : Option System.FilePath)
   IO.print out
   IO.println s!"check: linked-image check (lake run asm_extern_imagecheck {exe})"
   discard <| run "lake" #["run", "asm_extern_imagecheck", exe] env
-  let dir := env / ".lake" / "build" / "asm_extern" / "image" / "exe" / "asm_external_challenge" /
+  let dir := env / ".lake" / "build" / "asm_extern" / "image" / "exe" / "asm_extern_challenge" /
     exe
   let image ← match Json.parse (← IO.FS.readFile (dir / "image.json")) with
     | .ok j => pure j

@@ -6,15 +6,15 @@ Authors: Kim Morrison
 import Lake
 open Lake DSL
 
-/-! The `asm_external` manual, a Verso document. `lake exe manual` writes the HTML to `_out/`. -/
+/-! The `asm_extern` manual, a Verso document. `lake exe manual` writes the HTML to `_out/`. -/
 
-package asm_external_manual where
-  -- Applies to the manual's own modules only, as `asm_external`'s setting applies to its own.
+package asm_extern_manual where
+  -- Applies to the manual's own modules only, as `asm_extern`'s setting applies to its own.
   leanOptions := #[⟨`warningAsError, true⟩]
 
 require verso from git "https://github.com/leanprover/verso" @ "v4.37.0-rc2"
 
-require asm_external from ".."
+require asm_extern from ".."
 
 lean_lib Manual
 

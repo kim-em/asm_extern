@@ -1,0 +1,200 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Kim Morrison
+-/
+import AsmExtern.Manifest
+import Lean.Compiler.ExternAttr
+import Lean.Compiler.ImplementedByAttr
+import Lean.Util.Path
+
+/-!
+# `asm_extern_audit`: the axiom and override audit of `scripts/audit.sh`
+
+```
+asm_extern_audit [--require-certificates] (--library MODULE | --module MODULE)…
+```
+
+Run under `lake env`, so that `LEAN_PATH` finds the built modules. The modules are imported
+together, except executable roots (which each declare `main`), each imported on its own; at the
+private level, so theorem bodies are visible. For every module:
+
+- every certificate `X._asm_verified` that the module declares, and every spec that a manifest
+  `X._asm_manifest` of the module names (with the certificate it names), is audited: the axioms of
+  its dependency closure, walked in the imported environment, must be among `propext`,
+  `Classical.choice` and `Quot.sound`. This is `#print axioms` for each of them (the closure is
+  walked afresh for each, with no cached summary), and the result is printed;
+- for a `--library` module, in addition, every theorem it declares is audited in the same way, and
+  no declaration of the module may carry `@[extern]` or `@[implemented_by]`, except a routine
+  of the attribute's own output (an `asm_extern_` registration with a manifest beside it) and the
+  overrides that Lean generates (`generatedOverride`).
+
+With `--require-certificates`, the run fails if it finds no certificate at all, so that a broken
+module list cannot pass by auditing nothing. Every failure is reported, and the exit code is 1 if
+there was any.
+-/
+
+open Lean
+
+namespace AsmExtern.Audit
+
+def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+
+/-- The constants a constant depends on: those of its type and value, and the members of its
+inductive family (as `#print axioms` and the reader walk them). -/
+def deps (ci : ConstantInfo) : List Name :=
+  let used := ci.getUsedConstantsAsSet.toList
+  match ci with
+  | .inductInfo i => i.ctors ++ i.all ++ used
+  | .ctorInfo c => c.induct :: used
+  | .recInfo r => r.all ++ used
+  | _ => used
+
+/-- The axioms in the dependency closure of `root`, walked in `env`, and the closure. Constants in
+`skip` are not walked: their closures are known to use only the standard axioms. -/
+def closureAxioms (env : Environment) (skip : NameHashSet) (root : Name) :
+    Except String (Array Name × NameHashSet) := do
+  let mut todo := [root]
+  let mut seen : NameHashSet := {}
+  let mut axioms := #[]
+  while !todo.isEmpty do
+    let n := todo.head!
+    todo := todo.tail!
+    if seen.contains n || skip.contains n then continue
+    seen := seen.insert n
+    let some ci := env.find? n | throw s!"unknown constant `{n}` in the closure of `{root}`"
+    if ci matches .axiomInfo _ then axioms := axioms.push n
+    todo := deps ci ++ todo
+  return (axioms.qsort (·.toString < ·.toString), seen)
+
+structure State where
+  /-- Constants whose closure uses only the standard axioms. Every environment of a run imports
+  the same build, so a name means the same declaration in each. -/
+  clean : NameHashSet := {}
+  failures : Array String := #[]
+  certificates : Nat := 0
+  specs : Nat := 0
+  theorems : Nat := 0
+
+abbrev AuditM := StateT State IO
+
+def failure (msg : String) : AuditM Unit := do
+  IO.eprintln s!"asm_extern_audit: error: {msg}"
+  modify fun s => { s with failures := s.failures.push msg }
+
+/-- Audit the axioms of `n`. When `verbose` is set, the whole closure is walked afresh and its
+axioms are printed (`#print axioms`); otherwise constants already found clean are skipped. -/
+def auditAxioms (env : Environment) (what : String) (n : Name) (verbose : Bool) : AuditM Unit := do
+  let clean := (← get).clean
+  let skip := if verbose then {} else clean
+  match closureAxioms env skip n with
+  | .error e => failure e
+  | .ok (axioms, closure) =>
+    let bad := axioms.filter (!standardAxioms.contains ·)
+    if verbose then
+      IO.println s!"  {what} {n}: axioms {axioms.toList}"
+    if bad.isEmpty then
+      modify fun st => { st with clean := closure.fold (·.insert ·) st.clean }
+    else
+      failure s!"the {what} `{n}` depends on the axiom(s) {bad.toList}; only {standardAxioms} \
+        are allowed"
+
+/-- Whether `n` is a routine of the attribute's own output: every extern entry is a `standard`
+entry with the reserved prefix, and the manifest `n._asm_manifest` is beside it. -/
+def attributeOutput (env : Environment) (n : Name) : Bool :=
+  (env.find? (n ++ `_asm_manifest)).isSome &&
+  match getExternAttrData? env n with
+  | some data => data.entries.all fun
+    | .standard _ s => s.startsWith "asm_extern_"
+    | _ => false
+  | none => true
+
+/-- Whether `@[implemented_by impl]` on `n` is one that Lean generates, not one written in source:
+- `T.ctorIdx`, implemented by `T.ctorIdx._impl` (for every inductive type `T`);
+- `….unsafe_impl_N`, implemented by `….unsafe_M`, from an `unsafe` term (`Lean.Elab.elabUnsafe`).
+The `override` source check of `scripts/audit.sh` rules out writing either by hand. -/
+def generatedOverride (n impl : Name) : Bool :=
+  match n, impl with
+  | .str _ "ctorIdx", _ => impl == n ++ `_impl
+  | .str p s, .str q t => p == q && s.startsWith "unsafe_impl_" && t.startsWith "unsafe_" &&
+      !t.startsWith "unsafe_impl_"
+  | _, _ => false
+
+/-- Audit the declarations of `mod`, in `env`, which imports it. -/
+def auditModule (env : Environment) (mod : Name) (library : Bool) : AuditM Unit := do
+  let some idx := env.getModuleIdx? mod | failure s!"module `{mod}` was not imported"; return
+  let some data := env.header.moduleData[idx.toNat]? | failure s!"module `{mod}` has no data"; return
+  let names := data.constNames.qsort (·.toString < ·.toString)
+  IO.println s!"{mod}{if library then " (library)" else ""}:"
+  let before ← get
+  for n in names do
+    if let .str p s := n then
+      if s == "_asm_verified" then
+        auditAxioms env "certificate" n true
+        modify fun st => { st with certificates := st.certificates + 1 }
+      if s == "_asm_manifest" then
+        match env.find? n with
+        | some (.defnInfo { value := .lit (.strVal text), .. }) =>
+          match Manifest.Manifest.parse text with
+          | .ok m =>
+            auditAxioms env "spec" m.spec true
+            modify fun st => { st with specs := st.specs + 1 }
+            unless m.certificate == p ++ `_asm_verified do
+              failure s!"the manifest `{n}` names the certificate `{m.certificate}`"
+          | .error e => failure s!"the manifest `{n}` cannot be read: {e}"
+        | _ => failure s!"the manifest `{n}` is not a string literal definition"
+    if library then
+      if let some (.thmInfo _) := env.find? n then
+        auditAxioms env "theorem" n false
+        modify fun st => { st with theorems := st.theorems + 1 }
+      if isExtern env n && !attributeOutput env n then
+        failure s!"the library declaration `{n}` (module `{mod}`) has `@[extern]`"
+      if let some impl := Compiler.getImplementedBy? env n then
+        unless generatedOverride n impl do
+          failure s!"the library declaration `{n}` (module `{mod}`) has `@[implemented_by {impl}]`"
+  let after ← get
+  IO.println s!"  {after.certificates - before.certificates} certificate(s), \
+    {after.specs - before.specs} spec(s){if library then
+      s!", {after.theorems - before.theorems} theorem(s)" else ""} audited"
+
+def usage : String :=
+  "usage: asm_extern_audit [--require-certificates] (--library MODULE | --module MODULE)…"
+
+def main (args : List String) : IO UInt32 := do
+  let mut mods : Array (Name × Bool) := #[]
+  let mut requireCerts := false
+  let mut rest := args
+  while !rest.isEmpty do
+    match rest with
+    | "--require-certificates" :: r => requireCerts := true; rest := r
+    | "--library" :: m :: r => mods := mods.push (m.toName, true); rest := r
+    | "--module" :: m :: r => mods := mods.push (m.toName, false); rest := r
+    | _ => IO.eprintln usage; return 2
+  if mods.isEmpty then IO.eprintln usage; return 2
+  initSearchPath (← findSysroot)
+  -- Executable roots each declare `main`, so they cannot share an environment: each is imported
+  -- on its own, and all other modules together.
+  let mut alone := #[]
+  let mut batch := #[]
+  for (m, lib) in mods do
+    let isRoot ← try
+        let (data, _) ← readModuleData (← findOLean m)
+        pure (data.constNames.contains `main)
+      catch _ => pure false
+    if isRoot then alone := alone.push #[(m, lib)] else batch := batch.push (m, lib)
+  let groups := (if batch.isEmpty then #[] else #[batch]) ++ alone
+  let run : AuditM Unit := groups.forM fun group => do
+    match ← (importModules (group.map ({ module := ·.1 })) {} (loadExts := false)).toBaseIO with
+    | .ok env => group.forM fun (m, lib) => auditModule env m lib
+    | .error e => failure s!"cannot import {group.toList.map (·.1)}: {e}"
+  let ((), st) ← run.run {}
+  if requireCerts && st.certificates == 0 then
+    IO.eprintln "asm_extern_audit: error: no certificate was found in the given modules"
+    return 1
+  IO.println s!"asm_extern_audit: {mods.size} module(s); {st.certificates} certificate(s), \
+    {st.specs} spec(s) and {st.theorems} library theorem(s) audited; {st.failures.size} failure(s)"
+  return if st.failures.isEmpty then 0 else 1
+
+end AsmExtern.Audit
+
+def main (args : List String) : IO UInt32 := AsmExtern.Audit.main args

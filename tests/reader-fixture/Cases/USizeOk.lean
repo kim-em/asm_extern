@@ -5,8 +5,8 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternalTests.USizeRoutines
-import all AsmExternalTests.USizeRoutines
+public import AsmExternTests.USizeRoutines
+import all AsmExternTests.USizeRoutines
 
 /-! # Accepted: a `USize` routine, whose final signature and C prototype use `size_t` -/
 
@@ -14,7 +14,7 @@ public section
 
 namespace Cases.USizeOk
 
-@[asm_extern AsmExternalTests.USizeRoutines.xor_spec] def f :=
-  AsmExternalTests.USizeRoutines.xor_prototype
+@[asm_extern AsmExternTests.USizeRoutines.xor_spec] def f :=
+  AsmExternTests.USizeRoutines.xor_prototype
 
 end Cases.USizeOk
