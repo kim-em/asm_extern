@@ -4,8 +4,10 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import VersoManual
+import Manual.Imports
 
 open Verso.Genre Manual
+open Verso.Genre.Manual.InlineLean
 
 -- The longest lines are proofs copied from the tests.
 set_option verso.code.warnLineLength 100
@@ -60,13 +62,22 @@ The compiled program executes `leaq` and `ret`.
 The command `asm_extern def` writes the four declarations in one
 ({ref "asm-extern-def"}[The command form]):
 
+```lean -show
+namespace Manual.Intro
+open Kraken.X64 AsmExternal
 ```
+
+```lean
 asm_extern def double (x : UInt64) : UInt64 := x + x
   implemented_by ⸨prog|
 double:
   leaq (%rdi,%rdi), %rax
   ret⸩ at "double"
   proof by asm_vcgen
+```
+
+```lean -show
+end Manual.Intro
 ```
 
 The rest of this manual shows how to set this up in your own package ({ref "quickstart"}[Quick
