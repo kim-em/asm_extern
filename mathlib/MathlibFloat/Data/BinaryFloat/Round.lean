@@ -21,24 +21,26 @@ sign of `r` (§7.4). Here the result is an encoding.
 
 * `Float.Model.Format.floorEnc`: the largest finite nonnegative encoding whose value is at most
   a given real.
-* `Float.Model.Format.roundNearestEvenAbs`: the nonnegative encoding of `r ≥ 0` rounded to
+* `Real.toNearestAbs`: `r.toNearestAbs F`, the nonnegative encoding of `r ≥ 0` rounded to
   nearest, ties to even, overflowing to `+∞`.
-* `Float.Model.Format.roundNearestEven`: the encoding of any real `r` rounded to nearest, ties to
-  even: that of `|r|`, with the sign bit set if `r < 0`.
+* `Real.toNearest`: `r.toNearest F`, the encoding of any real `r` rounded to nearest, ties to even:
+  that of `|r|`, with the sign bit set if `r < 0`.
 
 ## Main statements
 
-* `Float.Model.Format.roundNearestEven_toReal`: every finite encoding other than `-0` is the
-  rounding of its own value.
-* `Float.Model.Format.roundNearestEvenAbs_mono`, `Float.Model.Format.toReal_roundNearestEven_le`:
-  rounding is monotone.
-* `Float.Model.Format.not_isNaN_roundNearestEven`: rounding never gives a NaN.
-* `Float.Model.Format.roundNearestEvenAbs_lt_infEnc_iff`: the overflow threshold is the midpoint
-  between the largest finite value and `2 ^ (emax + 1)`.
+* `Real.toNearest_toReal`: every finite encoding other than `-0` is the rounding of its own value.
+* `Real.toNearestAbs_mono`, `Float.Model.Format.toReal_toNearest_le`: rounding is monotone.
+* `Float.Model.Format.not_isNaN_toNearest`: rounding never gives a NaN.
+* `Real.toNearestAbs_lt_infEnc_iff`: the overflow threshold is the midpoint between the largest
+  finite value and `2 ^ (emax + 1)`.
+
+The rounding functions are in the namespace `Real`, so that `r.toNearest F` works with dot
+notation; the lemmas whose subject is a rounding are there too, the others in
+`Float.Model.Format`.
 
 ## Implementation notes
 
-`roundNearestEvenAbs` compares `r` with the midpoint of the two encodings `k` and `k + 1` around
+`Real.toNearestAbs` compares `r` with the midpoint of the two encodings `k` and `k + 1` around
 it, where `k = floorEnc r`. When `k` is the largest finite encoding, `k + 1` is the encoding of
 `+∞`, whose value as read by `absValue` is `2 ^ (emax + 1)`: IEEE 754 decides overflow exactly as
 if the exponent range were unbounded, so the midpoint is the overflow threshold, and a tie goes to
@@ -60,16 +62,16 @@ noncomputable def floorEnc (r : ℝ) : ℕ :=
 /-- The nonnegative encoding of `r ≥ 0` rounded to nearest with ties to even, overflowing to
 `+∞`. With `k = floorEnc r`, this is `k` or `k + 1`, whichever value is nearer to `r`, and on a
 tie the even one. -/
-noncomputable def roundNearestEvenAbs (r : ℝ) : ℕ :=
+noncomputable def _root_.Real.toNearestAbs (r : ℝ) : ℕ :=
   if (F.absValue (F.floorEnc r) + F.absValue (F.floorEnc r + 1)) / 2 < r then F.floorEnc r + 1
   else if r < (F.absValue (F.floorEnc r) + F.absValue (F.floorEnc r + 1)) / 2 then F.floorEnc r
   else if Even (F.floorEnc r) then F.floorEnc r else F.floorEnc r + 1
 
 /-- The encoding of `r` rounded to nearest with ties to even (IEEE 754 `roundTiesToEven`): that
 of `|r|`, with the sign bit set if `r < 0`. -/
-noncomputable def roundNearestEven (r : ℝ) : ℕ :=
-  if r < 0 then 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) + F.roundNearestEvenAbs (-r)
-  else F.roundNearestEvenAbs r
+noncomputable def _root_.Real.toNearest (r : ℝ) : ℕ :=
+  if r < 0 then 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) + Real.toNearestAbs F (-r)
+  else Real.toNearestAbs F r
 
 variable {F}
 
@@ -115,36 +117,36 @@ theorem floorEnc_absValue {n : ℕ} (hn : n < F.infEnc) : F.floorEnc (F.absValue
 
 /-! ### Rounding nonnegative reals -/
 
-theorem roundNearestEvenAbs_eq_or (r : ℝ) :
-    F.roundNearestEvenAbs r = F.floorEnc r ∨ F.roundNearestEvenAbs r = F.floorEnc r + 1 := by
-  unfold roundNearestEvenAbs
+theorem _root_.Real.toNearestAbs_eq_or (r : ℝ) :
+    Real.toNearestAbs F r = F.floorEnc r ∨ Real.toNearestAbs F r = F.floorEnc r + 1 := by
+  unfold Real.toNearestAbs
   split_ifs <;> simp
 
-theorem floorEnc_le_roundNearestEvenAbs (r : ℝ) : F.floorEnc r ≤ F.roundNearestEvenAbs r := by
-  rcases roundNearestEvenAbs_eq_or (F := F) r with h | h <;> omega
+theorem floorEnc_le_toNearestAbs (r : ℝ) : F.floorEnc r ≤ Real.toNearestAbs F r := by
+  rcases Real.toNearestAbs_eq_or (F := F) r with h | h <;> omega
 
-theorem roundNearestEvenAbs_le_infEnc (r : ℝ) : F.roundNearestEvenAbs r ≤ F.infEnc := by
+theorem _root_.Real.toNearestAbs_le_infEnc (r : ℝ) : Real.toNearestAbs F r ≤ F.infEnc := by
   have := floorEnc_lt_infEnc (F := F) r
-  rcases roundNearestEvenAbs_eq_or (F := F) r with h | h <;> omega
+  rcases Real.toNearestAbs_eq_or (F := F) r with h | h <;> omega
 
-theorem roundNearestEvenAbs_lt (r : ℝ) :
-    F.roundNearestEvenAbs r < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) :=
-  (roundNearestEvenAbs_le_infEnc r).trans_lt infEnc_lt
+theorem _root_.Real.toNearestAbs_lt (r : ℝ) :
+    Real.toNearestAbs F r < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) :=
+  (Real.toNearestAbs_le_infEnc r).trans_lt infEnc_lt
 
 /-- Every finite nonnegative encoding is the rounding of its own value. -/
-theorem roundNearestEvenAbs_absValue {n : ℕ} (hn : n < F.infEnc) :
-    F.roundNearestEvenAbs (F.absValue n) = n := by
+theorem _root_.Real.toNearestAbs_absValue {n : ℕ} (hn : n < F.infEnc) :
+    Real.toNearestAbs F (F.absValue n) = n := by
   have h := absValue_lt_absValue_add_one (F := F) (n := n) (by have := infEnc_lt (F := F); omega)
-  unfold roundNearestEvenAbs
+  unfold Real.toNearestAbs
   rw [floorEnc_absValue hn, ite_eq_right (by linarith), ite_eq_left (by linarith)]
 
 /-- Rounding is monotone on nonnegative reals. -/
-theorem roundNearestEvenAbs_mono {r s : ℝ} (h : r ≤ s) :
-    F.roundNearestEvenAbs r ≤ F.roundNearestEvenAbs s := by
+theorem _root_.Real.toNearestAbs_mono {r s : ℝ} (h : r ≤ s) :
+    Real.toNearestAbs F r ≤ Real.toNearestAbs F s := by
   rcases (floorEnc_mono (F := F) h).lt_or_eq with hk | hk
-  · have := floorEnc_le_roundNearestEvenAbs (F := F) s
-    rcases roundNearestEvenAbs_eq_or (F := F) r with h' | h' <;> omega
-  · unfold roundNearestEvenAbs
+  · have := floorEnc_le_toNearestAbs (F := F) s
+    rcases Real.toNearestAbs_eq_or (F := F) r with h' | h' <;> omega
+  · unfold Real.toNearestAbs
     rw [← hk]
     split_ifs <;> first | omega | linarith
 
@@ -156,8 +158,8 @@ theorem odd_infEnc_sub_one : Odd (F.infEnc - 1) := by
 
 /-- A nonnegative real rounds to a finite number iff it is below the midpoint between the largest
 finite value and `2 ^ (emax + 1)`. -/
-theorem roundNearestEvenAbs_lt_infEnc_iff {r : ℝ} :
-    F.roundNearestEvenAbs r < F.infEnc ↔
+theorem _root_.Real.toNearestAbs_lt_infEnc_iff {r : ℝ} :
+    Real.toNearestAbs F r < F.infEnc ↔
       r < (F.absValue (F.infEnc - 1) + F.absValue F.infEnc) / 2 := by
   have h1 := one_le_infEnc (F := F)
   have hk := floorEnc_lt_infEnc (F := F) r
@@ -172,7 +174,7 @@ theorem roundNearestEvenAbs_lt_infEnc_iff {r : ℝ} :
     have hk' : F.floorEnc r = F.infEnc - 1 :=
       le_antisymm (by omega) (le_floorEnc (by omega) (by linarith))
     revert h
-    unfold roundNearestEvenAbs
+    unfold Real.toNearestAbs
     rw [hk', Nat.sub_add_cancel h1]
     have := (odd_infEnc_sub_one (F := F))
     split_ifs with h₁ h₂ h₃
@@ -182,78 +184,78 @@ theorem roundNearestEvenAbs_lt_infEnc_iff {r : ℝ} :
     · simp
   · intro hr
     rcases Nat.lt_or_ge (F.floorEnc r + 1) F.infEnc with h | h
-    · rcases roundNearestEvenAbs_eq_or (F := F) r with h' | h' <;> omega
+    · rcases Real.toNearestAbs_eq_or (F := F) r with h' | h' <;> omega
     · have hk' : F.floorEnc r = F.infEnc - 1 := by omega
-      unfold roundNearestEvenAbs
+      unfold Real.toNearestAbs
       rw [hk', Nat.sub_add_cancel h1, ite_eq_right (by linarith), ite_eq_left hr]
       omega
 
 /-! ### Rounding signed reals -/
 
-theorem roundNearestEven_of_nonneg {r : ℝ} (hr : 0 ≤ r) :
-    F.roundNearestEven r = F.roundNearestEvenAbs r := by
-  simp [roundNearestEven, not_lt.2 hr]
+theorem _root_.Real.toNearest_of_nonneg {r : ℝ} (hr : 0 ≤ r) :
+    Real.toNearest F r = Real.toNearestAbs F r := by
+  simp [Real.toNearest, not_lt.2 hr]
 
-theorem roundNearestEven_of_neg {r : ℝ} (hr : r < 0) :
-    F.roundNearestEven r =
-      2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) + F.roundNearestEvenAbs (-r) := by
-  simp [roundNearestEven, hr]
+theorem _root_.Real.toNearest_of_neg {r : ℝ} (hr : r < 0) :
+    Real.toNearest F r =
+      2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) + Real.toNearestAbs F (-r) := by
+  simp [Real.toNearest, hr]
 
-theorem sign_roundNearestEven (r : ℝ) :
-    F.sign (F.roundNearestEven r) = if r < 0 then 1 else 0 := by
-  unfold roundNearestEven
+theorem sign_toNearest (r : ℝ) :
+    F.sign (Real.toNearest F r) = if r < 0 then 1 else 0 := by
+  unfold Real.toNearest
   split_ifs
-  · exact sign_two_pow_add (roundNearestEvenAbs_lt _)
-  · exact sign_eq_zero (roundNearestEvenAbs_lt _)
+  · exact sign_two_pow_add (Real.toNearestAbs_lt _)
+  · exact sign_eq_zero (Real.toNearestAbs_lt _)
 
-theorem absValue_roundNearestEven (r : ℝ) :
-    F.absValue (F.roundNearestEven r) = F.absValue (F.roundNearestEvenAbs |r|) := by
-  unfold roundNearestEven
+theorem absValue_toNearest (r : ℝ) :
+    F.absValue (Real.toNearest F r) = F.absValue (Real.toNearestAbs F |r|) := by
+  unfold Real.toNearest
   split_ifs with h
   · rw [absValue_two_pow_add, abs_of_neg h]
   · rw [abs_of_nonneg (not_lt.1 h)]
 
-theorem isFinite_roundNearestEven_iff (r : ℝ) :
-    F.IsFinite (F.roundNearestEven r) ↔ F.roundNearestEvenAbs |r| < F.infEnc := by
-  unfold roundNearestEven
+theorem isFinite_toNearest_iff (r : ℝ) :
+    F.IsFinite (Real.toNearest F r) ↔ Real.toNearestAbs F |r| < F.infEnc := by
+  unfold Real.toNearest
   split_ifs with h
-  · rw [isFinite_two_pow_add, isFinite_iff_lt_infEnc (roundNearestEvenAbs_lt _), abs_of_neg h]
-  · rw [isFinite_iff_lt_infEnc (roundNearestEvenAbs_lt _), abs_of_nonneg (not_lt.1 h)]
+  · rw [isFinite_two_pow_add, isFinite_iff_lt_infEnc (Real.toNearestAbs_lt _), abs_of_neg h]
+  · rw [isFinite_iff_lt_infEnc (Real.toNearestAbs_lt _), abs_of_nonneg (not_lt.1 h)]
 
 /-- Rounding never gives a NaN. -/
-theorem not_isNaN_roundNearestEven (r : ℝ) : ¬ F.IsNaN (F.roundNearestEven r) := by
+theorem not_isNaN_toNearest (r : ℝ) : ¬ F.IsNaN (Real.toNearest F r) := by
   rintro ⟨he, ht⟩
-  have hfin : ¬ F.IsFinite (F.roundNearestEven r) := not_not.2 he
-  rw [isFinite_roundNearestEven_iff] at hfin
-  have hinf : F.roundNearestEvenAbs |r| = F.infEnc :=
-    le_antisymm (roundNearestEvenAbs_le_infEnc _) (not_lt.1 hfin)
+  have hfin : ¬ F.IsFinite (Real.toNearest F r) := not_not.2 he
+  rw [isFinite_toNearest_iff] at hfin
+  have hinf : Real.toNearestAbs F |r| = F.infEnc :=
+    le_antisymm (Real.toNearestAbs_le_infEnc _) (not_lt.1 hfin)
   apply ht
-  unfold roundNearestEven
+  unfold Real.toNearest
   split_ifs with h
   · rw [trailingSig_two_pow_add, ← abs_of_neg h, hinf, trailingSig_infEnc]
   · rw [← abs_of_nonneg (not_lt.1 h), hinf, trailingSig_infEnc]
 
-theorem toReal_roundNearestEven {r : ℝ} (h : F.IsFinite (F.roundNearestEven r)) :
-    F.toReal (F.roundNearestEven r) =
-      if r < 0 then -F.absValue (F.roundNearestEvenAbs (-r))
-      else F.absValue (F.roundNearestEvenAbs r) := by
-  have hs := sign_roundNearestEven (F := F) r
+theorem toReal_toNearest {r : ℝ} (h : F.IsFinite (Real.toNearest F r)) :
+    F.toReal (Real.toNearest F r) =
+      if r < 0 then -F.absValue (Real.toNearestAbs F (-r))
+      else F.absValue (Real.toNearestAbs F r) := by
+  have hs := sign_toNearest (F := F) r
   split_ifs at hs ⊢ with hr
-  · rw [toReal_of_sign_eq_one h hs, absValue_roundNearestEven, abs_of_neg hr]
-  · rw [toReal_of_sign_eq_zero h hs, absValue_roundNearestEven, abs_of_nonneg (not_lt.1 hr)]
+  · rw [toReal_of_sign_eq_one h hs, absValue_toNearest, abs_of_neg hr]
+  · rw [toReal_of_sign_eq_zero h hs, absValue_toNearest, abs_of_nonneg (not_lt.1 hr)]
 
 /-- Every finite encoding other than `-0` is the rounding of its own value. (`-0` rounds to
 `+0`.) -/
-theorem roundNearestEven_toReal {n : ℕ} (hn : n < 2 ^ F.numBits) (hf : F.IsFinite n)
+theorem _root_.Real.toNearest_toReal {n : ℕ} (hn : n < 2 ^ F.numBits) (hf : F.IsFinite n)
     (h0 : n ≠ 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit)) :
-    F.roundNearestEven (F.toReal n) = n := by
+    Real.toNearest F (F.toReal n) = n := by
   have hN := Nat.two_pow_pos (F.exponentBits + F.mantissaBitsWithoutImplicit)
   have hn' : n < 2 * 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) := by
     rwa [numBits, add_assoc, pow_add, pow_one] at hn
   rcases Nat.lt_or_ge n (2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit)) with h | h
   · rw [toReal_of_sign_eq_zero hf (sign_eq_zero h),
-      roundNearestEven_of_nonneg (absValue_nonneg _),
-      roundNearestEvenAbs_absValue ((isFinite_iff_lt_infEnc h).1 hf)]
+      Real.toNearest_of_nonneg (absValue_nonneg _),
+      Real.toNearestAbs_absValue ((isFinite_iff_lt_infEnc h).1 hf)]
   · obtain ⟨m, rfl⟩ := Nat.exists_eq_add_of_le h
     have hm : m < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) := by omega
     have hm0 : 0 < m := by omega
@@ -261,23 +263,23 @@ theorem roundNearestEven_toReal {n : ℕ} (hn : n < 2 ^ F.numBits) (hf : F.IsFin
       simpa using absValue_strictMonoOn (F := F) (Set.mem_Iio.2 hN) (Set.mem_Iio.2 hm) hm0
     rw [isFinite_two_pow_add] at hf
     rw [toReal_of_sign_eq_one (isFinite_two_pow_add.2 hf) (sign_two_pow_add hm),
-      absValue_two_pow_add, roundNearestEven_of_neg (by linarith), neg_neg,
-      roundNearestEvenAbs_absValue ((isFinite_iff_lt_infEnc hm).1 hf)]
+      absValue_two_pow_add, Real.toNearest_of_neg (by linarith), neg_neg,
+      Real.toNearestAbs_absValue ((isFinite_iff_lt_infEnc hm).1 hf)]
 
 /-- Rounding is monotone: if `r ≤ s` and both round to finite numbers, the rounding of `r` has
 value at most that of `s`. -/
-theorem toReal_roundNearestEven_le {r s : ℝ} (h : r ≤ s) (hr : F.IsFinite (F.roundNearestEven r))
-    (hs : F.IsFinite (F.roundNearestEven s)) :
-    F.toReal (F.roundNearestEven r) ≤ F.toReal (F.roundNearestEven s) := by
+theorem toReal_toNearest_le {r s : ℝ} (h : r ≤ s) (hr : F.IsFinite (Real.toNearest F r))
+    (hs : F.IsFinite (Real.toNearest F s)) :
+    F.toReal (Real.toNearest F r) ≤ F.toReal (Real.toNearest F s) := by
   have hmono : ∀ {a b : ℝ}, a ≤ b →
-      F.absValue (F.roundNearestEvenAbs a) ≤ F.absValue (F.roundNearestEvenAbs b) := fun hab =>
-    (absValue_le_absValue_iff (roundNearestEvenAbs_lt _) (roundNearestEvenAbs_lt _)).2
-      (roundNearestEvenAbs_mono hab)
-  rw [toReal_roundNearestEven hr, toReal_roundNearestEven hs]
-  have := absValue_nonneg (F := F) (F.roundNearestEvenAbs (-r))
-  have := absValue_nonneg (F := F) (F.roundNearestEvenAbs (-s))
-  have := absValue_nonneg (F := F) (F.roundNearestEvenAbs r)
-  have := absValue_nonneg (F := F) (F.roundNearestEvenAbs s)
+      F.absValue (Real.toNearestAbs F a) ≤ F.absValue (Real.toNearestAbs F b) := fun hab =>
+    (absValue_le_absValue_iff (Real.toNearestAbs_lt _) (Real.toNearestAbs_lt _)).2
+      (Real.toNearestAbs_mono hab)
+  rw [toReal_toNearest hr, toReal_toNearest hs]
+  have := absValue_nonneg (F := F) (Real.toNearestAbs F (-r))
+  have := absValue_nonneg (F := F) (Real.toNearestAbs F (-s))
+  have := absValue_nonneg (F := F) (Real.toNearestAbs F r)
+  have := absValue_nonneg (F := F) (Real.toNearestAbs F s)
   split_ifs with h₁ h₂ h₂
   · exact neg_le_neg (hmono (by linarith))
   · linarith

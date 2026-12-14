@@ -13,13 +13,13 @@ public import Challenge.Round
 /-! # `Float32` over the reals, and example 3's exact rational definitions
 
 The library `MathlibFloat` (which depends on Mathlib only) gives `Float32.toReal`,
-`Float32.IsFinite`, `Float32.IsPositiveNormal` and `toNearestFloat32`. This file proves that they
-agree with the exact rational definitions of `Challenge.Value` and `Challenge.Round`:
+`Float32.IsFinite`, `Float32.IsPositiveNormal` and `Real.toNearestFloat32`. This file proves that
+they agree with the exact rational definitions of `Challenge.Value` and `Challenge.Round`:
 * `Float32.toRat?_eq_some_iff`: `x.toRat? = some v` iff `x` is finite with `x.toReal = v`;
 * `Float32.isPositiveNormal_eq_true_iff`, `Float32.isFiniteBits_eq_true_iff`: the Boolean
   classifications agree with the propositions;
 * `Challenge.roundNearestEvenCut_eq`: `roundNearestEvenCut` of the cuts of a real `r` is
-  `toNearestFloat32 r`; in particular `Challenge.roundRat_eq`.
+  `r.toNearestFloat32`; in particular `Challenge.roundRat_eq`.
 -/
 
 @[expose] public section
@@ -160,10 +160,10 @@ theorem lastNotAbove_spec {r : ℝ} (above : ℚ → Prop) [DecidablePred above]
 
 theorem infEncoding_eq : infEncoding = Format.binary32.infEnc := rfl
 
-/-- `roundNonneg` of the cuts of `r ≥ 0` is `roundNearestEvenAbs r`. -/
+/-- `roundNonneg` of the cuts of `r ≥ 0` is `r.toNearestAbs Format.binary32`. -/
 theorem roundNonneg_eq {r : ℝ} (hr : 0 ≤ r) (below above : ℚ → Prop) [DecidablePred below]
     [DecidablePred above] (hb : ∀ q, below q ↔ (q : ℝ) < r) (ha : ∀ q, above q ↔ r < q) :
-    roundNonneg below above = Format.binary32.roundNearestEvenAbs r := by
+    roundNonneg below above = Real.toNearestAbs Format.binary32 r := by
   have h31 : infEncoding < 2 ^ 31 := by decide
   obtain ⟨h₁, h₂, h₃⟩ := lastNotAbove_spec above ha 32 0 infEncoding
     (by simpa [encodingValue, finiteValue] using hr) (by decide) le_rfl (by omega) (by decide)
@@ -175,16 +175,16 @@ theorem roundNonneg_eq {r : ℝ} (hr : 0 ≤ r) (below above : ℚ → Prop) [De
       rw [not_le, ← encodingValue_eq_absValue (by omega)]
       exact h₃ n hn (by omega)
   have hk' : Format.binary32.floorEnc r < infEncoding := Format.floorEnc_lt_infEnc r
-  simp only [roundNonneg, hk, hb, ha, Format.roundNearestEvenAbs]
+  simp only [roundNonneg, hk, hb, ha, Real.toNearestAbs]
   push_cast
   rw [encodingValue_eq_absValue (by omega), encodingValue_eq_absValue (by omega)]
   simp only [Nat.even_iff]
 
-/-- `roundNearestEvenCut` of the cuts of a real `r` is `toNearestFloat32 r`. -/
+/-- `roundNearestEvenCut` of the cuts of a real `r` is `r.toNearestFloat32`. -/
 theorem roundNearestEvenCut_eq {r : ℝ} (below above : ℚ → Prop) [DecidablePred below]
     [DecidablePred above] (hb : ∀ q, below q ↔ (q : ℝ) < r) (ha : ∀ q, above q ↔ r < q) :
-    roundNearestEvenCut below above = toNearestFloat32 r := by
-  rw [roundNearestEvenCut, toNearestFloat32, Format.roundNearestEven]
+    roundNearestEvenCut below above = Real.toNearestFloat32 r := by
+  rw [roundNearestEvenCut, Real.toNearestFloat32, Real.toNearest]
   split_ifs with h₁ h₂ h₂
   · rw [roundNonneg_eq (r := -r) (by linarith) _ _
       (fun q => by rw [ha]; push_cast; constructor <;> intro <;> linarith)
@@ -194,8 +194,8 @@ theorem roundNearestEvenCut_eq {r : ℝ} (below above : ℚ → Prop) [Decidable
   · rw [ha] at h₁; push_cast at h₁; exact absurd h₂ h₁
   · rw [roundNonneg_eq (not_lt.1 h₂) _ _ hb ha]
 
-/-- `roundRat q` is `toNearestFloat32 q`. -/
-theorem roundRat_eq (q : ℚ) : roundRat q = toNearestFloat32 q :=
+/-- `roundRat q` is `(q : ℝ).toNearestFloat32`. -/
+theorem roundRat_eq (q : ℚ) : roundRat q = Real.toNearestFloat32 q :=
   roundNearestEvenCut_eq _ _ (fun _ => Rat.cast_lt.symm) (fun _ => Rat.cast_lt.symm)
 
 end Challenge

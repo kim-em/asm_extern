@@ -28,7 +28,7 @@ ships as `cbrtf` in glibc 2.41 and later. -/
 
 -- `ieeeCbrt` is defined in `Challenge.ContractReal`, which the checker owns.
 -- `Float32.toReal` and `Float32.IsFinite` read the value and the class of a `Float32` off its
--- bits (`MathlibFloat.Data.Float32.Basic`), and `toNearestFloat32` rounds a real number to
+-- bits (`MathlibFloat.Data.Float32.Basic`), and `Real.toNearestFloat32` rounds a real number to
 -- nearest `Float32` with ties to even, overflowing to `±∞` (`MathlibFloat.Data.Float32.Round`):
 --
 -- /-- The real cube root: the unique `y` with `y ^ 3 = v`. -/
@@ -41,7 +41,7 @@ ships as `cbrtf` in glibc 2.41 and later. -/
 -- * every other `x`, including negative and subnormal ones, maps to the real `y` with
 --   `y ^ 3 = x.toReal`, rounded to nearest, ties to even. -/
 -- def ieeeCbrt (x : Float32) : Float32 :=
---   if x.IsFinite ∧ x.toReal ≠ 0 then toNearestFloat32 (cubeRoot x.toReal) else x
+--   if x.IsFinite ∧ x.toReal ≠ 0 then (cubeRoot x.toReal).toNearestFloat32 else x
 
 open ChallengeReal
 

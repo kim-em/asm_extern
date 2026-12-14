@@ -49,7 +49,7 @@ theorem eq_cubeRoot_of_pow_three_eq {y v : ℝ} (h : y ^ 3 = v) : y = cubeRoot v
 * every other `x`, including negative and subnormal ones, maps to the real `y` with
   `y ^ 3 = x.toReal`, rounded to nearest, ties to even. -/
 noncomputable def ieeeCbrt (x : Float32) : Float32 :=
-  if x.IsFinite ∧ x.toReal ≠ 0 then toNearestFloat32 (cubeRoot x.toReal) else x
+  if x.IsFinite ∧ x.toReal ≠ 0 then (cubeRoot x.toReal).toNearestFloat32 else x
 
 /-- On positive normal inputs, the output is positive and finite, with relative error at most
 `0.00176`. -/
@@ -137,29 +137,29 @@ namespace ChallengeReal.Checks
 open Challenge
 
 -- Rounding, through `Challenge.roundRat`.
-example : (toNearestFloat32 (1 / 3)).toBits = 0x3eaaaaab := by
+example : (Real.toNearestFloat32 (1 / 3)).toBits = 0x3eaaaaab := by
   rw [show (1 / 3 : ℝ) = ((1 / 3 : ℚ) : ℝ) by norm_num, ← roundRat_eq]
   decide +kernel
-example : (toNearestFloat32 (-1 / 3)).toBits = 0xbeaaaaab := by
+example : (Real.toNearestFloat32 (-1 / 3)).toBits = 0xbeaaaaab := by
   rw [show (-1 / 3 : ℝ) = ((-1 / 3 : ℚ) : ℝ) by norm_num, ← roundRat_eq]
   decide +kernel
 -- Ties to even, at `1 + 2^-24`.
-example : (toNearestFloat32 (1 + 2 ^ (-24 : ℤ))).toBits = 0x3f800000 := by
+example : (Real.toNearestFloat32 (1 + 2 ^ (-24 : ℤ))).toBits = 0x3f800000 := by
   rw [show (1 + 2 ^ (-24 : ℤ) : ℝ) = ((1 + mkRat 1 (2 ^ 24) : ℚ) : ℝ) by
     rw [Rat.mkRat_eq_div]; push_cast; norm_num [zpow_neg], ← roundRat_eq]
   decide +kernel
 -- A negative real that rounds to zero gives `-0`.
-example : (toNearestFloat32 (-2 ^ (-151 : ℤ))).toBits = 0x80000000 := by
+example : (Real.toNearestFloat32 (-2 ^ (-151 : ℤ))).toBits = 0x80000000 := by
   rw [show (-2 ^ (-151 : ℤ) : ℝ) = ((-mkRat 1 (2 ^ 151) : ℚ) : ℝ) by
     rw [Rat.mkRat_eq_div]; push_cast; norm_num [zpow_neg], ← roundRat_eq]
   decide +kernel
 -- Overflow at `2^128 - 2^103`.
-example : (toNearestFloat32 (2 ^ 128 - 2 ^ 103)).toBits = 0x7f800000 := by
+example : (Real.toNearestFloat32 (2 ^ 128 - 2 ^ 103)).toBits = 0x7f800000 := by
   rw [show (2 ^ 128 - 2 ^ 103 : ℝ) = (((2 ^ 128 - 2 ^ 103 : ℕ) : ℚ) : ℝ) by norm_num,
     ← roundRat_eq]
   decide +kernel
-example : ¬ (toNearestFloat32 (2 ^ 128 - 2 ^ 103)).IsFinite := by
-  rw [toNearestFloat32_isFinite_iff]
+example : ¬ (Real.toNearestFloat32 (2 ^ 128 - 2 ^ 103)).IsFinite := by
+  rw [Real.toNearestFloat32_isFinite_iff]
   norm_num
 
 -- The cube root, through `Challenge.ieeeCbrt`.

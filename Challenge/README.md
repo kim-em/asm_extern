@@ -16,7 +16,7 @@ modules are named after their files from the repository's root, so `Challenge.RS
 | [`Value.lean`](Value.lean) | the bit fields of a `Float32`; `Float32.toRat?`, its exact value; `Float32.isFiniteBits`; `Float32.isPositiveNormal` |
 | [`Round.lean`](Round.lean) | `roundNearestEvenCut`: a real number, given by its rational cuts, rounded to nearest binary32 with ties to even |
 | [`Contract.lean`](Contract.lean) | the contracts in exact rational arithmetic: `ieeeCbrt` and `Accurate`; and `Frugal` |
-| [`Bridge.lean`](Bridge.lean) | the rational definitions agree with `Float32.toReal` and `toNearestFloat32` (`../mathlib/MathlibFloat`) |
+| [`Bridge.lean`](Bridge.lean) | the rational definitions agree with `Float32.toReal` and `Real.toNearestFloat32` (`../mathlib/MathlibFloat`) |
 | [`RSqrt/Fast.lean`](RSqrt/Fast.lean) | the setup file of the inverse square root |
 | [`Cbrt/Exact.lean`](Cbrt/Exact.lean) | the setup file of the cube root |
 | [`Main.lean`](Main.lean) | an executable that calls both routines, for the linked-image check; [`MainRSqrt.lean`](MainRSqrt.lean) and [`MainCbrt.lean`](MainCbrt.lean) call one, for a single tier; [`Probe.lean`](Probe.lean) compares a routine with its prototype |

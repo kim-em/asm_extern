@@ -617,10 +617,11 @@ What this needs:
   published capability matrix of exactly which instructions are modelled;
 - a bridge between Lean's `Float32.Model` and X86Float, stated operation by operation (they
   differ in places, for example on the operand order of hardware minimum and maximum);
-- `FloatReal` (in the `mathlib/` package): `Float32.toReal`, `isNormal`, `toNearestFloat32`
-  (ties to even), and standard, general-purpose facts about binary32 rounding. The general part
-  is the library `MathlibFloat`, which depends on Mathlib only and is written to be moved there;
-  `Challenge.Bridge` (in the `Challenge/` package) relates it to the challenge definitions.
+- the library `MathlibFloat` (in the `mathlib/` package), which depends on Mathlib only and is
+  written to be moved there: `Float32.toReal`, `Float32.IsFinite`, `Float32.IsPositiveNormal`,
+  `Real.toNearestFloat32` (ties to even), and standard, general-purpose facts about rounding
+  (`Real.toNearest`, for any binary format). `Challenge.Bridge` (in the `Challenge/` package)
+  relates it to the challenge definitions.
 
 ## Testing and CI
 
@@ -745,7 +746,7 @@ Each milestone lists its acceptance criteria.
 | 4 | **Example 2.** SipHash spike, then the example. **Release 0.1** (integer profile) | `by asm_vcgen <;> grind` (or the documented closer) on unedited compiler output; build time recorded; tagged |
 | 5 | **Float ABI.** xmm classification, `Float32`/`Float`, NaN rules, MXCSR profile, constants after the code, the per-step access rule, the instruction capability matrix | `fabs`- and `fmin`-style examples proved; the raw-NaN harness passes; the SSE and X86Float branches are pushed at public, immutable commits and build from an empty cache downstream |
 | 5c | **More scalar signatures.** `Int8`–`Int64` and `ISize`, `Char`, enumerations (passed as the constructor index), single-field structures and `Subtype`, erased `Prop` and type arguments. `Unit`, monadic types and closures are rejected with an error that says why | each admitted type has a manifest row, an instance, a Lean/C fixture checking its lowering, and a proved example |
-| 6 | **Float reals (Mathlib).** `toReal`, `isNormal`, `toNearestFloat32`, general rounding facts, in a Mathlib-only library ready to move to Mathlib; the equivalence of example 3's rational contracts with their real forms; the `Float32.Model`↔X86Float bridge | the `mathlib/` package builds in CI; `Challenge.Accurate` and `Challenge.ieeeCbrt` are proved equivalent to the real forms; the bridge is proved for each operation it lists, and the list is published |
+| 6 | **Float reals (Mathlib).** `toReal`, `isNormal`, `Real.toNearestFloat32`, general rounding facts, in a Mathlib-only library ready to move to Mathlib; the equivalence of example 3's rational contracts with their real forms; the `Float32.Model`↔X86Float bridge | the `mathlib/` package builds in CI; `Challenge.Accurate` and `Challenge.ieeeCbrt` are proved equivalent to the real forms; the bridge is proved for each operation it lists, and the list is published |
 | 7 | **Example 3** (after milestone 5; contracts first stated in exact rational arithmetic, switched to `toReal` once milestone 6 lands). Setup files, frozen checker, benchmark protocol, agent runs, the manual chapter | the runs happen as described, with a fixed time budget; whatever the outcome, solutions or failures and all transcripts are published and the chapter's second half is written |
 | 8a | **Stack memory.** `rsp`-relative memory operands: loads and stores in the red zone (making the `stack` budget usable), then more than six arguments (stack arguments at `rsp+8+8i`) | a routine that spills to the red zone and a routine with at least eight arguments are proved, object-checked and replayed |
 | 8 | **Lean objects.** Borrowed and read-only, in the order `ByteArray`, `FloatArray`, `String`, then arrays of scalars. Read-only permission model, with a guarded step for reads and syntactic writes (reservation only); `leanByteArray`/`leanString`/`leanFloatArray`, borrowed ABI, `fnv1a` | `fnv1a` proved with a loop invariant; the milestone-8 regressions pass; each admitted type has a runtime-to-model fixture (for each allocator and the compacted form) before it is accepted by the attribute |
