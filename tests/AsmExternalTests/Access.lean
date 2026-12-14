@@ -22,23 +22,23 @@ open Kraken.X64 AsmExternal AsmExternal.IntProfile
 
 namespace AsmExternalTests.Access
 
-example [L : WellFormedLayout Double.prog] (R : Mem 64 → Prop) (ra : Int64)
-    (hra : ¬ Kraken.Program.ContainsAddr Double.prog ra) (t : MachineData)
+example [L : WellFormedLayout Double.double.prog] (R : Mem 64 → Prop) (ra : Int64)
+    (hra : ¬ Kraken.Program.ContainsAddr Double.double.prog ra) (t : MachineData)
     (ht : SysV.Call 0 R ra t) :
-    FirstReturn Double.prog.toExecutable ra t ht.1 (AtInstr Double.prog (· = retI))
-      (AtInstr Double.prog fun i => instr i = true ∧ i ≠ retI)
+    FirstReturn Double.double.prog.toExecutable ra t ht.1 (AtInstr Double.double.prog (· = retI))
+      (AtInstr Double.double.prog fun i => instr i = true ∧ i ≠ retI)
       (fun st => SysV.Ret 0 R ra t st.data ∧
-        SysVFn.Spec Double.double_prototype (argRegs t) st.data.regs.rax) ⟨t, L.start⟩ :=
-  firstReturn Double.double_admits Double.double_spec R ra hra t ht
+        SysVFn.Spec Double.double.prototype (argRegs t) st.data.regs.rax) ⟨t, L.start⟩ :=
+  firstReturn Double.double_admits Double.double.spec R ra hra t ht
 
-example [L : WellFormedLayout Max.prog] (R : Mem 64 → Prop) (ra : Int64)
-    (hra : ¬ Kraken.Program.ContainsAddr Max.prog ra) (t : MachineData)
+example [L : WellFormedLayout Max.umax.prog] (R : Mem 64 → Prop) (ra : Int64)
+    (hra : ¬ Kraken.Program.ContainsAddr Max.umax.prog ra) (t : MachineData)
     (ht : SysV.Call 0 R ra t) :
-    FirstReturn Max.prog.toExecutable ra t ht.1 (AtInstr Max.prog (· = retI))
-      (AtInstr Max.prog fun i => instr i = true ∧ i ≠ retI)
+    FirstReturn Max.umax.prog.toExecutable ra t ht.1 (AtInstr Max.umax.prog (· = retI))
+      (AtInstr Max.umax.prog fun i => instr i = true ∧ i ≠ retI)
       (fun st => SysV.Ret 0 R ra t st.data ∧
-        SysVFn.Spec Max.umax_prototype (argRegs t) st.data.regs.rax) ⟨t, L.start⟩ :=
-  firstReturn Max.umax_admits Max.umax_spec R ra hra t ht
+        SysVFn.Spec Max.umax.prototype (argRegs t) st.data.regs.rax) ⟨t, L.start⟩ :=
+  firstReturn Max.umax_admits Max.umax.spec R ra hra t ht
 
 /-- Branches, an early `ret`, a full-width immediate, a 32-bit `%cl` shift (Q16) and a trailing
 label are admitted. -/

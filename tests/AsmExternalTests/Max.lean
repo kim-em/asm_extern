@@ -15,15 +15,11 @@ public section
 
 namespace AsmExternalTests.Max
 
-def umax_prototype (a b : UInt64) : UInt64 := if a < b then b else a
-
-def prog : Program := include_asm "Max.S"
-
-theorem umax_spec : Implements prog "umax" umax_prototype := by asm_vcgen
+asm_extern def umax (a b : UInt64) : UInt64 := if a < b then b else a
+  implemented_by include_asm "Max.S" at "umax"
+  proof by asm_vcgen
 
 /-- The program is in the integer profile (checked by the kernel). -/
-theorem umax_admits : IntProfile.admits prog "umax" = true := by decide +kernel
-
-@[asm_extern umax_spec] def umax := umax_prototype
+theorem umax_admits : IntProfile.admits umax.prog "umax" = true := by decide +kernel
 
 end AsmExternalTests.Max

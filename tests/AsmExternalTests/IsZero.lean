@@ -16,19 +16,15 @@ public section
 
 namespace AsmExternalTests.IsZero
 
-def isZero_prototype (x : UInt32) : Bool := x == 0
-
-def prog : Program := ⸨prog|
+asm_extern def isZero (x : UInt32) : Bool := x == 0
+  implemented_by ⸨prog|
 is_zero:
   testl %edi, %edi
   sete %al
-  ret⸩
-
-theorem isZero_spec : Implements prog "is_zero" isZero_prototype := by asm_vcgen
+  ret⸩ at "is_zero"
+  proof by asm_vcgen
 
 /-- The program is in the integer profile (checked by the kernel). -/
-theorem isZero_admits : IntProfile.admits prog "is_zero" = true := by decide +kernel
-
-@[asm_extern isZero_spec] def isZero := isZero_prototype
+theorem isZero_admits : IntProfile.admits isZero.prog "is_zero" = true := by decide +kernel
 
 end AsmExternalTests.IsZero

@@ -12,7 +12,7 @@ public import AsmExternal
 
 /-! # The smallest example: `double`, one `leaq` and a `ret`
 
-`double_spec` is proved by `asm_vcgen`; `double_spec'` is the same proof written out by hand. -/
+`double.spec` is proved by `asm_vcgen`; `double_spec'` is the same proof written out by hand. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExternal
 
@@ -20,17 +20,15 @@ public section
 
 namespace AsmExternalTests.Double
 
-def double_prototype (x : UInt64) : UInt64 := x + x
-
-def prog : Program := ⸨prog|
+asm_extern def double (x : UInt64) : UInt64 := x + x
+  implemented_by ⸨prog|
 double:
   leaq (%rdi,%rdi), %rax
-  ret⸩
-
-theorem double_spec : Implements prog "double" double_prototype := by asm_vcgen
+  ret⸩ at "double"
+  proof by asm_vcgen
 
 /-- The same theorem, proved by the steps `asm_vcgen` takes, with `Implements.intro` directly. -/
-theorem double_spec' : Implements prog "double" double_prototype := by
+theorem double_spec' : Implements double.prog "double" double.prototype := by
   refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
@@ -39,13 +37,11 @@ theorem double_spec' : Implements prog "double" double_prototype := by
   · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
   · simp (config := { zetaDelta := true })
   · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, double_prototype, ← UInt64.toBitVec_inj]
+  · simp (config := { zetaDelta := true }) [argRegs, double.prototype, ← UInt64.toBitVec_inj]
     intro x hx
     rw [hx]
 
 /-- The program is in the integer profile (checked by the kernel). -/
-theorem double_admits : IntProfile.admits prog "double" = true := by decide +kernel
-
-@[asm_extern double_spec] def double := double_prototype
+theorem double_admits : IntProfile.admits double.prog "double" = true := by decide +kernel
 
 end AsmExternalTests.Double

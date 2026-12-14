@@ -44,8 +44,8 @@ run_meta do
   let m ← umaxManifest
   unless m.decl == `AsmExternalTests.Max.umax && m.module == `AsmExternalTests.Max &&
       m.symbol == "asm_extern_AsmExternalTests_Max_umax" && m.stack == 0 && m.entry == "umax" &&
-      m.prototype == `AsmExternalTests.Max.umax_prototype &&
-      m.spec == `AsmExternalTests.Max.umax_spec &&
+      m.prototype == `AsmExternalTests.Max.umax.prototype &&
+      m.spec == `AsmExternalTests.Max.umax.spec &&
       m.certificate == `AsmExternalTests.Max.umax._asm_verified &&
       m.cPrototype == "uint64_t asm_extern_AsmExternalTests_Max_umax(uint64_t, uint64_t);" &&
       m.signature.text == "(UInt64, owned) × (UInt64, owned) → UInt64" &&

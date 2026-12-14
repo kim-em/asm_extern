@@ -322,7 +322,8 @@ The target is `by asm_vcgen` for straight-line leaf functions. Loops come in two
 
 ### `asm_extern def`
 
-This is the single-command form, in the spirit of [alloy](https://github.com/tydeu/lean4-alloy):
+This is the single-command form, in the spirit of [alloy](https://github.com/tydeu/lean4-alloy)
+(`AsmExternal/Command.lean`, milestone 9):
 
 ```lean
 asm_extern def popcount (x : UInt64) : UInt64 := popcount_prototype x
@@ -330,8 +331,12 @@ asm_extern def popcount (x : UInt64) : UInt64 := popcount_prototype x
   proof by asm_vcgen <;> grind
 ```
 
-It elaborates to the four declarations (`foo.prog`, `foo.spec`, the definition, the attribute),
-with error positions mapped back onto the command.
+It elaborates to the four declarations (`foo.prototype` for the body, `foo.prog` unless the
+program is a name, `foo.spec`, and `foo := foo.prototype` with the attribute), with error
+positions mapped back onto the command. The statement is `Implements`, or `ImplementsFloat` with
+the signature's stack argument words when the signature needs the float profile;
+`(stack := d)` and `(profile := float)` follow the entry label. The command is not trusted: the
+attribute checks what it wrote as it checks the long form.
 
 ## Lean object layout
 

@@ -23,7 +23,8 @@ open Kraken.X64 Kraken.X64.Stack AsmExternal
 ```
 
 Each example here is elaborated, proved and accepted by `@[asm_extern]` when this manual is
-built.
+built. The short ones are written with `asm_extern def`; SipHash-1-3 and FNV-1a are written out as
+separate declarations, each explained in turn.
 The first three are also among the repository's tests
 ([`tests/AsmExternalTests`](https://github.com/kim-em/asm_external/tree/main/tests/AsmExternalTests)),
 where the test executable calls the linked assembly and checks its results; SipHash-1-3 and
@@ -52,35 +53,28 @@ namespace Manual.Examples.Max
 
 This routine takes two arguments and has no branch.
 It copies `a` into `rax`, compares it with `b`, and conditionally moves `b` into `rax`.
+It is written with {ref "asm-extern-def"}[`asm_extern def`]:
 
-```lean
-def umax_prototype (a b : UInt64) : UInt64 := if a < b then b else a
-
-def prog : Program := ⸨prog|
+```lean -keep
+asm_extern def umax (a b : UInt64) : UInt64 := if a < b then b else a
+  implemented_by ⸨prog|
 umax:
   movq %rdi, %rax
   cmpq %rsi, %rax
   cmovbq %rsi, %rax
-  ret⸩
+  ret⸩ at "umax"
+  proof by asm_vcgen
 ```
 
 In the repository the assembly lives in a file,
 [`Max.S`](https://github.com/kim-em/asm_external/blob/main/tests/AsmExternalTests/Max.S), read with
-`include_asm "Max.S"`; here it is inline, with the same instructions.
+`implemented_by include_asm "Max.S" at "umax"`; here it is inline, with the same instructions.
 
 After `cmpq`, the carry flag records whether `a - b` borrowed, that is whether `a < b` as
 unsigned numbers, and `cmovb` moves `b` exactly then. `asm_vcgen` rewrites Kraken's carry flag to
 that comparison, so the functional goal is
-`(if a.toBitVec < b.toBitVec then b.toBitVec else a.toBitVec) = (umax_prototype a b).toBitVec`,
-and `asm_vcgen` closes it with `simp`:
-
-```lean
-theorem umax_spec : Implements prog "umax" umax_prototype := by asm_vcgen
-```
-
-```lean -keep
-@[asm_extern umax_spec] def umax := umax_prototype
-```
+`(if a.toBitVec < b.toBitVec then b.toBitVec else a.toBitVec) = (umax.prototype a b).toBitVec`,
+and `asm_vcgen` closes it with `simp`.
 
 ```lean -show
 end Manual.Examples.Max
@@ -96,14 +90,14 @@ This example takes a `UInt32` and returns a `Bool`, so only part of each registe
 Lean passes the `UInt32` in the low 32 bits of `rdi`, with the upper half left as garbage, and
 expects the `Bool` as a byte, 0 or 1, in the low 8 bits of `rax`.
 
-```lean
-def isZero_prototype (x : UInt32) : Bool := x == 0
-
-def prog : Program := ⸨prog|
+```lean -keep
+asm_extern def isZero (x : UInt32) : Bool := x == 0
+  implemented_by ⸨prog|
 is_zero:
   testl %edi, %edi
   sete %al
-  ret⸩
+  ret⸩ at "is_zero"
+  proof by asm_vcgen
 ```
 
 `testl %edi, %edi` sets the zero flag from the low 32 bits only, and `sete %al` writes that flag
@@ -111,16 +105,8 @@ to the low byte of `rax`, leaving the rest of `rax` alone.
 This meets the spec, because `Implements` does not constrain the upper bits of a narrow result.
 The argument hypothesis says only that the low 32 bits of `rdi` are `x`, and `asm_vcgen` rewrites
 those bits to `x.toBitVec`. Reading the low byte back after `sete` gives the byte `sete` wrote. The
-functional goal is `(x.toBitVec == 0#32) = isZero_prototype x`, which `asm_vcgen` closes with
-`simp`:
-
-```lean
-theorem isZero_spec : Implements prog "is_zero" isZero_prototype := by asm_vcgen
-```
-
-```lean -keep
-@[asm_extern isZero_spec] def isZero := isZero_prototype
-```
+functional goal is `(x.toBitVec == 0#32) = isZero.prototype x`, which `asm_vcgen` closes with
+`simp`.
 
 ```lean -show
 end Manual.Examples.IsZero
