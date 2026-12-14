@@ -37,8 +37,11 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
   instructions are read (`m` the literal's instruction count; LLVM decodes the constants as
   instructions too), they must tile `[0, c)`, and the section's bytes `[c, size)`, from
   `llvm-readobj` and not from the decoder, must be exactly the literal's data bytes. A
-  RIP-relative operand is compared by its target `next + disp`, which must be the layout address
-  of its label, and agree with LLVM's `# 0x… <S+0x…>` annotation.
+  RIP-relative operand (a constant load, or `leaq L(%rip)` of a tail label) is compared by its
+  target `next + disp`, which must be the layout address of its label, and agree with LLVM's
+  `# 0x… <S+0x…>` annotation. An indexed memory operand compares exactly (base, index, scale,
+  displacement). Programs with SSE rows, constants, or RIP-relative or indexed integer loads are
+  read with the `float-v1` listing grammar.
 
 In the build, its input is the certified literal: the reader `asm_extern_read` takes it from the
 certificate's type, and the `asm_extern.o` facet runs the check (`asm_extern_objcheck`) on each
@@ -92,7 +95,11 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
   -- comments, RIP-target lines), up to the first `m` instructions: with constants, only the code
   -- is decoded; without, the tiling check below still requires those `m` to cover the section.
   -- A purely integer program keeps the integer grammar.
-  let hasSse := p.any fun | .instr (.avx ..) => true | _ => false
+  let hasSse := p.any fun
+    | .instr (.avx ..) => true
+    | .instr (.regular _ _ (.lea _ ⟨some .rip, _, _⟩)) => true
+    | .instr (.regular _ _ (.mov _ (.regOrMem (.mem _)))) => true
+    | _ => false
   let limit := if consts.isEmpty && !hasSse then none else some instrIdx.length
   let decoded ← match parseListing sym file objdump limit with
     | .ok d => pure d
@@ -164,7 +171,7 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     | _ => pure ()
     -- A RIP-relative operand: LLVM's annotation, when present, must be its target.
     let ripTarget : Option Nat := match actual with
-      | .sse _ (.rip t) _ | .sse _ _ (.rip t) => some t
+      | .sse _ (.rip t) _ | .sse _ _ (.rip t) | .load _ _ (.rip t) | .leaRip _ t => some t
       | _ => none
     match d.target, ripTarget with
     | some a, some t =>

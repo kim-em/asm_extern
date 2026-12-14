@@ -14,8 +14,11 @@ public import AsmExternal.ObjCheck.Canon
 into offsets, raw bytes and instruction text. `parseInsn` reads one instruction's AT&T text, in
 LLVM's spelling, into the comparison representation `NInstr`. It accepts only the forms the emitter
 can produce and rejects everything else, including `(bad)`, `<unknown>` and every mnemonic outside
-the integer and float profiles (`xchg`, multi-byte `nop`s, memory operands other than a constant
-`disp(%rip)`, packed and VEX forms, ...).
+the integer and float profiles (`xchg`, multi-byte `nop`s, packed and VEX forms, ...). Memory
+operands are read only where `float-v1` has them: the source of an SSE row or of a 32- or 64-bit
+`mov` into a register, either `disp(%rip)` or an indexed address `disp(%base,%index,scale)` with a
+base register (LLVM prints the displacement in decimal and omits a scale of 1), and `leaq
+disp(%rip), %reg`.
 
 For `float-v1` rows LLVM adds two kinds of comment: a lane comment (`# xmm1 = mem[0],zero,zero,zero`),
 which is dropped, and the target of a RIP-relative operand (`# 0x3e <S+0x3e>`), on the same line or
@@ -277,17 +280,26 @@ def parseXmm? (s : String) : Option Nat := do
   guard (k < 16)
   pure k
 
-/-- An operand of a `float-v1` row: an xmm register, a general-purpose register, or
-`disp(%rip)`, whose target is `next + disp` (`next` the offset of the next instruction). -/
-def parseNX? (next : Nat) (s : String) : Option NX :=
-  if let some k := parseXmm? s then some (.xmm k)
-  else if let some r := parseReg? s then some (.gpr r)
-  else do
-    let d ← (s.dropSuffix? "(%rip)").map (·.toString)
+/-- A memory operand of a `float-v1` row: `disp(%rip)`, whose target is `next + disp` (`next` the
+offset of the next instruction), or an indexed address with a base register. -/
+def parseMemNX? (next : Nat) (s : String) : Option NX :=
+  match (s.dropSuffix? "(%rip)").map (·.toString) with
+  | some d => do
     let disp ← if d.isEmpty then pure 0 else parseDec? d
     let t := (next : Int) + disp
     guard (0 ≤ t)
     pure (.rip t.toNat)
+  | none => do
+    let a ← parseAddr? s
+    guard a.base.isSome
+    pure (.mem a)
+
+/-- An operand of a `float-v1` row: an xmm register, a general-purpose register, or a memory
+operand (`parseMemNX?`). -/
+def parseNX? (next : Nat) (s : String) : Option NX :=
+  if let some k := parseXmm? s then some (.xmm k)
+  else if let some r := parseReg? s then some (.gpr r)
+  else parseMemNX? next s
 
 /-- A `float-v1` row, `mnem src, dst` (AT&T order), as `NInstr.sse mnem dst src`. -/
 def parseSse? (next : Nat) (mnem : String) (ops : List String) : Option NInstr := do
@@ -326,6 +338,17 @@ def parseInsn (sym : String) (text : String) (next : Nat := 0) : Except String N
   if isSseText mnem opText then
     let some n := parseSse? next mnem opStrs | throw badMsg
     return n
+  -- Loads into a general-purpose register and `leaq L(%rip)` (`float-v1`).
+  if let [s, d] := opStrs then
+    if !s.startsWith "%" && !s.startsWith "$" then
+      if mnem == "movl" || mnem == "movq" then
+        let some m := parseMemNX? next s | throw badMsg
+        let some d := parseReg? d | throw badMsg
+        return .load (if mnem == "movq" then .W64 else .W32) d m
+      if mnem == "leaq" && s.endsWith "(%rip)" then
+        let some (.rip t) := parseMemNX? next s | throw badMsg
+        let some d := parseReg? d | throw badMsg
+        return .leaRip d t
   let some ops := opStrs.mapM parseOpnd? | throw badMsg
   if mnem.startsWith "set" then
     let some cc := condTable.lookup (mnem.drop 3).toString | throw badMsg
@@ -401,14 +424,15 @@ segment overrides) is rejected, so every `lea` has 64-bit address size. Branches
 `movsx`/`movzx` it is the destination width. -/
 def NInstr.width? : NInstr → Option Width
   | .mov w .. | .movx _ w .. | .cmovcc _ w .. | .lea w .. | .bin _ w .. | .un _ w ..
-  | .imul2 w .. | .imul3 w .. | .sh _ w .. | .dsh _ w .. | .bswap w .. => some w
+  | .imul2 w .. | .imul3 w .. | .sh _ w .. | .dsh _ w .. | .bswap w .. | .load w .. => some w
+  | .leaRip .. => some .W64
   | .setcc .. => some .W8
   | .cld | .nop | .ret | .jcc .. | .jrcxz .. | .jmp .. | .sse .. => none
 
 /-- The mandatory prefix of a `float-v1` row, and whether it is a valid row at all: measured with
 GNU `as` 2.41 and LLVM 15 (pinned in `tests/AsmExternalTests/ObjCheck.lean`). `f3`: the `ss`
 rows, `movss`, `cvtss2sd`, `cvtsi2ss`, `cvttss2si`, and `movq` to xmm from xmm or memory
-(`f3 0f 7e`); `f2`: the `sd` rows, `movsd`, `cvtsd2ss`, `cvtsi2sd`, `cvttsd2si`; `66`: `movapd`,
+(`f3 0f 7e`, also with an indexed source); `f2`: the `sd` rows, `movsd`, `cvtsd2ss`, `cvtsi2sd`, `cvttsd2si`; `66`: `movapd`,
 `ucomisd`, `comisd`, and `movd`/`movq` with a general-purpose register (and `movd` from memory);
 none: `movaps`, `ucomiss`, `comiss`. -/
 def ssePrefix (op : String) (d s : NX) : Option (List UInt8) :=
@@ -422,12 +446,14 @@ def ssePrefix (op : String) (d s : NX) : Option (List UInt8) :=
   else if ["movaps", "ucomiss", "comiss"].contains op then some []
   else if op == "movq" then
     match d, s with
-    | .xmm _, .xmm _ | .xmm _, .rip _ => some [0xf3]
+    | .xmm _, .xmm _ | .xmm _, .rip _ | .xmm _, .mem _ => some [0xf3]
     | .xmm _, .gpr _ | .gpr _, .xmm _ => some [0x66]
     | _, _ => none
   else none
 
-/-- Whether a `float-v1` row has a 64-bit general-purpose operand (REX.W). -/
+/-- Whether a `float-v1` row has a 64-bit general-purpose operand (REX.W). The registers of an
+indexed memory operand are address registers, not operands, and do not count: their REX.X and
+REX.B bits are free. -/
 def sseWide (d s : NX) : Bool :=
   let w : NX → Bool | .gpr r => r.width == .W64 | _ => false
   w d || w s

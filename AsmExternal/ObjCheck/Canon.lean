@@ -32,6 +32,13 @@ profile, and differs from it exactly here:
   64-bit register or constant) or `movOut .W64` (64-bit register, xmm), and likewise `movd` at 32
   bits.
 
+- **Indexed loads** (`docs/floats.md` §6.2): an indexed source `disp(%base,%index,scale)` of a
+  `float-v1` row is `NX.mem` with its `NAddr` (base, index, scale in bytes, displacement), compared
+  exactly. A 32- or 64-bit `mov` from memory into a register is `NInstr.load w d s`, with `s` a
+  constant (`NX.rip`, by target) or an indexed address (`NX.mem`).
+- **`leaq L(%rip), %reg`** with `L` a data label is `NInstr.leaRip d target`, with the target the
+  offset of `L` in the physical layout (in the object, `next + disp`), as for a RIP-relative load.
+
 Everything else compares exactly, including the register widths, the `lea` displacement and the
 `movsx`/`movzx` source width.
 -/
@@ -82,6 +89,8 @@ inductive NX
   | gpr (r : NReg)
   /-- A RIP-relative constant, by its target offset in the section. -/
   | rip (target : Nat)
+  /-- An indexed address `disp(%base,%index,scale)`, compared exactly. -/
+  | mem (a : NAddr)
   deriving DecidableEq, Repr
 
 /-- Normalised instructions. Operands are in Kraken's order (destination first). -/
@@ -105,6 +114,11 @@ inductive NInstr
   | jrcxz (target : Nat)
   | jmp (target : Nat)
   | sse (op : String) (d s : NX)
+  /-- A 32- or 64-bit `mov` from memory into a register: the source is `.rip target` or
+  `.mem a`. -/
+  | load (w : Width) (d : NReg) (s : NX)
+  /-- `leaq L(%rip), %reg`, by the target offset of `L` in the section. -/
+  | leaRip (d : NReg) (target : Nat)
   deriving DecidableEq, Repr
 
 /-- The effective bits of an integer at width `w`. -/
@@ -205,7 +219,8 @@ private def nx : AvxReg .W128 → Except String NX
 private def nconst (addr : Label → Except String Nat) (a : AddrExpr) : Except String NX :=
   match a with
   | ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩ => .rip <$> addr l
-  | _ => throw "the only memory operand allowed is a constant `L(%rip)`"
+  | ⟨some (.reg _), _, _⟩ => .mem <$> naddr a
+  | _ => throw "a memory operand must be a constant `L(%rip)` or an indexed address"
 
 private def nxm (addr : Label → Except String Nat) : AvxRegOrMem .W128 → Except String NX
   | .avx r => nx r
@@ -247,6 +262,10 @@ def canonSse (addr : Label → Except String Nat) (o : AvxOperation .W128) :
   | o => throw s!"`{avxName o}` is outside the float profile"
 
 def canonInstr (addr : Label → Except String Nat) : Instr → Except String NInstr
+  | .regular .W64 .W64 (.lea d ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩) =>
+    return .leaRip (← nreg d) (← addr l)
+  | .regular .W64 w (.mov (.reg d) (.regOrMem (.mem a))) =>
+    return .load w (← nreg d) (← nconst addr a)
   | .regular .W64 _ o => canonOp addr o
   | .avx .W64 .W128 o => canonSse addr o
   | i => do admitInstr i; throw "unsupported instruction"

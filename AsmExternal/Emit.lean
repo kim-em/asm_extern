@@ -261,7 +261,10 @@ def admitInstr : Instr → Except String Unit
 
 /-! ## The `float-v1` rows (`docs/floats.md` §5–6)
 
-These mirror `FloatProfile.sseOp`, with `t` the program's tail (its constants). -/
+These mirror `FloatProfile.sseOp` and `FloatProfile.regularOp`, with `t` the program's tail (its
+constants). A memory source is a constant `L(%rip)` or an indexed address
+`disp(%base,%index,scale)` (indexed loads from read-only data, `docs/floats.md` §6.2), printed as
+written; `leaq L(%rip), %reg` takes the address of a tail label. -/
 
 /-- The `n`-byte constant `L(%rip)`: `FloatProfile.constOk`, with a reason. -/
 def constAddr (t : Program) (n : Nat) (a : AddrExpr) : Except String Unit :=
@@ -272,7 +275,29 @@ def constAddr (t : Program) (n : Nat) (a : AddrExpr) : Except String Unit :=
       need (decide (o + n ≤ FloatProfile.dataSize t))
         s!"the {n}-byte load at label `{l}` does not lie inside the constants"
     | none => throw s!"`{l}(%rip)` must name a label after the last instruction (a constant)"
-  | _ => throw "the only memory operand allowed is a constant, `L(%rip)` with `L` a label after the last instruction"
+  | _ => throw "a `%rip`-relative operand must be `L(%rip)`, with `L` a label after the last instruction (no index and no other displacement)"
+
+/-- An indexed address `disp(%base,%index,scale)`: `FloatProfile.indexedOk`, with a reason. -/
+def indexedAddr (a : AddrExpr) : Except String Unit := do
+  match a.base with
+  | some (.reg .rsp) => throw "`rsp` cannot be the base of a load (the stack is not data)"
+  | some (.reg _) => pure ()
+  | some .rip => throw "a `%rip`-relative operand must be `L(%rip)` (internal error: not reached)"
+  | none => throw "a load needs a base register (absolute addresses are not allowed)"
+  match a.idx with
+  | some ⟨.rsp, _⟩ => throw "`rsp` cannot be an index register"
+  | _ => pure ()
+  match a.disp with
+  | .int64 i => unless IntProfile.immFits .W64 i do throw s!"displacement {i.toInt} does not fit in 32 bits"
+  | _ => throw "the displacement of an indexed load must be an integer (no labels)"
+  need (FloatProfile.indexedOk a) "internal error: `FloatProfile.indexedOk` rejects an address the emitter admits"
+
+/-- An `n`-byte memory source: a constant `L(%rip)` or an indexed address
+(`FloatProfile.memOk`), with a reason. -/
+def memAddr (t : Program) (n : Nat) (a : AddrExpr) : Except String Unit :=
+  match a.base with
+  | some .rip => constAddr t n a
+  | _ => indexedAddr a
 
 def xr : AvxReg .W128 → Except String Unit
   | .xmm r => need (FloatProfile.lowMm r) "`%xmm16`–`%xmm31` need an EVEX encoding (not in x86-64-v1)"
@@ -283,7 +308,7 @@ def xd : AvxRegOrMem .W128 → Except String Unit
 
 def xs (t : Program) (n : Nat) : AvxRegOrMem .W128 → Except String Unit
   | .avx r => xr r
-  | .mem a => constAddr t n a
+  | .mem a => memAddr t n a
 
 def gs {n : Width} : RegOrMem n → Except String Unit
   | .reg r => rd r
@@ -291,7 +316,7 @@ def gs {n : Width} : RegOrMem n → Except String Unit
 
 def gsC (t : Program) {n : Width} : RegOrMem n → Except String Unit
   | .reg r => rd r
-  | .mem a => constAddr t n.bytes a
+  | .mem a => memAddr t n.bytes a
 
 def gd {n : Width} : RegOrMem n → Except String Unit
   | .reg r => wr r
@@ -349,7 +374,19 @@ def admitSse (t : Program) (o : AvxOperation .W128) : Except String Unit :=
 reason. An integer instruction is `admitInstr`'s, and must not refer to a tail label. -/
 def admitInstrF (t : Program) (i : Instr) : Except String Unit := do
   match i with
-  | .regular .W64 _ o =>
+  | .regular .W64 w o =>
+    match o with
+    | .lea d a =>
+      if FloatProfile.dataLabel t a then
+        need (w == .W64) "`lea` of a constant's address must be 64-bit (`leaq`)"
+        wr d
+        return
+    | .mov d (.regOrMem (.mem a)) =>
+      w3264 w
+      gd d
+      memAddr t w.bytes a
+      return
+    | _ => pure ()
     admitOp o
     for l in Operation.usedLabels o do
       if (FloatProfile.labelOffset t l).isSome then
@@ -459,11 +496,13 @@ def mmIndex : RegMm → Nat
 def xText : AvxReg .W128 → String
   | .xmm r => s!"%xmm{mmIndex r}"
 
-/-- A constant operand, `L(%rip)`, with `L` printed by `lbl`. -/
+/-- A memory source: a constant `L(%rip)`, with `L` printed by `lbl`, or an indexed address
+`disp(%base,%index,scale)`. -/
 def constText (lbl : Label → String) (a : AddrExpr) : Except String String :=
   match a with
   | ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩ => pure s!"{lbl l}(%rip)"
-  | _ => throw "the only memory operand allowed is a constant `L(%rip)`"
+  | ⟨some (.reg _), _, _⟩ => addrText a
+  | _ => throw "a memory operand must be a constant `L(%rip)` or an indexed address"
 
 def xmText (lbl : Label → String) : AvxRegOrMem .W128 → Except String String
   | .avx r => pure (xText r)
@@ -514,6 +553,10 @@ def instrText (lbl : Label → String) (i : Instr) : Except String String := do
 def instrTextF (t : Program) (lbl : Label → String) (i : Instr) : Except String String := do
   admitInstrF t i
   match i with
+  | .regular _ w (.lea d ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩) =>
+      pure s!"lea{suffix w}\t{lbl l}(%rip), {regText d}"
+  | .regular _ w (.mov (.reg d) (.regOrMem (.mem a))) =>
+      pure s!"mov{suffix w}\t{← constText lbl a}, {regText d}"
   | .regular _ _ o => opText lbl o
   | .avx _ .W128 o => sseText lbl o
   | .avx .. => throw "256- and 512-bit vector instructions are not emitted"
@@ -580,7 +623,7 @@ def admitProgram (p : Program) (entry : Label) : Except String Unit := do
       (admitInstrF t i).mapError (s!"directive {idx}: " ++ ·)
       unless FloatProfile.instr t i do
         throw s!"directive {idx}: internal error: `FloatProfile.instr` rejects an instruction the emitter admits"
-      if i matches .regular .. then
+      if i matches .regular .. && !(i matches .regular _ _ (.lea _ ⟨some .rip, _, _⟩)) && !(i matches .regular _ _ (.mov _ (.regOrMem (.mem _)))) then
         unless IntProfile.instr i do
           throw s!"directive {idx}: internal error: `IntProfile.instr` rejects an instruction the emitter admits"
     | .byteArray _ =>

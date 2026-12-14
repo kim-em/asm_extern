@@ -148,4 +148,31 @@ info: error: directive 2: alignment directives are not allowed inside a routine:
 #guard_msgs in
 #eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: popcntq %rdi, %rax; ret⸩ "f")
 
+/-- Indexed loads and `lea` of a data label (`docs/floats.md` §6.2). -/
+meta def table : Program := ⸨prog|
+f:
+  leaq T(%rip), %r10
+  movl 12(%r10,%rcx,4), %r8d
+  movq -8(%rax), %rax
+  mulsd 128(%r10,%r9,8), %xmm5
+  movss (%r10), %xmm0
+  ret
+T:⸩ ++ [.byteArray ⟨#[0, 0, 128, 63]⟩]
+
+/--
+info: .Lasm_extern_f_0:
+	leaq	.Lasm_extern_f_1(%rip), %r10
+	movl	12(%r10,%rcx,4), %r8d
+	movq	-8(%rax), %rax
+	mulsd	128(%r10,%r9,8), %xmm5
+	movss	(%r10), %xmm0
+	ret
+.Lasm_extern_f_1:
+	.byte	0,0,128,63
+.Lasm_extern_f_end:
+-/
+#guard_msgs in
+#eval display ((emit "asm_extern_f" "f" "M" table "f").map
+  fun s => "\n".intercalate (((s.splitOn "\n").drop 7).take 10) ++ "\n")
+
 end AsmExternalTests.Emit
