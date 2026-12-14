@@ -56,8 +56,6 @@ acceptance criteria for each milestone, in
    NaNs, and a bridge to real-number reasoning through Mathlib.
  * *Owned Lean objects and object results*, which need a contract for the allocator and the
    reference counts.
- * *`asm_extern def`*, a single command that takes the declaration, the assembly and the proof
-   together.
  * *`#eval` support*, and `USize` specs that may assume a 64-bit platform.
  * *AArch64*, as a stretch goal: Kraken has a model of the AAPCS64 calling convention, so one
    declaration could carry an implementation and proof per architecture.

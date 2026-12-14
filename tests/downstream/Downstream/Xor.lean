@@ -15,20 +15,18 @@ public section
 
 namespace Downstream
 
-def xor_prototype (a b : UInt64) : UInt64 := a ^^^ b
-
-def xorProg : Program := ⸨prog|
+/-- Exclusive or, written with `asm_extern def`. -/
+asm_extern def myXor (a b : UInt64) : UInt64 := a ^^^ b
+  implemented_by ⸨prog|
 xor_entry:
   movq %rdi, %rax
   xorq %rsi, %rax
-  ret⸩
+  ret⸩ at "xor_entry"
+  proof by asm_vcgen
 
-theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_vcgen
-
-@[asm_extern xor_spec] def myXor := xor_prototype
-
-/-! A private attributed declaration: its certificate and manifest have private names, and exist
-only in the module's `.olean.private` part, where the reader finds them. -/
+/-! A private attributed declaration, written out as the four declarations that
+`asm_extern def` would add: its certificate and manifest have private names, and exist only in
+the module's `.olean.private` part, where the reader finds them. -/
 
 private def and_prototype (a b : UInt64) : UInt64 := a &&& b
 
@@ -42,7 +40,20 @@ private theorem and_spec : Implements andProg "and_entry" and_prototype := by as
 
 @[asm_extern and_spec] private def myAndPriv := and_prototype
 
+/-- A second private routine, with `asm_extern def`: the declarations it adds
+(`myOrPriv.prototype`, `myOrPriv.prog` and `myOrPriv.spec`) are private too. -/
+private asm_extern def myOrPriv (a b : UInt64) : UInt64 := a ||| b
+  implemented_by ⸨prog|
+or_entry:
+  movq %rdi, %rax
+  orq %rsi, %rax
+  ret⸩ at "or_entry"
+  proof by asm_vcgen
+
 /-- A public function that calls the private routine. -/
 def myAnd (a b : UInt64) : UInt64 := myAndPriv a b
+
+/-- A public function that calls the second private routine. -/
+def myOr (a b : UInt64) : UInt64 := myOrPriv a b
 
 end Downstream

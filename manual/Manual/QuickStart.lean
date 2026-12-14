@@ -74,28 +74,40 @@ public section
 
 namespace MyLib
 
--- 1. The prototype: what the function means.
+/-- Exclusive or, running the assembly below. -/
+asm_extern def myXor (a b : UInt64) : UInt64 := a ^^^ b
+  implemented_by ⸨prog|
+xor_entry:
+  movq %rdi, %rax
+  xorq %rsi, %rax
+  ret⸩ at "xor_entry"
+  proof by asm_vcgen
+
+end MyLib
+```
+
+The command has three parts: the definition (`a ^^^ b`, what `myXor` means), the program
+(AT&T-syntax assembly, parsed into a Kraken `Program`) with the label it is entered at, and the
+proof that the procedure at that label implements the definition.
+`asm_vcgen` runs the program symbolically, proves the calling convention, and closes the
+remaining equation `rax = a ^^^ b`. {ref "specs"}[The next chapter] shows what it does step by
+step, and what the command adds: `myXor.prototype`, `myXor.prog`, the theorem `myXor.spec`, and
+`myXor` itself, marked `@[asm_extern myXor.spec]`.
+The same four declarations can be written out by hand:
+
+```
 def xor_prototype (a b : UInt64) : UInt64 := a ^^^ b
 
--- 2. The program: AT&T-syntax assembly, parsed into a Kraken `Program`.
 def xorProg : Program := ⸨prog|
 xor_entry:
   movq %rdi, %rax
   xorq %rsi, %rax
   ret⸩
 
--- 3. The spec: the procedure at `xor_entry` implements the prototype.
 theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_vcgen
 
--- 4. The attribute: `myXor` is `xor_prototype`, compiled to the assembly above.
 @[asm_extern xor_spec] def myXor := xor_prototype
-
-end MyLib
 ```
-
-`asm_vcgen` runs the program symbolically, proves the calling convention, and closes the
-remaining equation `rax = xor_prototype a b`. {ref "specs"}[The next chapter] shows what it does
-step by step.
 
 Then create a `Main.lean` that calls it:
 

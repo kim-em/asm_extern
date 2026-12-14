@@ -11,7 +11,9 @@ public import AsmExternal
 
 `mix` spills three of its arguments to the red zone and reloads them, at widths 8 and 4.
 `wsum` takes eight `UInt64` arguments, the last two on the stack. Both are proved by
-`asm_vcgen`. `xspill` spills through `movsd`/`movss` and reloads into integer registers. -/
+`asm_vcgen`. `xspill` spills through `movsd`/`movss` and reloads into integer registers. All
+three are written with `asm_extern def`: `wsum`'s signature puts it in the float profile, and
+`mix` and `xspill` ask for it with `(profile := float)`. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExternal
 
@@ -19,7 +21,9 @@ public section
 
 namespace AsmExternalTests.StackMem
 
-def mixProg : Program := ⸨prog|
+-- An integer signature, in the float profile for its stack memory.
+asm_extern def mix (a b c : UInt64) : UInt64 := a * b + (a - b) + (c.toUInt32.toUInt64)
+  implemented_by ⸨prog|
 mix:
   movq %rdi, -8(%rsp)
   movq %rsi, -16(%rsp)
@@ -33,16 +37,16 @@ mix:
   addq %rsi, %rax
   addq %rcx, %rax
   ret
-⸩
+⸩ at "mix" (stack := 24) (profile := float)
+  proof by
+    asm_vcgen
+    simp [mix.prototype]
+    ac_rfl
 
-def mix_prototype (a b c : UInt64) : UInt64 := a * b + (a - b) + (c.toUInt32.toUInt64)
-
-theorem mix_spec : ImplementsFloat (stack := 24) mixProg "mix" mix_prototype := by
-  asm_vcgen
-  simp [mix_prototype]
-  ac_rfl
-
-def wsumProg : Program := ⸨prog|
+-- Eight integer arguments: the float profile, with two stack argument words.
+asm_extern def wsum (a0 a1 a2 a3 a4 a5 a6 a7 : UInt64) : UInt64 :=
+    a0 + 2 * a1 + 3 * a2 + 4 * a3 + 5 * a4 + 6 * a5 + 7 * a6 + 8 * a7
+  implemented_by ⸨prog|
 wsum:
   movq %rdi, %rax
   imulq $2, %rsi, %rsi
@@ -62,15 +66,11 @@ wsum:
   imulq $8, %r11, %r11
   addq %r11, %rax
   ret
-⸩
+⸩ at "wsum"
+  proof by asm_vcgen
 
-def wsum_prototype (a0 a1 a2 a3 a4 a5 a6 a7 : UInt64) : UInt64 :=
-  a0 + 2 * a1 + 3 * a2 + 4 * a3 + 5 * a4 + 6 * a5 + 7 * a6 + 8 * a7
-
-theorem wsum_spec : ImplementsFloat (stackArgs := 2) wsumProg "wsum" wsum_prototype := by
-  asm_vcgen
-
-def xspillProg : Program := ⸨prog|
+asm_extern def xspill (a b c : UInt64) : UInt64 := a + b + c.toUInt32.toUInt64
+  implemented_by ⸨prog|
 xspill:
   movq %rdi, %xmm0
   movsd %xmm0, -8(%rsp)
@@ -86,18 +86,15 @@ xspill:
   addq %rcx, %rax
   addq %rdx, %rax
   ret
-⸩
+⸩ at "xspill" (stack := 20) (profile := float)
+  proof by
+    asm_vcgen
+    simp [xspill.prototype]
+    ac_rfl
 
-def xspill_prototype (a b c : UInt64) : UInt64 := a + b + c.toUInt32.toUInt64
-
-theorem xspill_spec : ImplementsFloat (stack := 20) xspillProg "xspill" xspill_prototype := by
-  asm_vcgen
-  simp [xspill_prototype]
-  ac_rfl
-
-@[asm_extern mix_spec] def mix := mix_prototype
-@[asm_extern wsum_spec] def wsum := wsum_prototype
-@[asm_extern xspill_spec] def xspill := xspill_prototype
+-- The statements that `asm_extern def` wrote.
+example : ImplementsFloat (stack := 24) mix.prog "mix" mix.prototype := mix.spec
+example : ImplementsFloat (stackArgs := 2) wsum.prog "wsum" wsum.prototype := wsum.spec
 
 end AsmExternalTests.StackMem
 
@@ -106,14 +103,14 @@ end AsmExternalTests.StackMem
 namespace AsmExternalTests.StackMem
 
 /-- The same routine, stated with one stack argument word more than its signature passes. -/
-theorem wsum_spec3 : ImplementsFloat (stackArgs := 3) wsumProg "wsum" wsum_prototype := by
+theorem wsum_spec3 : ImplementsFloat (stackArgs := 3) wsum.prog "wsum" wsum.prototype := by
   asm_vcgen
 
 /--
 error: asm_extern: `AsmExternalTests.StackMem.wsum3` passes 2 argument words on the stack (the integer arguments after the sixth and the `Float32` and `Float` ones after the eighth), but `AsmExternalTests.StackMem.wsum_spec3` states `(stackArgs := 3)`
 -/
 #guard_msgs in
-@[asm_extern wsum_spec3] def wsum3 := wsum_prototype
+@[asm_extern wsum_spec3] def wsum3 := wsum.prototype
 
 /-- A store to the return address. -/
 def retStore : Program := ⸨prog| f: movq %rdi, (%rsp); movq %rdi, %rax; ret⸩

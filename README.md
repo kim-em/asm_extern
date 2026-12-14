@@ -23,29 +23,29 @@ checks (see [Status](#status) and [the three build levels](#the-three-build-leve
 
 ## Demo
 
-The smallest example, [`tests/AsmExternalTests/Double.lean`](tests/AsmExternalTests/Double.lean),
-in full:
+The smallest example, from [`tests/AsmExternalTests/Double.lean`](tests/AsmExternalTests/Double.lean):
 
 ```lean
-def double_prototype (x : UInt64) : UInt64 := x + x
-
-def prog : Program := ⸨prog|
+asm_extern def double (x : UInt64) : UInt64 := x + x
+  implemented_by ⸨prog|
 double:
   leaq (%rdi,%rdi), %rax
-  ret⸩
-
-theorem double_spec : Implements prog "double" double_prototype := by asm_vcgen
-
-@[asm_extern double_spec] def double := double_prototype
+  ret⸩ at "double"
+  proof by asm_vcgen
 ```
 
-The kernel and every proof see `double = double_prototype`. The compiled program calls the two
-instructions above. `@[asm_extern]` refuses to do this unless `double_spec` proves, against Kraken's
-x86-64 semantics, that those instructions compute `double_prototype` under the System V calling
+The command writes four declarations: the prototype `double.prototype` (the body, `x + x`), the
+program `double.prog`, the theorem `double.spec : Implements double.prog "double"
+double.prototype`, and `double := double.prototype` with the attribute
+`@[asm_extern double.spec]`. They can also be written out by hand, as SipHash below is.
+
+The kernel and every proof see `double = double.prototype`. The compiled program calls the two
+instructions above. `@[asm_extern]` refuses to do this unless `double.spec` proves, against Kraken's
+x86-64 semantics, that those instructions compute `double.prototype` under the System V calling
 convention. The tactic `asm_vcgen` runs the program symbolically with Kraken's `kstep`, proves
 the calling convention (return address, stack, direction flag, callee-saved registers, the
 caller's memory), and reduces the rest to an equation in `BitVec` about the arguments, here
-`x.toBitVec + x.toBitVec = (double_prototype x).toBitVec`. It closes that equation with `simp`;
+`x.toBitVec + x.toBitVec = (double.prototype x).toBitVec`. It closes that equation with `simp`;
 when `simp` cannot, the equation is left for a closing tactic such as `grind`. The same proof
 written out step by step is in [the manual](https://kim-em.github.io/asm_external/specs/) and in
 `double_spec'` in the test file.
@@ -333,7 +333,12 @@ check the executable, replay its certificates, and run the checked copy.
 
 For tampered build state (outside §1.1), the defence is to do all three from a clean checkout.
 
-**Declaring a routine.** `@[asm_extern foo_spec] def foo := P` requires `foo` to be defined as its
+**Declaring a routine.** `asm_extern def foo … := body implemented_by prog at "entry" proof p`
+(`AsmExternal/Command.lean`) adds `foo.prototype := body`, `foo.prog := prog` (unless `prog` is a
+name), `foo.spec`, stated as `Implements` or, when the signature needs it or `(profile := float)`
+is given, `ImplementsFloat`, and `@[asm_extern foo.spec] def foo := foo.prototype`; `(stack := d)`
+sets the budget. It only writes declarations, which the attribute checks as below.
+`@[asm_extern foo_spec] def foo := P` requires `foo` to be defined as its
 executable prototype: a constant `P` (or its eta-expansion), of a type with at least one
 argument that is not a proof, of the types listed above (optionally borrowed, `@&`), and a result
 of one of these types (the manual's "Supported signatures" has the table). `USize` and `ISize` are
