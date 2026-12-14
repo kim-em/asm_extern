@@ -544,3 +544,72 @@ Hardening ideas that milestone 5 does not chase are recorded in S§15 (*Mileston
   changes, the emitter, object check, reader, image check and replay, the fixtures of §9, the README
   trusted-base table, STATUS. The dependency bump (Kraken at `combined/asm-external`) is its
   own PR (#20).
+
+## 13. The bridge to `Float32.Model` and `Float.Model` (milestone 6)
+
+Kraken's scalar SSE rows compute with hardwarefloat's `X86Float.F32` and `X86Float.F64`
+(`Kraken/X64/Semantics.lean`); Lean's `Float32` and `Float` are specified by `Float32.Model`
+and `Float.Model` in core. `AsmExternal/FloatBridge` proves, for each row of §5 whose Lean
+counterpart has a model, how the two results relate. A routine proof can then reason about the
+machine's result in terms of Lean's operation instead of the bit-level rounding algorithm.
+
+The proofs are generic over a core `Float.Model.Format` with at least two mantissa bits
+(`FloatBridge/Ops.lean`, `Div.lean`, `Sqrt.lean`, `Cmp.lean`, `Conv.lean`, through
+hardwarefloat's integer reference implementation `X86Float.Ref` and its proofs `Ref.*_eq_spec`),
+and are instantiated for binary32 (`FloatBridge/Float32.lean`) and binary64
+(`FloatBridge/Float64.lean`). They use no native evaluation and no axiom beyond `propext`,
+`Classical.choice` and `Quot.sound`, and they do not depend on Mathlib.
+
+**Reading the statements.** All theorems are in the namespace `AsmExternal.FloatBridge`, with
+`a b : BitVec 32` and `Float32.ofBits (.ofBitVec a)` written `⟦a⟧` here. Since `Float32.ofBits`
+maps every NaN encoding to Lean's one NaN (§3.1), an equation `⟦F32.add a b⟧ = ⟦a⟧ + ⟦b⟧` says that
+the bits agree, except that where x86 produces a NaN (with whatever sign and payload: the operand
+quieted, or the default NaN `0xffc00000`) Lean's result is the canonical NaN `0x7fc00000`. The
+`toBits_*` forms say the same on bits: `(x + y).toBits.toBitVec = canon (F32.add x.toBits.toBitVec
+y.toBits.toBitVec)`, with `canon` from §3.1. The binary64 table is the same with `F64`, `Float`,
+the `sd` instructions, `Int32.toFloat`/`Int64.toFloat` and the canonical NaN
+`0x7ff8000000000000`.
+
+| Instruction | Lean | Kraken (`X86Float`) | Theorems | What is proved |
+|---|---|---|---|---|
+| `addss` | `x + y` | `F32.add` | `F32.ofBits_add`, `F32.toBits_add` | equal modulo the NaN encoding |
+| `subss` | `x - y` | `F32.sub` | `F32.ofBits_sub`, `F32.toBits_sub` | equal modulo the NaN encoding |
+| `mulss` | `x * y` | `F32.mul` | `F32.ofBits_mul`, `F32.toBits_mul` | equal modulo the NaN encoding |
+| `divss` | `x / y` | `F32.div` | `F32.ofBits_div`, `F32.toBits_div` | equal modulo the NaN encoding |
+| `sqrtss` | `x.sqrt` | `F32.sqrt` | `F32.ofBits_sqrt`, `F32.toBits_sqrt` | equal modulo the NaN encoding |
+| `ucomiss`, `comiss` | `<`, `≤`, `==`, `isNaN` | `F32.cmp` | `F32.lt_iff`, `F32.le_iff`, `F32.beq_iff`, `F32.cmp_unordered_iff` | `⟦a⟧ < ⟦b⟧ ↔ F32.cmp a b = .lt`; `⟦a⟧ ≤ ⟦b⟧ ↔` `.lt` or `.eq`; `(⟦a⟧ == ⟦b⟧) = true ↔ .eq`; `.unordered ↔` either is a NaN |
+| `ucomiss`, `comiss` (flags) | the same | `F32.cmpRflags` | `F32.cmpRflags_eq` | the RFLAGS value (`0x45` unordered, `0x01` below, `0x40` equal, `0` above) in terms of `isNaN`, `<` and `==` |
+| `minss` | `if x < y then x else y` | `F32.min` | `F32.ofBits_min` | equal modulo the NaN encoding |
+| `maxss` | `if y < x then x else y` | `F32.max` | `F32.ofBits_max` | equal modulo the NaN encoding |
+| `cvtsi2ss` (32-bit source) | `Int32.toFloat32` | `F32.ofInt32` | `F32.toBits_int32ToFloat32` | bit-exact |
+| `cvtsi2ss` (64-bit source) | `Int64.toFloat32` | `F32.ofInt64` | `F32.toBits_int64ToFloat32` | bit-exact |
+| `cvttss2si` (32-bit destination) | `Float32.toInt32` | `F32.cvtt32` | `F32.toInt32_ofBits`, `F32.toInt32_ofBits_of_none` | in range (`Spec.toInt? = some t`): both are `t` (truncation toward zero), bit-exact. Otherwise x86 gives `0x80000000` and Lean gives `0` for a NaN, `Int32.minValue` (the same bits) for a negative input and `Int32.maxValue` for a positive one |
+| `cvttss2si` (64-bit destination) | `Float32.toInt64` | `F32.cvtt64` | `F32.toInt64_ofBits`, `F32.toInt64_ofBits_of_none` | the same at 64 bits, with `0x8000000000000000` |
+
+**Where they differ.**
+
+- *NaN encodings.* As above: Lean has one NaN, x86 propagates the first NaN operand quieted, or
+  produces `0xffc00000`. A routine whose result can be NaN canonicalizes it (§3.2).
+- *`minss`/`maxss` against `Float32.minimum`/`maximum`.* Lean's `Float32.minimum` and `maximum`
+  are IEEE 754-2019 `minimum`/`maximum`: NaN if either operand is NaN, and `-0 < +0`. x86 returns
+  the second operand when either is NaN or when both are zeros (of either sign). The bridge states
+  x86's rule in Lean's terms (`F32.ofBits_min`, `F32.ofBits_max`); it does not state the
+  comparison with `minimum`/`maximum` as a theorem.
+- *Truncation out of range.* See the `cvttss2si` rows: x86's integer indefinite value is
+  Lean's saturated value for a negative input only.
+
+**Not bridged.**
+
+- `cvtss2sd`, `cvtsd2ss`: Lean's `Float32.toFloat` and `Float.toFloat32` are `opaque` in core
+  (no model), so there is nothing to prove them equal to.
+- Fused multiply-add: not in `float-v1` (x86-64-v1 has no FMA), although `Float32.fma` has a model.
+- The connection to the real numbers of `MathlibFloat` (`Float32.toReal`,
+  `Real.toNearestFloat32`), for example `toReal (x + y) = toNearestFloat32 (toReal x + toReal y)`
+  for finite results that do not overflow. It needs hardwarefloat's rational rounding
+  (`Spec.round`) shown equal to `MathlibFloat`'s rounding of reals, in a package that depends on
+  both. That is the next step of this item.
+
+The `Float32.toInt32`, `Int32.toFloat32` and similar conversions are defined in core by their
+models but in a `public section` without `@[expose]`, so their bodies are not visible to an
+importing module; `FloatBridge/Float32.lean` and `Float64.lean` read them with
+`import all Init.Data.SInt.Float32` (resp. `Init.Data.SInt.Float`).

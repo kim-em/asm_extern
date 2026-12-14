@@ -18,6 +18,7 @@ public import AsmExternal.ABI.Float
 public import AsmExternal.ABI.Float32Bits
 public import AsmExternal.ABI.FloatBits
 public import AsmExternal.ABI.FloatStep
+public import AsmExternal.FloatBridge
 public import AsmExternal.FloatProfile
 public import AsmExternal.CertifiedFloat
 public import AsmExternal.NonVacuityFloat
