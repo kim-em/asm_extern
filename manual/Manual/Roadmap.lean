@@ -37,8 +37,6 @@ acceptance criteria for each milestone, in
    of its library.
  * *Proofs are manual.* Each proof repeats about eight lines of frame bookkeeping before the
    part that is specific to the routine.
- * The table that ties each admitted instruction to the Intel and AMD manuals has not yet been
-   audited against them.
 
 # What is coming
 

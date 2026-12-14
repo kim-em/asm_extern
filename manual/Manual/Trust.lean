@@ -195,6 +195,9 @@ The guarantee rests on the following trusted components and assumptions (§14):
     usable by the callee.
 :::
 
+Each admitted instruction's behaviour is cited to the Intel SDM and AMD APM in
+`AsmExternal/Access/Rows.lean`; those manuals are trusted.
+
 The table does not include the assembly printer (a misprinted object fails the object check),
 the subset check (the kernel evaluates it), or the proof automation (the kernel checks the
 proofs).
