@@ -5,6 +5,7 @@ Authors: Kim Morrison
 -/
 import VersoManual
 import Manual.Imports
+import Manual.NumericFacts
 
 open Verso.Genre Manual
 open Verso.Genre.Manual.InlineLean
@@ -267,6 +268,8 @@ with a decision procedure that the kernel evaluates, and the check can be stated
 ```lean
 theorem double_admits : IntProfile.admits prog "double" = true := by decide +kernel
 ```
+
+{include 1 Manual.NumericFacts}
 
 # `include_asm` versus inline assembly
 %%%
