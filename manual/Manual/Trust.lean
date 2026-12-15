@@ -4,14 +4,20 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import VersoManual
+import Manual.Imports
 
 open Verso.Genre Manual
+open Verso.Genre.Manual.InlineLean
 
 #doc (Manual) "What is checked, and what you trust" =>
 %%%
 tag := "trust"
 file := "trust"
 %%%
+
+```lean -show
+open Kraken.X64 Kraken.X64.Stack AsmExtern
+```
 
 The guarantee for a verified routine depends on each step from the theorem to the bytes the CPU
 runs.
@@ -174,7 +180,7 @@ The guarantee rests on the following trusted components and assumptions (§14):
     a corrupted process could store an unchecked declaration, which replay re-checks.
 *
   * The code that decodes the certified literal
-  * `AsmExtern.unreifyProgram`, and the compiled code of Init, Std, Lean and Kraken that runs
+  * {name}`AsmExtern.unreifyProgram`, and the compiled code of Init, Std, Lean and Kraken that runs
     the reader and the object checker.
 *
   * GNU `as` and `ld`
@@ -200,17 +206,17 @@ The guarantee rests on the following trusted components and assumptions (§14):
   * It decides which Lean calls of `foo` become calls of the assembly.
 *
   * Lean's C ABI for the supported types
-  * It maps arguments and results to registers, and a borrowed `ByteArray`, `FloatArray`,
-    `String` or array of scalars to a pointer to an object laid out as in `lean.h`: its size at
-    offset 8 and its elements from offset 24 (for a `FloatArray`, binary64 values stored
-    little-endian; for a `String`, the number of characters at offset 24 and the bytes from
-    offset 32; for an `Array`, one word per element, `2 * x + 1` for a `UInt8` or `UInt32` and a
-    pointer to a box holding the value at offset 8 for a `UInt64` or `Float`). The offsets
+  * It maps arguments and results to registers, and a borrowed {name}`ByteArray`, {name}`FloatArray`,
+    {name}`String` or array of scalars to a pointer to an object laid out as in `lean.h`: its size at
+    offset 8 and its elements from offset 24 (for a {name}`FloatArray`, binary64 values stored
+    little-endian; for a {name}`String`, the number of characters at offset 24 and the bytes from
+    offset 32; for an {name}`Array`, one word per element, `2 * x + 1` for a {name}`UInt8` or {name}`UInt32` and a
+    pointer to a box holding the value at offset 8 for a {name}`UInt64` or {name}`Float`). The offsets
     are asserted against the toolchain's `lean.h`, and the runtime's objects are compared with the
     model by fixtures.
 *
-  * A `String` object holds well-formed UTF-8, and its stored lengths are right
-  * Lean's runtime keeps this invariant and Lean's own code relies on it (`String.length` reads
+  * A {name}`String` object holds well-formed UTF-8, and its stored lengths are right
+  * Lean's runtime keeps this invariant and Lean's own code relies on it ({name}`String.length` reads
     the stored number of characters). The fixtures check it for the runtime's constructors, for
     strings built by Lean code and for compacted strings.
 *
@@ -224,7 +230,7 @@ The guarantee rests on the following trusted components and assumptions (§14):
   * The image check shows what the file maps, not what the process does later: any FFI or C linked
     into the image could patch the routine.
 *
-  * A real call meets Kraken's `SysV.Call`
+  * A real call meets Kraken's {name}`SysV.Call`
   * The call precondition assumes it, including that the 128 bytes below `rsp`, the red zone, are
     usable by the callee and keep what it stores there until it returns, and that arguments
     passed on the stack are in the words above the return address, as the System V ABI places

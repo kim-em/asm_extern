@@ -104,11 +104,12 @@ end MyLib
 ```
 
 The file has the four declarations of the {ref "intro"}[first example]:
-the prototype `xor_prototype` says what `myXor` means;
-`xorProg` is the program, AT&T-syntax assembly parsed into a Kraken `Program`;
-the theorem `xor_spec` says that the procedure at label `xor_entry` implements the prototype;
-and the attribute defines `myXor` as the prototype and binds the assembly as its compiled code.
-`asm_vcgen` runs the program symbolically, proves the calling convention, and closes the
+the prototype {name MyLib.xor_prototype}`xor_prototype` says what {name MyLib.myXor}`myXor`
+means; {name MyLib.xorProg}`xorProg` is the program, AT&T-syntax assembly parsed into a Kraken
+{name}`Program`; the theorem {name MyLib.xor_spec}`xor_spec` says that the procedure at label
+`xor_entry` implements the prototype; and the attribute defines {name MyLib.myXor}`myXor` as the
+prototype and binds the assembly as its compiled code.
+{tactic}`asm_vcgen` runs the program symbolically, proves the calling convention, and closes the
 remaining equation `rax = a ^^^ b`. {ref "specs"}[Writing specs and proofs] shows what it does
 step by step.
 
@@ -186,26 +187,26 @@ add_three:
   proof by asm_vcgen
 ```
 
-It adds `addThree.prototype`, defined by the body; `addThree.prog`, the program; the theorem
-`addThree.spec`, proved by the term after `proof`; and `addThree`, defined as
-`addThree.prototype` and marked `@[asm_extern addThree.spec]`:
+It adds {name}`addThree.prototype`, defined by the body; {name}`addThree.prog`, the program; the
+theorem {name}`addThree.spec`, proved by the term after `proof`; and {name}`addThree`, defined as
+{name}`addThree.prototype` and marked `@[asm_extern addThree.spec]`:
 
 ```lean
 example : addThree.prototype = fun x => x + 3 := rfl
 example : Implements addThree.prog "add_three" addThree.prototype := addThree.spec
 ```
 
-The program may be any term of type `Program`, such as `include_asm "f.s"`. If it is a name, the
-command uses it as it is and adds no `addThree.prog`, so that lemmas about the named program
+The program may be any term of type {name}`Program`, such as `include_asm "f.s"`. If it is a name,
+the command uses it as it is and adds no {name}`addThree.prog`, so that lemmas about the named program
 apply to the spec's goal; a long proof with lemmas of its own is easier to write that way.
 
-The statement is `Implements` or, if the signature needs it (a `Float32`, `Float` or object
-argument or result, or arguments on the stack), `ImplementsFloat` with the signature's number of
+The statement is {name}`Implements` or, if the signature needs it (a {name}`Float32`,
+{name}`Float` or object argument or result, or arguments on the stack), {name}`ImplementsFloat` with the signature's number of
 stack argument words. Two options after the entry label change it: `(stack := d)` sets the stack
-budget, and `(profile := float)` states `ImplementsFloat` for an integer signature, for a routine
+budget, and `(profile := float)` states {name}`ImplementsFloat` for an integer signature, for a routine
 that uses its stack reservation. {ref "specs"}[Writing specs and proofs] explains both statements.
 
-The doc comment and attributes go to `addThree`, the visibility (`private`) to all four
+The doc comment and attributes go to {name}`addThree`, the visibility (`private`) to all four
 declarations. Nothing is checked by the command itself: the attribute checks everything it checks
 for the four declarations written out, and its errors are reported on `asm_extern def addThree`.
 

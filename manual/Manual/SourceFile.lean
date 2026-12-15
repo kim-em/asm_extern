@@ -295,4 +295,65 @@ def sourceFile : BlockCommandOf Config
       | p => (p, none)
     ``(Verso.Doc.Block.other (Block.sourceFile $(quote cfg.path) $(quote url) $(quote pieces)) #[])
 
+/-! ## A file with its highlighting from the build
+
+`{highlightedFile "Challenge/RSqrt/Fast.lean" "manual/highlighted/Challenge.RSqrt.Fast.json"}`
+shows a Lean file of the repository with the highlighting, hovers and messages that SubVerso's
+`subverso-extract-mod` recorded when it elaborated the module in its own package
+(`manual/highlighted/generate.sh`), for a module the manual cannot import (the challenge's setup
+files need Mathlib). The block checks that
+the recorded text is the file, byte for byte, so the display is the file as it is now. -/
+
+-- A file shown with recorded highlighting, under a caption that links to it.
+block_extension Block.highlightedFile (path url : String) where
+  data := Json.arr #[.str path, .str url]
+  traverse _ _ _ := pure none
+  toTeX := none
+  extraCss := [css]
+  toHtml :=
+    open Verso.Output.Html in
+    some fun _ goB _ data blocks => do
+      let .arr #[.str path, .str url] := data
+        | Verso.reportError s!"highlightedFile: malformed data {data.compress}"; pure .empty
+      pure html%{
+        <figure class="source-file">
+          <figcaption><a href={url}><code>{path}</code></a></figcaption>
+          {← blocks.mapM goB}
+        </figure>
+      }
+
+/-- The arguments of `highlightedFile`: the file and its recorded highlighting. -/
+structure HighlightedConfig where
+  path : String
+  json : String
+
+instance : FromArgs HighlightedConfig DocElabM where
+  fromArgs := HighlightedConfig.mk <$> .positional `path .string <*> .positional `json .string
+
+/-- Shows a file with its recorded highlighting; see above. -/
+@[block_command]
+def highlightedFile : BlockCommandOf HighlightedConfig
+  | cfg => do
+    for p in [cfg.path, cfg.json] do
+      let fp : System.FilePath := p
+      if fp.isAbsolute || fp.components.contains ".." then
+        throwError "highlightedFile: expected a path inside the repository, got {p}"
+    let root ← repoRoot
+    let contents ← IO.FS.readFile (root / cfg.path)
+    let json ← match Json.parse (← IO.FS.readFile (root / cfg.json)) with
+      | .ok j => pure j
+      | .error e => throwError "highlightedFile: {cfg.json} is not JSON: {e}"
+    let mod ← match SubVerso.Module.Module.fromJson? json with
+      | .ok m => pure m
+      | .error e => throwError "highlightedFile: {cfg.json} is not a highlighted module: {e}"
+    let hl := SubVerso.Highlighting.Highlighted.seq (mod.items.map (·.code))
+    unless hl.toString == contents do
+      throwError "highlightedFile: {cfg.json} does not record the current {cfg.path}; regenerate \
+        it with manual/highlighted/generate.sh"
+    let url := s!"{repoUrl}/blob/main/{cfg.path}"
+    ``(Verso.Doc.Block.other (Block.highlightedFile $(quote cfg.path) $(quote url))
+        #[Verso.Doc.Block.other
+          (Verso.Genre.Manual.InlineLean.Block.lean (SubVerso.Highlighting.hlFromExport! $(quote (SubVerso.Highlighting.hlToExport hl))))
+          #[]])
+
 end Manual.SourceFile

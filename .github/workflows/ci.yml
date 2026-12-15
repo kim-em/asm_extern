@@ -380,6 +380,13 @@ jobs:
           tests/challenge/setup.sh
           tests/challenge/other-form.sh
 
+      # The manual shows the setup files with the highlighting SubVerso records here, where Mathlib
+      # is available (manual/highlighted/generate.sh); the committed records must be current.
+      - name: "Example 3: the manual's highlighted setup files"
+        run: |
+          manual/highlighted/generate.sh
+          git diff --exit-code manual/highlighted
+
       # The checker accepts the completed fixture of tests/challenge/ in a fresh environment
       # (.lake/check/), linked-image check included; and the benchmark runs on it.
       - name: "Example 3: the checker on the completed fixture"
