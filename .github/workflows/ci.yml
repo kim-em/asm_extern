@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push to the same pull request or branch cancels the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 # With an explicit `shell: bash`, Actions runs `bash --noprofile --norc -eo pipefail`, so a failing
 # command anywhere in a pipeline (`lake build | tee`, `curl | sh`) fails the step.
 defaults:
