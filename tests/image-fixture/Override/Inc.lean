@@ -24,10 +24,10 @@ def incOther (x : UInt64) : UInt64 := x + 2
 
 @[implemented_by incOther] def incImpl (x : UInt64) : UInt64 := x + 1
 
-theorem incImpl_spec : AsmExtern.Implements AsmExternTests.Inc.prog "inc" incImpl :=
-  AsmExternTests.Inc.inc_spec
+theorem inc.spec : AsmExtern.Implements AsmExternTests.Inc.prog "inc" incImpl :=
+  AsmExternTests.Inc.inc.spec
 
 set_option asm_extern.testing.skipPrototypeOverrideCheck true in
-@[asm_extern incImpl_spec] def inc := incImpl
+@[asm_extern inc.spec] def inc := incImpl
 
 end Override

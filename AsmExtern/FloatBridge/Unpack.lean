@@ -101,7 +101,7 @@ theorem signOf_unpackSign (b : BitVec F.numBits) :
     rw [← h]; rfl
   · rw [ite_eq_right h0]
     have : (unpackSign b).toNat ≠ 0 := fun h' => h0 (BitVec.eq_of_toNat_eq (by simpa using h'))
-    have h1 : b.toNat / 2 ^ (F.mantissaBitsWithoutImplicit + F.exponentBits) % 2 = 1 := by omega
+    have h1 : b.toNat / 2 ^ (F.mantissaBitsWithoutImplicit + F.exponentBits) % 2 = 1 := by lia
     rw [h1]; rfl
 
 theorem unpackExponent_eq_neg_one_iff (b : BitVec F.numBits) :
@@ -111,8 +111,8 @@ theorem unpackExponent_eq_neg_one_iff (b : BitVec F.numBits) :
   have := Nat.two_pow_pos F.exponentBits
   have := one_le_two_pow_exponentBits_sub_one F
   have := two_pow_exponentBits F
-  rw [Nat.mod_eq_of_lt (show 1 < 2 ^ F.exponentBits by omega),
-    Nat.mod_eq_of_lt (show 2 ^ F.exponentBits - 1 < 2 ^ F.exponentBits by omega)]
+  rw [Nat.mod_eq_of_lt (show 1 < 2 ^ F.exponentBits by lia),
+    Nat.mod_eq_of_lt (show 2 ^ F.exponentBits - 1 < 2 ^ F.exponentBits by lia)]
 
 theorem unpackMantissa_eq_zero_iff (b : BitVec F.numBits) :
     unpackMantissa b = 0#_ ↔ Bits.frac (toX F b) = 0 := by
@@ -133,7 +133,7 @@ theorem unpack_eq_ofValue (b : BitVec F.numBits) :
   have hmax : (x86 F).maxBExp ≠ 0 := by
     have := one_le_two_pow_exponentBits_sub_one F
     have := two_pow_exponentBits F
-    simp only [X86Float.Format.maxBExp, x86_e]; omega
+    simp only [X86Float.Format.maxBExp, x86_e]; lia
   simp only [UnpackedFloat.unpack, decode]
   by_cases h1 : unpackExponent b = -1#_
   · rw [ite_eq_left h1, ite_eq_left (hE1.1 h1)]
@@ -153,7 +153,7 @@ theorem unpack_eq_ofValue (b : BitVec F.numBits) :
         simp only [h3, h3', ↓reduceDIte, hS, hMn, hEn, h2']
         congr 1
         simp
-        omega
+        lia
     · have h2' : Bits.bexp (toX F b) ≠ 0 := fun h => h2 (hE0.2 h)
       rw [ite_eq_right h2]
       simp only [h2', ↓reduceIte, hS]
@@ -161,10 +161,10 @@ theorem unpack_eq_ofValue (b : BitVec F.numBits) :
           2 ^ F.mantissaBitsWithoutImplicit + Bits.frac (toX F b) := by
         rw [BitVec.toNat_append_eq_mul_add, ← hMn]; simp
       have hne : 2 ^ F.mantissaBitsWithoutImplicit + Bits.frac (toX F b) ≠ 0 := by
-        have := Nat.two_pow_pos F.mantissaBitsWithoutImplicit; omega
+        have := Nat.two_pow_pos F.mantissaBitsWithoutImplicit; lia
       simp only [hne, ↓reduceDIte, hn, hEn]
       congr 1
-      omega
+      lia
 
 
 /-- Packing a valid value that is not a NaN gives its encoding. -/
@@ -174,7 +174,7 @@ theorem pack_ofValue (v : Value (x86 F)) (hv : v.Valid) (hn : v.isNaN = false) :
   have hE := two_pow_exponentBits F
   have hP := Nat.two_pow_pos F.mantissaBitsWithoutImplicit
   have hbias : (F.exponentBias : Int) = ((2 ^ (F.exponentBits - 1) : Nat) : Int) - 1 := by
-    simp only [Float.Model.Format.exponentBias]; omega
+    simp only [Float.Model.Format.exponentBias]; lia
   cases v with
   | nan _ _ => simp [Value.isNaN] at hn
   | inf s =>
@@ -183,7 +183,7 @@ theorem pack_ofValue (v : Value (x86 F)) (hv : v.Valid) (hn : v.isNaN = false) :
   | finite s be m =>
     simp only [Value.Valid, X86Float.Format.maxBExp, x86_e, x86_fracBits] at hv
     simp only [ofValue, Value.sig, Value.qexp, x86_bias, x86_fracBits]
-    rw [toNat_encode_finite F s (by omega) hv.2]
+    rw [toNat_encode_finite F s (by lia) hv.2]
     by_cases hbe : be = 0
     · subst hbe
       simp only [↓reduceIte]
@@ -195,25 +195,25 @@ theorem pack_ofValue (v : Value (x86 F)) (hv : v.Valid) (hn : v.isNaN = false) :
         rw [toNat_pack_finite, signBool_signOf]
         have h1 : ¬ 2 ^ F.exponentBits ≤ ((((max 0 1 : Nat) : Int) - F.exponentBias -
             F.mantissaBitsWithoutImplicit) + F.exponentBias + F.mantissaBitsWithoutImplicit).toNat
-              + 1 := by omega
+              + 1 := by lia
         have hlog : m.log2 < F.mantissaBitsWithoutImplicit := (Nat.log2_lt hm).2 hv.2
         have h2 : ¬ m.log2 + 1 = F.mantissaBits := by
-          simp only [Float.Model.Format.mantissaBits]; omega
+          simp only [Float.Model.Format.mantissaBits]; lia
         rw [ite_eq_right h1, ite_eq_right h2, Nat.mod_eq_of_lt hv.2]; simp
-    · have hne : 2 ^ F.mantissaBitsWithoutImplicit + m ≠ 0 := by omega
+    · have hne : 2 ^ F.mantissaBitsWithoutImplicit + m ≠ 0 := by lia
       simp only [hbe, ↓reduceIte, hne, ↓reduceDIte]
       rw [toNat_pack_finite, signBool_signOf]
       have h1 : ¬ 2 ^ F.exponentBits ≤ ((((max be 1 : Nat) : Int) - F.exponentBias -
           F.mantissaBitsWithoutImplicit) + F.exponentBias + F.mantissaBitsWithoutImplicit).toNat
-            + 1 := by omega
+            + 1 := by lia
       have hlog : (2 ^ F.mantissaBitsWithoutImplicit + m).log2 = F.mantissaBitsWithoutImplicit := by
-        rw [Nat.log2_eq_iff hne, Nat.pow_succ]; omega
+        rw [Nat.log2_eq_iff hne, Nat.pow_succ]; lia
       have h2 : (2 ^ F.mantissaBitsWithoutImplicit + m).log2 + 1 = F.mantissaBits := by
-        simp only [Float.Model.Format.mantissaBits]; omega
+        simp only [Float.Model.Format.mantissaBits]; lia
       have e1 : ((((max be 1 : Nat) : Int) - F.exponentBias -
           F.mantissaBitsWithoutImplicit) + F.exponentBias + F.mantissaBitsWithoutImplicit).toNat = be := by
-        omega
-      rw [ite_eq_right h1, ite_eq_left h2, e1, Nat.mod_eq_of_lt (by omega)]
+        lia
+      rw [ite_eq_right h1, ite_eq_left h2, e1, Nat.mod_eq_of_lt (by lia)]
       have : (2 ^ F.mantissaBitsWithoutImplicit + m) % 2 ^ F.mantissaBitsWithoutImplicit = m := by
         rw [Nat.add_mod_left, Nat.mod_eq_of_lt hv.2]
       rw [this]
@@ -242,8 +242,8 @@ theorem unpack_pack_unpack (b : BitVec F.numBits) : unpack F (pack F (unpack F b
       have h1 := congrArg BitVec.toNat h0
       have hM := F.hm
       simp only [BitVec.toNat_shiftLeft, BitVec.toNat_ofNat] at h1
-      rw [Nat.mod_eq_of_lt (Nat.one_lt_two_pow (by omega)), Nat.shiftLeft_eq, Nat.one_mul,
-        Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) (by omega))] at h1
+      rw [Nat.mod_eq_of_lt (Nat.one_lt_two_pow (by lia)), Nat.shiftLeft_eq, Nat.one_mul,
+        Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) (by lia))] at h1
       exact absurd h1 (Nat.ne_of_gt (Nat.two_pow_pos _))
     simp only [ite_true, hne, ite_false]
 

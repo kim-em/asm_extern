@@ -23,7 +23,7 @@ for every NaN pattern of the arguments.
   `canon (add (canon a) (canon b)) = canon (add a b)`.
 * `fmul64` is the same for `Float` multiplication.
 * `fabs` is `AsmExternTests.Float.Fabs.prog` again, proved with `asm_exec` and the library
-  (compare `Fabs.fabs_spec`, which unfolds `canon` and `isNaNBits` by hand).
+  (compare `Fabs.fabs.spec`, which unfolds `canon` and `isNaNBits` by hand).
 * `fabsBits` is the same program against a prototype given by a bit-level function `g`, with
   `F32.toBits_ofBits_comp`: the obligations `canon (g b) = g b` and `g (canon b) = g b` follow
   from `F32.canon_comp_of_eq` and `F32.comp_canon_of_eq`.
@@ -59,15 +59,15 @@ fadd:
   ret
 ⸩
 
-def fadd_prototype (x y : Float32) : Float32 := x + y
+def fadd.prototype (x y : Float32) : Float32 := x + y
 
-theorem fadd_spec : Implements faddProg "fadd" fadd_prototype := by
+theorem fadd.spec : Implements faddProg "fadd" fadd.prototype := by
   asm_exec
   subst hd hx hy
-  simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fadd_prototype]
+  simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fadd.prototype]
   exact F32.eq_toBits_of_eq_canon (F32.ite_eq_canon (below_iff _ _) (by decide)) (by simp)
 
-def fmulProg : Program := ⸨prog|
+def fmul64.prog : Program := ⸨prog|
 fmul64:
   mulsd %xmm1, %xmm0
   movq %xmm0, %rax
@@ -82,21 +82,21 @@ fmul64:
   ret
 ⸩
 
-def fmul_prototype (x y : Float) : Float := x * y
+def fmul64.prototype (x y : Float) : Float := x * y
 
-theorem fmul_spec : Implements fmulProg "fmul64" fmul_prototype := by
+theorem fmul64.spec : Implements fmul64.prog "fmul64" fmul64.prototype := by
   asm_exec
   subst hd hx hy
-  simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fmul_prototype]
+  simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fmul64.prototype]
   exact F64.eq_toBits_of_eq_canon
     (F64.ite_eq_canon (by rw [below_iff64, BitVec.and_comm]) (by decide)) (by simp)
 
 /-- `fabs`, with `asm_exec` and the library. -/
-theorem fabs_spec :
-    Implements Float.Fabs.prog "fabs" Float.Fabs.fabs_prototype := by
+theorem fabs.spec :
+    Implements Float.Fabs.prog "fabs" Float.Fabs.fabs.prototype := by
   asm_exec
   subst hv hx
-  simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, Float.Fabs.fabs_prototype]
+  simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, Float.Fabs.fabs.prototype]
   refine F32.eq_toBits_of_eq_canon (F32.ite_eq_canon ?_ (by decide)) (by simp)
   rw [below_iff, BitVec.and_assoc, BitVec.and_self]
 
@@ -104,17 +104,17 @@ theorem fabs_spec :
 def absBits (b : BitVec 32) : BitVec 32 := F32.canon (b &&& 0x7fffffff#32)
 
 /-- A prototype given by a bit-level function. -/
-def fabsBits_prototype (x : Float32) : Float32 :=
+def fabsBits.prototype (x : Float32) : Float32 :=
   Float32.ofBits (.ofBitVec (absBits x.toBits.toBitVec))
 
 theorem absBits_eq (b : BitVec 32) :
     absBits b = (Float32.ofBits (.ofBitVec b)).abs.toBits.toBitVec := by
   rw [absBits, ← F32.toBits_ofBits_ofBitVec, F32.ofBits_and_abs]
 
-theorem fabsBits_spec : Implements Float.Fabs.prog "fabs" fabsBits_prototype := by
+theorem fabsBits.spec : Implements Float.Fabs.prog "fabs" fabsBits.prototype := by
   asm_exec
   subst hv hx
-  simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fabsBits_prototype]
+  simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fabsBits.prototype]
   rw [F32.toBits_ofBits_comp (F32.canon_comp_of_eq (fun b => (Float32.ofBits (.ofBitVec b)).abs)
     absBits_eq) (F32.comp_canon_of_eq (fun x => x.abs.toBits.toBitVec) absBits_eq)]
   refine F32.ite_eq_canon ?_ (by decide)
@@ -122,8 +122,8 @@ theorem fabsBits_spec : Implements Float.Fabs.prog "fabs" fabsBits_prototype := 
 
 end AsmExternTests.FloatCanon
 
-@[asm_extern AsmExternTests.FloatCanon.fadd_spec]
-def AsmExternTests.FloatCanon.fadd := AsmExternTests.FloatCanon.fadd_prototype
+@[asm_extern AsmExternTests.FloatCanon.fadd.spec]
+def AsmExternTests.FloatCanon.fadd := AsmExternTests.FloatCanon.fadd.prototype
 
-@[asm_extern AsmExternTests.FloatCanon.fmul_spec]
-def AsmExternTests.FloatCanon.fmul64 := AsmExternTests.FloatCanon.fmul_prototype
+@[asm_extern AsmExternTests.FloatCanon.fmul64.spec]
+def AsmExternTests.FloatCanon.fmul64 := AsmExternTests.FloatCanon.fmul64.prototype

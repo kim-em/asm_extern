@@ -13,6 +13,6 @@ The reader's final-signature check rejects it.
 namespace Cases.PerturbSignature
 
 set_option asm_extern.testing.perturbSignature true in
-@[asm_extern AsmExternTests.Inc.inc_spec] def f := AsmExternTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc.spec] def f := AsmExternTests.Inc.inc.prototype
 
 end Cases.PerturbSignature

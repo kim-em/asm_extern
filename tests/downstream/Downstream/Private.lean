@@ -19,17 +19,17 @@ namespace Downstream
 `asm_extern def` would add: its certificate and manifest have private names, and exist only in
 the module's `.olean.private` part, where the reader finds them. -/
 
-private def and_prototype (a b : UInt64) : UInt64 := a &&& b
+private def myAndPriv.prototype (a b : UInt64) : UInt64 := a &&& b
 
-private def andProg : Program := ⸨prog|
+private def myAndPriv.prog : Program := ⸨prog|
 and_entry:
   movq %rdi, %rax
   andq %rsi, %rax
   ret⸩
 
-private theorem and_spec : Implements andProg "and_entry" and_prototype := by asm_exec
+private theorem myAndPriv.spec : Implements myAndPriv.prog "and_entry" myAndPriv.prototype := by asm_exec
 
-@[asm_extern and_spec] private def myAndPriv := and_prototype
+@[asm_extern myAndPriv.spec] private def myAndPriv := myAndPriv.prototype
 
 /-- A second private routine, with `asm_extern def`: the declarations it adds
 (`myOrPriv.prototype`, `myOrPriv.prog` and `myOrPriv.spec`) are private too. -/

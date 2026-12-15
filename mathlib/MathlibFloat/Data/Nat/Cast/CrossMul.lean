@@ -54,10 +54,10 @@ omit [LinearOrder K] [IsStrictOrderedRing K] in
 /-- `2 ^ e`, for an integer `e`, as a quotient of natural powers of two. -/
 theorem two_zpow_eq_div (e : ℤ) : (2 : K) ^ e = 2 ^ e.toNat / 2 ^ (-e).toNat := by
   rcases le_total 0 e with h | h
-  · rw [Int.toNat_of_nonpos (by omega : -e ≤ 0), pow_zero, div_one, ← zpow_natCast,
+  · rw [Int.toNat_of_nonpos (by lia : -e ≤ 0), pow_zero, div_one, ← zpow_natCast,
       Int.toNat_of_nonneg h]
   · rw [Int.toNat_of_nonpos h, pow_zero, one_div, ← zpow_natCast,
-      Int.toNat_of_nonneg (by omega : 0 ≤ -e), zpow_neg, inv_inv]
+      Int.toNat_of_nonneg (by lia : 0 ≤ -e), zpow_neg, inv_inv]
 
 omit [LinearOrder K] [IsStrictOrderedRing K] in
 /-- `m * 2 ^ e` as a quotient of casts of natural numbers. -/

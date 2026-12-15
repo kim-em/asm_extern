@@ -14,7 +14,7 @@ public section
 
 namespace Routines
 
-@[asm_extern AsmExternTests.Inc.inc_spec] def inc := AsmExternTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc.spec] def inc := AsmExternTests.Inc.inc.prototype
 
 /-- Called by the C consumers of the shared library (`consumers/consumer.c`). It calls the routine
 from inside the shared library, so the call binds to the routine's hidden definition there. -/

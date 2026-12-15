@@ -39,11 +39,11 @@ theorem roundToInt_eq (s : Sign) (m : Nat) (e : Int) :
   simp only [UnpackedFloat.roundToInt, decreaseExponent, shiftToExponent, Int.sub_zero]
   rw [mantissa_shiftRight, Nat.shiftLeft_eq]
   by_cases he : 0 ≤ e
-  · have : (0 - (e - (e.toNat : Int))).toNat = 0 := by omega
+  · have : (0 - (e - (e.toNat : Int))).toNat = 0 := by lia
     rw [this, ite_eq_left_iff.mpr (fun h => absurd he h)]
     simp
-  · have h1 : e.toNat = 0 := by omega
-    have h2 : (0 - (e - ((e.toNat : Nat) : Int))).toNat = (-e).toNat := by omega
+  · have h1 : e.toNat = 0 := by lia
+    have h2 : (0 - (e - ((e.toNat : Nat) : Int))).toNat = (-e).toNat := by lia
     rw [h2, h1, ite_eq_right_iff.mpr (fun h => absurd h he)]
     simp
 
@@ -66,14 +66,14 @@ theorem toInt_ofValue (lo hi : Int) (v : Value (x86 F)) (hv : v.isFinite = true)
 theorem truncate_neg_sign (v : Value (x86 F)) (h : Ref.truncate (x86 F) v < 0) : v.sign = true := by
   simp only [Ref.truncate] at h
   cases hs : v.sign
-  · simp only [hs, Bool.false_eq_true, ite_false] at h; omega
+  · simp only [hs, Bool.false_eq_true, ite_false] at h; lia
   · rfl
 
 theorem truncate_pos_sign (v : Value (x86 F)) (h : 0 < Ref.truncate (x86 F) v) : v.sign = false := by
   simp only [Ref.truncate] at h
   cases hs : v.sign
   · rfl
-  · simp only [hs, ite_true] at h; omega
+  · simp only [hs, ite_true] at h; lia
 
 theorem toInt_unpack_some (lo hi t : Int) (a : BitVec F.numBits)
     (h : Spec.toInt? (x86 F) lo hi (toX F a) = some t) :
@@ -116,12 +116,12 @@ theorem toInt_unpack_none (lo hi : Int) (hlo : lo ≤ 0) (hhi : 0 ≤ hi) (a : B
         rw [hs] at this
         have : ¬ 0 < Ref.truncate (x86 F) (Value.finite s be m) := fun h' => by
           have := this h'; simp at this
-        omega
+        lia
       · have := truncate_neg_sign F (Value.finite s be m)
         rw [hs] at this
         have : ¬ Ref.truncate (x86 F) (Value.finite s be m) < 0 := fun h' => by
           have := this h'; simp at this
-        omega
+        lia
 
 theorem isNaN_ofValue (v : Value (x86 F)) : (ofValue F v).isNaN = v.isNaN := by
   cases v with
@@ -132,27 +132,27 @@ theorem isNaN_ofValue (v : Value (x86 F)) : (ofValue F v).isNaN = v.isNaN := by
 
 theorem int32_ofIntClamp_le (x : Int) (h : x ≤ -2 ^ 31) : Int32.ofIntClamp x = Int32.minValue := by
   rcases Int.lt_or_eq_of_le h with h | h
-  · have : ¬ Int32.minValue.toInt ≤ x := by rw [Int32.toInt_minValue]; omega
+  · have : ¬ Int32.minValue.toInt ≤ x := by rw [Int32.toInt_minValue]; lia
     simp only [Int32.ofIntClamp, this, ↓reduceDIte]
   · subst h; decide
 
 theorem int32_ofIntClamp_ge (x : Int) (h : 2 ^ 31 - 1 ≤ x) : Int32.ofIntClamp x = Int32.maxValue := by
   rcases Int.lt_or_eq_of_le h with h | h
-  · have h1 : Int32.minValue.toInt ≤ x := by rw [Int32.toInt_minValue]; omega
-    have h2 : ¬ x ≤ Int32.maxValue.toInt := by rw [Int32.toInt_maxValue]; omega
+  · have h1 : Int32.minValue.toInt ≤ x := by rw [Int32.toInt_minValue]; lia
+    have h2 : ¬ x ≤ Int32.maxValue.toInt := by rw [Int32.toInt_maxValue]; lia
     simp only [Int32.ofIntClamp, h1, h2, ↓reduceDIte]
   · subst h; decide
 
 theorem int64_ofIntClamp_le (x : Int) (h : x ≤ -2 ^ 63) : Int64.ofIntClamp x = Int64.minValue := by
   rcases Int.lt_or_eq_of_le h with h | h
-  · have : ¬ Int64.minValue.toInt ≤ x := by rw [Int64.toInt_minValue]; omega
+  · have : ¬ Int64.minValue.toInt ≤ x := by rw [Int64.toInt_minValue]; lia
     simp only [Int64.ofIntClamp, this, ↓reduceDIte]
   · subst h; decide
 
 theorem int64_ofIntClamp_ge (x : Int) (h : 2 ^ 63 - 1 ≤ x) : Int64.ofIntClamp x = Int64.maxValue := by
   rcases Int.lt_or_eq_of_le h with h | h
-  · have h1 : Int64.minValue.toInt ≤ x := by rw [Int64.toInt_minValue]; omega
-    have h2 : ¬ x ≤ Int64.maxValue.toInt := by rw [Int64.toInt_maxValue]; omega
+  · have h1 : Int64.minValue.toInt ≤ x := by rw [Int64.toInt_minValue]; lia
+    have h2 : ¬ x ≤ Int64.maxValue.toInt := by rw [Int64.toInt_maxValue]; lia
     simp only [Int64.ofIntClamp, h1, h2, ↓reduceDIte]
   · subst h; decide
 

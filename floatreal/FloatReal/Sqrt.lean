@@ -49,14 +49,14 @@ theorem toNat_sqrtPos (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (x86 
   have hnt := Spec.sqrtNoTie a ha hs hz
   simp only [hxdef] at hnt
   have hApos : 0 < F.absValue N := by
-    have := (Format.absValue_lt_absValue_iff (F := F) (m := 0) (n := N) (by omega)
-      (by omega)).2 (by omega)
+    have := (Format.absValue_lt_absValue_iff (F := F) (m := 0) (n := N) (by lia)
+      (by lia)).2 (by lia)
     simpa using this
   have hx0R : (0 : ℝ) < x := hxR ▸ hApos
   have hx0 : 0 < x := by exact_mod_cast hx0R
   have hxlt : (x : ℝ) < 2 ^ ((x86 F).emax + 1) := by
     rw [hxR, ← absValue_infEnc_eq]
-    exact (Format.absValue_lt_absValue_iff (by omega) hI).2 hN
+    exact (Format.absValue_lt_absValue_iff (by lia) hI).2 hN
   obtain ⟨hE1, hE2⟩ := Spec.sqrtNoTie_E_bounds hx0
   generalize hEdef : Int.fdiv (Rat'.log2 x) 2 = E at hE1 hE2
   have hE1' : (2 : ℝ) ^ (2 * E) ≤ x := by simpa using (Rat.cast_le (K := ℝ)).2 hE1
@@ -75,13 +75,13 @@ theorem toNat_sqrtPos (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (x86 
   have hemin : (x86 F).emin = 1 - (F.exponentBias : ℤ) := rfl
   have hbias1 : 1 ≤ F.exponentBias := by
     have := one_le_two_pow_exponentBits_sub_one F
-    simp only [Format.exponentBias]; omega
+    simp only [Format.exponentBias]; lia
   generalize hQdef : (x86 F).quantumExp E = Q
   have hQ' : Q = max E (1 - (F.exponentBias : ℤ)) - F.mantissaBitsWithoutImplicit := by
     rw [← hQdef, X86Float.Format.quantumExp, hemin, x86_fracBits]
   obtain ⟨j, hj⟩ : ∃ j : ℕ, (j : ℤ) = max E (1 - (F.exponentBias : ℤ)) - (1 - F.exponentBias) :=
-    ⟨_, Int.toNat_of_nonneg (by omega)⟩
-  have hQj : Q = (j : ℤ) + 1 - F.exponentBias - F.mantissaBitsWithoutImplicit := by omega
+    ⟨_, Int.toNat_of_nonneg (by lia)⟩
+  have hQj : Q = (j : ℤ) + 1 - F.exponentBias - F.mantissaBitsWithoutImplicit := by lia
   -- the integer square root
   have hy0 : 0 ≤ x / 2 ^ (2 * Q) := by positivity
   have hfl := Int.toNat_of_nonneg (Int.floor_nonneg.2 hy0)
@@ -126,7 +126,7 @@ theorem toNat_sqrtPos (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (x86 
   -- the range of `M`
   have hMt : M + 1 ≤ 2 ^ (F.mantissaBitsWithoutImplicit + 1) := by
     have h1 : (2 : ℝ) ^ (E + 1) ≤ 2 ^ (Q + (F.mantissaBitsWithoutImplicit + 1 : ℕ)) :=
-      zpow_le_zpow_right₀ (by norm_num) (by push_cast; omega)
+      zpow_le_zpow_right₀ (by norm_num) (by push_cast; lia)
     rw [hQpow] at h1
     have h2 : (M : ℝ) * 2 ^ Q < (2 ^ (F.mantissaBitsWithoutImplicit + 1) : ℕ) * 2 ^ Q := by
       linarith
@@ -135,38 +135,38 @@ theorem toNat_sqrtPos (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (x86 
   have hjM : j = 0 ∨ 2 ^ F.mantissaBitsWithoutImplicit ≤ M := by
     by_cases hEm : 1 - (F.exponentBias : ℤ) ≤ E
     · right
-      have hQE : Q + F.mantissaBitsWithoutImplicit = E := by omega
+      have hQE : Q + F.mantissaBitsWithoutImplicit = E := by lia
       have h1 : (2 : ℝ) ^ Q * (2 ^ F.mantissaBitsWithoutImplicit : ℕ) < ((M : ℝ) + 1) * 2 ^ Q := by
         rw [← hQpow, hQE]; linarith
       have h2 : ((2 ^ F.mantissaBitsWithoutImplicit : ℕ) : ℝ) < (M : ℝ) + 1 := by
         rw [mul_comm] at h1; exact lt_of_mul_lt_mul_right h1 (by positivity)
       have h3 : 2 ^ F.mantissaBitsWithoutImplicit < M + 1 := by exact_mod_cast h2
-      omega
-    · left; omega
+      lia
+    · left; lia
   have hn1 : j * 2 ^ F.mantissaBitsWithoutImplicit + M + 1 < F.infEnc := by
     have h2e := two_pow_exponentBits F
     have hB : F.exponentBias + 1 = 2 ^ (F.exponentBits - 1) := by
       have := one_le_two_pow_exponentBits_sub_one F
-      simp only [Format.exponentBias]; omega
+      simp only [Format.exponentBias]; lia
     rw [hemax] at h2E
     have hj3 : j + 3 ≤ 2 ^ F.exponentBits - 1 := by
       rcases le_total E (1 - (F.exponentBias : ℤ)) with h | h
-      · rw [max_eq_right h] at hj; omega
-      · rw [max_eq_left h] at hj; omega
+      · rw [max_eq_right h] at hj; lia
+      · rw [max_eq_left h] at hj; lia
     unfold Format.infEnc
     have hT := Nat.two_pow_pos F.mantissaBitsWithoutImplicit
     calc j * 2 ^ F.mantissaBitsWithoutImplicit + M + 1
         ≤ j * 2 ^ F.mantissaBitsWithoutImplicit + 2 * 2 ^ F.mantissaBitsWithoutImplicit := by
-          rw [pow_succ] at hMt; omega
+          rw [pow_succ] at hMt; lia
       _ = (j + 2) * 2 ^ F.mantissaBitsWithoutImplicit := by ring
       _ < (2 ^ F.exponentBits - 1) * 2 ^ F.mantissaBitsWithoutImplicit :=
-          Nat.mul_lt_mul_of_pos_right (by omega) hT
+          Nat.mul_lt_mul_of_pos_right (by lia) hT
   -- the two candidates are the values of consecutive encodings
   set n := j * 2 ^ F.mantissaBitsWithoutImplicit + M with hn
   have hAn : F.absValue n = (M : ℝ) * 2 ^ Q := by
-    rw [hn, Format.absValue_mul_add (by omega) hjM (by omega), hQj]
+    rw [hn, Format.absValue_mul_add (by lia) hjM (by lia), hQj]
   have hAn1 : F.absValue (n + 1) = ((M : ℝ) + 1) * 2 ^ Q := by
-    rw [hn, add_assoc, Format.absValue_mul_add hMt (hjM.imp id (fun h => by omega)) (by omega),
+    rw [hn, add_assoc, Format.absValue_mul_add hMt (hjM.imp id (fun h => by lia)) (by lia),
       hQj]
     push_cast; ring
   have hround : ∀ k, k < F.infEnc → Real.toNearest F (F.absValue k) = k := fun k hk => by
@@ -192,7 +192,7 @@ theorem toNat_sqrtPos (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (x86 
   simp only [Spec.sqrtCandidates, hKdef, hMdef] at hnt'
   have e₁ : (((M : ℚ) * 2 ^ Q : ℚ) : ℝ) = F.absValue n := by rw [hAn]; simp
   have e₂ : ((((M : ℚ) + 1) * 2 ^ Q : ℚ) : ℝ) = F.absValue (n + 1) := by rw [hAn1]; simp
-  have hn' : n < F.infEnc := by omega
+  have hn' : n < F.infEnc := by lia
   have hmid2 : ∀ y : ℚ, (y : ℝ) < (((M : ℝ) * 2 ^ Q + ((M : ℝ) + 1) * 2 ^ Q) / 2) ^ 2 ↔
       y < ((M : ℚ) * 2 ^ Q + ((M : ℚ) + 1) * 2 ^ Q) / 2 *
         (((M : ℚ) * 2 ^ Q + ((M : ℚ) + 1) * 2 ^ Q) / 2) := fun y => by

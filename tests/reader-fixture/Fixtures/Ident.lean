@@ -19,9 +19,9 @@ public section
 
 namespace Fixtures
 
-@[expose] def ident_prototype (x : UInt64) : UInt64 := x
+@[expose] def ident.prototype (x : UInt64) : UInt64 := x
 
-/-- Proves `Implements p "f" ident_prototype` for a program whose entry `f` copies `rdi` to `rax`
+/-- Proves `Implements p "f" ident.prototype` for a program whose entry `f` copies `rdi` to `rax`
 through registers other than `rsp` and the callee-saved ones, and returns. -/
 macro "ident_proof" : tactic => `(tactic| asm_exec)
 

@@ -81,7 +81,7 @@ one real run of the model.
 The prototype and the program are:
 
 ```lean
-def double_prototype (x : UInt64) : UInt64 := x + x
+def double.prototype (x : UInt64) : UInt64 := x + x
 
 def prog : Program := ⸨prog|
 double:
@@ -95,11 +95,11 @@ of labels and instructions that Kraken gives a semantics to.
 The spec and its proof are:
 
 ```lean
-theorem double_spec : Implements prog "double" double_prototype := by asm_exec
+theorem double.spec : Implements prog "double" double.prototype := by asm_exec
 ```
 
 {tactic}`asm_exec` runs the program symbolically and proves the calling convention. That leaves one
-goal, `x.toBitVec + x.toBitVec = (double_prototype x).toBitVec` for every `x`, which {tactic}`simp`
+goal, `x.toBitVec + x.toBitVec = (double.prototype x).toBitVec` for every `x`, which {tactic}`simp`
 closes. When {tactic}`simp` does not close the goal, {tactic}`asm_exec` leaves it as the only goal, and a
 closing tactic such as {tactic}`grind` or {tactic}`bv_omega` follows ({ref "examples"}[Examples]).
 
@@ -108,7 +108,7 @@ closing tactic such as {tactic}`grind` or {tactic}`bv_omega` follows ({ref "exam
 The same proof, written out:
 
 ```lean
-example : Implements prog "double" double_prototype := by
+example : Implements prog "double" double.prototype := by
   refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
@@ -117,7 +117,7 @@ example : Implements prog "double" double_prototype := by
   · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
   · simp (config := { zetaDelta := true })
   · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, double_prototype, ← UInt64.toBitVec_inj]
+  · simp (config := { zetaDelta := true }) [argRegs, double.prototype, ← UInt64.toBitVec_inj]
     intro x hx
     rw [hx]
 ```
@@ -137,7 +137,7 @@ example : Implements prog "double" double_prototype := by
     jumped to `ra`, that `rsp` is its entry value plus 8, and that memory is the caller's frame
     with the return slot given back.
  4. The last bullet is the functional goal: `rax` holds `rdi + rdi`, which is
-    `double_prototype x` for every `x` held in `rdi`.
+    `double.prototype x` for every `x` held in `rdi`.
 
 Steps 1 to 3 are the same for every leaf routine that makes no memory access other than its
 `ret`, and {tactic}`asm_exec` does them. At a conditional jump it splits the path, names the branch
@@ -159,10 +159,10 @@ that changes a callee-saved register.
 The last declaration is the attribute:
 
 ```lean -keep
-@[asm_extern double_spec] def double := double_prototype
+@[asm_extern double.spec] def double := double.prototype
 ```
 
-`@[asm_extern double_spec]` checks that `double` is defined as its prototype, that the spec is
+`@[asm_extern double.spec]` checks that `double` is defined as its prototype, that the spec is
 about that prototype and uses no axioms beyond the standard three ({name}`propext`, {name}`Classical.choice`
 and {name}`Quot.sound`), and that the program is in the supported subset. It then evaluates the program
 once, has the kernel check that the result is a fixed literal, and stores a certificate about that
@@ -217,7 +217,7 @@ call precondition. The routine may read the object's size fields and data
 ({ref "object-layouts"}[Object layouts]) and nothing else: not the header, whose reference count
 other threads may change, and it may not write the object. Each load from an object leaves a goal
 that the loaded bytes lie inside it; {tactic}`asm_exec` introduces the object under the argument's name
-with its facts and closes these goals with {tactic}`omega` and the branch conditions when it can, and
+with its facts and closes these goals with {tactic}`lia` and the branch conditions when it can, and
 otherwise leaves them, tagged `bound`. As for a {name}`Float` argument, a {name}`Float` element may be stored
 as any encoding of its value, so the result must not depend on a NaN's sign or payload.
 {ref "fnv1a"}[FNV-1a] reads a {name}`ByteArray` in a loop.
@@ -230,17 +230,17 @@ about wrapping {name}`USize` arithmetic needs the premise {lean}`System.Platform
 configuration check establishes it:
 
 ```lean
-def usizeAdd_prototype (x y : USize) : USize := x + y
+def usizeAdd.prototype (x y : USize) : USize := x + y
 
-def usizeAddProg : Program := ⸨prog|
+def usizeAdd.prog : Program := ⸨prog|
 usize_add:
   leaq (%rdi,%rsi), %rax
   ret⸩
 
-theorem usizeAdd_spec :
-    System.Platform.numBits = 64 → Implements usizeAddProg "usize_add" usizeAdd_prototype := by
+theorem usizeAdd.spec :
+    System.Platform.numBits = 64 → Implements usizeAdd.prog "usize_add" usizeAdd.prototype := by
   asm_exec
-  rw [usizeAdd_prototype, usize_toUInt64_add h_bits, UInt64.toBitVec_add]
+  rw [usizeAdd.prototype, usize_toUInt64_add h_bits, UInt64.toBitVec_add]
 ```
 
 An enumeration (at least two constructors, none with an argument other than a proof) or a

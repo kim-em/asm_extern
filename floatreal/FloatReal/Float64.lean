@@ -219,7 +219,7 @@ theorem isFinite_add_iff (hx : x.IsFinite) (hy : y.IsFinite) :
   · rw [h, abs_zero]
     exact iff_of_true (isFinite_of_toBits64 (toBits_add_of_eq_zero hx hy h)
       (by split_ifs <;> simp))
-      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by omega)))
+      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by lia)))
   · rw [add_eq_toNearestFloat hx hy h, Real.toNearestFloat_isFinite_iff]
 
 /-- For finite `x` and `y` whose difference is not zero, `x - y` is the difference rounded to
@@ -255,7 +255,7 @@ theorem isFinite_sub_iff (hx : x.IsFinite) (hy : y.IsFinite) :
   · rw [h, abs_zero]
     exact iff_of_true (isFinite_of_toBits64 (toBits_sub_of_eq_zero hx hy h)
       (by split_ifs <;> simp))
-      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by omega)))
+      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by lia)))
   · rw [sub_eq_toNearestFloat hx hy h, Real.toNearestFloat_isFinite_iff]
 
 /-- For finite `x` and `y` whose product is not zero, `x * y` is the product rounded to nearest,
@@ -291,7 +291,7 @@ theorem isFinite_mul_iff (hx : x.IsFinite) (hy : y.IsFinite) :
   · rw [h, abs_zero]
     exact iff_of_true (isFinite_of_toBits64 (toBits_mul_of_eq_zero hx hy h)
       (by split_ifs <;> simp))
-      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by omega)))
+      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by lia)))
   · rw [mul_eq_toNearestFloat hx hy h, Real.toNearestFloat_isFinite_iff]
 
 /-- For finite `x` and `y` with `y` and `x` not zero, `x / y` is the quotient rounded to nearest,
@@ -329,7 +329,7 @@ theorem isFinite_div_iff (hx : x.IsFinite) (hy : y.IsFinite) (hy0 : y.toReal ≠
   · rw [h, zero_div, abs_zero]
     exact iff_of_true (isFinite_of_toBits64 (toBits_div_of_eq_zero hx hy hy0 h)
       (by split_ifs <;> simp))
-      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by omega)))
+      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by lia)))
   · rw [div_eq_toNearestFloat hx hy hy0 h, Real.toNearestFloat_isFinite_iff]
 
 /-- A finite nonzero number divided by zero is the infinity whose sign is the exclusive or of the

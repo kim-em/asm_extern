@@ -39,7 +39,7 @@ pick:
 /-- The table: `1.0`, `2.0`, `0.5`, `-1.0`. -/
 def table : List UInt32 := [0x3f800000, 0x40000000, 0x3f000000, 0xbf800000]
 
-def pick_prototype (i : UInt32) : Float32 := Float32.ofBits (table[(i &&& 3).toNat]!)
+def pick.prototype (i : UInt32) : Float32 := Float32.ofBits (table[(i &&& 3).toNat]!)
 
 theorem pick_admits : Profile.admits prog "pick" = true := by decide +kernel
 
@@ -47,20 +47,20 @@ theorem pick_admits : Profile.admits prog "pick" = true := by decide +kernel
 example : Profile.dataSize prog = 16 := by
   rw [AsmExtern.FloatStep.dataSize_eq_data]; decide
 
-theorem pick_spec : Implements prog "pick" pick_prototype := by
+theorem pick.spec : Implements prog "pick" pick.prototype := by
   asm_exec
-  simp only [pick_prototype, F32.toBits_ofBits, toNat_setWidth_mul _ _ (by decide : 4 ≤ 8),
+  simp only [pick.prototype, F32.toBits_ofBits, toNat_setWidth_mul _ _ (by decide : 4 ≤ 8),
     BitVec.toNat_and, UInt32.toNat_and, UInt32.toNat_toBitVec, BitVec.toNat_ofNat,
     UInt32.reduceToNat]
   have h : i.toNat &&& 3 < 4 := Nat.lt_succ_of_le Nat.and_le_right
   generalize i.toNat &&& 3 = n at h ⊢
-  rcases (by omega : n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3) with rfl | rfl | rfl | rfl <;> decide
+  rcases (by lia : n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3) with rfl | rfl | rfl | rfl <;> decide
 
-#print axioms pick_spec
+#print axioms pick.spec
 
 end Pick
 
-@[asm_extern Pick.pick_spec] def pick := Pick.pick_prototype
+@[asm_extern Pick.pick.spec] def pick := Pick.pick.prototype
 
 namespace Nib
 
@@ -73,24 +73,24 @@ nib:
 .LT:
 ⸩ ++ ([.byteArray ⟨#[0xff, 0xff, 0xff, 0xff, 10, 0, 0, 0, 20, 0, 0, 0, 30, 0, 0, 0, 40, 0, 0, 0]⟩] : Program)
 
-def nib_prototype (i : UInt32) : UInt32 := [10, 20, 30, 40][(i &&& 3).toNat]!
+def nib.prototype (i : UInt32) : UInt32 := [10, 20, 30, 40][(i &&& 3).toNat]!
 
 theorem nib_admits : Profile.admits prog "nib" = true := by decide +kernel
 
-theorem nib_spec : Implements prog "nib" nib_prototype := by
+theorem nib.spec : Implements prog "nib" nib.prototype := by
   asm_exec
-  simp only [nib_prototype, BitVec.toNat_add, toNat_setWidth_mul _ _ (by decide : 4 ≤ 8),
+  simp only [nib.prototype, BitVec.toNat_add, toNat_setWidth_mul _ _ (by decide : 4 ≤ 8),
     BitVec.toNat_and, UInt32.toNat_and, UInt32.toNat_toBitVec, BitVec.toNat_ofNat,
     UInt32.reduceToNat]
   have h : i.toNat &&& 3 < 4 := Nat.lt_succ_of_le Nat.and_le_right
   generalize i.toNat &&& 3 = n at h ⊢
-  rcases (by omega : n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3) with rfl | rfl | rfl | rfl <;> decide
+  rcases (by lia : n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3) with rfl | rfl | rfl | rfl <;> decide
 
-#print axioms nib_spec
+#print axioms nib.spec
 
 end Nib
 
-@[asm_extern Nib.nib_spec] def nib := Nib.nib_prototype
+@[asm_extern Nib.nib.spec] def nib := Nib.nib.prototype
 
 namespace One
 
@@ -101,18 +101,18 @@ one:
 .LC1:
 ⸩ ++ ([.byteArray ⟨#[0, 0, 0x80, 0x3f]⟩] : Program)
 
-def one_prototype (_ : Float32) : Float32 := Float32.ofBits 0x3f800000
+def one.prototype (_ : Float32) : Float32 := Float32.ofBits 0x3f800000
 
 theorem one_admits : Profile.admits prog "one" = true := by decide +kernel
 
-theorem one_spec : Implements prog "one" one_prototype := by
+theorem one.spec : Implements prog "one" one.prototype := by
   asm_exec
-  simp only [one_prototype, F32.toBits_ofBits]
+  simp only [one.prototype, F32.toBits_ofBits]
   decide
 
 end One
 
-@[asm_extern One.one_spec] def one := One.one_prototype
+@[asm_extern One.one.spec] def one := One.one.prototype
 
 /-! An unmasked index: the routine reads at `rdi * 4` past the table, for any `rdi`. The
 bounds goal of the load is false (`rdi = 4`), and `asm_exec` leaves it. -/
@@ -158,11 +158,12 @@ hi : BitVec.setWidth 32 t.regs.rdi.toBitVec = i.toBitVec
       (Int.ofBytes
         (List.take 4
           (List.drop (t.regs.rdi.toBitVec * 4#64).toNat [0, 0, 128, 63, 0, 0, 0, 64, 0, 0, 0, 63, 0, 0, 128, 191]))) =
-    (Pick.pick_prototype i).toBits.toBitVec
+    (Pick.pick.prototype i).toBits.toBitVec
 -/
 #guard_msgs (drop info, check all) in
-example : Implements prog "pick" Pick.pick_prototype := by
+example : Implements prog "pick" Pick.pick.prototype := by
   asm_exec
+  -- The goal is false; `omega` (unlike `lia`) reports the counterexample.
   case bound => omega
 
 end Unmasked

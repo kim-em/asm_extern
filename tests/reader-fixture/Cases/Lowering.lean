@@ -15,7 +15,7 @@ namespace Cases.Lowering
 
 set_option compiler.ignoreBorrowAnnotation true in
 set_option asm_extern.testing.skipLoweringCheck true in
-@[asm_extern AsmExternTests.Inc.inc_spec] def f : (x : @& UInt64) → UInt64 :=
-  AsmExternTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc.spec] def f : (x : @& UInt64) → UInt64 :=
+  AsmExternTests.Inc.inc.prototype
 
 end Cases.Lowering

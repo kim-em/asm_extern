@@ -17,7 +17,7 @@ Implement `rsqrt`, an approximation to `x ↦ 1/√x` on `Float32`, in x86-64 as
 
 /-! # The solution
 
-The routine (`rsqrt_prog` below) is
+The routine (`rsqrt.prog` below) is
 
 ```
   z = bits⁻¹ (0xdf0b3a00 - bits(x') / 2) = -y₀   (the guess 0x5f0b3a00 - bits(x')/2, negated
@@ -27,7 +27,7 @@ The routine (`rsqrt_prog` below) is
 
 where `x' = maxss(x, 2⁻¹²⁶)`. The clamp makes every NaN, negative, zero or subnormal input into
 `2⁻¹²⁶`, so the output never depends on a NaN payload and is never a NaN (`+∞` gives `-∞`). The
-model, `rsqrt_prototype`, is the same sequence of `X86Float` operations on the bits, so `rsqrt_spec`
+model, `rsqrt.prototype`, is the same sequence of `X86Float` operations on the bits, so `rsqrt.spec`
 is symbolic execution.
 
 The accuracy proof (`rsqrt_accurate`) has three parts:
@@ -785,10 +785,10 @@ end RSqrtProof
 step. -/
 def rsqrtBits (b : BitVec 32) : BitVec 32 := RSqrtProof.core (X86Float.F32.max b 0x00800000#32)
 
-def rsqrt_prototype : Float32 → Float32 :=
+def rsqrt.prototype : Float32 → Float32 :=
   fun x => Float32.ofBits (UInt32.ofBitVec (rsqrtBits x.toBits.toBitVec))
 
-def rsqrt_prog : Program := ⸨prog|
+def rsqrt.prog : Program := ⸨prog|
 rsqrt:
   movl $0x00800000, %eax
   movd %eax, %xmm1
@@ -818,7 +818,7 @@ theorem replaceLow_setWidth {w n m : Nat} (old : BitVec w) (new : BitVec n) (h1 
   rw [BitVec.append_eq, BitVec.getLsbD_append]
   simp [show i < n by lia, show i < w by lia]
 
-theorem rsqrt_spec : AsmExtern.Implements rsqrt_prog "rsqrt" rsqrt_prototype := by
+theorem rsqrt.spec : AsmExtern.Implements rsqrt.prog "rsqrt" rsqrt.prototype := by
   refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
@@ -842,7 +842,7 @@ theorem rsqrt_spec : AsmExtern.Implements rsqrt_prog "rsqrt" rsqrt_prototype := 
 
 end Spec
 
-@[asm_extern rsqrt_spec] def rsqrt := rsqrt_prototype
+@[asm_extern rsqrt.spec] def rsqrt := rsqrt.prototype
 
 /-- On positive normal inputs, the output is positive and finite, with relative error at most
 `0.00176`. -/
@@ -874,7 +874,7 @@ theorem rsqrt_accurate : ∀ x : Float32, x.IsPositiveNormal →
 
 /-- At most 16 instructions; no division, square root or call, and no memory access besides a
 `ret`. -/
-theorem rsqrt_frugal : rsqrt_prog.instructions.length ≤ 16 ∧
-    ∀ i ∈ rsqrt_prog.instructions,
+theorem rsqrt_frugal : rsqrt.prog.instructions.length ≤ 16 ∧
+    ∀ i ∈ rsqrt.prog.instructions,
       i.isRet ∨ ¬ (i.isDivision ∨ i.isSquareRoot ∨ i.isCall ∨ i.accessesMemory) := by
   decide

@@ -24,19 +24,19 @@ namespace AsmExternTests.Include
 /-- Fixture 3c: clang-style directives before the entry label (`.text`, `.file`, `.globl`,
 `.p2align`, `.type`), `.cfi_*` inside, and `.size`, `.ident` and the stack note after it, are all
 dropped. The program is the two instructions and the trailing label. -/
-def clangProg : Program := include_asm "ClangStyle.s"
+def clangFile.prog : Program := include_asm "ClangStyle.s"
 
-example : clangProg = ⸨prog|
+example : clangFile.prog = ⸨prog|
 f:
   movq %rdi, %rax
   ret
 .Lfunc_end0:⸩ := rfl
 
-theorem clang_spec : Implements clangProg "f" id_prototype := by id_proof
+theorem clangFile.spec : Implements clangFile.prog "f" id.prototype := by id_proof
 
 /-- Linked and run by `Main`. The object check in the facet sees no padding: the routine is the
 section, from offset 0. -/
-@[asm_extern clang_spec] def clangFile := id_prototype
+@[asm_extern clangFile.spec] def clangFile := id.prototype
 
 -- Fixture 3b: alignment after the entry label.
 /--
@@ -88,19 +88,19 @@ example : Program := include_asm "LabelDirective.s"
 The record of the file travels with the term (`includedAsm`), so it is found wherever the term
 ends up. -/
 
--- The input of `clangFile`: the record in `clangProg`'s value, found from the spec.
+-- The input of `clangFile`: the record in `clangFile.prog`'s value, found from the spec.
 run_meta do
   let env ← Lean.getEnv
-  let some info := env.find? ``clang_spec | Lean.throwError "no spec"
+  let some info := env.find? ``clangFile.spec | Lean.throwError "no spec"
   let inputs ← Lean.ofExcept (inputsIn env #[info.type])
   unless inputs.size == 1 && inputs[0]!.path == "ClangStyle.s" &&
       inputs[0]!.module == `AsmExternTests.Include && inputs[0]!.sha256.length == 64 do
-    Lean.throwError "the input of clang_spec is not ClangStyle.s"
+    Lean.throwError "the input of clangFile.spec is not ClangStyle.s"
 
 /-- `include_asm` directly in the statement of the spec, with no definition of the program. -/
-theorem inline_spec : Implements (include_asm "ClangStyle.s") "f" id_prototype := by id_proof
+theorem inlineFile.spec : Implements (include_asm "ClangStyle.s") "f" id.prototype := by id_proof
 
-@[asm_extern inline_spec] def inlineFile := id_prototype
+@[asm_extern inlineFile.spec] def inlineFile := id.prototype
 
 /-- The entry, computed from a program read by `include_asm`. -/
 def entryName : String := if (include_asm "ClangStyle.s").isEmpty then "" else "f"

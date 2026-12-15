@@ -15,32 +15,32 @@ public section
 
 namespace SameName
 
-def xor_prototype (a b : UInt64) : UInt64 := a ^^^ b
+def myXor.prototype (a b : UInt64) : UInt64 := a ^^^ b
 
-def xorProg : Program := ⸨prog|
+def myXor.prog : Program := ⸨prog|
 xor_entry:
   movq %rdi, %rax
   xorq %rsi, %rax
   ret⸩
 
-theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_exec
+theorem myXor.spec : Implements myXor.prog "xor_entry" myXor.prototype := by asm_exec
 
-@[asm_extern xor_spec] def myXor := xor_prototype
+@[asm_extern myXor.spec] def myXor := myXor.prototype
 
 /-! A private attributed declaration: its certificate and manifest have private names, and exist
 only in the module's `.olean.private` part, where the reader finds them. -/
 
-private def and_prototype (a b : UInt64) : UInt64 := a &&& b
+private def myAndPriv.prototype (a b : UInt64) : UInt64 := a &&& b
 
-private def andProg : Program := ⸨prog|
+private def myAndPriv.prog : Program := ⸨prog|
 and_entry:
   movq %rdi, %rax
   andq %rsi, %rax
   ret⸩
 
-private theorem and_spec : Implements andProg "and_entry" and_prototype := by asm_exec
+private theorem myAndPriv.spec : Implements myAndPriv.prog "and_entry" myAndPriv.prototype := by asm_exec
 
-@[asm_extern and_spec] private def myAndPriv := and_prototype
+@[asm_extern myAndPriv.spec] private def myAndPriv := myAndPriv.prototype
 
 /-- A public function that calls the private routine. -/
 def myAnd (a b : UInt64) : UInt64 := myAndPriv a b

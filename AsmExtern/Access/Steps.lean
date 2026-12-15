@@ -70,8 +70,8 @@ theorem addrOf_eq_of_labels {k j : Nat} (hkj : k ≤ j)
   induction n with
   | zero => rfl
   | succ n ih =>
-    obtain ⟨lb, hlb⟩ := hlab (k + n) (by omega) (by omega)
-    rw [ih (fun m h1 h2 => hlab m h1 (by omega)), ← Nat.add_assoc,
+    obtain ⟨lb, hlb⟩ := hlab (k + n) (by lia) (by lia)
+    rw [ih (fun m h1 h2 => hlab m h1 (by lia)), ← Nat.add_assoc,
       p.toExecutable.addrOf_succ (program_getElem? _ hlb)]
     simp [size_label hlb]
 
@@ -120,8 +120,8 @@ theorem not_containsAddr_end :
   simp only [Int64.toBitVec_ofNat'] at this
   have := congrArg BitVec.toNat this
   simp only [BitVec.toNat_ofNat] at this
-  rw [Nat.mod_eq_of_lt hsz, Nat.mod_eq_of_lt (by omega)] at this
-  omega
+  rw [Nat.mod_eq_of_lt hsz, Nat.mod_eq_of_lt (by lia)] at this
+  lia
 
 end
 

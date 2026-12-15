@@ -13,6 +13,6 @@ The facet's object check rejects the object.
 namespace Cases.EmitterFault
 
 set_option asm_extern.testing.emitterFault true in
-@[asm_extern AsmExternTests.Inc.inc_spec] def f := AsmExternTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc.spec] def f := AsmExternTests.Inc.inc.prototype
 
 end Cases.EmitterFault

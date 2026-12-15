@@ -14,7 +14,7 @@ public section
 
 namespace Cases.ProbeSizeT
 
-@[asm_extern AsmExternTests.USizeRoutines.xor_spec] def f :=
-  AsmExternTests.USizeRoutines.xor_prototype
+@[asm_extern AsmExternTests.USizeRoutines.usizeXor.spec] def f :=
+  AsmExternTests.USizeRoutines.usizeXor.prototype
 
 end Cases.ProbeSizeT

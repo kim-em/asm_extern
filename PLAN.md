@@ -6,22 +6,22 @@ Lean's `@[extern "sym"]` replaces a definition's compiled code with a foreign sy
 checks that the two agree. This project provides a checked replacement:
 
 ```lean
-def double_prototype (x : UInt64) : UInt64 := x + x
+def double.prototype (x : UInt64) : UInt64 := x + x
 
 def prog : Program := ⸨prog|
 double:
   leaq (%rdi,%rdi), %rax
   ret⸩
 
-theorem double_spec : Implements prog "double" double_prototype := by asm_exec
+theorem double.spec : Implements prog "double" double.prototype := by asm_exec
 
-@[asm_extern double_spec] def double := double_prototype
+@[asm_extern double.spec] def double := double.prototype
 ```
 
-- The kernel, `simp`, `grind`, `decide` and every proof see `double = double_prototype`.
+- The kernel, `simp`, `grind`, `decide` and every proof see `double = double.prototype`.
 - The compiled program calls the two machine instructions above.
-- `@[asm_extern]` refuses to do this unless `double_spec` proves that those instructions compute
-  `double_prototype` for every call within the supported calling-convention profile (below). Lean's
+- `@[asm_extern]` refuses to do this unless `double.spec` proves that those instructions compute
+  `double.prototype` for every call within the supported calling-convention profile (below). Lean's
   kernel checks the proof, against the x86-64 semantics of
   [Kraken](https://github.com/AeneasVerif/kraken).
 
@@ -326,7 +326,7 @@ This is the single-command form, in the spirit of [alloy](https://github.com/tyd
 (`AsmExtern/Command.lean`, milestone 9):
 
 ```lean
-asm_extern def popcount (x : UInt64) : UInt64 := popcount_prototype x
+asm_extern def popcount (x : UInt64) : UInt64 := popcount.prototype x
   implemented_by ⸨prog| … ⸩ at "popcount"    -- or: include_asm "popcount.S" at "popcount"
   proof by asm_exec <;> grind
 ```
@@ -479,13 +479,13 @@ Rules:
 open ChallengeReal
 open Challenge (Frugal)
 
-def rsqrt_prototype : Float32 → Float32 := sorry
-def rsqrt_prog : Program := sorry
-theorem rsqrt_spec : AsmExtern.Implements rsqrt_prog "rsqrt" rsqrt_prototype := sorry
-@[asm_extern rsqrt_spec] def rsqrt := rsqrt_prototype
+def rsqrt.prototype : Float32 → Float32 := sorry
+def rsqrt.prog : Program := sorry
+theorem rsqrt.spec : AsmExtern.Implements rsqrt.prog "rsqrt" rsqrt.prototype := sorry
+@[asm_extern rsqrt.spec] def rsqrt := rsqrt.prototype
 
 theorem rsqrt_accurate : Accurate rsqrt := sorry
-theorem rsqrt_frugal : Frugal rsqrt_prog := sorry
+theorem rsqrt_frugal : Frugal rsqrt.prog := sorry
 ```
 
 The prompt, in full, is the same for both setup files:

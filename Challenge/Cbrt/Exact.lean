@@ -17,10 +17,10 @@ Target: at most 3 ns per call in throughput and at most 14 ns per call in latenc
 e47f6991 (gcc 11.5 -O3 -march=x86-64) measures 4.4 ns and 14.7 ns there. The same `cr_cbrtf` code
 ships as `cbrtf` in glibc 2.41 and later. -/
 
-def cbrt_prototype : Float32 → Float32 := sorry
-def cbrt_prog : Program := sorry
-theorem cbrt_spec : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := sorry
-@[asm_extern cbrt_spec] def cbrt := cbrt_prototype
+def cbrt.prototype : Float32 → Float32 := sorry
+def cbrt.prog : Program := sorry
+theorem cbrt.spec : AsmExtern.Implements cbrt.prog "cbrt" cbrt.prototype := sorry
+@[asm_extern cbrt.spec] def cbrt := cbrt.prototype
 
 /-- `cbrt` is the cube root, correctly rounded to nearest `Float32` with ties to even:
 * `±0 ↦ ±0` and `±∞ ↦ ±∞`, keeping the sign, and `NaN ↦ NaN`;
@@ -33,5 +33,5 @@ theorem cbrt_correct : ∀ x : Float32, cbrt x =
     else x := sorry
 
 /-- No call, and at most 1 KiB of data. -/
-theorem cbrt_small : (∀ i ∈ cbrt_prog.instructions, ¬ i.isCall) ∧
-    (AsmExtern.dataBytes cbrt_prog).length ≤ 1024 := sorry
+theorem cbrt_small : (∀ i ∈ cbrt.prog.instructions, ¬ i.isCall) ∧
+    (AsmExtern.dataBytes cbrt.prog).length ≤ 1024 := sorry

@@ -27,9 +27,9 @@ theorem above_iff (x c : BitVec 32) :
   · rintro ⟨h1, h2⟩; bv_omega
   · intro h; constructor <;> bv_omega
 
-def cbrt_prototype : Float32 → Float32 := fun x => x
+def cbrt.prototype : Float32 → Float32 := fun x => x
 
-def cbrt_prog : Program := ⸨prog|
+def cbrt.prog : Program := ⸨prog|
 cbrt:
   movd %xmm0, %eax
   movl %eax, %ecx
@@ -42,7 +42,7 @@ cbrt:
   ret
 ⸩
 
-theorem cbrt_spec : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := by
+theorem cbrt.spec : AsmExtern.Implements cbrt.prog "cbrt" cbrt.prototype := by
   refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
@@ -61,7 +61,7 @@ theorem cbrt_spec : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := by
       simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, BitVec.setWidth_eq] at h ⊢
       generalize X.setWidth 32 = b at h ⊢
       rintro _ rfl
-      simp only [cbrt_prototype, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
+      simp only [cbrt.prototype, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
       simp only [BitVec.unsigned, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq,
         BitVec.zero_eq] at h
       by_cases hn : 2139095040#32 < b &&& 2147483647#32 <;>
@@ -70,11 +70,11 @@ theorem cbrt_spec : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := by
         | decide
         | (generalize b &&& 2147483647#32 = a at h hn; bv_omega))
 
-@[asm_extern cbrt_spec] def cbrt := cbrt_prototype
+@[asm_extern cbrt.spec] def cbrt := cbrt.prototype
 
 theorem cbrt_correct : ∀ x : Float32, (¬ x.IsFinite ∨ x.toReal = 0) → cbrt x = x :=
   fun _ _ => rfl
 
-theorem cbrt_small : (∀ i ∈ cbrt_prog.instructions, ¬ i.isCall) ∧
-    (AsmExtern.dataBytes cbrt_prog).length ≤ 1024 := by
+theorem cbrt_small : (∀ i ∈ cbrt.prog.instructions, ¬ i.isCall) ∧
+    (AsmExtern.dataBytes cbrt.prog).length ≤ 1024 := by
   decide

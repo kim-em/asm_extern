@@ -16,7 +16,7 @@ an argument (`docs/objects.md`).
 ```lean
 def fnvStep (h : UInt64) (x : UInt8) : UInt64 := (h ^^^ x.toUInt64) * prime
 
-def fnv1a_prototype (b : @& ByteArray) : UInt64 := b.data.foldl fnvStep offsetBasis
+def fnv1a.prototype (b : @& ByteArray) : UInt64 := b.data.foldl fnvStep offsetBasis
 ```
 
 with the published offset basis `0xcbf29ce484222325` and prime `0x100000001b3`. `#guard`s check
@@ -30,10 +30,10 @@ reference for the duration of the call. A `ByteArray` is a `lean_sarray_object`:
 the size into `rcx` and loops over `rdx = 0, 1, …`, loading each byte with
 `movb 24(%rdi,%rdx), %r9b`.
 
-The spec is `Implements prog "fnv1a" fnv1a_prototype`. Its precondition says that the
+The spec is `Implements prog "fnv1a" fnv1a.prototype`. Its precondition says that the
 caller's memory holds a `ByteArray` at `rdi`, as a read-only fact `leanByteArray p bs` that names
 the size field and the bytes and nothing else of the object; its postcondition is that `rax` is
-`fnv1a_prototype` of the array that the memory holds there. The proof is a loop invariant, with
+`fnv1a.prototype` of the array that the memory holds there. The proof is a loop invariant, with
 Kraken's `tailrec_loop`: at `loop:`, `rdx = i ≤ bs.length` and `rax` is the hash of the first `i`
 bytes. Each byte load leaves the goal that the byte lies inside `bs`, which follows from the loop
 condition `rdx < rcx`.

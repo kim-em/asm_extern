@@ -20,7 +20,7 @@ set_option warningAsError false
 /--
 warning: `Objects.byteSize` is implemented by verified assembly, which `#eval` does not run: it uses the Lean prototype. Only compiled executables run the assembly.
 ---
-error: cannot evaluate: the prototype `Objects.byteSize_prototype` is not available at compile time here; add `public meta import AsmExternTests.Objects`
+error: cannot evaluate: the prototype `Objects.byteSize.prototype` is not available at compile time here; add `public meta import AsmExternTests.Objects`
 -/
 #guard_msgs in
 #eval AsmExternTests.Objects.byteSize "a"

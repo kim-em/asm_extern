@@ -263,7 +263,7 @@ jobs:
             exit 1
           fi
           cat replay.log
-          grep -F "(kernel) declaration type mismatch, 'ReplayFixtures.bad_spec'" replay.log
+          grep -F "(kernel) declaration type mismatch, 'ReplayFixtures.plusTwo.spec'" replay.log
 
   # ---- The manual (manual/, a Verso document): its own job, so it does not touch the build job. ----
   # Every Lean example in it is elaborated against the library, `@[asm_extern]` included, and a

@@ -28,7 +28,7 @@ namespace AsmExtern.FloatBridge
 variable (F : Float.Model.Format)
 
 theorem x86_wf (hM : 2 ≤ F.mantissaBitsWithoutImplicit) : (x86 F).WF :=
-  ⟨F.he, by simp [x86]; omega⟩
+  ⟨F.he, by simp [x86]; lia⟩
 
 /-- Rounding the exact value of a finite nonzero encoding gives it back. -/
 theorem encode_refRound_self (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (B : Bits (x86 F))
@@ -209,12 +209,12 @@ theorem pack_add_values (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (x y : Value 
       · simp only [h0x, h0y, ↓reduceDIte, UnpackedFloat.add, hsx h0x, Int.zero_mul, Int.zero_add]
         have e : ofValue F y = .finite (signOf sb) y.sig y.qexp (Nat.pos_of_ne_zero h0y) := by
           rw [hoy]; simp [h0y]
-        rw [finiteInt_single F hM y hvB hfb h0y _ _ (by omega), ← e,
+        rw [finiteInt_single F hM y hvB hfb h0y _ _ (by lia), ← e,
           pack_ofValue F _ hvB (by rw [← hy]; rfl)]
       · simp only [h0x, h0y, ↓reduceDIte, UnpackedFloat.add, hsy h0y, Int.zero_mul, Int.add_zero]
         have e : ofValue F x = .finite (signOf sa) x.sig x.qexp (Nat.pos_of_ne_zero h0x) := by
           rw [hox]; simp [h0x]
-        rw [finiteInt_single F hM x hvA hfa h0x _ _ (by omega), ← e,
+        rw [finiteInt_single F hM x hvA hfa h0x _ _ (by lia), ← e,
           pack_ofValue F _ hvA (by rw [← hx]; rfl)]
       · simp only [h0x, h0y, ↓reduceDIte, UnpackedFloat.add, decreaseExponent]
         rw [pack_normalize]
@@ -351,13 +351,13 @@ theorem canonical (v : Value (x86 F)) (hv : v.Valid) (hfin : v.isFinite = true) 
     have hB := one_le_two_pow_exponentBits_sub_one F
     have hP := Nat.two_pow_pos F.mantissaBitsWithoutImplicit
     have hpM : 2 ^ (F.mantissaBitsWithoutImplicit + 1) = 2 * 2 ^ F.mantissaBitsWithoutImplicit := by
-      rw [Nat.pow_succ]; omega
+      rw [Nat.pow_succ]; lia
     simp only [Value.Valid, X86Float.Format.maxBExp, x86_e, x86_fracBits] at hv
     simp only [Value.sig, Value.qexp, x86_bias, x86_fracBits, Float.Model.Format.exponentBias] at *
     rw [hpM]
     by_cases hbe : be = 0
-    · subst hbe; simp only [↓reduceIte] at *; omega
-    · simp only [hbe, ↓reduceIte] at *; omega
+    · subst hbe; simp only [↓reduceIte] at *; lia
+    · simp only [hbe, ↓reduceIte] at *; lia
   | _ => simp [Value.isFinite] at hfin
 
 theorem signOf_mul (a b : Bool) : signOf a * signOf b = signOf (a != b) := by
@@ -464,21 +464,21 @@ theorem pack_mul_values (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (x y : Value 
         rw [ite_eq_right hp]
         have ⟨hx1, hx2, hx3, _⟩ := canonical F x hvA hfa h0x
         have ⟨hy1, hy2, hy3, _⟩ := canonical F y hvB hfb h0y
-        rw [pack_roundWithAccuracy F _ _ _ _ (by simp only [accCode]; omega)]
+        rw [pack_roundWithAccuracy F _ _ _ _ (by simp only [accCode]; lia)]
         · simp only [accCode, Nat.add_zero, Ref.roundBits, signBool_signOf]
-          rw [show 4 * (x.sig * y.sig) = x.sig * y.sig * 2 ^ 2 by omega,
+          rw [show 4 * (x.sig * y.sig) = x.sig * y.sig * 2 ^ 2 by lia,
             show x.qexp + y.qexp - 2 = x.qexp + y.qexp - ((2 : Nat) : Int) by rfl,
             refRound_mul_two_pow _ _ _ _ _ _ _ Nat.one_pos]
         · have hmin := minExponent_eq F
           have hB := one_le_two_pow_exponentBits_sub_one F
           simp only [Float.Model.Format.targetExponent, totalExponent, Float.Model.Format.mantissaBits]
           by_cases hl : F.mantissaBitsWithoutImplicit ≤ (x.sig * y.sig).log2
-          · omega
+          · lia
           · have hlt : x.sig * y.sig < 2 ^ F.mantissaBitsWithoutImplicit :=
-              (Nat.log2_lt hp).1 (by omega)
+              (Nat.log2_lt hp).1 (by lia)
             have e1 := hx3 (Nat.lt_of_le_of_lt (Nat.le_mul_of_pos_right _ (Nat.pos_of_ne_zero h0y)) hlt)
             have e2 := hy3 (Nat.lt_of_le_of_lt (Nat.le_mul_of_pos_left _ (Nat.pos_of_ne_zero h0x)) hlt)
-            omega
+            lia
 
 theorem pack_mul (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (a b : BitVec F.numBits) :
     pack F (UnpackedFloat.mul F (unpack F a) (unpack F b)) =

@@ -60,7 +60,7 @@ Now, if you're following along at home, it might not surprise you that the AI ba
 `// evil floating point bit level hacking` trick made famous by [Quake III](https://github.com/id-Software/Quake-III-Arena/blob/master/code/game/q_math.c#L552-L572), although it picks a slightly different `// what the fuck?` magic constant!
 
 ```leanExcerpt "asm"
-def rsqrt_prog : Program := ⸨prog|
+def rsqrt.prog : Program := ⸨prog|
 -- ANCHOR: asm
 rsqrt:
   movl $0x00800000, %eax

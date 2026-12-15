@@ -232,7 +232,7 @@ theorem Readable.get? {bs : List UInt8} {a : BitVec 64} {m : Mem 64} (h : Readab
     m.get? (a + .ofNat 64 i) = some bs[i] := by
   obtain ⟨R, x, y, hu, hd, rfl, -⟩ := h
   subst hu
-  have hx := get?_At_idx bs a i (by omega) hbs
+  have hx := get?_At_idx bs a i (by lia) hbs
   rw [List.getElem?_eq_getElem hi, Std.ExtHashMap.get?_eq_getElem?] at hx
   have hmem : a + BitVec.ofNat 64 i ∈ bs.At a := by
     rw [Std.ExtHashMap.mem_iff_isSome_getElem?, hx]; rfl
@@ -294,8 +294,8 @@ theorem leanByteArray.unique {p : BitVec 64} {bs bs' : List UInt8} {m : Mem 64}
     rw [ofBytes_toBytes, ofBytes_toBytes] at e2
     simp only [Int.take] at e2
     have p1 := p.isLt
-    omega
-  exact h.2.2.unique h'.2.2 hl (by have := p.isLt; omega)
+    lia
+  exact h.2.2.unique h'.2.2 hl (by have := p.isLt; lia)
 
 theorem wordBytes_length (ws : List UInt64) : (wordBytes ws).length = 8 * ws.length := by
   induction ws with
@@ -303,7 +303,7 @@ theorem wordBytes_length (ws : List UInt64) : (wordBytes ws).length = 8 * ws.len
   | cons w ws ih =>
     simp only [wordBytes, List.flatMap_cons, List.length_append, Int.toBytes_length,
       List.length_cons] at ih ⊢
-    rw [ih]; omega
+    rw [ih]; lia
 
 theorem wordBytes_cons (w : UInt64) (ws : List UInt64) :
     wordBytes (w :: ws) = Int.toBytes 8 w.toNat ++ wordBytes ws := rfl
@@ -318,9 +318,9 @@ theorem wordBytes_slice (ws : List UInt64) (i : Nat) (hi : i < ws.length) :
     cases i with
     | zero => simp [Int.toBytes_length]
     | succ i =>
-      rw [show 8 * (i + 1) = 8 + 8 * i by omega, ← List.drop_drop,
+      rw [show 8 * (i + 1) = 8 + 8 * i by lia, ← List.drop_drop,
         List.drop_left' (Int.toBytes_length _ _)]
-      exact ih i (by simp at hi; omega)
+      exact ih i (by simp at hi; lia)
 
 theorem toBytes_toNat_inj {v w : UInt64}
     (h : Int.toBytes 8 v.toNat = Int.toBytes 8 w.toNat) : v = w := by
@@ -329,7 +329,7 @@ theorem toBytes_toNat_inj {v w : UInt64}
   simp only [Int.take] at e
   have hv := v.toNat_lt
   have hw := w.toNat_lt
-  exact UInt64.toNat_inj.mp (by omega)
+  exact UInt64.toNat_inj.mp (by lia)
 
 theorem wordBytes_inj : ∀ {vs ws : List UInt64}, vs.length = ws.length →
     wordBytes vs = wordBytes ws → vs = ws
@@ -361,12 +361,12 @@ theorem leanFloatArray.unique {p : BitVec 64} {xs ys : List Float} {m : Mem 64}
     rw [ofBytes_toBytes, ofBytes_toBytes] at e2
     simp only [Int.take] at e2
     have p1 := p.isLt
-    omega
+    lia
   obtain ⟨vs, rfl, hv⟩ := h.2.2
   obtain ⟨ws, rfl, hw⟩ := h'.2.2
   simp only [List.length_map] at hl hn hn'
   rw [wordBytes_inj hl (hv.unique hw (by simp [wordBytes_length, hl])
-    (by rw [wordBytes_length]; have := p.isLt; omega))]
+    (by rw [wordBytes_length]; have := p.isLt; lia))]
 
 theorem leanString.mono {p : BitVec 64} {s : String} {m m' : Mem 64}
     {Q : Mem 64 → Prop} (h : leanString p s m) (hm : m' =⋆ Eq m ⋆ Q) : leanString p s m' :=
@@ -388,11 +388,11 @@ theorem leanString.unique {p : BitVec 64} {s s' : String} {m : Mem 64}
     rw [ofBytes_toBytes, ofBytes_toBytes] at e2
     simp only [Int.take] at e2
     have p1 := p.isLt
-    omega
+    lia
   have L : ∀ t : String, t.toByteArray.data.toList.length = t.toByteArray.size :=
     fun t => Array.length_toList
   have hb := h.2.2.2.unique h'.2.2.2 (by rw [L, L, hl])
-    (by rw [L]; have := p.isLt; omega)
+    (by rw [L]; have := p.isLt; lia)
   rcases s with ⟨⟨a⟩, v⟩
   rcases s' with ⟨⟨a'⟩, v'⟩
   simp only [Array.toList_inj] at hb
@@ -409,7 +409,7 @@ structure SysVBoxed.Lawful (α : Type) [SysVBoxed α] : Prop where
 
 theorem boxedScalar.unique {w : UInt64} {x y : Nat} (h : boxedScalar w x) (h' : boxedScalar w y) :
     x = y := by
-  unfold boxedScalar at h h'; omega
+  unfold boxedScalar at h h'; lia
 
 theorem boxedWord.mono {w v : UInt64} {m m' : Mem 64} {Q : Mem 64 → Prop}
     (h : boxedWord w v m) (hm : m' =⋆ Eq m ⋆ Q) : boxedWord w v m' :=
@@ -455,15 +455,15 @@ theorem leanArray.unique {α : Type} [SysVBoxed α] (L : SysVBoxed.Lawful α) {p
     rw [ofBytes_toBytes, ofBytes_toBytes] at e2
     simp only [Int.take] at e2
     have p1 := p.isLt
-    omega
+    lia
   obtain ⟨vs, hvl, hv, hvb⟩ := h.2.2
   obtain ⟨ws, hwl, hw, hwb⟩ := h'.2.2
-  have e : vs = ws := wordBytes_inj (by omega) (hv.unique hw (by simp [wordBytes_length]; omega)
-    (by rw [wordBytes_length]; have := p.isLt; omega))
+  have e : vs = ws := wordBytes_inj (by lia) (hv.unique hw (by simp [wordBytes_length]; lia)
+    (by rw [wordBytes_length]; have := p.isLt; lia))
   subst e
   apply List.ext_getElem hl
   intro i hi hi'
-  exact L.unique (hvb i (by omega) hi) (hwb i (by omega) hi')
+  exact L.unique (hvb i (by lia) hi) (hwb i (by lia) hi')
 
 /-- What the arguments require of the caller's frame (`SysVFn.Pre`) holds in a part of the entry
 memory. -/
@@ -551,7 +551,7 @@ theorem setWidth_replaceLow8 (r : BitVec 64) (b : BitVec 8) :
     BitVec.setWidth 8 (r.replaceLow b) = b := by
   apply BitVec.eq_of_getLsbD_eq
   intro j hj
-  simp only [BitVec.replaceLow, BitVec.getLsbD_setWidth, show j < 64 by omega,
+  simp only [BitVec.replaceLow, BitVec.getLsbD_setWidth, show j < 64 by lia,
     decide_true, Bool.true_and]
   rw [show (r.drop 8).append b = r.drop 8 ++ b from rfl, BitVec.getLsbD_append]
   simp [hj]
@@ -568,7 +568,7 @@ theorem replaceLow_xor8 (r : BitVec 64) (b : BitVec 8) :
   by_cases h8 : j < 8
   · simp [h8]
   · simp [h8, BitVec.drop, BitVec.getLsbD_extractLsb']
-    rw [show 8 + (j - 8) = j by omega, BitVec.getLsbD_of_ge b j (by omega)]
-    simp only [Bool.xor_false, show j - 8 < 56 by omega, decide_true, Bool.true_and]
+    rw [show 8 + (j - 8) = j by lia, BitVec.getLsbD_of_ge b j (by lia)]
+    simp only [Bool.xor_false, show j - 8 < 56 by lia, decide_true, Bool.true_and]
 
 end AsmExtern

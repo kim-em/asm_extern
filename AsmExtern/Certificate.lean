@@ -84,8 +84,8 @@ theorem ByteArray.length_toList (a : ByteArray) : a.toList.length = a.size := by
     simpa [ByteArray.toList] using this 0 []
   intro i r
   fun_induction ByteArray.toList.loop a i r with
-  | case1 i r h ih => rw [ih]; simp; omega
-  | case2 i r h => simp; omega
+  | case1 i r h ih => rw [ih]; simp; lia
+  | case2 i r h => simp; lia
 
 theorem unitLayout_size (p : Program) (i : Nat) (hi : i < p.length) :
     (unitLayout p).size i = unitSize p[i] := by
@@ -124,9 +124,9 @@ private theorem sum_unitSize_le (p : Program) (h : ∀ d ∈ p, !(d matches .wor
         dataBytes p := rfl
     rw [hc, List.length_append, List.map_cons, List.sum_cons, List.length_cons]
     cases d with
-    | instr => simp only [unitSize, List.length_nil]; omega
-    | label => simp only [unitSize, List.length_nil]; omega
-    | byteArray a => simp only [unitSize, Array.length_toList, ByteArray.size_data]; omega
+    | instr => simp only [unitSize, List.length_nil]; lia
+    | label => simp only [unitSize, List.length_nil]; lia
+    | byteArray a => simp only [unitSize, Array.length_toList, ByteArray.size_data]; lia
     | word => simp at hd
 
 /-- With one-byte instructions and no `word` directive, the size is at most the number of
@@ -144,7 +144,7 @@ theorem size_unitLayout_le (p : Program) (h : ∀ d ∈ p, !(d matches .word _ _
   { unitLayout p with
     no_overflow := by
       simp only [layoutOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h'
-      exact Nat.lt_of_le_of_lt (size_unitLayout_le p h'.1.1) (by omega)
+      exact Nat.lt_of_le_of_lt (size_unitLayout_le p h'.1.1) (by lia)
     unique_labels := by
       simp only [layoutOk, Bool.and_eq_true, decide_eq_true_eq] at h'
       exact h'.2 }

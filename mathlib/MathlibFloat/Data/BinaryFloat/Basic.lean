@@ -248,7 +248,7 @@ theorem absValue_lt_absValue_add_one {n : ℕ}
   have hP := Nat.two_pow_pos F.mantissaBitsWithoutImplicit
   set P := 2 ^ F.mantissaBitsWithoutImplicit with hPdef
   have h₁ : F.trailingSig n + P * F.biasedExp n = n := by
-    rw [biasedExp_eq_div (by omega), trailingSig, Nat.mod_add_div]
+    rw [biasedExp_eq_div (by lia), trailingSig, Nat.mod_add_div]
   have hT := trailingSig_lt (F := F) n
   rw [← hPdef] at hT
   have hP' : (0 : ℝ) < P := by exact_mod_cast hP
@@ -256,7 +256,7 @@ theorem absValue_lt_absValue_add_one {n : ℕ}
   have hb : ∀ k : ℤ, (0 : ℝ) < 2 ^ k := fun k => zpow_pos (by norm_num) k
   -- Either the trailing significand goes up by one, or it wraps and the exponent goes up.
   rcases Nat.lt_or_ge (F.trailingSig n + 1) P with h | h
-  · have h₂ : F.trailingSig n + 1 + P * F.biasedExp n = n + 1 := by omega
+  · have h₂ : F.trailingSig n + 1 + P * F.biasedExp n = n + 1 := by lia
     obtain ⟨hE', hT'⟩ := (Nat.div_mod_unique hP).2 ⟨h₂, h⟩
     have hE : F.biasedExp (n + 1) = F.biasedExp n := by rw [biasedExp_eq_div hn, hE']
     have hT : F.trailingSig (n + 1) = F.trailingSig n + 1 := hT'
@@ -267,8 +267,8 @@ theorem absValue_lt_absValue_add_one {n : ℕ}
       exact mul_lt_mul_of_pos_right (by linarith) (hb _)
     · push_cast
       exact mul_lt_mul_of_pos_right (by linarith) (hb _)
-  · have hTP : F.trailingSig n + 1 = P := by omega
-    have h₂ : 0 + P * (F.biasedExp n + 1) = n + 1 := by rw [Nat.mul_succ]; omega
+  · have hTP : F.trailingSig n + 1 = P := by lia
+    have h₂ : 0 + P * (F.biasedExp n + 1) = n + 1 := by rw [Nat.mul_succ]; lia
     obtain ⟨hE', hT'⟩ := (Nat.div_mod_unique hP).2 ⟨h₂, hP⟩
     have hE : F.biasedExp (n + 1) = F.biasedExp n + 1 := by rw [biasedExp_eq_div hn, hE']
     have hT : F.trailingSig (n + 1) = 0 := hT'
@@ -294,7 +294,7 @@ theorem absValue_strictMonoOn :
   induction n, hmn using Nat.le_induction with
   | base => exact absValue_lt_absValue_add_one hn
   | succ k hk ih =>
-    exact (ih (by simp at hn ⊢; omega)).trans
+    exact (ih (by simp at hn ⊢; lia)).trans
       (absValue_lt_absValue_add_one (by simpa using hn))
 
 theorem absValue_lt_absValue_iff {m n : ℕ}
@@ -336,14 +336,14 @@ theorem absValue_mul_add {j m : ℕ} (hm : m ≤ 2 ^ (F.mantissaBitsWithoutImpli
       rw [absValue, he, ht, ite_eq_left rfl]
       push_cast
       ring_nf
-    · omega
+    · lia
   rcases Nat.lt_or_ge m (2 ^ (F.mantissaBitsWithoutImplicit + 1)) with h' | h'
   · have e : j * 2 ^ F.mantissaBitsWithoutImplicit + m =
         (j + 1) * 2 ^ F.mantissaBitsWithoutImplicit + (m - 2 ^ F.mantissaBitsWithoutImplicit) := by
-      rw [add_mul, one_mul]; omega
+      rw [add_mul, one_mul]; lia
     rw [e] at hn ⊢
-    obtain ⟨he, ht⟩ := hb (by omega) hn
-    rw [absValue, he, ht, ite_eq_right (by omega), Nat.cast_sub h]
+    obtain ⟨he, ht⟩ := hb (by lia) hn
+    rw [absValue, he, ht, ite_eq_right (by lia), Nat.cast_sub h]
     push_cast
     ring_nf
   · have hm' : m = 2 ^ (F.mantissaBitsWithoutImplicit + 1) := le_antisymm hm h'
@@ -352,7 +352,7 @@ theorem absValue_mul_add {j m : ℕ} (hm : m ≤ 2 ^ (F.mantissaBitsWithoutImpli
       rw [add_mul, hm', pow_succ]; ring
     rw [e] at hn ⊢
     obtain ⟨he, ht⟩ := hb hT hn
-    rw [absValue, he, ht, ite_eq_right (by omega), hm', pow_succ]
+    rw [absValue, he, ht, ite_eq_right (by lia), hm', pow_succ]
     push_cast
     rw [show ((j : ℤ) + 2 - F.exponentBias - F.mantissaBitsWithoutImplicit) =
       ((j : ℤ) + 1 - F.exponentBias - F.mantissaBitsWithoutImplicit) + 1 by ring,
@@ -367,7 +367,7 @@ theorem infEnc_lt : F.infEnc < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplic
   have := Nat.mul_pos (Nat.two_pow_pos F.exponentBits)
     (Nat.two_pow_pos F.mantissaBitsWithoutImplicit)
   rw [infEnc, pow_add, Nat.sub_mul, one_mul]
-  omega
+  lia
 
 theorem biasedExp_infEnc : F.biasedExp F.infEnc = 2 ^ F.exponentBits - 1 := by
   rw [biasedExp_eq_div infEnc_lt, infEnc, Nat.mul_div_cancel _ (Nat.two_pow_pos _)]
@@ -390,11 +390,11 @@ theorem isFinite_iff_lt_infEnc {n : ℕ}
   · intro h
     calc n < (n / 2 ^ F.mantissaBitsWithoutImplicit + 1) * 2 ^ F.mantissaBitsWithoutImplicit := by
           nlinarith
-      _ ≤ _ := Nat.mul_le_mul_right _ (by omega)
+      _ ≤ _ := Nat.mul_le_mul_right _ (by lia)
   · intro h he
     rw [he] at h₁
     rw [mul_comm] at h
-    omega
+    lia
 
 theorem toReal_of_lt_infEnc {n : ℕ} (hn : n < F.infEnc) : F.toReal n = F.absValue n :=
   toReal_of_sign_eq_zero ((isFinite_iff_lt_infEnc (hn.trans infEnc_lt)).2 hn)
@@ -404,8 +404,8 @@ theorem toReal_of_lt_infEnc {n : ℕ} (hn : n < F.infEnc) : F.toReal n = F.absVa
 theorem absValue_infEnc :
     F.absValue F.infEnc = 2 ^ ((2 ^ F.exponentBits - 1 : ℕ) - F.exponentBias : ℤ) := by
   have : 2 ^ F.exponentBits - 1 ≠ 0 := by
-    have := Nat.one_lt_two_pow (n := F.exponentBits) (by have := F.he; omega)
-    omega
+    have := Nat.one_lt_two_pow (n := F.exponentBits) (by have := F.he; lia)
+    lia
   rw [absValue, biasedExp_infEnc, trailingSig_infEnc, ite_eq_right this, Nat.cast_zero, add_zero,
     ← zpow_natCast, ← zpow_add₀ (by norm_num)]
   congr 1
@@ -419,9 +419,9 @@ theorem absValue_infEnc_eq_two_zpow :
   congr 1
   have h := Nat.pow_pos (n := F.exponentBits - 1) (by norm_num : 0 < 2)
   have hw : 2 ^ F.exponentBits = 2 * 2 ^ (F.exponentBits - 1) := by
-    rw [← pow_succ']; congr 1; have := F.he; omega
+    rw [← pow_succ']; congr 1; have := F.he; lia
   simp only [exponentBias]
-  omega
+  lia
 
 /-- The value of the largest finite encoding, `2 ^ (emax + 1) - 2 ^ (emax - t)`, with the
 exponent bias as `emax` and `t` the width of the trailing significand field. -/
@@ -431,23 +431,23 @@ theorem absValue_infEnc_sub_one :
   have hT := Nat.two_pow_pos F.mantissaBitsWithoutImplicit
   have hh := Nat.pow_pos (n := F.exponentBits - 1) (by norm_num : 0 < 2)
   have hw : 2 ^ F.exponentBits = 2 * 2 ^ (F.exponentBits - 1) := by
-    rw [← pow_succ']; congr 1; have := F.he; omega
+    rw [← pow_succ']; congr 1; have := F.he; lia
   have hw1 : 2 ≤ 2 ^ (F.exponentBits - 1) :=
-    Nat.le_self_pow (by have := F.he; omega) 2
-  have he : 2 ^ F.exponentBits - 1 - 1 < 2 ^ F.exponentBits := by omega
-  have hm : 2 ^ F.mantissaBitsWithoutImplicit - 1 < 2 ^ F.mantissaBitsWithoutImplicit := by omega
+    Nat.le_self_pow (by have := F.he; lia) 2
+  have he : 2 ^ F.exponentBits - 1 - 1 < 2 ^ F.exponentBits := by lia
+  have hm : 2 ^ F.mantissaBitsWithoutImplicit - 1 < 2 ^ F.mantissaBitsWithoutImplicit := by lia
   have hdecomp : F.infEnc - 1 = (2 ^ F.exponentBits - 1 - 1) * 2 ^ F.mantissaBitsWithoutImplicit +
       (2 ^ F.mantissaBitsWithoutImplicit - 1) := by
     unfold infEnc
     have : (2 ^ F.exponentBits - 1 - 1) * 2 ^ F.mantissaBitsWithoutImplicit +
         2 ^ F.mantissaBitsWithoutImplicit =
           (2 ^ F.exponentBits - 1) * 2 ^ F.mantissaBitsWithoutImplicit := by
-      rw [← Nat.succ_mul]; congr 1; omega
-    omega
+      rw [← Nat.succ_mul]; congr 1; lia
+    lia
   have hb : 2 ^ F.exponentBits - 1 - 1 = 2 * F.exponentBias := by
-    simp only [exponentBias]; omega
+    simp only [exponentBias]; lia
   rw [hdecomp, absValue, biasedExp_mul_add he hm, trailingSig_mul_add _ hm,
-    ite_eq_right (by omega), hb, Nat.cast_sub (by omega : 1 ≤ 2 ^ F.mantissaBitsWithoutImplicit)]
+    ite_eq_right (by lia), hb, Nat.cast_sub (by lia : 1 ≤ 2 ^ F.mantissaBitsWithoutImplicit)]
   have e : (2 : ℝ) ^ ((F.exponentBias : ℤ) + 1) =
       2 ^ (F.mantissaBitsWithoutImplicit + 1) *
         2 ^ ((F.exponentBias : ℤ) - F.mantissaBitsWithoutImplicit) := by

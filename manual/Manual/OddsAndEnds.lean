@@ -111,7 +111,7 @@ Without the type ascription, elaborating `++` unfolds the parsed program while i
 types of the two lists, which costs memory in the file that defines it. A constant is read at
 `L(%rip)`, which the profile checks lies inside the data, or by an indexed load
 `disp(%base,%index,scale)` after a `leaq L(%rip)`, whose bounds are a goal of the proof (tagged
-`bound`, closed by {tactic}`omega` when it can be).
+`bound`, closed by {tactic}`lia` when it can be).
 
 # Float results and the canonical NaN
 %%%
@@ -159,7 +159,7 @@ theorem below_iff (r c : BitVec 32) : ((decide (r < c) || r - c == 0#32) = true)
   simp only [Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq]
   bv_omega
 
-theorem fadd_spec : Implements faddProg "fadd" (fun x y : Float32 => x + y) := by
+theorem fadd.spec : Implements faddProg "fadd" (fun x y : Float32 => x + y) := by
   asm_exec
   subst hd hx hy
   simp (disch := decide) only [BitVec.setWidth_setWidth_of_le]

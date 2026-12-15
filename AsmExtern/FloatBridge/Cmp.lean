@@ -48,7 +48,7 @@ theorem compare_scaled (x y : Value (x86 F)) (hvx : x.Valid) (hvy : y.Valid)
   have ⟨hx1, hx2, _, hx4⟩ := canonical F x hvx hfx h0x
   have ⟨hy1, hy2, _, hy4⟩ := canonical F y hvy hfy h0y
   have hpM : 2 ^ (F.mantissaBitsWithoutImplicit + 1) = 2 * 2 ^ F.mantissaBitsWithoutImplicit := by
-    rw [Nat.pow_succ]; omega
+    rw [Nat.pow_succ]; lia
   rw [hpM] at hx1 hy1
   have key : ∀ (j : Nat), 1 ≤ j → 2 * 2 ^ F.mantissaBitsWithoutImplicit ≤
       2 ^ F.mantissaBitsWithoutImplicit * 2 ^ j := by
@@ -59,21 +59,21 @@ theorem compare_scaled (x y : Value (x86 F)) (hvx : x.Valid) (hvy : y.Valid)
     rw [Nat.mul_comm]; exact Nat.mul_le_mul_left _ this
   rcases Int.lt_trichotomy x.qexp y.qexp with h | h | h
   · rw [Int.compare_eq_lt.2 h, Ordering.lt_then]
-    have e1 : (x.qexp - min x.qexp y.qexp).toNat = 0 := by omega
+    have e1 : (x.qexp - min x.qexp y.qexp).toNat = 0 := by lia
     rw [e1, Nat.pow_zero, Nat.mul_one]
-    have hy : 2 ^ F.mantissaBitsWithoutImplicit ≤ y.sig := by omega
-    have := key (y.qexp - min x.qexp y.qexp).toNat (by omega)
+    have hy : 2 ^ F.mantissaBitsWithoutImplicit ≤ y.sig := by lia
+    have := key (y.qexp - min x.qexp y.qexp).toNat (by lia)
     have := Nat.mul_le_mul_right (2 ^ (y.qexp - min x.qexp y.qexp).toNat) hy
-    exact Nat.compare_eq_lt.2 (by omega)
+    exact Nat.compare_eq_lt.2 (by lia)
   · rw [h, Int.compare_eq_eq.2 rfl, Ordering.eq_then]
     simp
   · rw [Int.compare_eq_gt.2 h, Ordering.gt_then]
-    have e1 : (y.qexp - min x.qexp y.qexp).toNat = 0 := by omega
+    have e1 : (y.qexp - min x.qexp y.qexp).toNat = 0 := by lia
     rw [e1, Nat.pow_zero, Nat.mul_one]
-    have hx : 2 ^ F.mantissaBitsWithoutImplicit ≤ x.sig := by omega
-    have := key (x.qexp - min x.qexp y.qexp).toNat (by omega)
+    have hx : 2 ^ F.mantissaBitsWithoutImplicit ≤ x.sig := by lia
+    have := key (x.qexp - min x.qexp y.qexp).toNat (by lia)
     have := Nat.mul_le_mul_right (2 ^ (x.qexp - min x.qexp y.qexp).toNat) hx
-    exact Nat.compare_eq_gt.2 (by omega)
+    exact Nat.compare_eq_gt.2 (by lia)
 
 theorem icmp_nat (X Y : Nat) :
     (if (X : Int) < Y then Spec.Cmp.lt else if (Y : Int) < X then .gt else .eq) =
@@ -88,12 +88,12 @@ theorem icmp_neg (X Y : Nat) :
       toCmp (some (compare X Y).swap) := by
   rcases Nat.lt_trichotomy X Y with h | h | h
   · rw [Nat.compare_eq_lt.2 h]
-    have : ¬ -(X : Int) < -Y := by omega
-    have : -(Y : Int) < -X := by omega
+    have : ¬ -(X : Int) < -Y := by lia
+    have : -(Y : Int) < -X := by lia
     simp [*, toCmp, Ordering.swap]
   · subst h; simp [toCmp, Ordering.swap]
   · rw [Nat.compare_eq_gt.2 h]
-    have : -(X : Int) < -Y := by omega
+    have : -(X : Int) < -Y := by lia
     simp [*, toCmp, Ordering.swap]
 
 theorem scaled_pos (x : Value (x86 F)) (h0 : x.sig ≠ 0) (j : Nat) : 0 < x.sig * 2 ^ j :=
@@ -148,13 +148,13 @@ theorem cmp_values (x y : Value (x86 F)) (hvx : x.Valid) (hvy : y.Valid)
         | (exact (icmp_nat X Y).trans (by rw [cs h0x h0y]))
         | (exact (icmp_neg X Y).trans (by rw [cs h0x h0y]))
         | (have := px' h0x; have := py' h0y
-           split <;> (try split) <;> first | rfl | (exfalso; omega))
+           split <;> (try split) <;> first | rfl | (exfalso; lia))
         | (have := zx h0x; have := py' h0y
-           split <;> (try split) <;> first | rfl | (exfalso; omega))
+           split <;> (try split) <;> first | rfl | (exfalso; lia))
         | (have := px' h0x; have := zy h0y
-           split <;> (try split) <;> first | rfl | (exfalso; omega))
+           split <;> (try split) <;> first | rfl | (exfalso; lia))
         | (have := zx h0x; have := zy h0y
-           split <;> (try split) <;> first | rfl | (exfalso; omega))
+           split <;> (try split) <;> first | rfl | (exfalso; lia))
         | skip
       all_goals done
     | _ => simp [Value.isFinite] at hfy

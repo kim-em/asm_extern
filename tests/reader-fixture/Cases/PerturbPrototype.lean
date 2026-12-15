@@ -13,6 +13,6 @@ The facet's check of the module's C file rejects it.
 namespace Cases.PerturbPrototype
 
 set_option asm_extern.testing.perturbPrototype true in
-@[asm_extern AsmExternTests.Inc.inc_spec] def f := AsmExternTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc.spec] def f := AsmExternTests.Inc.inc.prototype
 
 end Cases.PerturbPrototype

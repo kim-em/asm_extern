@@ -28,7 +28,7 @@ namespace AsmExtern.FloatReal
 variable (F : Float.Model.Format)
 
 theorem x86_wf (hM : 2 ≤ F.mantissaBitsWithoutImplicit) : (x86 F).WF :=
-  ⟨F.he, by simp only [x86]; omega⟩
+  ⟨F.he, by simp only [x86]; lia⟩
 
 /-- Core's `Rat.abs` is the absolute value. -/
 theorem rat_abs_eq (q : ℚ) : q.abs = |q| := by
@@ -56,7 +56,7 @@ theorem rat_finite (s : Bool) {be m : ℕ} (hbe : be < 2 ^ F.exponentBits)
   · subst h
     simp only [ite_true, Rat.cast_mul, hs, Rat.cast_natCast, Rat.cast_zpow, Rat.cast_ofNat]
     norm_num
-  · have hmax : ((max be 1 : ℕ) : ℤ) = be := by omega
+  · have hmax : ((max be 1 : ℕ) : ℤ) = be := by lia
     simp only [h, ite_false, Rat.cast_mul, hs, Rat.cast_natCast, Rat.cast_zpow, Rat.cast_ofNat, hmax]
     push_cast
     ring
@@ -72,21 +72,21 @@ theorem toNat_ofFields (s : Bool) {be m : ℕ} (hbe : be < 2 ^ F.exponentBits)
   rw [Nat.mod_eq_of_lt] <;> [ring; skip]
   rw [show 1 + F.exponentBits + F.mantissaBitsWithoutImplicit =
     (F.exponentBits + F.mantissaBitsWithoutImplicit) + 1 by ring, pow_succ]
-  split_ifs <;> omega
+  split_ifs <;> lia
 
 theorem lt_infEnc_of_lt {be m : ℕ} (hbe : be < 2 ^ F.exponentBits - 1)
     (hm : m < 2 ^ F.mantissaBitsWithoutImplicit) :
     be * 2 ^ F.mantissaBitsWithoutImplicit + m < F.infEnc := by
   unfold Format.infEnc
   calc be * 2 ^ F.mantissaBitsWithoutImplicit + m
-      < (be + 1) * 2 ^ F.mantissaBitsWithoutImplicit := by rw [add_mul, one_mul]; omega
-    _ ≤ _ := Nat.mul_le_mul_right _ (by omega)
+      < (be + 1) * 2 ^ F.mantissaBitsWithoutImplicit := by rw [add_mul, one_mul]; lia
+    _ ≤ _ := Nat.mul_le_mul_right _ (by lia)
 
 theorem toNat_encode_inf (s : Bool) :
     (encode (Value.inf s : Value (x86 F))).toNat =
       (if s then 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) else 0) + F.infEnc := by
   have := Nat.one_le_two_pow (n := F.exponentBits)
-  rw [encode, toNat_ofFields s (by simp only [X86Float.Format.maxBExp, x86_e]; omega)
+  rw [encode, toNat_ofFields s (by simp only [X86Float.Format.maxBExp, x86_e]; lia)
     (Nat.two_pow_pos _), add_zero]
   rfl
 
@@ -97,7 +97,7 @@ theorem toReal_encode_finite {s : Bool} {be m : ℕ}
       ((Value.finite s be m : Value (x86 F)).rat : ℝ) := by
   obtain ⟨hbe, hm⟩ := hv
   simp only [X86Float.Format.maxBExp, x86_e, x86_fracBits] at hbe hm
-  have hbe' : be < 2 ^ F.exponentBits := by omega
+  have hbe' : be < 2 ^ F.exponentBits := by lia
   have hn := lt_infEnc_of_lt (F := F) hbe hm
   rw [encode, toNat_ofFields s hbe' hm, rat_finite s hbe' hm]
   cases s
@@ -132,7 +132,7 @@ theorem valid_valueOf (s : Bool) {k : ℕ} (hk : k < F.infEnc) : (valueOf s k : 
   have h₂ := Format.biasedExp_lt (F := F) k
   refine ⟨?_, ?_⟩
   · simp only [X86Float.Format.maxBExp, x86_e]
-    exact lt_of_le_of_ne (by omega) h₁
+    exact lt_of_le_of_ne (by lia) h₁
   · rw [x86_fracBits]; exact Format.trailingSig_lt k
 
 theorem rat_valueOf (s : Bool) {k : ℕ} (hk : k < F.infEnc) :
@@ -161,7 +161,7 @@ theorem toNat_of_isFinite {a : Bits (x86 F)} (ha : a.isFinite = true) :
   simp only [X86Float.Format.maxBExp, x86_e, x86_fracBits] at hbe hm
   refine ⟨?_, lt_infEnc_of_lt hbe hm⟩
   conv_lhs => rw [← encode_decode a, decode_of_isFinite ha]
-  exact toNat_ofFields _ (by omega) hm
+  exact toNat_ofFields _ (by lia) hm
 
 theorem isZero_iff_of_isFinite {a : Bits (x86 F)} (ha : a.isFinite = true) :
     a.isZero = true ↔ a.bexp * 2 ^ F.mantissaBitsWithoutImplicit + a.frac = 0 := by
@@ -175,7 +175,7 @@ theorem isZero_iff_of_isFinite {a : Bits (x86 F)} (ha : a.isFinite = true) :
       rcases Nat.eq_zero_or_pos a.bexp with h' | h'
       · exact h'
       · nlinarith
-    have h₂ : a.frac = 0 := by omega
+    have h₂ : a.frac = 0 := by lia
     simp [h₁, h₂]
 
 end AsmExtern.FloatReal

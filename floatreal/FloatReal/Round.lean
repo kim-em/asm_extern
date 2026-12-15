@@ -32,9 +32,9 @@ theorem absValue_infEnc_sub_one (hM : 2 ≤ F.mantissaBitsWithoutImplicit) :
   have hr : (Value.maxFinite (x86 F) false).rat = (x86 F).maxFiniteRat := by
     simp [Value.rat, h, Value.signRat]
   have hT := Nat.two_pow_pos F.mantissaBitsWithoutImplicit
-  have hE := Nat.one_lt_two_pow (n := F.exponentBits) (by have := F.he; omega)
-  have hbe : 2 ^ F.exponentBits - 1 - 1 < 2 ^ F.exponentBits := by omega
-  have hm : 2 ^ F.mantissaBitsWithoutImplicit - 1 < 2 ^ F.mantissaBitsWithoutImplicit := by omega
+  have hE := Nat.one_lt_two_pow (n := F.exponentBits) (by have := F.he; lia)
+  have hbe : 2 ^ F.exponentBits - 1 - 1 < 2 ^ F.exponentBits := by lia
+  have hm : 2 ^ F.mantissaBitsWithoutImplicit - 1 < 2 ^ F.mantissaBitsWithoutImplicit := by lia
   rw [← hr, Value.maxFinite, rat_finite false (by simpa [X86Float.Format.maxBExp, x86_e] using hbe)
     (by simp [x86_fracBits])]
   simp only [X86Float.Format.maxBExp, x86_e, x86_fracBits, Bool.false_eq_true, ite_false,
@@ -43,8 +43,8 @@ theorem absValue_infEnc_sub_one (hM : 2 ≤ F.mantissaBitsWithoutImplicit) :
   unfold Format.infEnc
   have : (2 ^ F.exponentBits - 1 - 1) * 2 ^ F.mantissaBitsWithoutImplicit +
       2 ^ F.mantissaBitsWithoutImplicit = (2 ^ F.exponentBits - 1) * 2 ^ F.mantissaBitsWithoutImplicit := by
-    rw [← Nat.succ_mul]; congr 1; omega
-  omega
+    rw [← Nat.succ_mul]; congr 1; lia
+  lia
 
 theorem absValue_infEnc_eq :
     F.absValue F.infEnc = ((2 : ℝ) ^ ((x86 F).emax + 1)) := by
@@ -53,7 +53,7 @@ theorem absValue_infEnc_eq :
   have h := two_pow_exponentBits F
   have := one_le_two_pow_exponentBits_sub_one F
   simp only [X86Float.Format.emax, x86_bias, Format.exponentBias]
-  omega
+  lia
 
 /-- hardwarefloat's overflow threshold is `MathlibFloat`'s. -/
 theorem overflowThreshold_eq (hM : 2 ≤ F.mantissaBitsWithoutImplicit) :
@@ -76,7 +76,7 @@ theorem abs_signMul_sub {q : ℝ} (x : ℝ) :
 theorem even_mul_add_iff {be m : ℕ} (hM : 1 ≤ F.mantissaBitsWithoutImplicit) :
     Even (be * 2 ^ F.mantissaBitsWithoutImplicit + m) ↔ Even m := by
   have : Even (be * 2 ^ F.mantissaBitsWithoutImplicit) :=
-    (Nat.even_pow.2 ⟨even_two, by omega⟩).mul_left _
+    (Nat.even_pow.2 ⟨even_two, by lia⟩).mul_left _
   rw [Nat.even_add]
   exact ⟨fun h => h.1 this, fun h => ⟨fun _ => h, fun _ => this⟩⟩
 
@@ -89,8 +89,8 @@ theorem toNat_encode_zero (s : Bool) :
 theorem toNearest_zero : Real.toNearest F 0 = 0 := by
   have h1 := Format.one_le_infEnc (F := F)
   have h := Real.toNearest_toReal (F := F) (n := 0) (Nat.two_pow_pos _)
-    ((Format.isFinite_iff_lt_infEnc (Nat.two_pow_pos _)).2 (by omega)) (Nat.two_pow_pos _).ne
-  rwa [Format.toReal_of_lt_infEnc (by omega), Format.absValue_zero] at h
+    ((Format.isFinite_iff_lt_infEnc (Nat.two_pow_pos _)).2 (by lia)) (Nat.two_pow_pos _).ne
+  rwa [Format.toReal_of_lt_infEnc (by lia), Format.absValue_zero] at h
 
 /-- **Rounding to nearest, ties to even, is `Real.toNearest`.** hardwarefloat's rounding of a
 rational number to the format `x86 F` gives the encoding `MathlibFloat` gives to it as a real
@@ -132,7 +132,7 @@ theorem toNat_encode_round (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (q : ℚ) 
   | finite s be m =>
     obtain ⟨hbe, hm⟩ := hvalid
     simp only [X86Float.Format.maxBExp, x86_e, x86_fracBits] at hbe hm
-    have hbe' : be < 2 ^ F.exponentBits := by omega
+    have hbe' : be < 2 ^ F.exponentBits := by lia
     have hn := lt_infEnc_of_lt (F := F) hbe hm
     simp only [Value.sign] at hsign
     subst hsign
@@ -184,12 +184,12 @@ theorem toNat_encode_round (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (q : ℚ) 
         exact Format.absValue_strictMonoOn.injOn (Set.mem_Iio.2 (hk.trans hI))
           (Set.mem_Iio.2 (hn.trans hI)) h''
       have h := heven _ hy hne'
-      rw [even_mul_add_iff (by omega), Nat.even_iff]
+      rw [even_mul_add_iff (by lia), Nat.even_iff]
       simp only [Value.sig] at h
       split_ifs at h
       · exact h
-      · obtain ⟨c, hc⟩ : 2 ∣ 2 ^ F.mantissaBitsWithoutImplicit := dvd_pow_self 2 (by omega)
+      · obtain ⟨c, hc⟩ : 2 ∣ 2 ^ F.mantissaBitsWithoutImplicit := dvd_pow_self 2 (by lia)
         rw [x86_fracBits, hc] at h
-        omega
+        lia
 
 end AsmExtern.FloatReal

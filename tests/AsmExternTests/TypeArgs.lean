@@ -28,15 +28,15 @@ inc:
   ret⸩
 
 /-- A type argument first. -/
-def tagged_prototype (_α : Type) (x : UInt64) : UInt64 := x + 1
+def tagged.prototype (_α : Type) (x : UInt64) : UInt64 := x + 1
 
-theorem tagged_spec : Implements incProg "inc" tagged_prototype := by asm_exec
+theorem tagged.spec : Implements incProg "inc" tagged.prototype := by asm_exec
 
-@[asm_extern tagged_spec] def tagged := tagged_prototype
+@[asm_extern tagged.spec] def tagged := tagged.prototype
 
 /-- The spec is about every type. -/
 example (a : ArgRegs) (s : MachineData) :
-    SysVFn.Spec tagged_prototype a s ↔ ∀ α : Type, SysVFn.Spec (tagged_prototype α) a s :=
+    SysVFn.Spec tagged.prototype a s ↔ ∀ α : Type, SysVFn.Spec (tagged.prototype α) a s :=
   spec_type _ _ _
 
 def addProg : Program := ⸨prog|
@@ -45,11 +45,11 @@ add:
   ret⸩
 
 /-- A type argument between two integer arguments, which therefore stay in `rdi` and `rsi`. -/
-def addAt_prototype (x : UInt64) (_β : Type) (y : UInt64) : UInt64 := x + y
+def addAt.prototype (x : UInt64) (_β : Type) (y : UInt64) : UInt64 := x + y
 
-theorem addAt_spec : Implements addProg "add" addAt_prototype := by asm_exec
+theorem addAt.spec : Implements addProg "add" addAt.prototype := by asm_exec
 
-@[asm_extern addAt_spec] def addAt := addAt_prototype
+@[asm_extern addAt.spec] def addAt := addAt.prototype
 
 /-- A value tagged with a type that it does not store, passed as its one field. -/
 structure Handle (α : Type) where
@@ -58,11 +58,11 @@ structure Handle (α : Type) where
 instance {α : Type} : SysVScalar (Handle α) := .ofField Handle.val
 
 /-- A structure whose type mentions the type argument. -/
-def bump_prototype (α : Type) (h : Handle α) : Handle α := ⟨h.val + 1⟩
+def bump.prototype (α : Type) (h : Handle α) : Handle α := ⟨h.val + 1⟩
 
-theorem bump_spec : Implements incProg "inc" bump_prototype := by asm_exec
+theorem bump.spec : Implements incProg "inc" bump.prototype := by asm_exec
 
-@[asm_extern bump_spec] def bump := bump_prototype
+@[asm_extern bump.spec] def bump := bump.prototype
 
 /-- The command form. -/
 asm_extern def taggedF (_α : Type) (x : UInt64) : UInt64 := x + 1

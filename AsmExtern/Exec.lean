@@ -52,7 +52,7 @@ constants. At an integer `mov` from memory, `kstep` applies its own load lemma a
 premise, the bytes at the address, which `asm_exec` proves with `FloatStep.consts_slice`. In
 both cases the side condition, that the access lies inside the constants, is the bounds goal of
 the load: `asm_exec` normalizes it to arithmetic on the registers that form the
-address, tries `omega` and `asm_omega`, and leaves it, tagged `bound`, if they do not close it. The
+address, tries `lia` and `asm_lia`, and leaves it, tagged `bound`, if they do not close it. The
 functional goal of a `Float32` result is an equation on the low 32 bits of `xmm0`.
 
 With borrowed object arguments, the statement is started with
@@ -111,7 +111,7 @@ theorem holds_isize (r : UInt64) (x : ISize) : Holds r x ↔ r = x.toInt64.toUIn
   show r.toBitVec.setWidth 64 = x.toInt64.toBitVec ↔ _
   rw [BitVec.setWidth_eq, ← Int64.toBitVec_toUInt64, UInt64.toBitVec_inj]
 
-namespace VCGen
+namespace Exec
 
 /-- A branch of the routine: both sides of an `if` in Kraken's effects. -/
 theorem all_ite {Data : Type} {P : Kraken.MachineState Data → Prop} {c : Prop} [Decidable c]
@@ -149,7 +149,7 @@ theorem setWidth_replaceLow {w n : Nat} (r : BitVec w) (b : BitVec n) (h : n ≤
   simp only [BitVec.replaceLow, BitVec.getElem_setWidth, BitVec.getLsbD_setWidth]
   rw [show (r.drop n).append b = r.drop n ++ b from rfl, BitVec.getLsbD_append]
   simp [hi]
-  omega
+  lia
 
 /-- The low bits of a value joined from two paths: the low bits of each. -/
 theorem setWidth_ite {w : Nat} (n : Nat) (c : Prop) [Decidable c] (a b : BitVec w) :
@@ -185,11 +185,11 @@ theorem borrow_eq {w : Nat} (x y : BitVec w) :
   have := x.isLt; have := y.isLt
   simp only [BitVec.lt_def, BitVec.toNat_sub]
   by_cases h : x.toNat < y.toNat
-  · rw [Nat.mod_eq_of_lt (by omega)]
-    simp only [h, decide_true, bne_iff_ne, ne_eq]; omega
-  · rw [show 2 ^ w - y.toNat + x.toNat = (x.toNat - y.toNat) + 2 ^ w by omega,
-      Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
-    simp only [h, decide_false, bne_eq_false_iff_eq]; omega
+  · rw [Nat.mod_eq_of_lt (by lia)]
+    simp only [h, decide_true, bne_iff_ne, ne_eq]; lia
+  · rw [show 2 ^ w - y.toNat + x.toNat = (x.toNat - y.toNat) + 2 ^ w by lia,
+      Nat.add_mod_right, Nat.mod_eq_of_lt (by lia)]
+    simp only [h, decide_false, bne_eq_false_iff_eq]; lia
 
 /-- The test of an instruction's width (`w == .W8` in `mul`), decided. -/
 theorem width_beq (a b : Width) : (a == b) = decide (a = b) := by
@@ -221,7 +221,7 @@ attribute [ksimp] width_beq_W8_W8 width_beq_W8_W16 width_beq_W8_W32 width_beq_W8
 theorem mod_of_lt_two_mul {k N : Nat} (h : k < 2 * N) : k % N = if k < N then k else k - N := by
   split
   · exact Nat.mod_eq_of_lt ‹_›
-  · rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+  · rw [Nat.mod_eq_sub_mod (by lia), Nat.mod_eq_of_lt (by lia)]
 
 /-- The carry flag of `sbb`, with carry in `c`: whether `x < y + c`. -/
 theorem sbb_borrow_eq {w : Nat} (x y : BitVec w) (c : Bool) :
@@ -234,13 +234,13 @@ theorem sbb_borrow_eq {w : Nat} (x y : BitVec w) (c : Bool) :
   simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
   generalize 2 ^ w = N at *
   generalize c.toNat = c at *
-  rw [mod_of_lt_two_mul (k := N - y.toNat + x.toNat) (by omega)]
+  rw [mod_of_lt_two_mul (k := N - y.toNat + x.toNat) (by lia)]
   rcases Nat.lt_or_ge c N with h1 | h1
   · rw [Nat.mod_eq_of_lt h1]
-    split <;> rw [mod_of_lt_two_mul (by omega)] <;> split <;> omega
-  · have : N = 1 := by omega
+    split <;> rw [mod_of_lt_two_mul (by lia)] <;> split <;> lia
+  · have : N = 1 := by lia
     subst this
-    simp only [Nat.mod_one]; omega
+    simp only [Nat.mod_one]; lia
 
 /-- A two-word comparison (`cmp` of the low words, `sbb` of the high words): the high word
 of `a` is below that of `b` plus the borrow of the low words exactly when `a < b` as numbers of
@@ -255,24 +255,24 @@ theorem lt_add_borrow_iff {w : Nat} (a₀ a₁ b₀ b₁ : BitVec w) :
     simp only [BitVec.lt_def, h, decide_true, Bool.toNat_true]
     constructor
     · intro h1
-      have : a₁.toNat * N ≤ b₁.toNat * N := Nat.mul_le_mul_right _ (by omega)
-      omega
+      have : a₁.toNat * N ≤ b₁.toNat * N := Nat.mul_le_mul_right _ (by lia)
+      lia
     · intro h1
       rcases Nat.lt_or_ge b₁.toNat a₁.toNat with h2 | h2
       · have : (b₁.toNat + 1) * N ≤ a₁.toNat * N := Nat.mul_le_mul_right _ h2
-        rw [Nat.add_mul, Nat.one_mul] at this; omega
-      · omega
+        rw [Nat.add_mul, Nat.one_mul] at this; lia
+      · lia
   · rw [BitVec.lt_def] at h
     simp only [BitVec.lt_def, h, decide_false, Bool.toNat_false, Nat.add_zero]
     constructor
     · intro h1
       have : (a₁.toNat + 1) * N ≤ b₁.toNat * N := Nat.mul_le_mul_right _ h1
-      rw [Nat.add_mul, Nat.one_mul] at this; omega
+      rw [Nat.add_mul, Nat.one_mul] at this; lia
     · intro h1
       rcases Nat.lt_or_ge a₁.toNat b₁.toNat with h2 | h2
       · exact h2
       · have : b₁.toNat * N ≤ a₁.toNat * N := Nat.mul_le_mul_right _ h2
-        omega
+        lia
 
 /-- The high word of `mul` (`rdx`): the product divided by `2 ^ w`. -/
 theorem mul_hi_eq {w : Nat} (n : Nat) (a b : BitVec w) :
@@ -337,7 +337,7 @@ theorem ofInt_ofBytes_take_one (bs : List UInt8) :
     have := b.toNat_lt
     simp only [Int.ofBytes, List.foldr_nil, Int.zero_mul, Int.zero_add, BitVec.toNat_ofInt,
       UInt8.toNat_toBitVec]
-    omega
+    lia
 
 /-- A word field, read back: its value modulo `2 ^ 64`. -/
 theorem ofInt_ofBytes_toBytes (x : Int) :
@@ -353,15 +353,15 @@ theorem ofInt_ofBytes_wordBytes (ws : List UInt64) (i : Nat) :
   · rw [wordBytes_slice ws i hi, ofInt_ofBytes_toBytes, List.getElem?_eq_getElem hi,
       Option.getD_some, BitVec.ofInt_natCast]
     simp
-  · rw [List.drop_eq_nil_of_le (by rw [wordBytes_length]; omega),
-      List.getElem?_eq_none (by omega)]
+  · rw [List.drop_eq_nil_of_le (by rw [wordBytes_length]; lia),
+      List.getElem?_eq_none (by lia)]
     rfl
 
 theorem ofInt_ofBytes_wordBytes_zero (ws : List UInt64) :
     BitVec.ofInt 64 (Int.ofBytes ((wordBytes ws).take 8)) = (ws[0]?.getD 0).toBitVec := by
   simpa using ofInt_ofBytes_wordBytes ws 0
 
-end VCGen
+end Exec
 
 end AsmExtern
 
@@ -381,46 +381,52 @@ Then, as a second step, the value of a `UInt64` (and of the narrower types) as a
 the form `x.toNat` rather than `x.toBitVec.toNat`, so that it matches hypotheses about `x.toNat`.
 The second step comes last, after the rewrites of the first step that are stated over
 `BitVec.toNat`. A two-word comparison, from `cmp` and `sbb`, is turned into one over numbers by
-`AsmExtern.VCGen.lt_add_borrow_iff`, which is not part of `asm_clean`. `asm_clean` has no rewrite
+`AsmExtern.Exec.lt_add_borrow_iff`, which is not part of `asm_clean`. `asm_clean` has no rewrite
 of `BitVec.toNat` of a product (`BitVec.toNat_mul`): over a product with a 64-bit literal the
 kernel would take very long to check it. With no goals, `asm_clean` does nothing. For `bv_omega`,
-which relates `x.toBitVec.toNat` to the bit vectors, `asm_omega` puts the numbers back in that
+which relates `x.toBitVec.toNat` to the bit vectors, `asm_lia` puts the numbers back in that
 form first. -/
 syntax "asm_clean" (Lean.Parser.Tactic.location)? : tactic
 
 macro_rules
   | `(tactic| asm_clean $[$loc]?) =>
     `(tactic| all_goals ((simp (config := { failIfUnchanged := false }) (disch := decide) only
-        [Nat.shiftRight_zero, AsmExtern.VCGen.ofNat_toNat_uint64, BitVec.ofNat_toNat,
+        [Nat.shiftRight_zero, AsmExtern.Exec.ofNat_toNat_uint64, BitVec.ofNat_toNat,
          BitVec.setWidth_eq, BitVec.setWidth_setWidth_of_le, BitVec.unsigned, BitVec.signed,
-         BitVec.ofInt_toInt, Width.bits, AsmExtern.VCGen.width_beq, reduceCtorEq, AsmExtern.VCGen.borrow_eq,
-         AsmExtern.VCGen.sbb_borrow_eq, AsmExtern.VCGen.mul_hi_eq, AsmExtern.VCGen.mul_lo_eq,
-         AsmExtern.VCGen.ofNat_toNat_bool, decide_eq_true_eq, decide_true, decide_false,
+         BitVec.ofInt_toInt, Width.bits, AsmExtern.Exec.width_beq, reduceCtorEq, AsmExtern.Exec.borrow_eq,
+         AsmExtern.Exec.sbb_borrow_eq, AsmExtern.Exec.mul_hi_eq, AsmExtern.Exec.mul_lo_eq,
+         AsmExtern.Exec.ofNat_toNat_bool, decide_eq_true_eq, decide_true, decide_false,
          Bool.false_eq_true, ite_true, ite_false,
          AsmExtern.xmmOf, AvxReg.base, AsmExtern.FloatStep.get512_set512_self,
          AsmExtern.FloatStep.get512_set512_ne, AsmExtern.FloatStep.low_replaceLow,
          AsmExtern.FloatStep.low_replaceLow64, AsmExtern.FloatStep.setWidth_replaceLow_le,
-         AsmExtern.VCGen.setWidth_replaceLow_8, AsmExtern.VCGen.setWidth_replaceLow_16,
-         AsmExtern.VCGen.setWidth_replaceLow_32, AsmExtern.VCGen.setWidth_ite] $[$loc]?) <;>
+         AsmExtern.Exec.setWidth_replaceLow_8, AsmExtern.Exec.setWidth_replaceLow_16,
+         AsmExtern.Exec.setWidth_replaceLow_32, AsmExtern.Exec.setWidth_ite] $[$loc]?) <;>
                (simp (config := { failIfUnchanged := false }) only [UInt64.toNat_toBitVec,
                  UInt32.toNat_toBitVec, UInt16.toNat_toBitVec, UInt8.toNat_toBitVec] $[$loc]?)))
 
-/-- `bv_omega`, after putting the numbers `x.toNat` of `UInt64` values (and of the narrower types)
-back in terms of their bits, `x.toBitVec.toNat`, which `bv_omega` relates to the bit vectors.
-`asm_clean` leaves `x.toNat`, the form of hypotheses about the arguments. -/
-macro "asm_omega" : tactic =>
-  `(tactic| ((try simp only [← UInt64.toNat_toBitVec, ← UInt32.toNat_toBitVec,
-      ← UInt16.toNat_toBitVec, ← UInt8.toNat_toBitVec] at *) <;> bv_omega))
+/-- `lia` over bit vectors: the numbers `x.toNat` of `UInt64` values (and of the narrower types) are
+put back in terms of their bits, `x.toBitVec.toNat`, and statements about `BitVec` turned into
+statements about `Nat` (as `bv_omega` does), before `lia`. `asm_clean` leaves `x.toNat`, the form
+of hypotheses about the arguments. -/
+macro "asm_lia" : tactic =>
+  `(tactic| first
+    | ((try simp only [← UInt64.toNat_toBitVec, ← UInt32.toNat_toBitVec,
+        ← UInt16.toNat_toBitVec, ← UInt8.toNat_toBitVec] at *) <;>
+       (try simp -implicitDefEqProofs only [bitvec_to_nat] at *) <;> lia)
+    -- `lia` does not prove some of the bounds of `Utf8Hash.Blocks`; `bv_omega` does.
+    | ((try simp only [← UInt64.toNat_toBitVec, ← UInt32.toNat_toBitVec,
+        ← UInt16.toNat_toBitVec, ← UInt8.toNat_toBitVec] at *) <;> bv_omega))
 
 /-- `asm_ite`: resolve each `if c then a else b` of the goal whose condition follows from the
-hypotheses (by `assumption`, `omega` or `asm_omega`, within a small budget), by rewriting with
+hypotheses (by `assumption`, `lia` or `asm_lia`, within a small budget), by rewriting with
 `ite_eq_left h` or `ite_eq_right h`. Rewriting with the proof of the condition keeps the kernel
 from evaluating the condition or the branches, which closing such a goal by `decide`, `rfl` or
 `simp` can make it do. Never fails. -/
 syntax (name := asm_ite) "asm_ite" : tactic
 
-/-- `asm_close`: `asm_ite` and `rfl`, or `asm_clean`, then `asm_ite` again and `rfl`, `omega`,
-`asm_omega`, `simp_all` or `decide` on what is left. It succeeds when `asm_clean` alone closes
+/-- `asm_close`: `asm_ite` and `rfl`, or `asm_clean`, then `asm_ite` again and `rfl`, `lia`,
+`asm_lia`, `simp_all` or `decide` on what is left. It succeeds when `asm_clean` alone closes
 the goal (or there is no goal), so a proof that uses it does not change when a change to the
 cleanup starts closing goals, and its steps are not reported by the linters for unused tactics or
 simp arguments. It fails if a goal remains. -/
@@ -428,7 +434,7 @@ macro "asm_close" : tactic =>
   `(tactic| (asm_ite; all_goals first
     | rfl
     | (asm_clean; all_goals
-        (asm_ite; first | rfl | omega | asm_omega | (simp_all; done) | decide))))
+        (asm_ite; first | rfl | lia | asm_lia | (simp_all; done) | decide))))
 
 /-- Rewrites that inline Kraken's address arithmetic and put register reads in the form
 `r.toBitVec` or `r.toBitVec.setWidth n`; then `asm_clean`. -/
@@ -437,15 +443,15 @@ syntax "asm_exec_norm" (Lean.Parser.Tactic.location)? : tactic
 macro_rules
   | `(tactic| asm_exec_norm $[$loc]?) =>
     `(tactic| ((simp (config := { zetaDelta := true, failIfUnchanged := false }) only
-        [Nat.shiftRight_zero, AsmExtern.VCGen.ofNat_toNat_uint64, BitVec.ofNat_toNat,
+        [Nat.shiftRight_zero, AsmExtern.Exec.ofNat_toNat_uint64, BitVec.ofNat_toNat,
          BitVec.setWidth_eq, BitVec.ofInt_toInt, Int.mul_one, Int64.toInt_zero, BitVec.ofInt_ofNat,
          BitVec.ofNat_eq_ofNat, BitVec.add_zero, BitVec.unsigned, BitVec.zero_eq,
-         Int.natCast_one, BitVec.and_self, BitVec.or_self, AsmExtern.VCGen.ofNat_toNat_bool,
-         AsmExtern.VCGen.borrow_eq, decide_eq_true_eq, Bool.not_eq_true', Bool.not_eq_true,
+         Int.natCast_one, BitVec.and_self, BitVec.or_self, AsmExtern.Exec.ofNat_toNat_bool,
+         AsmExtern.Exec.borrow_eq, decide_eq_true_eq, Bool.not_eq_true', Bool.not_eq_true,
          Bool.not_eq_false, beq_iff_eq, bne_iff_ne, beq_eq_false_iff_ne, ne_eq, Bool.not_not]
         $[$loc]?) <;> (asm_clean $[$loc]?)))
 
-namespace AsmExtern.VCGen
+namespace AsmExtern.Exec
 
 /-- Run `x`; if it fails, or logs an error, report `msg` above the underlying error. -/
 meta def withMsg {β : Type} (msg : MessageData) (x : TacticM β) : TacticM β := do
@@ -519,9 +525,9 @@ meta def maxBranches : Nat := 4096
 the byte at its index. -/
 meta def objNorm (loc : Option (TSyntax `Lean.Parser.Tactic.location) := none) : TacticM Unit := do
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
-    [List.drop_zero, AsmExtern.VCGen.toBytes_take, AsmExtern.VCGen.ofInt_ofBytes_toBytes,
-     AsmExtern.VCGen.ofInt_ofBytes_take_one, List.getElem?_drop, Nat.add_zero,
-     AsmExtern.VCGen.ofInt_ofBytes_wordBytes, AsmExtern.VCGen.ofInt_ofBytes_wordBytes_zero,
+    [List.drop_zero, AsmExtern.Exec.toBytes_take, AsmExtern.Exec.ofInt_ofBytes_toBytes,
+     AsmExtern.Exec.ofInt_ofBytes_take_one, List.getElem?_drop, Nat.add_zero,
+     AsmExtern.Exec.ofInt_ofBytes_wordBytes, AsmExtern.Exec.ofInt_ofBytes_wordBytes_zero,
      BitVec.ofInt_add, BitVec.ofInt_natCast, BitVec.ofInt_ofNat, BitVec.add_sub_cancel,
      Array.length_toList, ByteArray.size_data, BitVec.xor_self, BitVec.setWidth_zero,
      decide_eq_false_iff_not] $[$loc]?))
@@ -541,7 +547,7 @@ meta def normBranchHyps : TacticM Unit := do
     if (← getGoals).isEmpty then return
     objNorm (← `(Lean.Parser.Tactic.location| at $hid:ident))
 
-/-- The branch conditions as facts that `omega` reads: a displacement `Int64.toInt 16` as a
+/-- The branch conditions as facts that `lia` reads: a displacement `Int64.toInt 16` as a
 literal, and a condition `(a && b) = false` as its cases. -/
 meta def factBranchHyps : TacticM Unit := do
   for h in ← branchHyps (← getMainGoal) do
@@ -711,14 +717,14 @@ meta def closesWithin (g : MVarId) (tac : TSyntax `tactic) (budget : Nat := clos
 meta def boundBudget : Nat := 2000
 
 /-- The bounds goal of a load, normalized: the offset of the address from the start of the
-constants, plus the access width, at most the number of data bytes. Tries `omega` and
-`asm_omega`; returns the goal if they do not close it. -/
+constants, plus the access width, at most the number of data bytes. Tries `lia` and
+`asm_lia`; returns the goal if they do not close it. -/
 meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) := do
   setGoals [g]
   if objs then
     normBranchHyps
     if (← getGoals).isEmpty then return []
-    -- The branch conditions as facts that `omega` reads: a displacement `Int64.toInt 16` as a
+    -- The branch conditions as facts that `lia` reads: a displacement `Int64.toInt 16` as a
     -- literal, and a condition `(a && b) = false` as its cases.
     factBranchHyps
     if (← getGoals).isEmpty then return []
@@ -731,7 +737,7 @@ meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) :
   let gs ← getGoals
   let mut out := []
   for g in gs do
-    -- A masked index: `(x &&& m).toNat ≤ m.toNat`, for `omega`.
+    -- A masked index: `(x &&& m).toNat ≤ m.toNat`, for `lia`.
     let g ← g.withContext do
       let ty ← instantiateMVars (← g.getType)
       let mut g := g
@@ -743,8 +749,8 @@ meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) :
         let (_, g') ← (← g.assert `h_and (← inferType pf) pf).intro1P
         g := g'
       return g
-    unless (← closesWithin g (← `(tactic| omega)) boundBudget) do
-      unless (← closesWithin g (← `(tactic| asm_omega)) boundBudget) do
+    unless (← closesWithin g (← `(tactic| lia)) boundBudget) do
+      unless (← closesWithin g (← `(tactic| asm_lia)) boundBudget) do
         g.setTag `bound
         out := out ++ [g]
   return out
@@ -829,7 +835,7 @@ meta def objLen : TacticM Unit :=
     evalTactic (← `(tactic| (
       try simp only [Int.toBytes_length, AsmExtern.wordBytes_length, Array.length_toList,
         ByteArray.size_data, List.length_map] at *
-      omega)))
+      lia)))
 
 /-- At an integer load from an object, discharge the premises of `kstep`'s load lemma (the goals
 `sep` and `len`) from the object fact `h`, whose bytes start at `base`, with the offset `o` of the
@@ -838,7 +844,7 @@ meta def objLoad (sep len main : MVarId) (h base addr o : Expr) :
     TacticM (MVarId × List MVarId) := do
   let ho ← sep.withContext <| offsetEq addr base o
   let (lem, xs, ok) ← sep.withContext do
-    let lem ← mkConstWithFreshMVarLevels ``AsmExtern.VCGen.obj_slice
+    let lem ← mkConstWithFreshMVarLevels ``AsmExtern.Exec.obj_slice
     let (xs, _, concl) ← forallMetaTelescopeReducing (← inferType lem)
     let ok ← isDefEq xs[4]! h
     let ok := ok && (← isDefEq xs[8]! ho)
@@ -907,7 +913,7 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
         setGoals [g]
         let (hi, ho) := (mkIdent hn, mkIdent `h_off)
         withMsg m!"could not rewrite a load from an object. The goal:{indentExpr ty}" do
-          evalTactic (← `(tactic| rw [AsmExtern.VCGen.load_obj (h_mem := $hi:ident) (hm := ?_)
+          evalTactic (← `(tactic| rw [AsmExtern.Exec.load_obj (h_mem := $hi:ident) (hm := ?_)
             (h_len := ?_) (ho := $ho:ident) (h_in := ?_)]))
       | none =>
         let hc := mkIdent `h_consts
@@ -922,7 +928,7 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
   evalTactic (← `(tactic| rfl))
   setGoals [hlen]
   if obj.isSome then objLen else
-    evalTactic (← `(tactic| simp only [List.length_cons, List.length_nil]; omega))
+    evalTactic (← `(tactic| simp only [List.length_cons, List.length_nil]; lia))
   let main ← if obj.isSome then main0.tryClear (← main0.withContext do
       return (← getLCtx).findFromUserName? `h_off |>.get!.fvarId) else pure main0
   setGoals [main]
@@ -972,7 +978,7 @@ meta def intLoad (gs : List MVarId) (objs : Array Name := #[]) :
   sep.assign (mkAppN lem xs)
   let hlen := xs[5]!.mvarId!
   setGoals [hlen]
-  evalTactic (← `(tactic| (simp only [List.length_cons, List.length_nil]; omega)))
+  evalTactic (← `(tactic| (simp only [List.length_cons, List.length_nil]; lia)))
   let hin := xs[8]!.mvarId!
   let ok ← len.withContext do
     let pf ← mkAppM ``AsmExtern.FloatStep.slice_length #[.mvar hin]
@@ -1577,7 +1583,7 @@ meta def advanceLabels (g : MVarId) (k j : Nat) : TacticM MVarId := do
   let mut g := g
   for i in [k:j] do
     setGoals [g]
-    evalTactic (← `(tactic| refine AsmExtern.VCGen.step_label (k := $(Syntax.mkNumLit (toString i)))
+    evalTactic (← `(tactic| refine AsmExtern.Exec.step_label (k := $(Syntax.mkNumLit (toString i)))
       rfl ?_))
     g ← getMainGoal
   return g
@@ -1973,7 +1979,7 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
     if (← getGoals).isEmpty then continue
     let pg ← getMainGoal
     unless ← closesWithin pg (← `(tactic|
-        first | assumption | omega | asm_omega | (asm_close; done) | (simp_all; done))) do
+        first | assumption | lia | asm_lia | (asm_close; done) | (simp_all; done))) do
       pg.setTag `pre
       c.bounds.modify (·.push pg)
   -- One goal for each exit.
@@ -2139,23 +2145,23 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
       setGoals [g]
       -- A condition that `kstep` has already decided leaves one side only.
       if cond.isConstOf ``False then
-        evalTactic (← `(tactic| refine AsmExtern.VCGen.all_ite_false ?_))
+        evalTactic (← `(tactic| refine AsmExtern.Exec.all_ite_false ?_))
         out := out ++ (← run c (← getMainGoal) stk stops false cur visited')
         continue
       if cond.isConstOf ``True then
-        evalTactic (← `(tactic| refine AsmExtern.VCGen.all_ite_true ?_))
+        evalTactic (← `(tactic| refine AsmExtern.Exec.all_ite_true ?_))
         out := out ++ (← run c (← getMainGoal) stk stops false cur visited')
         continue
       -- A closed condition (`w == .W8` for the width of an instruction) is decided.
       if !cond.hasFVar && !cond.hasMVar then
         let s ← saveState
         let side ← try
-            evalTactic (← `(tactic| refine AsmExtern.VCGen.all_ite_pos (by decide) ?_))
+            evalTactic (← `(tactic| refine AsmExtern.Exec.all_ite_pos (by decide) ?_))
             pure true
           catch _ =>
             s.restore
             try
-              evalTactic (← `(tactic| refine AsmExtern.VCGen.all_ite_neg (by decide) ?_))
+              evalTactic (← `(tactic| refine AsmExtern.Exec.all_ite_neg (by decide) ?_))
               pure true
             catch _ => s.restore; pure false
         if side then
@@ -2169,7 +2175,7 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
       let h := mkIdent hbN
       let lctx := (← g.getDecl).lctx
       let insts := (← g.getDecl).localInstances
-      evalTactic (← `(tactic| refine AsmExtern.VCGen.all_ite (fun $h:ident => ?_)
+      evalTactic (← `(tactic| refine AsmExtern.Exec.all_ite (fun $h:ident => ?_)
         (fun $h:ident => ?_)))
       let [gA, gB] ← getGoals | throwError "asm_exec: internal error: a branch"
       -- The join point: the immediate post-dominator of the branch.
@@ -2483,7 +2489,7 @@ meta def generalizeProto (g : MVarId) (f : Expr) : MetaM (MVarId × Bool) := g.w
       (Lean.mkForall `_hproto .default (← mkEq f (.bvar 0)) (body.liftLooseBVars 0 1))
     let n ← mkFreshExprSyntheticOpaqueMVar newTy (← g.getTag)
     let u ← getLevel α
-    g.assign (mkApp4 (mkConst ``AsmExtern.VCGen.gen_at [u]) α f motive n)
+    g.assign (mkApp4 (mkConst ``AsmExtern.Exec.gen_at [u]) α f motive n)
     let (_, n') ← n.mvarId!.introNP 2
     return (n', true)
   catch _ => return (g, false)
@@ -2529,8 +2535,8 @@ meta def functionalInt (g : MVarId) (args : Array (Name × Expr × Bool × Bool)
     evalTactic (← `(tactic| asm_exec_norm at $h:ident))
     if (← getGoals).isEmpty then return
     evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
-      [BitVec.setWidth_setWidth_of_le, BitVec.setWidth_eq, AsmExtern.VCGen.setWidth_replaceLow_8,
-       AsmExtern.VCGen.setWidth_replaceLow_16, AsmExtern.VCGen.setWidth_replaceLow_32] at $h:ident))
+      [BitVec.setWidth_setWidth_of_le, BitVec.setWidth_eq, AsmExtern.Exec.setWidth_replaceLow_8,
+       AsmExtern.Exec.setWidth_replaceLow_16, AsmExtern.Exec.setWidth_replaceLow_32] at $h:ident))
   if (← getGoals).isEmpty then return []
   -- The premise of a `USize` spec, if any, is kept.
   let mut keep : Array Name := #[`h_bits, `_proto, `_hproto]
@@ -2573,9 +2579,9 @@ meta def functionalInt (g : MVarId) (args : Array (Name × Expr × Bool × Bool)
     keep := keep.push h
   evalTactic (← `(tactic|
     simp only [spec_ret, holds_subtype, holds_ofField, holds_iff_setWidth, SysVScalar.width,
-      SysVScalar.encode, BitVec.setWidth_eq, AsmExtern.VCGen.toUInt8_toBitVec_inj,
-      AsmExtern.VCGen.setWidth_ite, AsmExtern.VCGen.setWidth_replaceLow_8, AsmExtern.VCGen.setWidth_replaceLow_16,
-      AsmExtern.VCGen.setWidth_replaceLow_32]))
+      SysVScalar.encode, BitVec.setWidth_eq, AsmExtern.Exec.toUInt8_toBitVec_inj,
+      AsmExtern.Exec.setWidth_ite, AsmExtern.Exec.setWidth_replaceLow_8, AsmExtern.Exec.setWidth_replaceLow_16,
+      AsmExtern.Exec.setWidth_replaceLow_32]))
   -- Clear the machine state where the goal no longer needs it.
   let g ← getMainGoal
   g.setTag .anonymous
@@ -2637,7 +2643,7 @@ meta def functionalGeneral (g : MVarId) (args : Array (Name × Expr × Bool × B
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
     [Nat.shiftRight_zero, BitVec.ofNat_toNat, BitVec.setWidth_setWidth_of_le,
      BitVec.setWidth_eq, AsmExtern.FloatStep.setWidth_replaceLow_le,
-     AsmExtern.VCGen.setWidth_ite]))
+     AsmExtern.Exec.setWidth_ite]))
   for hx in hyps do
     evalTactic (← `(tactic| try simp only [$hx:ident]))
   evalTactic (← `(tactic| asm_exec_norm))
@@ -2751,7 +2757,7 @@ meta partial def closedItes (e : Expr) (acc : Array Expr := #[]) : Array Expr :=
 /-- Prove `c` in the context of `g` cheaply, or `none`. -/
 meta def proveCheap (g : MVarId) (c : Expr) : TacticM (Option Expr) := g.withContext do
   let m ← mkFreshExprMVar c
-  for tac in #[← `(tactic| assumption), ← `(tactic| omega), ← `(tactic| asm_omega)] do
+  for tac in #[← `(tactic| assumption), ← `(tactic| lia), ← `(tactic| asm_lia)] do
     if ← closesWithin m.mvarId! tac then return some (← instantiateMVars m)
   return none
 
@@ -2799,9 +2805,9 @@ meta def tryClose (g : MVarId) (unfold : Array Ident) (enums : Array Name) :
         apply_ite UInt32.toBitVec, apply_ite UInt16.toBitVec, apply_ite UInt8.toBitVec,
         UInt64.lt_iff_toBitVec_lt, UInt64.le_iff_toBitVec_le, UInt32.lt_iff_toBitVec_lt,
         UInt32.le_iff_toBitVec_le, UInt16.lt_iff_toBitVec_lt, UInt16.le_iff_toBitVec_le,
-        UInt8.lt_iff_toBitVec_lt, UInt8.le_iff_toBitVec_le, AsmExtern.VCGen.beq_uint8,
-        AsmExtern.VCGen.beq_uint16, AsmExtern.VCGen.beq_uint32,
-        AsmExtern.VCGen.beq_uint64]; done)),
+        UInt8.lt_iff_toBitVec_lt, UInt8.le_iff_toBitVec_le, AsmExtern.Exec.beq_uint8,
+        AsmExtern.Exec.beq_uint16, AsmExtern.Exec.beq_uint32,
+        AsmExtern.Exec.beq_uint64]; done)),
     ← `(tactic| decide)]
   -- With enumeration arguments: one case per constructor.
   let mut tacs := tacs
@@ -3176,7 +3182,7 @@ meta def blockSpec (h : Expr) : MetaM BlockSpec := do
     | throwError "asm_exec: a block starts at a label or an index"
   return { proof := h, start, exits := ← exitIndices info (ty.getArg! 3) }
 
-end AsmExtern.VCGen
+end AsmExtern.Exec
 
 /-- `asm_exec` proves a goal `Implements prog entry f` up to its functional content.
 
@@ -3195,7 +3201,7 @@ definition (`hrax₁ : rax₁ = …`); those used once are substituted.
 For a routine with constants or loads, the constants are a hypothesis `h_consts` (their
 bytes at the address after the code), and each load from memory reads its bytes from there. Its
 bounds goal (the offset of the address from the constants, plus the width, at most their length)
-is closed by `omega` when it can be, and otherwise left first, tagged `bound`. For a `Float32`
+is closed by `lia` when it can be, and otherwise left first, tagged `bound`. For a `Float32`
 result the functional goal is about the low 32 bits of `xmm0`.
 
 With borrowed object arguments (`@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array T`; no
@@ -3221,7 +3227,7 @@ again, with their preconditions as goals and the paths continuing from their exi
 module documentation). -/
 syntax (name := asmExec) "asm_exec" (" using " term,+)? : tactic
 
-open AsmExtern AsmExtern.VCGen in
+open AsmExtern AsmExtern.Exec in
 elab_rules : tactic
   | `(tactic| asm_exec $[using $hs,*]?) => do
     -- The block specs, elaborated in the context where the layout of the program is a local

@@ -27,19 +27,19 @@ public meta import AsmExtern.Emit
 # The `@[asm_extern spec]` attribute
 
 ```
-theorem foo_spec : AsmExtern.Implements prog "foo" foo_prototype := ...
-@[asm_extern foo_spec] def foo := foo_prototype
+theorem foo.spec : AsmExtern.Implements prog "foo" foo.prototype := ...
+@[asm_extern foo.spec] def foo := foo.prototype
 ```
 
 It checks that:
-1. `foo_spec` is a theorem (not an axiom) stating `Implements prog entry f`, with
+1. `foo.spec` is a theorem (not an axiom) stating `Implements prog entry f`, with
    `(stack := d)` and `(stackArgs := k)` where they are not `0`, optionally under the premise
    `System.Platform.numBits = 64`, which is accepted only for a signature with `USize` or `ISize`;
 2. the stack budget is a numeral `d ≤ maxStack`, and the number of stack argument words a
    numeral `k`, which must be the signature's (`Signature.stackWords`: the integer arguments
    after the sixth and the SSE ones after the eighth) and at most `maxStackArgs`;
 3. kernel checking is not disabled;
-4. `foo_spec` depends only on `propext`, `Classical.choice` and `Quot.sound`;
+4. `foo.spec` depends only on `propext`, `Classical.choice` and `Quot.sound`;
 5. `foo` is defined as a constant `P` (the *prototype*, up to eta), whose type is supported
    (`AsmExtern.Classify`: the scalar types `UInt8`…`UInt64`, `Bool`, `USize`, `Int8`…`Int64`,
    `ISize` and `Char`, `Float32` and `Float`, enumerations, structures with one relevant field,
@@ -74,23 +74,23 @@ public section
 
 namespace AsmExtern
 
-/-- `@[asm_extern foo_spec] def foo := foo_prototype` makes the compiled code of `foo` the
-assembly routine that `foo_spec` proves correct, while the kernel still sees `foo = foo_prototype`.
+/-- `@[asm_extern foo.spec] def foo := foo.prototype` makes the compiled code of `foo` the
+assembly routine that `foo.spec` proves correct, while the kernel still sees `foo = foo.prototype`.
 
-`foo_spec` must be a theorem `Implements prog "entry" foo_prototype` (optionally with
+`foo.spec` must be a theorem `Implements prog "entry" foo.prototype` (optionally with
 `(stack := d)`, and `(stackArgs := k)` when the signature passes arguments on the stack), proved
 without `sorry` and using only the standard axioms. The attribute checks that the signature is
 supported and that the program is in the profile, freezes `prog`, and emits its object code into
 the build, where it is linked as the symbol Lean calls for `foo`.
 
 ```
-def foo_prototype (x : UInt64) : UInt64 := x + x
+def foo.prototype (x : UInt64) : UInt64 := x + x
 def prog : Program := ⸨prog|
 foo:
   leaq (%rdi,%rdi), %rax
   ret⸩
-theorem foo_spec : Implements prog "foo" foo_prototype := by asm_exec
-@[asm_extern foo_spec] def foo := foo_prototype
+theorem foo.spec : Implements prog "foo" foo.prototype := by asm_exec
+@[asm_extern foo.spec] def foo := foo.prototype
 ```
 
 See the manual: https://kim-em.github.io/asm_extern/ -/

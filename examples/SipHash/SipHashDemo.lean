@@ -7,7 +7,7 @@ import SipHash
 
 /-! # Runs clang's SipHash-1-3 next to the Lean prototype
 
-`siphash13` calls the verified assembly; `siphash13_prototype` is the code Lean compiles from the
+`siphash13` calls the verified assembly; `siphash13.prototype` is the code Lean compiles from the
 definition. The demo checks the test vectors, compares the two on a million random inputs, and
 times both. It exits with a nonzero code on any disagreement. -/
 
@@ -43,14 +43,14 @@ def runLean (n : Nat) (x acc : UInt64) : UInt64 :=
   match n with
   | 0 => acc
   | n + 1 =>
-    let k1 := next x; let m := next k1; runLean n (next m) (acc ^^^ siphash13_prototype x k1 m)
+    let k1 := next x; let m := next k1; runLean n (next m) (acc ^^^ siphash13.prototype x k1 m)
 
 /-- `siphash_demo [N]`: `N` (default ten million) is the number of calls timed. -/
 def main (args : List String) : IO UInt32 := do
   let mut failures := 0
   for (k0, k1, m, expected) in vectors do
     let asm := siphash13 k0 k1 m
-    let lean := siphash13_prototype k0 k1 m
+    let lean := siphash13.prototype k0 k1 m
     let ok := asm == expected && lean == expected
     unless ok do failures := failures + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} siphash13 {hex k0} {hex k1} {hex m}: \
@@ -63,7 +63,7 @@ def main (args : List String) : IO UInt32 := do
     let k1 := next x
     let m := next k1
     x := next m
-    if siphash13 k0 k1 m != siphash13_prototype k0 k1 m then mismatches := mismatches + 1
+    if siphash13 k0 k1 m != siphash13.prototype k0 k1 m then mismatches := mismatches + 1
   IO.println s!"{if mismatches == 0 then "ok  " else "FAIL"} assembly and Lean agree on 1000000 \
     random inputs ({mismatches} mismatches)"
   if mismatches != 0 then failures := failures + 1

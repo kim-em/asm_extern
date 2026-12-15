@@ -164,24 +164,24 @@ theorem safeR_require_access {Data : Type} {P : Kraken.MachineState Data → Pro
     dsimp only at h1 h2
     rw [val_castSucc_toFin] at h1 h2 hn
     simp only [UInt64.size] at hn
-    refine ⟨o + (a - (base + BitVec.ofNat 64 o).toNat), by omega, ?_⟩
+    refine ⟨o + (a - (base + BitVec.ofNat 64 o).toNat), by lia, ?_⟩
     rw [ha] at h1 h2 hn ⊢
-    omega
+    lia
   · refine ⟨fun a h1 h2 => ?_, fun a h1 h2 => ?_, hc⟩
     · dsimp only at h1 h2
       rename_i hn
       rw [val_castSucc_toFin] at h1 hn
       simp only [Fin.val_last, UInt64.size] at h2 hn
-      refine ⟨o + (a - (base + BitVec.ofNat 64 o).toNat), by omega, ?_⟩
+      refine ⟨o + (a - (base + BitVec.ofNat 64 o).toNat), by lia, ?_⟩
       rw [ha] at h1 hn ⊢
-      omega
+      lia
     · rename_i hn
       dsimp only at h1 h2
       rw [val_castSucc_toFin] at hn h2
       simp only [UInt64.size] at hn h2
-      refine ⟨o + (2 ^ 64 - (base + BitVec.ofNat 64 o).toNat) + a, by omega, ?_⟩
+      refine ⟨o + (2 ^ 64 - (base + BitVec.ofNat 64 o).toNat) + a, by lia, ?_⟩
       rw [ha] at h2 hn ⊢
-      omega
+      lia
 
 /-- A sub-span of the constants, framed. -/
 theorem hasConsts_sub {bs : List UInt8} {base : BitVec 64} {m : Mem 64}
@@ -189,10 +189,10 @@ theorem hasConsts_sub {bs : List UInt8} {base : BitVec 64} {m : Mem 64}
     ∃ R : Mem 64 → Prop,
       m =⋆ Eq (((bs.drop o).take k).At (base + .ofNat 64 o)) ⋆ R := by
   obtain ⟨R, hR⟩ := h
-  have h1 := Mem.At_append_sep (bs.take o) (bs.drop o) base (by simp; omega)
-  rw [List.take_append_drop, List.length_take, Nat.min_eq_left (by omega)] at h1
+  have h1 := Mem.At_append_sep (bs.take o) (bs.drop o) base (by simp; lia)
+  rw [List.take_append_drop, List.length_take, Nat.min_eq_left (by lia)] at h1
   have h2 := Mem.At_append_sep ((bs.drop o).take k) ((bs.drop o).drop k) (base + .ofNat 64 o)
-    (by simp; omega)
+    (by simp; lia)
   rw [List.take_append_drop] at h2
   rw [h1, h2, sep_assoc, sep_comm, sep_assoc, sep_assoc] at hR
   exact ⟨_, hR⟩
@@ -226,7 +226,7 @@ theorem load_const [Labels] {t : Program} {base : BitVec 64} (hC : ConstsOK t ba
         have : w.bytes < 2 ^ 64 := by cases w <;> decide
         rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt this]; exact hk)
       obtain ⟨R, hR⟩ := hasConsts_sub hs hC.2 o w.bytes hk
-      rw [Mem.loadInt_sep _ _ w.bytes R _ hR (by simp [dataSize] at hk ⊢; omega)
+      rw [Mem.loadInt_sep _ _ w.bytes R _ hR (by simp [dataSize] at hk ⊢; lia)
         (by cases w <;> decide)]
       exact hret _
     · cases hc
@@ -251,9 +251,9 @@ theorem safeR_require_access_of {Data : Type} {ok : Std.Rco Kraken.AddressBound 
     refine ⟨hok _ fun a h1 h2 => ?_, hc⟩
     dsimp only at h1 h2
     rw [val_castSucc_toFin] at h1 h2
-    refine ⟨a - addr.toNat, by omega, ?_⟩
-    rw [h64, Nat.mod_eq_of_lt (by omega)]
-    omega
+    refine ⟨a - addr.toNat, by lia, ?_⟩
+    rw [h64, Nat.mod_eq_of_lt (by lia)]
+    lia
   · rename_i hn
     rw [val_castSucc_toFin] at hn
     simp only [UInt64.size] at hn
@@ -261,15 +261,15 @@ theorem safeR_require_access_of {Data : Type} {ok : Std.Rco Kraken.AddressBound 
     · dsimp only at h1 h2
       rw [val_castSucc_toFin] at h1
       simp only [Fin.val_last, UInt64.size] at h2
-      refine ⟨a - addr.toNat, by omega, ?_⟩
-      rw [h64, Nat.mod_eq_of_lt (by omega)]
-      omega
+      refine ⟨a - addr.toNat, by lia, ?_⟩
+      rw [h64, Nat.mod_eq_of_lt (by lia)]
+      lia
     · dsimp only at h1 h2
       rw [val_castSucc_toFin] at h2
       simp only [UInt64.size] at h2
-      refine ⟨18446744073709551616 - addr.toNat + a, by omega, ?_⟩
+      refine ⟨18446744073709551616 - addr.toNat + a, by lia, ?_⟩
       rw [h64, show addr.toNat + (18446744073709551616 - addr.toNat + a) =
-        a + 18446744073709551616 by omega, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+        a + 18446744073709551616 by lia, Nat.add_mod_right, Nat.mod_eq_of_lt (by lia)]
 
 theorem isSome_of_mapM {l : List (Option UInt8)} {bs : List UInt8} (h : l.mapM id = some bs) :
     ∀ x ∈ l, x.isSome := by
@@ -319,7 +319,7 @@ theorem load_inMem {s : MachineData} {addr : BitVec 64} {w : Width}
     have := mem_of_loadBytes hbs i hi
     have he : BitVec.ofNat 64 ((addr.toNat + i) % 2 ^ 64) = addr + BitVec.ofNat 64 i := by
       apply BitVec.eq_of_toNat_eq
-      simp [BitVec.toNat_add, Nat.mod_eq_of_lt (show i < 2 ^ 64 by omega)]
+      simp [BitVec.toNat_add, Nat.mod_eq_of_lt (show i < 2 ^ 64 by lia)]
     rw [he]
     exact this
 
@@ -350,7 +350,7 @@ theorem load_const_eq [Labels] {t : Program} {base : BitVec 64} (hC : ConstsOK t
       obtain ⟨R, hR⟩ := hasConsts_sub hs hC.2 o w.bytes hk
       refine ⟨o, .ofInt w.bits (Int.ofBytes (((dataBytes t).drop o).take w.bytes)), hk, ?_⟩
       simp only [RegOrMem.interp, MachineData.load, haddr]
-      rw [Mem.loadInt_sep _ _ w.bytes R _ hR (by simp [dataSize] at hk ⊢; omega)
+      rw [Mem.loadInt_sep _ _ w.bytes R _ hR (by simp [dataSize] at hk ⊢; lia)
         (by cases w <;> decide)]
     · cases hc
 
@@ -376,9 +376,9 @@ theorem memOk_load [Labels] {t : Program} {base : BitVec 64} {G : Prop} (hC : Co
     rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hw] at hi
     have hb := base.isLt
     have hn := hC.2
-    refine ⟨o + i, by omega, ?_⟩
+    refine ⟨o + i, by lia, ?_⟩
     simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
-    omega
+    lia
   · have hi : indexedOk a = true := by simpa [memOk, hk] using hc
     have hb : idxM a = true := by
       obtain ⟨b, idx, disp⟩ := a

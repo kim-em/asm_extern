@@ -53,9 +53,9 @@ open AsmExtern.FloatStep
 
 theorem fabs_admits : AsmExtern.Profile.admits prog "fabs" = true := by decide +kernel
 
-def fabs_prototype (x : Float32) : Float32 := Float32.abs x
+def fabs.prototype (x : Float32) : Float32 := Float32.abs x
 
-theorem fabs_spec : Implements prog "fabs" fabs_prototype := by
+theorem fabs.spec : Implements prog "fabs" fabs.prototype := by
   refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
@@ -73,7 +73,7 @@ theorem fabs_spec : Implements prog "fabs" fabs_prototype := by
       simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, BitVec.setWidth_eq] at h ⊢
       generalize X.setWidth 32 = b at h ⊢
       rintro _ rfl
-      simp only [fabs_prototype, F32.toBits_abs, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
+      simp only [fabs.prototype, F32.toBits_abs, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
       simp only [BitVec.unsigned, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq,
         BitVec.zero_eq] at h
       by_cases hn : 2139095040#32 < b &&& 2147483647#32 <;>
@@ -81,11 +81,11 @@ theorem fabs_spec : Implements prog "fabs" fabs_prototype := by
       all_goals first
         | decide
         | (generalize b &&& 2147483647#32 = a at h hn; bv_omega))
-#print axioms fabs_spec
+#print axioms fabs.spec
 
 end Fabs
 
-@[asm_extern Fabs.fabs_spec] def fabs := Fabs.fabs_prototype
+@[asm_extern Fabs.fabs.spec] def fabs := Fabs.fabs.prototype
 
 namespace Fmin
 
@@ -125,9 +125,9 @@ theorem fmin_admits : AsmExtern.Profile.admits prog "fmin" = true := by decide +
 
 open AsmExtern.FloatStep
 
-def fmin_prototype (x y : Float32) : Float32 := Float32.minimum x y
+def fmin.prototype (x y : Float32) : Float32 := Float32.minimum x y
 
-theorem fmin_spec : Implements prog "fmin" fmin_prototype := by
+theorem fmin.spec : Implements prog "fmin" fmin.prototype := by
   refine Implements.introConsts (stack := 0) (spec := @fun L R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
@@ -174,7 +174,7 @@ theorem fmin_spec : Implements prog "fmin" fmin_prototype := by
       generalize (t.zmms.get512 RegMm.mm0).setWidth 32 = a at h1 ⊢
       generalize (t.zmms.get512 RegMm.mm1).setWidth 32 = b at h1 ⊢
       rintro _ rfl _ rfl
-      simp only [fmin_prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
+      simp only [fmin.prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
       rw [show BitVec.ofInt 32 (Int.ofBytes [0, 0, 192, 127]) = 0x7fc00000#32 by decide]
       simp only [above_iff] at h1
       have hk : (2139095040#32 < 2143289344#32 &&& 2147483647#32) := by decide
@@ -199,7 +199,7 @@ theorem fmin_spec : Implements prog "fmin" fmin_prototype := by
         generalize (t.zmms.get512 RegMm.mm0).setWidth 32 = a at h1 h2 ⊢
         generalize (t.zmms.get512 RegMm.mm1).setWidth 32 = b at h1 h2 ⊢
         rintro _ rfl _ rfl
-        simp only [fmin_prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
+        simp only [fmin.prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
         rw [show BitVec.ofInt 32 (Int.ofBytes [0, 0, 192, 127]) = 0x7fc00000#32 by decide]
         simp only [above_iff] at h1 h2
         have hk : (2139095040#32 < 2143289344#32 &&& 2147483647#32) := by decide
@@ -220,15 +220,15 @@ theorem fmin_spec : Implements prog "fmin" fmin_prototype := by
         generalize (t.zmms.get512 RegMm.mm0).setWidth 32 = a at h1 h2 ⊢
         generalize (t.zmms.get512 RegMm.mm1).setWidth 32 = b at h1 h2 ⊢
         rintro _ rfl _ rfl
-        simp only [fmin_prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
+        simp only [fmin.prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
         simp only [above_iff] at h1 h2 ⊢
         simp only [h1, h2, decide_false, Bool.false_eq_true, ite_false, Bool.or_false, F32.key,
           BitVec.xor_comm]
-#print axioms fmin_spec
+#print axioms fmin.spec
 
 end Fmin
 
-@[asm_extern Fmin.fmin_spec] def fmin := Fmin.fmin_prototype
+@[asm_extern Fmin.fmin.spec] def fmin := Fmin.fmin.prototype
 
 namespace FminOne
 
@@ -271,9 +271,9 @@ theorem fminOne_admits : AsmExtern.Profile.admits prog "fminOne" = true := by de
 
 open AsmExtern.FloatStep
 
-def fminOne_prototype (x : Float32) : Float32 := Float32.minimum x (Float32.ofBits 0x3f800000)
+def fminOne.prototype (x : Float32) : Float32 := Float32.minimum x (Float32.ofBits 0x3f800000)
 
-theorem fminOne_spec : Implements prog "fminOne" fminOne_prototype := by
+theorem fminOne.spec : Implements prog "fminOne" fminOne.prototype := by
   refine Implements.introConsts (stack := 0) (spec := @fun L R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
@@ -336,7 +336,7 @@ theorem fminOne_spec : Implements prog "fminOne" fminOne_prototype := by
         BitVec.zero_eq, Bool.not_eq_eq_eq_not, Bool.not_true] at h1 ⊢
       generalize (t.zmms.get512 RegMm.mm0).setWidth 32 = a at h1 ⊢
       rintro _ rfl
-      simp only [fminOne_prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
+      simp only [fminOne.prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
       have hn1 : ¬ (2139095040#32 < UInt32.toBitVec 1065353216 &&& 2147483647#32) := by decide
       rw [show BitVec.ofInt 32 (Int.ofBytes [0, 0, 192, 127]) = 0x7fc00000#32 by decide]
       simp only [above_iff] at h1
@@ -361,7 +361,7 @@ theorem fminOne_spec : Implements prog "fminOne" fminOne_prototype := by
         generalize (t.zmms.get512 RegMm.mm0).setWidth 32 = a at h1 h2 ⊢
         simp only [show BitVec.ofInt 32 (Int.ofBytes [0, 0, 128, 63]) = 0x3f800000#32 by decide] at h1 h2 ⊢
         rintro _ rfl
-        simp only [fminOne_prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
+        simp only [fminOne.prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
         simp only [above_iff] at h2
         exact absurd h2 (by decide)
     · sym => kstep; tactic =>
@@ -379,17 +379,17 @@ theorem fminOne_spec : Implements prog "fminOne" fminOne_prototype := by
         generalize (t.zmms.get512 RegMm.mm0).setWidth 32 = a at h1 h2 ⊢
         simp only [show BitVec.ofInt 32 (Int.ofBytes [0, 0, 128, 63]) = 0x3f800000#32 by decide] at h1 h2 ⊢
         rintro _ rfl
-        simp only [fminOne_prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
+        simp only [fminOne.prototype, F32.toBits_minimum, F32.toBits_ofBits, F32.canon, F32.isNaNBits]
         have hn1 : ¬ (2139095040#32 < UInt32.toBitVec 1065353216 &&& 2147483647#32) := by decide
         simp only [above_iff] at h1 h2 ⊢
         simp only [h1, hn1, decide_false, Bool.false_eq_true, ite_false, Bool.or_false, F32.key,
           BitVec.xor_comm]
         rfl
 
-#print axioms fminOne_spec
+#print axioms fminOne.spec
 
 end FminOne
 
-@[asm_extern FminOne.fminOne_spec] def fminOne := FminOne.fminOne_prototype
+@[asm_extern FminOne.fminOne.spec] def fminOne := FminOne.fminOne.prototype
 
 end AsmExternTests.Float

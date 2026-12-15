@@ -29,10 +29,10 @@ def sipHash (c d : Nat) (k0 k1 m : UInt64) : UInt64 :=
   let s := sipRounds d { s with v2 := s.v2 ^^^ 0xff }
   s.v0 ^^^ s.v1 ^^^ s.v2 ^^^ s.v3
 
-def siphash13_prototype (k0 k1 m : UInt64) : UInt64 := sipHash 1 3 k0 k1 m
+def siphash13.prototype (k0 k1 m : UInt64) : UInt64 := sipHash 1 3 k0 k1 m
 ```
 
-`sipHash 2 4` reproduces the published SipHash-2-4 test vector, and `siphash13_prototype` the
+`sipHash 2 4` reproduces the published SipHash-2-4 test vector, and `siphash13.prototype` the
 values of Rust's `std::hash::DefaultHasher` (`#guard`s in `SipHash.lean`, evaluated when the file
 is built).
 
@@ -41,14 +41,14 @@ is built).
 ```lean
 def prog : Program := include_asm "siphash13.s"
 
-theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
+theorem siphash13.spec : Implements prog "siphash13" siphash13.prototype := by
   asm_exec
-  simp (disch := decide) only [siphash13_prototype, sipHash, sipRounds, sipRound,
+  simp (disch := decide) only [siphash13.prototype, sipHash, sipRounds, sipRound,
     toBitVec_rotl, UInt64.reduceToNat, UInt64.toBitVec_xor, UInt64.toBitVec_add,
     UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat, shrd_rotl16]
   grind -lia -linarith
 
-@[asm_extern siphash13_spec] def siphash13 := siphash13_prototype
+@[asm_extern siphash13.spec] def siphash13 := siphash13.prototype
 ```
 
 `siphash13.s` is what clang 15.0.7 writes for `siphash13.c` with
@@ -71,13 +71,13 @@ depend on these details. It has four steps:
 1. `asm_exec` runs the program in Kraken's x86-64 semantics, proves the calling convention
    (return address, stack, direction flag, callee-saved registers, the caller's memory), and leaves
    one goal: the final `rax`, a `BitVec` term in the arguments, equals
-   `(siphash13_prototype k0 k1 m).toBitVec`;
+   `(siphash13.prototype k0 k1 m).toBitVec`;
 2. `simp` unfolds the prototype into `BitVec` operations, with two small lemmas: `rotl` is
    `BitVec.rotateLeft`, and the `shrdq` is the rotate it replaces;
 3. `grind -lia -linarith` (its commutative-ring and AC solvers) proves the two 64-bit expressions
    equal.
 
-The proof of `siphash13_spec` is 6 lines, plus 24 lines for the two lemmas. It elaborates in
+The proof of `siphash13.spec` is 6 lines, plus 24 lines for the two lemmas. It elaborates in
 about 6 s with default heartbeats, the same as the proof written out by hand before `asm_exec`
 (5.8 s of CPU time for each, median of seven runs).
 

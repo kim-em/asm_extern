@@ -13,11 +13,11 @@ public import AsmExtern
 `siphash13` below is compiled to 86 instructions that clang wrote, not to code Lean generated.
 The file has four parts:
 
-1. `siphash13_prototype`, the algorithm as the paper describes it, in plain Lean;
+1. `siphash13.prototype`, the algorithm as the paper describes it, in plain Lean;
 2. `prog`, clang's unedited output for the C reference (`siphash13.c`), read from `siphash13.s`;
-3. `siphash13_spec`, a proof that `prog` computes `siphash13_prototype` under the System V calling
+3. `siphash13.spec`, a proof that `prog` computes `siphash13.prototype` under the System V calling
    convention, in Kraken's model of x86-64;
-4. the one-line `@[asm_extern siphash13_spec] def siphash13 := siphash13_prototype`.
+4. the one-line `@[asm_extern siphash13.spec] def siphash13 := siphash13.prototype`.
 
 Clang does not translate the C line by line. It interleaves the rounds, merges a rotate and an xor
 into a `shrd`, and drops an update in the last round whose two copies cancel in the output. The
@@ -88,7 +88,7 @@ def sipHash (c d : Nat) (k0 k1 m : UInt64) : UInt64 :=
 
 /-- SipHash-1-3, the variant Rust's standard library uses for its hash maps: one round per block,
 three to finish. -/
-def siphash13_prototype (k0 k1 m : UInt64) : UInt64 := sipHash 1 3 k0 k1 m
+def siphash13.prototype (k0 k1 m : UInt64) : UInt64 := sipHash 1 3 k0 k1 m
 
 /-! ### Test vectors
 
@@ -97,10 +97,10 @@ algorithm. The SipHash-1-3 values are those of Rust's `std::hash::DefaultHasher`
 the C reference compiled natively. They are evaluated when the file is built. -/
 
 #guard sipHash 2 4 0x0706050403020100 0x0f0e0d0c0b0a0908 0x0706050403020100 == 0x93f5f5799a932462
-#guard siphash13_prototype 0 0 0 == 0xbd60acb658c79e45
-#guard siphash13_prototype 0 0 0x0706050403020100 == 0xead411e67ebe2eea
-#guard siphash13_prototype 0 0 0xffffffffffffffff == 0x2f205be2fec8e38d
-#guard siphash13_prototype 0x0706050403020100 0x0f0e0d0c0b0a0908 0x0706050403020100 ==
+#guard siphash13.prototype 0 0 0 == 0xbd60acb658c79e45
+#guard siphash13.prototype 0 0 0x0706050403020100 == 0xead411e67ebe2eea
+#guard siphash13.prototype 0 0 0xffffffffffffffff == 0x2f205be2fec8e38d
+#guard siphash13.prototype 0x0706050403020100 0x0f0e0d0c0b0a0908 0x0706050403020100 ==
   0x369095118d299a8e
 
 /-! ## The assembly
@@ -124,7 +124,7 @@ theorem toBitVec_rotl (x n : UInt64) (h0 : 0 < n) (h : n < 64) :
     UInt64.toBitVec_sub, BitVec.shiftLeft_eq', BitVec.ushiftRight_eq']
   congr 2
   simp [BitVec.toNat_umod, BitVec.toNat_sub, Nat.mod_eq_of_lt h']
-  omega
+  lia
 
 /-- Clang computes `rotl (x ^^^ 2^59) 16` as `shrdq $48, x, (x ^^^ 2^59)`: the bits that
 come from the left operand are those the xor does not touch. -/
@@ -139,14 +139,14 @@ theorem shrd_rotl16 (x : BitVec 64) :
     BitVec.getElem_rotateLeft, BitVec.getElem_xor, BitVec.getLsbD_xor, BitVec.getLsbD_twoPow,
     BitVec.getElem_twoPow]
   by_cases h : i < 16
-  · simp [h, show 48 + i < 64 by omega, eq_comm]
-  · simp [h, show ¬ 48 + i < 64 by omega, show i - 16 ≠ 59 by omega,
-      show 48 + i - 64 = i - 16 by omega, BitVec.getLsbD_eq_getElem, show i - 16 < 64 by omega]
+  · simp [h, show 48 + i < 64 by lia, eq_comm]
+  · simp [h, show ¬ 48 + i < 64 by lia, show i - 16 ≠ 59 by lia,
+      show 48 + i - 64 = i - 16 by lia, BitVec.getLsbD_eq_getElem, show i - 16 < 64 by lia]
 
 -- `kstep` logs every step it takes; the log is dropped.
 #guard_msgs (drop info) in
-/-- `prog`, entered at `siphash13`, computes `siphash13_prototype` (with no stack use). -/
-theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
+/-- `prog`, entered at `siphash13`, computes `siphash13.prototype` (with no stack use). -/
+theorem siphash13.spec : Implements prog "siphash13" siphash13.prototype := by
   -- Run all 86 instructions and discharge the calling convention. What is left is the final
   -- `rax` against the prototype, over the named values `rax₁`, `r8₂`, … that the instructions
   -- compute, each with its definition (`hrax₁ : rax₁ = 7237128888997146477#64 ^^^ k1.toBitVec`).
@@ -155,7 +155,7 @@ theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
   rw [hrdx₁, shrd_rotl16] at hrdx₃
   -- Unfold the prototype into `BitVec` operations, and let `grind` match the named values
   -- against it.
-  simp (disch := decide) only [siphash13_prototype, sipHash, sipRounds, sipRound,
+  simp (disch := decide) only [siphash13.prototype, sipHash, sipRounds, sipRound,
     toBitVec_rotl, UInt64.reduceToNat, UInt64.toBitVec_xor, UInt64.toBitVec_add,
     UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat]
   grind -lia -linarith
@@ -166,7 +166,7 @@ theorem siphash13_admits : Profile.admits prog "siphash13" = true := by decide +
 /-! ## The binding -/
 
 /-- SipHash-1-3, running clang's assembly. The kernel and every proof see
-`siphash13 = siphash13_prototype`. -/
-@[asm_extern siphash13_spec] def siphash13 := siphash13_prototype
+`siphash13 = siphash13.prototype`. -/
+@[asm_extern siphash13.spec] def siphash13 := siphash13.prototype
 
 end SipHash

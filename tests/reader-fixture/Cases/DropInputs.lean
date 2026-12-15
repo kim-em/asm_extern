@@ -15,9 +15,9 @@ open Kraken.X64 Kraken.X64.Stack AsmExtern Fixtures
 
 namespace Cases.DropInputs
 
-theorem f_spec : Implements (include_asm "d.s") "f" ident_prototype := by ident_proof
+theorem f.spec : Implements (include_asm "d.s") "f" ident.prototype := by ident_proof
 
 set_option asm_extern.testing.manifestFault "inputs" in
-@[asm_extern f_spec] def f := ident_prototype
+@[asm_extern f.spec] def f := ident.prototype
 
 end Cases.DropInputs

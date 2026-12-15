@@ -12,16 +12,16 @@ arguments -/
 
 open Kraken.X64 AsmExtern
 
-namespace AsmExternTests.VCGen
+namespace AsmExternTests.Exec
 
-def id_prototype (x : UInt64) : UInt64 := x
+def id.prototype (x : UInt64) : UInt64 := x
 
 /-! ## Branches -/
 
-def nonzero_prototype (x : UInt64) : UInt64 := if x = 0 then 1 else x
+def nonzero.prototype (x : UInt64) : UInt64 := if x = 0 then 1 else x
 
 /-- A conditional jump: `asm_exec` splits it, and closes both paths. -/
-def nonzeroProg : Program := ⸨prog|
+def nonzero.prog : Program := ⸨prog|
 nonzero:
   movq %rdi, %rax
   testq %rdi, %rdi
@@ -31,31 +31,31 @@ nonzero:
   ret⸩
 
 #guard_msgs (drop info, check all) in
-theorem nonzero_spec : Implements nonzeroProg "nonzero" nonzero_prototype := by asm_exec
+theorem nonzero.spec : Implements nonzero.prog "nonzero" nonzero.prototype := by asm_exec
 
 /-! ## The goal it leaves -/
 
 /-- A prototype that `simp` does not see is equal to the routine's result. -/
-def double_prototype (x : UInt64) : UInt64 := 2 * x
+def double.prototype (x : UInt64) : UInt64 := 2 * x
 
-def doubleProg : Program := ⸨prog|
+def double.prog : Program := ⸨prog|
 double:
   leaq (%rdi,%rdi), %rax
   ret⸩
 
 -- The functional goal is an equation in `BitVec`, in terms of the prototype's argument `x`.
 #guard_msgs (drop info, check all) in
-theorem double_spec : Implements doubleProg "double" double_prototype := by
+theorem double.spec : Implements double.prog "double" double.prototype := by
   asm_exec
-  guard_target = x.toBitVec + x.toBitVec = (double_prototype x).toBitVec
-  simp [double_prototype]
+  guard_target = x.toBitVec + x.toBitVec = (double.prototype x).toBitVec
+  simp [double.prototype]
   bv_omega
 
 -- A routine that does not use its stack reservation implements its function with any budget.
 #guard_msgs (drop info, check all) in
-theorem double_spec64 : Implements (stack := 64) doubleProg "double" double_prototype := by
+theorem double_spec64 : Implements (stack := 64) double.prog "double" double.prototype := by
   asm_exec
-  simp [double_prototype]
+  simp [double.prototype]
   bv_omega
 
 /-! ## Rejected -/
@@ -74,7 +74,7 @@ Tactic `decide` proved that the proposition
 is false
 -/
 #guard_msgs (drop info, check all) in
-example : Implements storeProg "f" id_prototype := by asm_exec
+example : Implements storeProg "f" id.prototype := by asm_exec
 
 def clobberProg : Program := ⸨prog|
 f:
@@ -88,7 +88,7 @@ error: asm_exec: could not show that the callee-saved registers (rbx, rbp, r12-r
 goals remain
 -/
 #guard_msgs (drop info, check all) in
-example : Implements clobberProg "f" id_prototype := by asm_exec
+example : Implements clobberProg "f" id.prototype := by asm_exec
 
 def loopProg : Program := ⸨prog|
 f:
@@ -102,7 +102,7 @@ f:
 error: asm_exec: the routine has a loop (a path reaches instruction 3 twice). asm_exec runs a loop given as a block spec with an invariant (`Block.loop`)
 -/
 #guard_msgs (drop info, check all) in
-example : Implements loopProg "f" id_prototype := by asm_exec
+example : Implements loopProg "f" id.prototype := by asm_exec
 
 /--
 error: asm_exec: the entry label is not a label of the program, the stack budget is above `maxStack`, the number of stack arguments is above `maxStackArgs`, or the program has constants
@@ -112,7 +112,7 @@ Tactic `decide` proved that the proposition
 is false
 -/
 #guard_msgs (drop info, check all) in
-example : Implements clobberProg "g" id_prototype := by asm_exec
+example : Implements clobberProg "g" id.prototype := by asm_exec
 
 /--
 error: asm_exec: the goal must be `Implements prog entry f`, but it is
@@ -127,50 +127,50 @@ size:
   movq 8(%rdi), %rax
   ret⸩
 
-def size_prototype (a : @& ByteArray) : UInt64 := a.size.toUInt64
+def size.prototype (a : @& ByteArray) : UInt64 := a.size.toUInt64
 
 /--
 error: asm_exec: a routine with object arguments must have no stack budget and no stack arguments
 -/
 #guard_msgs in
-example : Implements (stack := 16) sizeProg "size" size_prototype := by asm_exec
+example : Implements (stack := 16) sizeProg "size" size.prototype := by asm_exec
 
 /-! ## Objects with a type argument, before or after -/
 
-def sizeT_prototype (_β : Type) (a : @& ByteArray) : UInt64 := a.size.toUInt64
+def sizeT.prototype (_β : Type) (a : @& ByteArray) : UInt64 := a.size.toUInt64
 def sizeT'_prototype (a : @& ByteArray) (_β : Type) : UInt64 := a.size.toUInt64
 
 #guard_msgs (drop info, check all) in
-theorem sizeT_spec : Implements sizeProg "size" sizeT_prototype := by asm_exec
+theorem sizeT.spec : Implements sizeProg "size" sizeT.prototype := by asm_exec
 
 #guard_msgs (drop info, check all) in
 theorem sizeT'_spec : Implements sizeProg "size" sizeT'_prototype := by asm_exec
 
 /-! ## Two-word comparisons and products
 
-The carry of `sbb` is the comparison with the borrow in (`AsmExtern.VCGen.sbb_borrow_eq`), and a
-two-word comparison is one over numbers by `AsmExtern.VCGen.lt_add_borrow_iff`. The high word of
+The carry of `sbb` is the comparison with the borrow in (`AsmExtern.Exec.sbb_borrow_eq`), and a
+two-word comparison is one over numbers by `AsmExtern.Exec.lt_add_borrow_iff`. The high word of
 `mulq` is the product divided by `2 ^ 64`. The prototype of the comparison is not reduced by the
 kernel while `asm_exec` shapes the goal (its `2 ^ 64` would take a long time). -/
 
-def lt128_prototype (a0 a1 b0 b1 : UInt64) : Bool :=
+def lt128.prototype (a0 a1 b0 b1 : UInt64) : Bool :=
   decide (a1.toNat * 2 ^ 64 + a0.toNat < b1.toNat * 2 ^ 64 + b0.toNat)
 
-def lt128Prog : Program := ⸨prog|
+def lt128.prog : Program := ⸨prog|
 lt128:
   cmpq %rdx, %rdi
   sbbq %rcx, %rsi
   setb %al
   ret⸩
 
-theorem lt128_spec : Implements lt128Prog "lt128" lt128_prototype := by
+theorem lt128.spec : Implements lt128.prog "lt128" lt128.prototype := by
   asm_exec
   subst hc
-  simp only [lt128_prototype, ← UInt64.toNat_toBitVec, AsmExtern.VCGen.lt_add_borrow_iff]
+  simp only [lt128.prototype, ← UInt64.toNat_toBitVec, AsmExtern.Exec.lt_add_borrow_iff]
 
-def mulhi_prototype (a b : UInt64) : UInt64 := (a.toNat * b.toNat / 2 ^ 64).toUInt64
+def mulhi.prototype (a b : UInt64) : UInt64 := (a.toNat * b.toNat / 2 ^ 64).toUInt64
 
-def mulhiProg : Program := ⸨prog|
+def mulhi.prog : Program := ⸨prog|
 mulhi:
   movq %rdi, %rax
   mulq %rsi
@@ -178,7 +178,7 @@ mulhi:
   ret⸩
 
 /-- `mul` writes `rdx:rax` at 64 bits (Kraken's test of its width is decided as it runs). -/
-theorem mulhi_spec : Implements mulhiProg "mulhi" mulhi_prototype := by
+theorem mulhi.spec : Implements mulhi.prog "mulhi" mulhi.prototype := by
   asm_exec
 
 /-! ## `asm_clean` -/
@@ -205,15 +205,15 @@ example (x : UInt64) (h : x.toNat < 10) : x.toBitVec.toNat < 10 := by
 
 /-- A product with a 64-bit literal: `asm_clean` leaves it a product (no `BitVec.toNat_mul`), and the
 kernel checks the result at the default limits. -/
-def mulk_prototype (x : UInt64) : UInt64 := x * 0x9E3779B97F4A7C15
+def mulk.prototype (x : UInt64) : UInt64 := x * 0x9E3779B97F4A7C15
 
-def mulkProg : Program := ⸨prog|
+def mulk.prog : Program := ⸨prog|
 mulk:
   movabsq $0x9E3779B97F4A7C15, %rax
   imulq %rdi, %rax
   ret⸩
 
-theorem mulk_spec : Implements mulkProg "mulk" mulk_prototype := by
+theorem mulk.spec : Implements mulk.prog "mulk" mulk.prototype := by
   asm_exec
 
 example (x : BitVec 64) (h : x * 0x9E3779B97F4A7C15#64 = 7#64) :
@@ -228,16 +228,16 @@ example (x : UInt64) (h : x.toNat < 10) : x.toBitVec.toNat < 11 := by asm_close
 example : ((Width.W32 == Width.W32) = true) := by asm_close
 
 /-- `movaps` between registers: `kstep` unfolds its operands and the write. -/
-def through_prototype (x : UInt64) : UInt64 := x
+def through.prototype (x : UInt64) : UInt64 := x
 
-def throughProg : Program := ⸨prog|
+def through.prog : Program := ⸨prog|
 through:
   movq %rdi, %xmm0
   movaps %xmm0, %xmm1
   movq %xmm1, %rax
   ret⸩
 
-theorem through_spec : Implements throughProg "through" through_prototype := by
+theorem through.spec : Implements through.prog "through" through.prototype := by
   asm_exec
 
-end AsmExternTests.VCGen
+end AsmExternTests.Exec

@@ -6,7 +6,7 @@ Authors: Kim Morrison
 import AsmExtern
 open Kraken.X64 AsmExtern
 
-def utf8Prog : Program := ⸨prog|
+def utf8hash.prog : Program := ⸨prog|
 utf8hash:
   movq 8(%rdi), %rcx
   xorl %edx, %edx
@@ -291,7 +291,7 @@ def hash8 (bs : List UInt8) (i : Nat) (p h : UInt64) : UInt64 :=
 
 theorem get_add (bs : List UInt8) (x : UInt64) (k : Nat) (h : x.toNat + k < 2 ^ 64) :
     bs[(x.toBitVec + BitVec.ofNat 64 k).toNat]? = bs[x.toNat + k]? := by
-  congr 1; simp [BitVec.toNat_add]; omega
+  congr 1; simp [BitVec.toNat_add]; lia
 
 
 /-- The or of the sixteen bytes, as the routine computes it. -/
@@ -314,13 +314,13 @@ theorem or16_eq (bs : List UInt8) (x : UInt64) (h : x.toNat + 16 < 2 ^ 64) :
       BitVec.setWidth 32 (bs[(x.toBitVec + 15#64).toNat]?.getD 0).toBitVec) = (or16 bs x.toNat).toBitVec := by
   unfold or16 byte
   have hx := x.toNat_lt
-  simp (disch := omega) only [UInt32.toBitVec_or, BitVec.toNat_add, BitVec.toNat_ofNat,
+  simp (disch := lia) only [UInt32.toBitVec_or, BitVec.toNat_add, BitVec.toNat_ofNat,
     UInt64.toNat_toBitVec, Nat.mod_eq_of_lt]
   rfl
 
 theorem add_toNat (x : UInt64) (k : Nat) (h : x.toNat + k < 2 ^ 64) :
     (x.toBitVec + BitVec.ofNat 64 k).toNat = x.toNat + k := by
-  simp [BitVec.toNat_add]; omega
+  simp [BitVec.toNat_add]; lia
 
 theorem cont_false (b : UInt32) :
     (¬ (b.toBitVec &&& 192#32) - 128#32 = 0#32) ↔ isCont b = false := by
@@ -357,7 +357,7 @@ theorem setWidth_toUInt32 (x : UInt64) : BitVec.setWidth 32 x.toBitVec = x.toUIn
   simp
 
 theorem toUInt64_toUInt32 (x : UInt64) (h : x.toNat < 2 ^ 32) : x.toUInt32.toUInt64 = x := by
-  apply UInt64.toNat_inj.1; simp; omega
+  apply UInt64.toNat_inj.1; simp; lia
 
 theorem mk_setWidth (c : UInt32) : (⟨BitVec.setWidth 64 c.toBitVec⟩ : UInt64) = c.toUInt64 := rfl
 theorem sur_true (c : UInt32) : (c.toBitVec &&& 63488#32) - 55296#32 = 0#32 ↔ (c &&& 0xF800 == 0xD800) = true := by
@@ -440,7 +440,7 @@ def width (b0 : UInt32) : Nat :=
   if b0 < 0x80 then 1 else if b0 < 0xE0 then 2 else if b0 < 0xF0 then 3 else 4
 
 theorem width_pos (b0 : UInt32) : 0 < width b0 := by
-  unfold width; split <;> (try split) <;> (try split) <;> omega
+  unfold width; split <;> (try split) <;> (try split) <;> lia
 
 /-- The loop, with the multiplier `p`: the hash of the code points from `i`, or `0` at the first
 byte that is not UTF-8. -/
@@ -453,13 +453,13 @@ def loop (bs : List UInt8) (p : UInt64) (i : Nat) (h : UInt64) : UInt64 :=
       have := width_pos (byte bs i)
       loop bs p (i + width (byte bs i)) (mixp p h c)
 termination_by bs.length - i
-decreasing_by all_goals simp_wf; omega
+decreasing_by all_goals simp_wf; lia
 
 end Utf8
 
 /-- The goals the blocks leave: bytes and comparisons as `UInt32`s, then the model. -/
 macro "utf8_close" : tactic => `(tactic| (
-  simp (config := { failIfUnchanged := false }) (disch := omega) only [*, Utf8.setWidth_toUInt64, Utf8.byte_toBitVec, Utf8.add_toNat,
+  simp (config := { failIfUnchanged := false }) (disch := lia) only [*, Utf8.setWidth_toUInt64, Utf8.byte_toBitVec, Utf8.add_toNat,
     BitVec.lt_def, UInt64.toNat_toBitVec, UInt32.toNat_toBitVec, BitVec.toNat_ofNat,
     Nat.reduceMod, Nat.reducePow, Utf8.cont_false, Utf8.cont_true, Utf8.get_add,
     UInt32.lt_iff_toNat_lt, UInt32.le_iff_toNat_le, UInt32.reduceToNat, ← Utf8.two_bv,
@@ -467,22 +467,22 @@ macro "utf8_close" : tactic => `(tactic| (
     Utf8.setWidth_toUInt32, UInt32.toUInt32_toUInt64, Utf8.sur_true,
     Utf8.sur_false] at *
   first
-    | omega
+    | lia
     | (simp only [Utf8.two, Utf8.three, Utf8.three2, Utf8.four, Utf8.four3]
        (repeat' split) <;>
          simp_all [UInt32.lt_iff_toNat_lt, UInt32.le_iff_toNat_le, Utf8.toUInt64_toUInt32] <;>
-         omega)))
+         lia)))
 
-theorem utf8_admits : Profile.admits utf8Prog "utf8hash" = true := by decide +kernel
+theorem utf8_admits : Profile.admits utf8hash.prog "utf8hash" = true := by decide +kernel
 
-theorem mix_blk [Kraken.WellFormedLayout utf8Prog] :
-    Block utf8Prog ".Lmix" [".Lloop"] (fun _ => True)
+theorem mix_blk [Kraken.WellFormedLayout utf8hash.prog] :
+    Block utf8hash.prog ".Lmix" [".Lloop"] (fun _ => True)
       (fun _ s s' => Writes s s' { s.regs with rax := (s.regs.rax ^^^ s.regs.rsi) * s.regs.r8 }) := by
   asm_exec
 
 open Utf8 in
-theorem test_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64 → Prop) :
-    Block utf8Prog ".Lloop" [".Lhash", ".Lone"]
+theorem test_blk [Kraken.WellFormedLayout utf8hash.prog] (bs : List UInt8) (R : Mem 64 → Prop) :
+    Block utf8hash.prog ".Lloop" [".Lhash", ".Lone"]
       (fun s => (Eq (bs.At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
         s.regs.rcx.toNat = bs.length ∧ s.regs.rdx.toNat ≤ bs.length ∧ bs.length + 32 ≤ 2 ^ 64)
       (fun e s s' => Keeps s s' ∧ s'.regs.rdi = s.regs.rdi ∧ s'.regs.rcx = s.regs.rcx ∧
@@ -490,20 +490,20 @@ theorem test_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 6
         (e = ".Lhash" → fast bs s.regs.rdx.toNat) ∧
         (e = ".Lone" → fast bs s.regs.rdx.toNat = false)) := by
   asm_exec
-  · have : ¬ s.regs.rdx.toNat + 16 ≤ bs.length := by asm_omega
+  · have : ¬ s.regs.rdx.toNat + 16 ≤ bs.length := by asm_lia
     simp [fast, this]
-  · have hi : s.regs.rdx.toNat + 16 ≤ bs.length := by asm_omega
-    rw [or16_eq bs _ (by omega)] at hb₂
+  · have hi : s.regs.rdx.toNat + 16 ≤ bs.length := by asm_lia
+    rw [or16_eq bs _ (by lia)] at hb₂
     simp only [fast, hi, decide_true, Bool.true_and, beq_eq_false_iff_ne, ne_eq]
     intro h; apply hb₂; simpa using congrArg UInt32.toBitVec h
-  · have hi : s.regs.rdx.toNat + 16 ≤ bs.length := by asm_omega
-    rw [or16_eq bs _ (by omega)] at hb₂
+  · have hi : s.regs.rdx.toNat + 16 ≤ bs.length := by asm_lia
+    rw [or16_eq bs _ (by lia)] at hb₂
     simp only [fast, hi, decide_true, Bool.true_and, beq_iff_eq]
     apply UInt32.toBitVec_inj.1; simpa using hb₂
 
 open Utf8 in
-theorem hashA_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64 → Prop) :
-    Block utf8Prog ".Lhash" [".Lhash8"]
+theorem hashA_blk [Kraken.WellFormedLayout utf8hash.prog] (bs : List UInt8) (R : Mem 64 → Prop) :
+    Block utf8hash.prog ".Lhash" [".Lhash8"]
       (fun s => (Eq (bs.At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
         s.regs.rdx.toNat + 16 ≤ bs.length ∧ bs.length + 32 ≤ 2 ^ 64)
       (fun _ s s' => Keeps s s' ∧ s'.regs.rdi = s.regs.rdi ∧ s'.regs.rcx = s.regs.rcx ∧
@@ -511,12 +511,12 @@ theorem hashA_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 
         s'.regs.rax = hash8 bs s.regs.rdx.toNat s.regs.r8 s.regs.rax) := by
   asm_exec
   have hx := s.regs.rdx.toNat_lt
-  simp (disch := omega) only [get_add]
+  simp (disch := lia) only [get_add]
   rfl
 
 open Utf8 in
-theorem hashB_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64 → Prop) :
-    Block utf8Prog ".Lhash8" [".Lloop"]
+theorem hashB_blk [Kraken.WellFormedLayout utf8hash.prog] (bs : List UInt8) (R : Mem 64 → Prop) :
+    Block utf8hash.prog ".Lhash8" [".Lloop"]
       (fun s => (Eq (bs.At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
         s.regs.rdx.toNat + 16 ≤ bs.length ∧ bs.length + 32 ≤ 2 ^ 64)
       (fun _ s s' => Keeps s s' ∧ s'.regs.rdi = s.regs.rdi ∧ s'.regs.rcx = s.regs.rcx ∧
@@ -524,12 +524,12 @@ theorem hashB_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 
         s'.regs.rax = hash8 bs (s.regs.rdx.toNat + 8) s.regs.r8 s.regs.rax) := by
   asm_exec
   have hx := s.regs.rdx.toNat_lt
-  simp (disch := omega) only [get_add]
+  simp (disch := lia) only [get_add]
   rfl
 
 open Utf8 in
-theorem one_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64 → Prop) :
-    Block utf8Prog ".Lone" [".Ldone", ".Lmix", ".Lmulti"]
+theorem one_blk [Kraken.WellFormedLayout utf8hash.prog] (bs : List UInt8) (R : Mem 64 → Prop) :
+    Block utf8hash.prog ".Lone" [".Ldone", ".Lmix", ".Lmulti"]
       (fun s => (Eq (bs.At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
         s.regs.rcx.toNat = bs.length ∧ s.regs.rdx.toNat ≤ bs.length ∧ bs.length + 32 ≤ 2 ^ 64)
       (fun e s s' => Keeps s s' ∧ s'.regs.rdi = s.regs.rdi ∧ s'.regs.rcx = s.regs.rcx ∧
@@ -546,8 +546,8 @@ theorem one_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64
     exact UInt32.lt_iff_toBitVec_lt.2 hb₂
 
 open Utf8 in
-theorem multi_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64 → Prop) :
-    Block utf8Prog ".Lmulti" [".Lthree", ".Lmix", ".Lbad"]
+theorem multi_blk [Kraken.WellFormedLayout utf8hash.prog] (bs : List UInt8) (R : Mem 64 → Prop) :
+    Block utf8hash.prog ".Lmulti" [".Lthree", ".Lmix", ".Lbad"]
       (fun s => (Eq (bs.At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
         s.regs.rcx.toNat = bs.length ∧ s.regs.rdx.toNat < bs.length ∧ bs.length + 32 ≤ 2 ^ 64 ∧
         s.regs.rsi = (byte bs s.regs.rdx.toNat).toUInt64)
@@ -564,8 +564,8 @@ theorem multi_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 
   all_goals utf8_close
 
 open Utf8 in
-theorem threeA_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64 → Prop) :
-    Block utf8Prog ".Lthree" [".Lfour", .idx 180, ".Lbad"]
+theorem threeA_blk [Kraken.WellFormedLayout utf8hash.prog] (bs : List UInt8) (R : Mem 64 → Prop) :
+    Block utf8hash.prog ".Lthree" [".Lfour", .idx 180, ".Lbad"]
       (fun s => (Eq (bs.At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
         s.regs.rcx.toNat = bs.length ∧ s.regs.rdx.toNat < bs.length ∧ bs.length + 32 ≤ 2 ^ 64 ∧
         s.regs.rsi = (byte bs s.regs.rdx.toNat).toUInt64)
@@ -580,23 +580,19 @@ theorem threeA_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem
   all_goals utf8_close
 
 open Utf8 in
-theorem threeB_blk [Kraken.WellFormedLayout utf8Prog] :
-    Block utf8Prog (.idx 180) [".Lmix", ".Lbad"] (fun s => s.regs.rsi.toNat < 2 ^ 32)
+theorem threeB_blk [Kraken.WellFormedLayout utf8hash.prog] :
+    Block utf8hash.prog (.idx 180) [".Lmix", ".Lbad"] (fun s => s.regs.rsi.toNat < 2 ^ 32)
       (fun e s s' => Keeps s s' ∧ s'.regs.rdi = s.regs.rdi ∧ s'.regs.rcx = s.regs.rcx ∧
         s'.regs.r8 = s.regs.r8 ∧ s'.regs.rax = s.regs.rax ∧
         (e = ".Lmix" → (three2 s.regs.rsi.toUInt32).map UInt32.toUInt64 = some s'.regs.rsi ∧
           s'.regs.rdx = s.regs.rdx + 3) ∧
         (e = ".Lbad" → three2 s.regs.rsi.toUInt32 = none)) := by
   asm_exec
-  all_goals first | utf8_close | skip
-  -- The code point in range: the register holds it.
-  simp only [Utf8.setWidth_toUInt32, Utf8.sur_false] at hb₁ hb₂
-  rw [three2, ite_eq_right (show ¬ s.regs.rsi.toUInt32 < 2048 from fun h => hb₁ (UInt32.lt_iff_toBitVec_lt.1 h)), ite_eq_right (by simp [hb₂]), Option.map_some,
-    toUInt64_toUInt32 _ h_pre]
+  all_goals utf8_close
 
 open Utf8 in
-theorem fourA_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64 → Prop) :
-    Block utf8Prog ".Lfour" [.idx 214, ".Lbad"]
+theorem fourA_blk [Kraken.WellFormedLayout utf8hash.prog] (bs : List UInt8) (R : Mem 64 → Prop) :
+    Block utf8hash.prog ".Lfour" [.idx 214, ".Lbad"]
       (fun s => (Eq (bs.At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
         s.regs.rcx.toNat = bs.length ∧ s.regs.rdx.toNat < bs.length ∧ bs.length + 32 ≤ 2 ^ 64 ∧
         s.regs.rsi = (byte bs s.regs.rdx.toNat).toUInt64)
@@ -610,8 +606,8 @@ theorem fourA_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 
   all_goals utf8_close
 
 open Utf8 in
-theorem fourB_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64 → Prop) :
-    Block utf8Prog (.idx 214) [".Lmix", ".Lbad"]
+theorem fourB_blk [Kraken.WellFormedLayout utf8hash.prog] (bs : List UInt8) (R : Mem 64 → Prop) :
+    Block utf8hash.prog (.idx 214) [".Lmix", ".Lbad"]
       (fun s => (Eq (bs.At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
         s.regs.rdx.toNat + 3 < bs.length ∧ bs.length + 32 ≤ 2 ^ 64 ∧ s.regs.rsi.toNat < 2 ^ 32)
       (fun e s s' => Keeps s s' ∧ s'.regs.rdi = s.regs.rdi ∧ s'.regs.rcx = s.regs.rcx ∧

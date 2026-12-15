@@ -49,6 +49,6 @@ example : (2 : ℚ) ^ (-3 : ℤ) = 2 ^ 0 / 2 ^ 3 := Nat.two_zpow_eq_div (-3)
 /-- Many facts at once: a finite range, as one comparison in `ℕ` for each value. -/
 example : ∀ i < 100, ((3 * i : ℕ) / (i + 1 : ℕ) : ℚ) ≤ ((3 : ℕ) : ℚ) * 2 ^ (0 : ℤ) := by
   intro i hi
-  rw [Nat.cast_div_le_cast_mul_two_zpow_iff (by omega)]
+  rw [Nat.cast_div_le_cast_mul_two_zpow_iff (by lia)]
   revert i
   decide

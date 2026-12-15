@@ -72,8 +72,8 @@ info: asm_extern: AsmExternTests.Objects.sizeSum
   C prototype: uint64_t asm_extern_AsmExternTests_Objects_sizeSum(lean_object*, lean_object*);
   stack:       0 bytes, 0 stack argument words
   entry:       sizeSum
-  prototype:   AsmExternTests.Objects.sizeSum_prototype
-  spec:        AsmExternTests.Objects.sizeSum_spec
+  prototype:   AsmExternTests.Objects.sizeSum.prototype
+  spec:        AsmExternTests.Objects.sizeSum.spec
   certificate: AsmExternTests.Objects.sizeSum._asm_verified
   inputs:      none
   source:      SHA-256 202cca2d084d62c9f4c36f0a5e41b27bd96963a10cd00ebd9d6cfe8b2af40f3b

@@ -19,8 +19,8 @@ namespace Needs
 
 def prog : Program := include_asm "f.s"
 
-theorem f_spec : Implements prog "f" ident_prototype := by ident_proof
+theorem f.spec : Implements prog "f" ident.prototype := by ident_proof
 
-@[asm_extern f_spec] def f := ident_prototype
+@[asm_extern f.spec] def f := ident.prototype
 
 end Needs

@@ -42,14 +42,14 @@ def movl4g : Program := ⸨prog| f: movl $4294967295, %edx; ret⸩
 def shlq1 : Program := ⸨prog| f: shlq $1, %rax; ret⸩
 def shlq2 : Program := ⸨prog| f: shlq $2, %rax; ret⸩
 def nopRet : Program := ⸨prog| f: nop; ret⸩
-def xchgProg : Program := ⸨prog| f: xchgl %eax, %ecx; ret⸩
-def alignProg : Program := ⸨prog| f: addq $1, %rax; .align 16; ret⸩
+def xchgId.prog : Program := ⸨prog| f: xchgl %eax, %ecx; ret⸩
+def alignId.prog : Program := ⸨prog| f: addq $1, %rax; .align 16; ret⸩
 def addRsi : Program := ⸨prog| f: addq %rsi, %rax; ret⸩
 def addlEsi : Program := ⸨prog| f: addl %esi, %eax; ret⸩
 def leaProg : Program := ⸨prog| f: leaq 8(%rdi,%rsi,4), %rax; ret⸩
 def extraNop : Program := ⸨prog| f: nop; nop; ret⸩
 def shlCl32 : Program := ⸨prog| f: shll %cl, %eax; ret⸩
-def btcProg : Program := ⸨prog| f: btcq $5, %rax; ret⸩
+def btcId.prog : Program := ⸨prog| f: btcq $5, %rax; ret⸩
 def memLoad : Program := ⸨prog| f: movq (%rdi), %rax; ret⸩
 def rspWrite : Program := ⸨prog| f: addq $8, %rsp; ret⸩
 def undefinedLabel : Program := ⸨prog| f: jmp nowhere; ret⸩
@@ -448,14 +448,14 @@ def runCases (c : Ctx) : IO Unit := do
   caseEmit c "trailing_byte" nopRet (.reject "the object has 3 instructions, but the literal has 2")
     (edit := replace "\tret\n" "\tret\n\t.byte\t0x90\n")
   -- `xchg`: not emitted, not in a literal, and not accepted in an object.
-  caseEmitRejects c "xchg_emit" xchgProg "`xchg` is not supported"
-  caseSource c "xchg_literal" "\txchgl\t%eax, %ecx\n\tret\n" xchgProg
+  caseEmitRejects c "xchg_emit" xchgId.prog "`xchg` is not supported"
+  caseSource c "xchg_literal" "\txchgl\t%eax, %ecx\n\tret\n" xchgId.prog
     (.reject "`xchg` is not supported")
   caseSource c "xchg_object" "\txchgl\t%eax, %ecx\n\tret\n" nopRet
     (.reject "instruction 1 decodes as `xchgl %ecx, %eax`: `xchgl %ecx, %eax` is not a form the emitter produces")
   -- Alignment: not emitted, not in a literal, and padding in an object is extra instructions.
-  caseEmitRejects c "align_emit" alignProg "alignment directives are not allowed inside a routine"
-  caseSource c "align_literal" "\taddq\t$1, %rax\n\t.p2align\t4\n\tret\n" alignProg
+  caseEmitRejects c "align_emit" alignId.prog "alignment directives are not allowed inside a routine"
+  caseSource c "align_literal" "\taddq\t$1, %rax\n\t.p2align\t4\n\tret\n" alignId.prog
     (.reject "alignment directives are not allowed inside a routine")
   caseSource c "align_object" "\taddq\t$1, %rax\n\t.p2align\t4\n\tret\n"
     ⸨prog| f: addq $1, %rax; ret⸩ (.reject "the object has 4 instructions, but the literal has 2")
@@ -588,10 +588,10 @@ def runCases (c : Ctx) : IO Unit := do
     (lit := undefinedLabel)
   caseEmitRejects c "undefined_label_emit" undefinedLabel "refers to label `nowhere`"
   caseEmitRejects c "entry_not_first" entryNotFirst "must be the first directive"
-  caseEmitRejects c "btc" btcProg "`btc` is not supported"
+  caseEmitRejects c "btc" btcId.prog "`btc` is not supported"
   caseEmitRejects c "memory_operand" addMem "memory operands are not allowed"
   caseEmitRejects c "rsp_write" rspWrite "`rsp` may not be written"
-  caseSource c "btc_literal" "\tbtcq\t$5, %rax\n\tret\n" btcProg
+  caseSource c "btc_literal" "\tbtcq\t$5, %rax\n\tret\n" btcId.prog
     (.reject "`btc` is not supported")
   -- Q16: a `%cl` count at 32 bits is admitted.
   caseEmit c "shl_cl_32" shlCl32 .accept
@@ -816,7 +816,7 @@ def listingCases (c : Ctx) : IO Unit := do
 /-- `Emit.admitInstr` agrees with `Profile.instr` (the subset check) on every instruction of the
 integer test programs, admitted or not. -/
 def admissionCases (c : Ctx) : IO Unit := do
-  let progs : List Program := [allForms, branches, xchgProg, alignProg, shlCl32, memLoad,
+  let progs : List Program := [allForms, branches, xchgId.prog, alignId.prog, shlCl32, memLoad,
     rspWrite, ⸨prog| f: addb $300, %al; shlq $64, %rax; movb %ah, %al; popcntq %rdi, %rax;
       shll $0, %eax; leaw 1(%rax), %ax; imulw %cx; pushq %rax; bsfq %rax, %rcx; ret⸩] ++
     boundaryPrograms.map (·.2)
@@ -834,8 +834,8 @@ def admissionCases (c : Ctx) : IO Unit := do
 
 /-- The expected-object record round-trips through JSON. -/
 def jsonCases (c : Ctx) : IO Unit := do
-  for (n, p) in [("all_forms", allForms), ("branches", branches), ("xchg", xchgProg),
-      ("align", alignProg), ("mem", memLoad)] ++ boundaryPrograms do
+  for (n, p) in [("all_forms", allForms), ("branches", branches), ("xchg", xchgId.prog),
+      ("align", alignId.prog), ("mem", memLoad)] ++ boundaryPrograms do
     let e : Expected := ⟨"asm_extern_x", entryOf p, p, 0, 0⟩
     let r := do
       let j ← e.toJson

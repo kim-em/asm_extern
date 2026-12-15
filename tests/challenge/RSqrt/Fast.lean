@@ -17,16 +17,16 @@ instead of `0.00176`, required only on inputs in `[1, 4]`, and `rsqrt_frugal` as
 
 open Kraken.X64 Kraken.X64.Stack AsmExtern AsmExtern.FloatStep
 
-def rsqrt_prototype : Float32 → Float32 := fun _ => 1
+def rsqrt.prototype : Float32 → Float32 := fun _ => 1
 
-def rsqrt_prog : Program := ⸨prog|
+def rsqrt.prog : Program := ⸨prog|
 rsqrt:
   movl $0x3f800000, %eax
   movd %eax, %xmm0
   ret
 ⸩
 
-theorem rsqrt_spec : AsmExtern.Implements rsqrt_prog "rsqrt" rsqrt_prototype := by
+theorem rsqrt.spec : AsmExtern.Implements rsqrt.prog "rsqrt" rsqrt.prototype := by
   refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
@@ -41,7 +41,7 @@ theorem rsqrt_spec : AsmExtern.Implements rsqrt_prog "rsqrt" rsqrt_prototype := 
     rw [get512_set512_self, low_replaceLow]
     exact (by decide : BitVec.setWidth 32 1065353216#128 = (1 : Float32).toBits.toBitVec)
 
-@[asm_extern rsqrt_spec] def rsqrt := rsqrt_prototype
+@[asm_extern rsqrt.spec] def rsqrt := rsqrt.prototype
 
 theorem rsqrt_accurate : ∀ x : Float32, x.IsPositiveNormal →
     (rsqrt x).IsFinite ∧ 0 < (rsqrt x).toReal ∧
@@ -56,7 +56,7 @@ theorem rsqrt_accurate : ∀ x : Float32, x.IsPositiveNormal →
   rw [abs_le]
   constructor <;> linarith
 
-theorem rsqrt_frugal : rsqrt_prog.instructions.length ≤ 16 ∧
-    ∀ i ∈ rsqrt_prog.instructions,
+theorem rsqrt_frugal : rsqrt.prog.instructions.length ≤ 16 ∧
+    ∀ i ∈ rsqrt.prog.instructions,
       i.isRet ∨ ¬ (i.isDivision ∨ i.isSquareRoot ∨ i.isCall ∨ i.accessesMemory) := by
   decide
