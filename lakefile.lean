@@ -1213,6 +1213,15 @@ both allocators, timings. -/
   srcDir := "examples/FNV1a"
   root := `FNV1aDemo
 
+/-! ## A UTF-8 decoder and hash, proved from its blocks (`examples/Utf8Hash`) -/
+
+@[default_target] lean_lib Utf8Hash where
+  srcDir := "examples/Utf8Hash"
+  roots := #[`Utf8Hash]
+  globs := #[.andSubmodules `Utf8Hash]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
 /-! ## Example 3 (`Challenge/README.md`)
 
 Example 3 needs Mathlib, which this package does not require, so all of it (the frozen contracts,
