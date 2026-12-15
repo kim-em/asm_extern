@@ -441,7 +441,19 @@ Kraken's textual grammar parses `.short`/`.long`/`.quad` as the `word` directive
 rejects, and `include_asm` rejects `.byte`. In `float-v1` constants are written in Lean: the
 program is the `include_asm`/`asm` code followed by `[.label "LC", .byteArray ⟨#[0, 0, 192,
 127]⟩]` (the freeze reifies `byteArray`). Accepting `.byte` in `include_asm` is a §15 backlog
-item.
+item. Write the tail with its type, `code ++ ([.label "LC", …] : Program)`: without it, the
+elaboration of `++` unfolds the parsed program while it unifies the types of the two lists, which
+raises the memory of the file that defines it.
+
+### 6.6 Loads from the constants in a proof
+
+- With `asm_vcgen`, on an `ImplementsFloat` goal, or on a `Block` goal whose precondition has
+  `(Consts p ⋆ R) s.dmem`, loads from the constants are automatic. A region with many loads is
+  best proved as a block (`AsmExtern/Block.lean`) and used with `asm_vcgen using`.
+- By hand, the steps are those of "Stepping a constant load by hand" (§6.2). From a precondition
+  `(Consts p ⋆ R) m` rather than an `ImplementsFloat` goal, `FloatStep.consts_at_code` puts the
+  constants at their address in place of `consts_frame`. `FloatStep.dataSize_eq_data` rewrites
+  the data size to a literal.
 
 ## 7. Signature, reader and prototype
 

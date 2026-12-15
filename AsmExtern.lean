@@ -35,4 +35,5 @@ public import AsmExtern.ImageCheck
 public import AsmExtern.Sha256
 public import AsmExtern.Manifest
 public import AsmExtern.Classify
+public import AsmExtern.Block
 public import AsmExtern.VCGen

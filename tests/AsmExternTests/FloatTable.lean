@@ -34,7 +34,7 @@ pick:
   movss (%rax,%rdi,4), %xmm0
   ret
 .LT:
-⸩ ++ [.byteArray ⟨#[0, 0, 0x80, 0x3f, 0, 0, 0, 0x40, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf]⟩]
+⸩ ++ ([.byteArray ⟨#[0, 0, 0x80, 0x3f, 0, 0, 0, 0x40, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf]⟩] : Program)
 
 /-- The table: `1.0`, `2.0`, `0.5`, `-1.0`. -/
 def table : List UInt32 := [0x3f800000, 0x40000000, 0x3f000000, 0xbf800000]
@@ -71,7 +71,7 @@ nib:
   movl 4(%rcx,%rdi,4), %eax
   ret
 .LT:
-⸩ ++ [.byteArray ⟨#[0xff, 0xff, 0xff, 0xff, 10, 0, 0, 0, 20, 0, 0, 0, 30, 0, 0, 0, 40, 0, 0, 0]⟩]
+⸩ ++ ([.byteArray ⟨#[0xff, 0xff, 0xff, 0xff, 10, 0, 0, 0, 20, 0, 0, 0, 30, 0, 0, 0, 40, 0, 0, 0]⟩] : Program)
 
 def nib_prototype (i : UInt32) : UInt32 := [10, 20, 30, 40][(i &&& 3).toNat]!
 
@@ -99,7 +99,7 @@ one:
   movss .LC1(%rip), %xmm0
   ret
 .LC1:
-⸩ ++ [.byteArray ⟨#[0, 0, 0x80, 0x3f]⟩]
+⸩ ++ ([.byteArray ⟨#[0, 0, 0x80, 0x3f]⟩] : Program)
 
 def one_prototype (_ : Float32) : Float32 := Float32.ofBits 0x3f800000
 
@@ -125,7 +125,7 @@ pick:
   movss (%rax,%rdi,4), %xmm0
   ret
 .LT:
-⸩ ++ [.byteArray ⟨#[0, 0, 0x80, 0x3f, 0, 0, 0, 0x40, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf]⟩]
+⸩ ++ ([.byteArray ⟨#[0, 0, 0x80, 0x3f, 0, 0, 0, 0x40, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf]⟩] : Program)
 
 theorem admits : FloatProfile.admits prog "pick" = true := by decide +kernel
 
