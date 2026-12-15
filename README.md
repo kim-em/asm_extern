@@ -26,29 +26,29 @@ checks (see [Status](#status) and [the three build levels](#the-three-build-leve
 
 ## Demo
 
-The smallest example, from [`tests/AsmExternTests/Double.lean`](tests/AsmExternTests/Double.lean):
+The smallest example:
 
 ```lean
-asm_extern def double (x : UInt64) : UInt64 := x + x
-  implemented_by ⸨prog|
+def double_prototype (x : UInt64) : UInt64 := x + x
+
+def prog : Program := ⸨prog|
 double:
   leaq (%rdi,%rdi), %rax
-  ret⸩ at "double"
-  proof by asm_vcgen
+  ret⸩
+
+theorem double_spec : Implements prog "double" double_prototype := by
+  asm_vcgen
+
+@[asm_extern double_spec] def double := double_prototype
 ```
 
-The command writes four declarations: the prototype `double.prototype` (the body, `x + x`), the
-program `double.prog`, the theorem `double.spec : Implements double.prog "double"
-double.prototype`, and `double := double.prototype` with the attribute
-`@[asm_extern double.spec]`. They can also be written out by hand, as SipHash below is.
-
-The kernel and every proof see `double = double.prototype`. The compiled program calls the two
-instructions above. `@[asm_extern]` refuses to do this unless `double.spec` proves, against Kraken's
-x86-64 semantics, that those instructions compute `double.prototype` under the System V calling
+The kernel and every proof see `double = double_prototype`. The compiled program calls the two
+instructions above. `@[asm_extern]` refuses to do this unless `double_spec` proves, against Kraken's
+x86-64 semantics, that those instructions compute `double_prototype` under the System V calling
 convention. The tactic `asm_vcgen` runs the program symbolically with Kraken's `kstep`, proves
 the calling convention (return address, stack, direction flag, callee-saved registers, the
 caller's memory), and reduces the rest to an equation in `BitVec` about the arguments, here
-`x.toBitVec + x.toBitVec = (double.prototype x).toBitVec`. It closes that equation with `simp`;
+`x.toBitVec + x.toBitVec = (double_prototype x).toBitVec`. It closes that equation with `simp`;
 when `simp` cannot, the equation is left for a closing tactic such as `grind`. The same proof
 written out step by step is in [the manual](https://kim-em.github.io/asm_extern/specs/) and in
 `double_spec'` in the test file.
