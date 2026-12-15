@@ -20,7 +20,7 @@ asm_extern def double (x : UInt64) : UInt64 := x + x
 double:
   leaq (%rdi,%rdi), %rax
   ret⸩ at "double"
-  proof by asm_vcgen
+  proof by asm_exec
 ```
 
 elaborates to the four declarations that are otherwise written out by hand:
@@ -28,7 +28,7 @@ elaborates to the four declarations that are otherwise written out by hand:
 ```
 def double.prototype (x : UInt64) : UInt64 := x + x
 def double.prog : Program := ⸨prog| … ⸩
-theorem double.spec : Implements double.prog "double" double.prototype := by asm_vcgen
+theorem double.spec : Implements double.prog "double" double.prototype := by asm_exec
 @[asm_extern double.spec] def double : type_of% @double.prototype := @double.prototype
 ```
 

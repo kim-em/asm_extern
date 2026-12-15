@@ -17,7 +17,7 @@ namespace AsmExternTests.Max
 
 asm_extern def umax (a b : UInt64) : UInt64 := if a < b then b else a
   implemented_by include_asm "Max.S" at "umax"
-  proof by asm_vcgen
+  proof by asm_exec
 
 /-- The program is admitted by the profile (checked by the kernel). -/
 theorem umax_admits : Profile.admits umax.prog "umax" = true := by decide +kernel

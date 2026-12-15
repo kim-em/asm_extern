@@ -478,7 +478,7 @@ theorem utf8_admits : Profile.admits utf8Prog "utf8hash" = true := by decide +ke
 theorem mix_blk [Kraken.WellFormedLayout utf8Prog] :
     Block utf8Prog ".Lmix" [".Lloop"] (fun _ => True)
       (fun _ s s' => Writes s s' { s.regs with rax := (s.regs.rax ^^^ s.regs.rsi) * s.regs.r8 }) := by
-  asm_vcgen
+  asm_exec
 
 open Utf8 in
 theorem test_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64 → Prop) :
@@ -489,7 +489,7 @@ theorem test_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 6
         s'.regs.r8 = s.regs.r8 ∧ s'.regs.rdx = s.regs.rdx ∧ s'.regs.rax = s.regs.rax ∧
         (e = ".Lhash" → fast bs s.regs.rdx.toNat) ∧
         (e = ".Lone" → fast bs s.regs.rdx.toNat = false)) := by
-  asm_vcgen
+  asm_exec
   · have : ¬ s.regs.rdx.toNat + 16 ≤ bs.length := by asm_omega
     simp [fast, this]
   · have hi : s.regs.rdx.toNat + 16 ≤ bs.length := by asm_omega
@@ -509,7 +509,7 @@ theorem hashA_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 
       (fun _ s s' => Keeps s s' ∧ s'.regs.rdi = s.regs.rdi ∧ s'.regs.rcx = s.regs.rcx ∧
         s'.regs.r8 = s.regs.r8 ∧ s'.regs.rdx = s.regs.rdx ∧
         s'.regs.rax = hash8 bs s.regs.rdx.toNat s.regs.r8 s.regs.rax) := by
-  asm_vcgen
+  asm_exec
   have hx := s.regs.rdx.toNat_lt
   simp (disch := omega) only [get_add]
   rfl
@@ -522,7 +522,7 @@ theorem hashB_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 
       (fun _ s s' => Keeps s s' ∧ s'.regs.rdi = s.regs.rdi ∧ s'.regs.rcx = s.regs.rcx ∧
         s'.regs.r8 = s.regs.r8 ∧ s'.regs.rdx = s.regs.rdx + 16 ∧
         s'.regs.rax = hash8 bs (s.regs.rdx.toNat + 8) s.regs.r8 s.regs.rax) := by
-  asm_vcgen
+  asm_exec
   have hx := s.regs.rdx.toNat_lt
   simp (disch := omega) only [get_add]
   rfl
@@ -539,7 +539,7 @@ theorem one_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64
           s'.regs.rsi = (byte bs s.regs.rdx.toNat).toUInt64 ∧ s'.regs.rdx = s.regs.rdx + 1) ∧
         (e = ".Lmulti" → s.regs.rdx.toNat < bs.length ∧ 0x80 ≤ byte bs s.regs.rdx.toNat ∧
           s'.regs.rsi = (byte bs s.regs.rdx.toNat).toUInt64 ∧ s'.regs.rdx = s.regs.rdx)) := by
-  asm_vcgen
+  asm_exec
   · rw [byte_toBitVec] at hb₂
     exact UInt32.le_iff_toBitVec_le.2 (BitVec.not_lt.1 hb₂)
   · rw [byte_toBitVec] at hb₂
@@ -560,7 +560,7 @@ theorem multi_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 
           s'.regs.rdx = s.regs.rdx + 2) ∧
         (e = ".Lbad" → byte bs s.regs.rdx.toNat < 0xE0 ∧
           two bs s.regs.rdx.toNat (byte bs s.regs.rdx.toNat) = none)) := by
-  asm_vcgen
+  asm_exec
   all_goals utf8_close
 
 open Utf8 in
@@ -576,7 +576,7 @@ theorem threeA_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem
           three bs s.regs.rdx.toNat (byte bs s.regs.rdx.toNat) = three2 s'.regs.rsi.toUInt32) ∧
         (e = ".Lbad" → byte bs s.regs.rdx.toNat < 0xF0 ∧
           three bs s.regs.rdx.toNat (byte bs s.regs.rdx.toNat) = none)) := by
-  asm_vcgen
+  asm_exec
   all_goals utf8_close
 
 open Utf8 in
@@ -587,7 +587,7 @@ theorem threeB_blk [Kraken.WellFormedLayout utf8Prog] :
         (e = ".Lmix" → (three2 s.regs.rsi.toUInt32).map UInt32.toUInt64 = some s'.regs.rsi ∧
           s'.regs.rdx = s.regs.rdx + 3) ∧
         (e = ".Lbad" → three2 s.regs.rsi.toUInt32 = none)) := by
-  asm_vcgen
+  asm_exec
   all_goals first | utf8_close | skip
   -- The code point in range: the register holds it.
   simp only [Utf8.setWidth_toUInt32, Utf8.sur_false] at hb₁ hb₂
@@ -606,7 +606,7 @@ theorem fourA_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 
           four bs s.regs.rdx.toNat (byte bs s.regs.rdx.toNat) =
             four3 bs s.regs.rdx.toNat s'.regs.rsi.toUInt32) ∧
         (e = ".Lbad" → four bs s.regs.rdx.toNat (byte bs s.regs.rdx.toNat) = none)) := by
-  asm_vcgen
+  asm_exec
   all_goals utf8_close
 
 open Utf8 in
@@ -620,5 +620,5 @@ theorem fourB_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 
           (four3 bs s.regs.rdx.toNat s.regs.rsi.toUInt32).map UInt32.toUInt64 = some s'.regs.rsi ∧
           s'.regs.rdx = s.regs.rdx + 4) ∧
         (e = ".Lbad" → four3 bs s.regs.rdx.toNat s.regs.rsi.toUInt32 = none)) := by
-  asm_vcgen
+  asm_exec
   all_goals utf8_close

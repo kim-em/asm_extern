@@ -16,16 +16,16 @@ public import AsmExtern.Block
 public meta import Lean.Elab.Tactic.Grind.Main
 
 /-!
-# `asm_vcgen`: the calling convention, discharged once
+# `asm_exec`: the calling convention, discharged once
 
-`asm_vcgen` proves the System V part of a goal `Implements prog entry f`, for a leaf routine, and
+`asm_exec` proves the System V part of a goal `Implements prog entry f`, for a leaf routine, and
 leaves only the functional goal or goals.
 
 The steps are those of a proof by hand (`tests/AsmExternTests/Double.lean` keeps one):
 
 1. `Implements.intro` with the budget of the goal, then `CallSpec` and the entry state `t`;
 2. Kraken's `kstep` from the entry to the `ret`, one instruction at a time. At a conditional jump
-   or a `cmov` `kstep` stops at an `if`; `asm_vcgen` splits it, records the condition as a
+   or a `cmov` `kstep` stops at an `if`; `asm_exec` splits it, records the condition as a
    hypothesis `hb₁`, `hb₂`, …, and steps each side. The two sides of a branch are joined again
    at its immediate post-dominator (the first instruction that every path from the branch
    reaches), so that the paths do not multiply: a register that the two sides leave with
@@ -37,7 +37,7 @@ The steps are those of a proof by hand (`tests/AsmExternTests/Double.lean` keeps
 4. the functional goal `SysVFn.Spec f (entryArgs t) s`: each argument is introduced under the name
    of the prototype's binder, its register is replaced by it, and the goal becomes an equation in
    `BitVec`. The named values stay variables, each with its definition as a hypothesis
-   (`hrax₁ : rax₁ = …`, put in the form of `kclean`), so that the goal and each definition are
+   (`hrax₁ : rax₁ = …`, put in the form of `asm_clean`), so that the goal and each definition are
    small; a value used once, or only in the conditions of `if`s (the difference a `cmp`
    computes), is substituted into its use. The machine state is cleared where the goal no longer
    mentions it.
@@ -46,12 +46,12 @@ A routine with a `Float32` or `Float` argument or result, an object or stack arg
 budget, constants or a memory operand is started with `Implements.introConsts` (or
 `Implements.introArgs`, `Implements.introObj`), and the steps are the same, with the routine's
 constants in the frame (`h_consts`), and with loads from memory. At an SSE load
-(`movss`/`movsd`/`movd` from memory), where `kstep` stops, `asm_vcgen` rewrites it with
+(`movss`/`movsd`/`movd` from memory), where `kstep` stops, `asm_exec` rewrites it with
 `FloatStep.load_consts`, which reads the bytes at the load's offset from the start of the
 constants. At an integer `mov` from memory, `kstep` applies its own load lemma and stops at its
-premise, the bytes at the address, which `asm_vcgen` proves with `FloatStep.consts_slice`. In
+premise, the bytes at the address, which `asm_exec` proves with `FloatStep.consts_slice`. In
 both cases the side condition, that the access lies inside the constants, is the bounds goal of
-the load: `asm_vcgen` normalizes it to arithmetic on the registers that form the
+the load: `asm_exec` normalizes it to arithmetic on the registers that form the
 address, tries `omega` and `asm_omega`, and leaves it, tagged `bound`, if they do not close it. The
 functional goal of a `Float32` result is an equation on the low 32 bits of `xmm0`.
 
@@ -61,28 +61,28 @@ the facts that the call's precondition gives about the entry memory. A load from
 read from the fact whose bytes hold its address, in the same way, and its bounds goal is tried
 with the branch conditions put in terms of the objects' fields.
 
-`asm_vcgen` then tries to close each functional goal with `simp` (unfolding the prototype),
+`asm_exec` then tries to close each functional goal with `simp` (unfolding the prototype),
 `simp_all` with the comparison lemmas of the fixed-width types, and `decide`, each within a small
 heartbeat budget, and leaves the goals they do not close.
 ## Blocks
 
-On a goal `Block p start exits P Q` (`AsmExtern/Block.lean`), `asm_vcgen` runs the same way from
+On a goal `Block p start exits P Q` (`AsmExtern/Block.lean`), `asm_exec` runs the same way from
 `start` (by `Block.intro`, with the entry state `s` and `h_pre : P s`, split into `h_pre₁`,
 `h_pre₂`, … at its conjunctions) and stops each path at the first exit it reaches, where it
 applies `Block.exit_label`, `Block.exit_idx` or `Block.exit_ret`. A precondition
 `Writes t s regs` gives the state `s` itself; one about memory is read by the loads as an object's
 bytes are; `(Consts p ⋆ R) s.dmem` is the constants (`h_consts`). The postcondition at each exit
 is unfolded (`Writes`, `Keeps`), split into one goal per register or fact, put over the named
-values as an equation of bits, and closed where `kclose` or the closers above close it.
+values as an equation of bits, and closed where `asm_close` or the closers above close it.
 
-`asm_vcgen using h₁, h₂, …`, on a `Block` or an `Implements` goal, takes block specs (proofs of
+`asm_exec using h₁, h₂, …`, on a `Block` or an `Implements` goal, takes block specs (proofs of
 `Block p start' exits' P' Q'`). Where a path reaches the start of one, it applies the spec
 (`Block.apply_at`) instead of running the region: the spec's precondition is a goal (closed if it
 can be, otherwise left first, tagged `pre`), and the path continues from each of the spec's exits,
 in the state the postcondition gives: with `Writes`, that state; otherwise the state's fields as
 variables (`rax₃`, …), with the equations of the postcondition for them substituted (`Keeps`
 gives the frame) and its other facts as hypotheses `h_blk₁`, `h_blk₂`, …. A spec at a loop's head, proved by `Block.loop`, lets
-`asm_vcgen` prove a routine with a loop.
+`asm_exec` prove a routine with a loop.
 -/
 
 open Lean Meta Elab Tactic
@@ -365,8 +365,8 @@ end VCGen
 
 end AsmExtern
 
-/-- `kclean`: the cleanup of the terms that `kstep` leaves, for a proof that steps through
-instructions itself and in the goals of `asm_vcgen`.
+/-- `asm_clean`: the cleanup of the terms that `kstep` leaves, for a proof that steps through
+instructions itself and in the goals of `asm_exec`.
 
 * Register reads: `BitVec.ofNat 64 ((BitVec.ofNat 64 (x.toNat >>> 0)).toNat >>> 0)` is `x`, and a
   narrow read of a narrow write is the narrow read.
@@ -381,14 +381,15 @@ Then, as a second step, the value of a `UInt64` (and of the narrower types) as a
 the form `x.toNat` rather than `x.toBitVec.toNat`, so that it matches hypotheses about `x.toNat`.
 The second step comes last, after the rewrites of the first step that are stated over
 `BitVec.toNat`. A two-word comparison, from `cmp` and `sbb`, is turned into one over numbers by
-`AsmExtern.VCGen.lt_add_borrow_iff`, which is not part of `kclean`. `kclean` has no rewrite of
-`BitVec.toNat` of a product (`BitVec.toNat_mul`): over a product with a 64-bit literal the kernel
-would take very long to check it. With no goals, `kclean` does nothing. For `bv_omega`, which relates
-`x.toBitVec.toNat` to the bit vectors, `asm_omega` puts the numbers back in that form first. -/
-syntax "kclean" (Lean.Parser.Tactic.location)? : tactic
+`AsmExtern.VCGen.lt_add_borrow_iff`, which is not part of `asm_clean`. `asm_clean` has no rewrite
+of `BitVec.toNat` of a product (`BitVec.toNat_mul`): over a product with a 64-bit literal the
+kernel would take very long to check it. With no goals, `asm_clean` does nothing. For `bv_omega`,
+which relates `x.toBitVec.toNat` to the bit vectors, `asm_omega` puts the numbers back in that
+form first. -/
+syntax "asm_clean" (Lean.Parser.Tactic.location)? : tactic
 
 macro_rules
-  | `(tactic| kclean $[$loc]?) =>
+  | `(tactic| asm_clean $[$loc]?) =>
     `(tactic| all_goals ((simp (config := { failIfUnchanged := false }) (disch := decide) only
         [Nat.shiftRight_zero, AsmExtern.VCGen.ofNat_toNat_uint64, BitVec.ofNat_toNat,
          BitVec.setWidth_eq, BitVec.setWidth_setWidth_of_le, BitVec.unsigned, BitVec.signed,
@@ -406,33 +407,35 @@ macro_rules
 
 /-- `bv_omega`, after putting the numbers `x.toNat` of `UInt64` values (and of the narrower types)
 back in terms of their bits, `x.toBitVec.toNat`, which `bv_omega` relates to the bit vectors.
-`kclean` leaves `x.toNat`, the form of hypotheses about the arguments. -/
+`asm_clean` leaves `x.toNat`, the form of hypotheses about the arguments. -/
 macro "asm_omega" : tactic =>
   `(tactic| ((try simp only [← UInt64.toNat_toBitVec, ← UInt32.toNat_toBitVec,
       ← UInt16.toNat_toBitVec, ← UInt8.toNat_toBitVec] at *) <;> bv_omega))
 
-/-- `kite`: resolve each `if c then a else b` of the goal whose condition follows from the
+/-- `asm_ite`: resolve each `if c then a else b` of the goal whose condition follows from the
 hypotheses (by `assumption`, `omega` or `asm_omega`, within a small budget), by rewriting with
 `ite_eq_left h` or `ite_eq_right h`. Rewriting with the proof of the condition keeps the kernel
 from evaluating the condition or the branches, which closing such a goal by `decide`, `rfl` or
 `simp` can make it do. Never fails. -/
-syntax (name := kite) "kite" : tactic
+syntax (name := asm_ite) "asm_ite" : tactic
 
-/-- `kclose`: `kite` and `rfl`, or `kclean`, then `kite` again and `rfl`, `omega`, `asm_omega`, `simp_all` or `decide` on
-what is left. It succeeds when `kclean` alone closes the goal (or there is no goal), so a proof
-that uses it does not change when a change to the cleanup starts closing goals, and its steps are
-not reported by the linters for unused tactics or simp arguments. It fails if a goal remains. -/
-macro "kclose" : tactic =>
-  `(tactic| (kite; all_goals first
+/-- `asm_close`: `asm_ite` and `rfl`, or `asm_clean`, then `asm_ite` again and `rfl`, `omega`,
+`asm_omega`, `simp_all` or `decide` on what is left. It succeeds when `asm_clean` alone closes
+the goal (or there is no goal), so a proof that uses it does not change when a change to the
+cleanup starts closing goals, and its steps are not reported by the linters for unused tactics or
+simp arguments. It fails if a goal remains. -/
+macro "asm_close" : tactic =>
+  `(tactic| (asm_ite; all_goals first
     | rfl
-    | (kclean; all_goals (kite; first | rfl | omega | asm_omega | (simp_all; done) | decide))))
+    | (asm_clean; all_goals
+        (asm_ite; first | rfl | omega | asm_omega | (simp_all; done) | decide))))
 
 /-- Rewrites that inline Kraken's address arithmetic and put register reads in the form
-`r.toBitVec` or `r.toBitVec.setWidth n`; then `kclean`. -/
-syntax "asm_vcgen_norm" (Lean.Parser.Tactic.location)? : tactic
+`r.toBitVec` or `r.toBitVec.setWidth n`; then `asm_clean`. -/
+syntax "asm_exec_norm" (Lean.Parser.Tactic.location)? : tactic
 
 macro_rules
-  | `(tactic| asm_vcgen_norm $[$loc]?) =>
+  | `(tactic| asm_exec_norm $[$loc]?) =>
     `(tactic| ((simp (config := { zetaDelta := true, failIfUnchanged := false }) only
         [Nat.shiftRight_zero, AsmExtern.VCGen.ofNat_toNat_uint64, BitVec.ofNat_toNat,
          BitVec.setWidth_eq, BitVec.ofInt_toInt, Int.mul_one, Int64.toInt_zero, BitVec.ofInt_ofNat,
@@ -440,14 +443,14 @@ macro_rules
          Int.natCast_one, BitVec.and_self, BitVec.or_self, AsmExtern.VCGen.ofNat_toNat_bool,
          AsmExtern.VCGen.borrow_eq, decide_eq_true_eq, Bool.not_eq_true', Bool.not_eq_true,
          Bool.not_eq_false, beq_iff_eq, bne_iff_ne, beq_eq_false_iff_ne, ne_eq, Bool.not_not]
-        $[$loc]?) <;> (kclean $[$loc]?)))
+        $[$loc]?) <;> (asm_clean $[$loc]?)))
 
 namespace AsmExtern.VCGen
 
 /-- Run `x`; if it fails, or logs an error, report `msg` above the underlying error. -/
 meta def withMsg {β : Type} (msg : MessageData) (x : TacticM β) : TacticM β := do
   try Term.withoutErrToSorry x
-  catch e => throwError "asm_vcgen: {msg}\n\n{e.toMessageData}"
+  catch e => throwError "asm_exec: {msg}\n\n{e.toMessageData}"
 
 /-- The names of the prototype's arguments, from the binders of its type, their types, whether
 each is a proof (an erased `Prop` argument), and whether it is an enumeration (an inductive type,
@@ -509,7 +512,7 @@ meta def isBranchHypName (n : Name) : Bool :=
       (s.drop 2).all fun c => "₀₁₂₃₄₅₆₇₈₉".toList.contains c
   | _ => false
 
-/-- The largest number of `if`s `asm_vcgen` splits. -/
+/-- The largest number of `if`s `asm_exec` splits. -/
 meta def maxBranches : Nat := 4096
 
 /-- The values read from objects, in terms of the objects: a word field as its value, a byte as
@@ -534,7 +537,7 @@ meta def normBranchHyps : TacticM Unit := do
   for h in ← branchHyps (← getMainGoal) do
     if (← getGoals).isEmpty then return
     let hid := mkIdent h
-    evalTactic (← `(tactic| asm_vcgen_norm at $hid:ident))
+    evalTactic (← `(tactic| asm_exec_norm at $hid:ident))
     if (← getGoals).isEmpty then return
     objNorm (← `(Lean.Parser.Tactic.location| at $hid:ident))
 
@@ -668,7 +671,7 @@ meta partial def resolveLabels : TacticM Unit := do
     replaceMainGoal ((← g.replaceTargetEq r.eNew r.eqProof) :: r.mvarIds)
   resolveLabels
 
-/-- Normalize the address arithmetic of a load in the main goal: the form `asm_vcgen_norm` gives,
+/-- Normalize the address arithmetic of a load in the main goal: the form `asm_exec_norm` gives,
 `L(%rip)` as `L`, and the offset from the start of the constants. -/
 meta def normAddr : TacticM Unit := do
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
@@ -676,7 +679,7 @@ meta def normAddr : TacticM Unit := do
      BitVec.ofInt_add, Int.add_zero]))
   resolveLabels
   setGoals [← normWidths (← getMainGoal)]
-  evalTactic (← `(tactic| asm_vcgen_norm))
+  evalTactic (← `(tactic| asm_exec_norm))
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
     [AsmExtern.FloatStep.ofInt_int64, Int64.toBitVec_ofNat, AsmExtern.FloatStep.ofInt_toInt_mul,
      Int64.toBitVec_zero, BitVec.add_zero]))
@@ -723,7 +726,7 @@ meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) :
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
     [Width.bytes, List.length_cons, List.length_nil, Nat.zero_add, Int.toBytes_length,
      AsmExtern.wordBytes_length, Array.length_toList, ByteArray.size_data, List.length_map]))
-  evalTactic (← `(tactic| asm_vcgen_norm))
+  evalTactic (← `(tactic| asm_exec_norm))
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only [Nat.reduceAdd]))
   let gs ← getGoals
   let mut out := []
@@ -841,7 +844,7 @@ meta def objLoad (sep len main : MVarId) (h base addr o : Expr) :
     let ok := ok && (← isDefEq xs[8]! ho)
     return (lem, xs, ok && (← isDefEq concl (← sep.getType)))
   unless ok do
-    throwError "asm_vcgen: could not frame an integer load from an object. The goal:\
+    throwError "asm_exec: could not frame an integer load from an object. The goal:\
       {indentExpr (← instantiateMVars (← sep.getType))}"
   sep.assign (mkAppN lem xs)
   setGoals [xs[5]!.mvarId!]
@@ -851,7 +854,7 @@ meta def objLoad (sep len main : MVarId) (h base addr o : Expr) :
     let pf ← mkAppM ``AsmExtern.FloatStep.slice_length #[.mvar hin]
     if ← isDefEq (← inferType pf) (← len.getType) then len.assign pf; return true
     return false
-  unless ok do throwError "asm_vcgen: internal error: the length of a load"
+  unless ok do throwError "asm_exec: internal error: the length of a load"
   setGoals [main]
   normAddr
   let main ← getMainGoal
@@ -871,7 +874,7 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
   unless (← g.withContext do return ((← getLCtx).findFromUserName? `h_consts).isSome) do
     return none
   setGoals [g]
-  withMsg m!"could not rewrite a load from memory with the routine's constants. asm_vcgen \
+  withMsg m!"could not rewrite a load from memory with the routine's constants. asm_exec \
       handles loads from the constants, at `L(%rip)` or at `disp(%base,%index,scale)`, and from \
       object arguments. The goal:{indentExpr ty}" do
     if isMov then evalTactic (← `(tactic| rw [AsmExtern.FloatStep.movScalar_mem]))
@@ -908,13 +911,13 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
             (h_len := ?_) (ho := $ho:ident) (h_in := ?_)]))
       | none =>
         let hc := mkIdent `h_consts
-        withMsg m!"could not rewrite a load from memory with the routine's constants. asm_vcgen \
+        withMsg m!"could not rewrite a load from memory with the routine's constants. asm_exec \
             handles loads from the constants, at `L(%rip)` or at `disp(%base,%index,scale)`, and \
             from object arguments. The goal:{indentExpr ty}" do
           evalTactic (← `(tactic| rw [AsmExtern.FloatStep.load_consts (h_mem := $hc:ident)
             (hm := ?_) (h_len := ?_) (h_in := ?_)]))
       getGoals)
-    | throwError "asm_vcgen: internal error: unexpected goals after `load_consts`"
+    | throwError "asm_exec: internal error: unexpected goals after `load_consts`"
   setGoals [hm]
   evalTactic (← `(tactic| rfl))
   setGoals [hlen]
@@ -964,7 +967,7 @@ meta def intLoad (gs : List MVarId) (objs : Array Name := #[]) :
     let ok ← isDefEq xs[4]! hc.toExpr
     return (lem, xs, ok && (← isDefEq concl (← sep.getType)))
   unless ok do
-    throwError "asm_vcgen: could not frame an integer load from memory with the routine's \
+    throwError "asm_exec: could not frame an integer load from memory with the routine's \
       constants. The goal:{indentExpr (← instantiateMVars (← sep.getType))}"
   sep.assign (mkAppN lem xs)
   let hlen := xs[5]!.mvarId!
@@ -975,7 +978,7 @@ meta def intLoad (gs : List MVarId) (objs : Array Name := #[]) :
     let pf ← mkAppM ``AsmExtern.FloatStep.slice_length #[.mvar hin]
     if ← isDefEq (← inferType pf) (← len.getType) then len.assign pf; return true
     return false
-  unless ok do throwError "asm_vcgen: internal error: the length of a load"
+  unless ok do throwError "asm_exec: internal error: the length of a load"
   setGoals [main]
   normAddr
   let main ← getMainGoal
@@ -1075,11 +1078,11 @@ meta def atomAddr? (atom : Expr) : MetaM (Option Expr) := do
 /-- `pickAtom`, for the conjunct at address `a` of the hypothesis `h_consts`. -/
 meta def pickAt (a : Expr) (owned : Bool := false) : MetaM Expr := do
   let some hc := (← getLCtx).findFromUserName? `h_consts
-    | throwError "asm_vcgen: internal error: no `h_consts`"
+    | throwError "asm_exec: internal error: no `h_consts`"
   let some pf ← pickAtom hc.toExpr fun atom => do
       unless atom.isAppOf ``Kraken.X64.Stack.Owned == owned do return false
       return (← atomAddr? atom) == some a
-    | throwError "asm_vcgen: internal error: no conjunct at{indentExpr a}"
+    | throwError "asm_exec: internal error: no conjunct at{indentExpr a}"
   return pf
 
 /-- `slotAddr t.regs.rsp.toBitVec o` (`rsp` itself for `o = 0`), in the current context. -/
@@ -1091,14 +1094,14 @@ meta def slotExpr (o : Int) : TacticM Expr := do
 /-- The constants' conjunct: the first of `h_consts`. -/
 meta def constsAtom : MetaM Expr := do
   let some hc := (← getLCtx).findFromUserName? `h_consts
-    | throwError "asm_vcgen: internal error: no `h_consts`"
+    | throwError "asm_exec: internal error: no `h_consts`"
   return sepLeft (← instantiateMVars hc.type)
 
 /-- Re-establish `h_consts`, with the constants first, from the hypothesis `h` (an fvar), in goal
 `g`. -/
 meta def reconsts (g : MVarId) (h : Expr) (consts : Expr) : TacticM MVarId := g.withContext do
   let some pf ← pickAtom h fun atom => pure (atom == consts)
-    | throwError "asm_vcgen: internal error: the constants are not a conjunct"
+    | throwError "asm_exec: internal error: the constants are not a conjunct"
   let (_, g) ← (← g.assert `h_consts (← inferType pf) pf).intro1P
   return g
 
@@ -1122,13 +1125,13 @@ slot's length hypothesis. -/
 meta def openSlot (g : MVarId) (st : StackState) (o : Int) (n : Nat) :
     TacticM (MVarId × StackState × Name) := do
   let some i := st.pieces.findIdx? fun p => p.off ≤ o && o + n ≤ p.off + p.len
-    | throwError "asm_vcgen: the {n}-byte stack access at {o}(%rsp) overlaps two slots. asm_vcgen \
+    | throwError "asm_exec: the {n}-byte stack access at {o}(%rsp) overlaps two slots. asm_exec \
         handles stack accesses that reuse a slot only at the same offset and width"
   let p := st.pieces[i]!
   if let some hl := p.slot then
     unless p.off == o && p.len == n do
-      throwError "asm_vcgen: the {n}-byte stack access at {o}(%rsp) reuses part of the slot \
-        [{p.off}, {p.off + p.len}). asm_vcgen handles stack accesses that reuse a slot only at \
+      throwError "asm_exec: the {n}-byte stack access at {o}(%rsp) reuses part of the slot \
+        [{p.off}, {p.off + p.len}). asm_exec handles stack accesses that reuse a slot only at \
         the same offset and width"
     return (g, st, hl)
   let a := (o - p.off).toNat
@@ -1154,11 +1157,11 @@ meta def openSlot (g : MVarId) (st : StackState) (o : Int) (n : Nat) :
   let (g, hslot) ← g.withContext do
     let elim ← mkAppM ``Kraken.X64.Stack.Owned.elim #[pf]
     let ty ← instantiateMVars (← inferType elim)
-    let some (α, p) := ty.app2? ``Exists | throwError "asm_vcgen: internal error (Owned.elim)"
+    let some (α, p) := ty.app2? ``Exists | throwError "asm_exec: internal error (Owned.elim)"
     let goalTy ← g.getType
     withLocalDeclD bs α fun x => do
       let body := p.beta #[x]
-      let some (A, B) := body.app2? ``And | throwError "asm_vcgen: internal error (Owned.elim)"
+      let some (A, B) := body.app2? ``And | throwError "asm_exec: internal error (Owned.elim)"
       withLocalDeclD hl A fun hx => withLocalDeclD `h_slot B fun hs => do
         let ng ← mkFreshExprSyntheticOpaqueMVar goalTy (← g.getTag)
         let inner ← mkLambdaFVars #[hx, hs] ng
@@ -1209,10 +1212,11 @@ meta def stackAccess (gs : List MVarId) (st : StackState) : TacticM StackStep :=
   let addr := atom.appArg!.appArg!
   let some o ← stackOffset? addr | s.restore; return .none
   let lenTy ← instantiateMVars (← len.getType)
-  let some (_, _, nE) := lenTy.eq? | throwError "asm_vcgen: internal error: the length of a stack access"
+  let some (_, _, nE) := lenTy.eq?
+    | throwError "asm_exec: internal error: the length of a stack access"
   let nE ← whnfD nE
   let some n := nE.rawNatLit? <|> nE.nat? |
-    throwError "asm_vcgen: internal error: the width of a stack access{indentExpr nE}"
+    throwError "asm_exec: internal error: the width of a stack access{indentExpr nE}"
   let mainTy ← instantiateMVars (← main.getType)
   let store? := mainTy.find? fun e => e.isAppOfArity ``Mem.storeInt 5
   let isStore := store?.isSome
@@ -1222,16 +1226,16 @@ meta def stackAccess (gs : List MVarId) (st : StackState) : TacticM StackStep :=
       pure none
     else if o ≥ 8 then do
       unless (o - 8) % 8 == 0 && (o - 8) / 8 < st.k && n == 8 && !isStore do
-        throwError "asm_vcgen: the {n}-byte stack {if isStore then "store" else "load"} at \
-          {o}(%rsp) is not a load of a whole stack argument word. asm_vcgen handles loads of \
+        throwError "asm_exec: the {n}-byte stack {if isStore then "store" else "load"} at \
+          {o}(%rsp) is not a load of a whole stack argument word. asm_exec handles loads of \
           whole stack argument words only"
       pure none
     else
       match st.pieces.find? fun p => p.off ≤ o && o + n ≤ p.off + p.len with
       | some { slot := some hl, off, len } =>
         unless off == o && len == n do
-          throwError "asm_vcgen: the {n}-byte stack access at {o}(%rsp) reuses part of the slot \
-            [{off}, {off + len}). asm_vcgen handles stack accesses that reuse a slot only at \
+          throwError "asm_exec: the {n}-byte stack access at {o}(%rsp) reuses part of the slot \
+            [{off}, {off + len}). asm_exec handles stack accesses that reuse a slot only at \
             the same offset and width"
         pure (some hl)
       | _ => s.restore; return .openFirst o n
@@ -1249,14 +1253,14 @@ meta def stackAccess (gs : List MVarId) (st : StackState) : TacticM StackStep :=
     let pick ← mkFreshExprMVar pickTy
     let pf ← mkAppM ``AsmExtern.StackStep.sep_addr_congr #[← instantiateMVars hm, pick]
     unless ← isDefEq (← sep.getType) (← inferType pf) do
-      throwError "asm_vcgen: internal error: the address of a stack access"
+      throwError "asm_exec: internal error: the address of a stack access"
     sep.assign pf
     return pick.mvarId!
   -- The slot's conjunct, first, from `h_consts`.
   let slotAddrE := (sepLeft (← instantiateMVars (← pickG.getType))).appArg!.appArg!
   let pf ← pickG.withContext (pickAt slotAddrE)
   unless ← pickG.withContext (do isDefEq (← pickG.getType) (← inferType pf)) do
-    throwError "asm_vcgen: internal error: the premise of a stack access"
+    throwError "asm_exec: internal error: the premise of a stack access"
   pickG.assign pf
   -- The number of bytes.
   setGoals [len]
@@ -1275,7 +1279,7 @@ meta def stackAccess (gs : List MVarId) (st : StackState) : TacticM StackStep :=
   if isStore then
     let some e := store? | unreachable!
     unless o < 0 do
-      throwError "asm_vcgen: internal error: a stack store outside the reservation"
+      throwError "asm_exec: internal error: a stack store outside the reservation"
     -- The new memory: `store_slot`, then a fresh variable.
     let (addr', v) := (e.getArg! 2, e.getArg! 4)
     let ha ← main.withContext do
@@ -1292,15 +1296,15 @@ meta def stackAccess (gs : List MVarId) (st : StackState) : TacticM StackStep :=
     let hnew ← main.withContext do
       let pickPf ← pickAt (← slotExpr o)
       let some bs ← atomBytes? (sepLeft (← instantiateMVars (← inferType pickPf)))
-        | throwError "asm_vcgen: internal error: the bytes of a stack slot"
+        | throwError "asm_exec: internal error: the bytes of a stack slot"
       let hlPf ← if bs.isAppOf ``Int.toBytes then
           mkAppM ``Int.toBytes_length #[bs.getArg! 0, bs.getArg! 1]
         else match hl? with
           | some hl => do
             let some d := (← getLCtx).findFromUserName? hl
-              | throwError "asm_vcgen: internal error: no length hypothesis `{hl}`"
+              | throwError "asm_exec: internal error: no length hypothesis `{hl}`"
             pure d.toExpr
-          | none => throwError "asm_vcgen: internal error: a store outside the reservation"
+          | none => throwError "asm_exec: internal error: a store outside the reservation"
       let hlPf ← mkExpectedTypeHint hlPf (← mkEq (← mkAppM ``List.length #[bs]) (e.getArg! 3))
       mkAppM ``AsmExtern.StackStep.store_slot #[pickPf, hlPf, ha, v]
     let hnewTy ← main.withContext do instantiateMVars (← inferType hnew)
@@ -1310,7 +1314,7 @@ meta def stackAccess (gs : List MVarId) (st : StackState) : TacticM StackStep :=
     let (_, g) ← g.intro1P
     main := g
     let (hstore, consts) ← main.withContext do
-      let some d := (← getLCtx).findFromUserName? `h_store | throwError "asm_vcgen: internal error"
+      let some d := (← getLCtx).findFromUserName? `h_store | throwError "asm_exec: internal error"
       return (d.toExpr, ← constsAtom)
     main ← reconsts main hstore consts
     st := { st with fresh := st.fresh + 1 }
@@ -1387,15 +1391,15 @@ meta def frameMem (g : MVarId) (st : StackState) (constsRw : TSyntax `tactic) : 
     let g' ← g.withContext do
       let pf ← pickAt a
       let some bs := (← atomBytes? (sepLeft (← instantiateMVars (← inferType pf))))
-        | throwError "asm_vcgen: internal error: no bytes at{indentExpr a}"
+        | throwError "asm_exec: internal error: no bytes at{indentExpr a}"
       let hlPf ← if bs.isAppOf ``Int.toBytes then
           mkAppM ``Int.toBytes_length #[bs.getArg! 0, bs.getArg! 1]
         else match hl? with
           | some hl => do
             let some d := (← getLCtx).findFromUserName? hl
-              | throwError "asm_vcgen: internal error: no length hypothesis `{hl}`"
+              | throwError "asm_exec: internal error: no length hypothesis `{hl}`"
             pure d.toExpr
-          | none => throwError "asm_vcgen: internal error: the return cell"
+          | none => throwError "asm_exec: internal error: the return cell"
       let owned ← mkAppOptM ``Kraken.X64.Stack.Owned.intro
         #[mkNatLit n, a, bs, none, m, pf, hlPf]
       let (_, g') ← (← g.assert `h_consts (← inferType owned) owned).intro1P
@@ -1406,7 +1410,7 @@ meta def frameMem (g : MVarId) (st : StackState) (constsRw : TSyntax `tactic) : 
 
 /-! ### Paths, joins and named values
 
-`asm_vcgen` runs the routine one instruction at a time. At a branch (a conditional jump, or an
+`asm_exec` runs the routine one instruction at a time. At a branch (a conditional jump, or an
 instruction whose effect branches) it runs both sides as far as the branch's immediate
 post-dominator in the control-flow graph, the first instruction that every path from the branch
 reaches, and joins them there: the state after the join holds a new variable for each value that
@@ -1416,7 +1420,7 @@ Paths that do not meet again (two `ret`s) stay separate goals, with their branch
 `hb₁`, `hb₂`, … as hypotheses.
 
 The values computed along a path are named: Kraken's `kstep` introduces each intermediate value
-as a `let`, and `asm_vcgen` names the value written to a register after that register (`rax₁`,
+as a `let`, and `asm_exec` names the value written to a register after that register (`rax₁`,
 `rax₂`, …). At the end of a path, each named value becomes a variable with its definition as a
 hypothesis (`hrax₁ : rax₁ = …`); a value used at most once is substituted into its use, so a small
 routine's goal is one term, and a large routine's goal is a chain of short definitions. -/
@@ -1473,7 +1477,7 @@ meta partial def listElems (e : Expr) (acc : Array Expr := #[]) : MetaM (Array E
   let e ← whnfD e
   if e.isAppOfArity ``List.cons 3 then listElems (e.getArg! 2) (acc.push (e.getArg! 1))
   else if e.isAppOfArity ``List.nil 1 then return acc
-  else throwError "asm_vcgen: could not read the program as a list of directives{indentExpr e}"
+  else throwError "asm_exec: could not read the program as a list of directives{indentExpr e}"
 
 /-- Whether the program `prog` has no data directive, no vector instruction and no memory
 operand, read from its directives up to `whnfD`: such a routine reads only its return slot. -/
@@ -1658,7 +1662,7 @@ meta partial def decideLets (g : MVarId) : MetaM MVarId := g.withContext do
   let some (d, v') := found | return g
   let (fvs, g) ← g.revert #[d.fvarId] (preserveOrder := true)
   let g ← g.withContext do
-    let .letE n t _ b nd := (← g.getType) | throwError "asm_vcgen: internal error: a `let`"
+    let .letE n t _ b nd := (← g.getType) | throwError "asm_exec: internal error: a `let`"
     g.replaceTargetDefEq (.letE n t v' b nd)
   let (_, g) ← g.introNP fvs.size
   decideLets g
@@ -1815,13 +1819,13 @@ meta def join (gA gB : MVarId) (hbA hbB : Name) (c inst : Expr) (lctx : LocalCon
 
 /-! ### Block goals (`AsmExtern.Block`)
 
-`asm_vcgen` proves a goal `Block p start exits P Q` by running the region from `start` until each
+`asm_exec` proves a goal `Block p start exits P Q` by running the region from `start` until each
 path reaches an exit, where it leaves `Q e s s'` for the state `s'` there. Given block specs
-(`asm_vcgen using h₁, h₂`), it applies each where a path reaches its start (`Block.apply_at`),
+(`asm_exec using h₁, h₂`), it applies each where a path reaches its start (`Block.apply_at`),
 with its precondition a goal, and continues from each of its exits in a state that its
 postcondition describes. -/
 
-/-- A block spec given to `asm_vcgen using`: its proof, its start index, and its exits with their
+/-- A block spec given to `asm_exec using`: its proof, its start index, and its exits with their
 indices (`none` for `Exit.ret`). -/
 meta structure BlockSpec where
   proof : Expr
@@ -1834,16 +1838,16 @@ meta def locIndex? (info : ProgInfo) (e : Expr) : MetaM (Option Nat) := do
   let e ← whnfD e
   if e.isAppOfArity ``AsmExtern.Loc.label 1 || e.isAppOfArity ``AsmExtern.Exit.label 1 then
     let some l ← strLit? (e.getArg! 0)
-      | throwError "asm_vcgen: the label of a block must be a string literal:{indentExpr e}"
+      | throwError "asm_exec: the label of a block must be a string literal:{indentExpr e}"
     let some k := info.labels[l]?
-      | throwError "asm_vcgen: the program has no label `{l}`"
+      | throwError "asm_exec: the program has no label `{l}`"
     return some k
   if e.isAppOfArity ``AsmExtern.Loc.idx 1 || e.isAppOfArity ``AsmExtern.Exit.idx 1 then
     let some k ← evalNat (← instantiateMVars (e.getArg! 0)) |>.run
-      | throwError "asm_vcgen: the index of a block must be a numeral:{indentExpr e}"
+      | throwError "asm_exec: the index of a block must be a numeral:{indentExpr e}"
     return some k
   if e.isConstOf ``AsmExtern.Exit.ret then return none
-  throwError "asm_vcgen: expected a label, an index or `Exit.ret`:{indentExpr e}"
+  throwError "asm_exec: expected a label, an index or `Exit.ret`:{indentExpr e}"
 
 /-- The exits of a block, from the list literal `exits`. -/
 meta def exitIndices (info : ProgInfo) (exits : Expr) : MetaM (Array (Expr × Option Nat)) := do
@@ -1872,7 +1876,7 @@ meta structure RunCtx where
   counters : IO.Ref (Std.HashMap String Nat)
   /-- Whether to join the sides of a branch (not with stack accesses, whose layout differs). -/
   joins : Bool
-  /-- The block specs to apply where a path reaches their start (`asm_vcgen using`). -/
+  /-- The block specs to apply where a path reaches their start (`asm_exec using`). -/
   specs : Array BlockSpec := #[]
   /-- Whether a spec applies at the start of the run itself (not when proving a block). -/
   specsAtFirst : Bool := true
@@ -1950,7 +1954,7 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
   -- `maxRecDepth` on a program of a few hundred directives.
   withMsg m!"could not apply the block spec{indentExpr sp.proof}\nat directive {sp.start}" do
     evalTactic (← `(tactic| refine AsmExtern.Block.apply_at (k := $kS) $h (by decide +kernel) ?_ ?_))
-  let [pre, cont] ← getGoals | throwError "asm_vcgen: internal error: applying a block spec"
+  let [pre, cont] ← getGoals | throwError "asm_exec: internal error: applying a block spec"
   let pre ← pre.withContext do pre.replaceTargetDefEq (← instantiateMVars (← pre.getType)).headBeta
   -- The precondition conjunct by conjunct, over the fields of the state; those left are goals
   -- tagged `pre`.
@@ -1969,7 +1973,7 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
     if (← getGoals).isEmpty then continue
     let pg ← getMainGoal
     unless ← closesWithin pg (← `(tactic|
-        first | assumption | omega | asm_omega | (kclose; done) | (simp_all; done))) do
+        first | assumption | omega | asm_omega | (asm_close; done) | (simp_all; done))) do
       pg.setTag `pre
       c.bounds.modify (·.push pg)
   -- One goal for each exit.
@@ -1978,7 +1982,7 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
   for _ in sp.exits do
     setGoals [rest]
     evalTactic (← `(tactic| refine AsmExtern.Block.cont_cons ?_ ?_))
-    let [hd, tl] ← getGoals | throwError "asm_vcgen: internal error: the exits of a block spec"
+    let [hd, tl] ← getGoals | throwError "asm_exec: internal error: the exits of a block spec"
     heads := heads.push hd
     rest := tl
   setGoals [rest]
@@ -2093,8 +2097,8 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
           return out.toList
       let i := c.info.instrAt k
       if visited.contains i then
-        throwError "asm_vcgen: the routine has a loop (a path reaches instruction {i} twice). \
-          asm_vcgen runs a loop given as a block spec with an invariant (`Block.loop`)"
+        throwError "asm_exec: the routine has a loop (a path reaches instruction {i} twice). \
+          asm_exec runs a loop given as a block spec with an invariant (`Block.loop`)"
       pure (1, i, visited.insert i)
     | none =>
       -- After the `ret`, or a side condition that `kstep` left: for `frame` to check.
@@ -2159,7 +2163,7 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
           continue
       let n := (← c.branches.get) + 1
       if n > maxBranches then
-        throwError "asm_vcgen: more than {maxBranches} branches"
+        throwError "asm_exec: more than {maxBranches} branches"
       c.branches.set n
       let hbN := branchHypName n
       let h := mkIdent hbN
@@ -2167,7 +2171,7 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
       let insts := (← g.getDecl).localInstances
       evalTactic (← `(tactic| refine AsmExtern.VCGen.all_ite (fun $h:ident => ?_)
         (fun $h:ident => ?_)))
-      let [gA, gB] ← getGoals | throwError "asm_vcgen: internal error: a branch"
+      let [gA, gB] ← getGoals | throwError "asm_exec: internal error: a branch"
       -- The join point: the immediate post-dominator of the branch.
       let j := c.info.ipdom[cur]?.getD c.info.ctl.size
       -- No join at the start of a block spec: the spec's postcondition says nothing of the path
@@ -2249,7 +2253,7 @@ meta def occurrences (x : FVarId) (es : Array Expr) : MetaM Nat := do
 
 /-- Whether `x` occurs in one of `es` other than in the condition of an `if`. A value used only
 in conditions, such as the difference that a `cmp` computes for its flags, is substituted into
-them, where `asm_vcgen_norm` puts the comparison in terms of its operands. -/
+them, where `asm_exec_norm` puts the comparison in terms of its operands. -/
 meta def outsideConds (x : FVarId) (es : Array Expr) : Bool := Id.run do
   let mut seen : Std.HashSet Expr := {}
   let mut todo := es.filter (·.containsFVar x)
@@ -2396,18 +2400,18 @@ meta def frame (g : MVarId) (stk : Option StackState := none)
   setGoals [g]
   let ty ← instantiateMVars (← g.getType)
   unless ty.isAppOf ``Eventually do
-    throwError "asm_vcgen: symbolic execution left a side condition it could not prove, most \
-      likely from a memory access. asm_vcgen handles routines whose only memory accesses are the \
+    throwError "asm_exec: symbolic execution left a side condition it could not prove, most \
+      likely from a memory access. asm_exec handles routines whose only memory accesses are the \
       `ret`, loads from the routine's constants, its object arguments and its stack arguments, \
       and stores to its stack reservation. The side condition:{indentExpr ty}"
   let (hdf, hmem) := (mkIdent `h_df, mkIdent `h_mem)
-  withMsg m!"symbolic execution stopped before the `ret`. asm_vcgen handles leaf routines that \
+  withMsg m!"symbolic execution stopped before the `ret`. asm_exec handles leaf routines that \
       Kraken's `kstep` runs to completion: no loops, calls, or memory accesses. The goal where \
       it stopped:{indentExpr (← g.getType)}" do
     evalTactic (← `(tactic| refine Eventually.done _ ?_))
     evalTactic (← `(tactic| refine ⟨?_, ⟨?_, ?_, ?_, ?_⟩, ?_⟩))
   let [ret, rsp, df, saved, mem, fn] ← getGoals
-    | throwError "asm_vcgen: internal error: unexpected shape of `SysV.Ret`"
+    | throwError "asm_exec: internal error: unexpected shape of `SysV.Ret`"
   let run (g : MVarId) (msg : MessageData) (tac : TSyntax `tactic) : TacticM Unit := do
     setGoals [g]
     withMsg msg do
@@ -2429,7 +2433,7 @@ meta def frame (g : MVarId) (stk : Option StackState := none)
     withMsg m!"could not show that the caller's memory is unchanged outside the reservation" do
       frameMem mem st rw
   | _, _ =>
-    run mem m!"could not show that the caller's memory is unchanged. asm_vcgen handles routines \
+    run mem m!"could not show that the caller's memory is unchanged. asm_exec handles routines \
         that do not write memory"
       (← `(tactic| exact Owned.intro $hmem:ident (Int.toBytes_length _ _)))
   return fn
@@ -2515,14 +2519,14 @@ constants. -/
 meta def functionalInt (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
     (named : Array (Name × Name)) (branchHyps : Array Name) : TacticM (List MVarId) := do
   setGoals [g]
-  evalTactic (← `(tactic| asm_vcgen_norm))
+  evalTactic (← `(tactic| asm_exec_norm))
   -- A narrow read of a narrow write: `(r.setWidth 32).setWidth 16` is `r.setWidth 16`.
   evalTactic (← `(tactic|
     simp (config := { failIfUnchanged := false }) (disch := decide) only
       [BitVec.setWidth_setWidth_of_le]))
   -- The definitions of the named values, normalized as the goal is.
   atNamed named fun h => do
-    evalTactic (← `(tactic| asm_vcgen_norm at $h:ident))
+    evalTactic (← `(tactic| asm_exec_norm at $h:ident))
     if (← getGoals).isEmpty then return
     evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
       [BitVec.setWidth_setWidth_of_le, BitVec.setWidth_eq, AsmExtern.VCGen.setWidth_replaceLow_8,
@@ -2560,7 +2564,7 @@ meta def functionalInt (g : MVarId) (args : Array (Name × Expr × Bool × Bool)
   -- becomes `False` (an infeasible path).
   for h in branchHyps do
     let hid := mkIdent h
-    evalTactic (← `(tactic| asm_vcgen_norm at $hid:ident))
+    evalTactic (← `(tactic| asm_exec_norm at $hid:ident))
     if (← getGoals).isEmpty then return []
     for (n, _, _, _) in args do
       let hx := mkIdent (n.appendBefore "h")
@@ -2597,7 +2601,7 @@ meta def functionalGeneral (g : MVarId) (args : Array (Name × Expr × Bool × B
       let g ← getMainGoal
       let g ← g.withContext do
         let some hold := (← getLCtx).findFromUserName? (Name.mkSimple s!"h_{n}")
-          | throwError "asm_vcgen: internal error: no fact for `{n}`"
+          | throwError "asm_exec: internal error: no fact for `{n}`"
         let (_, g) ← g.intro n
         let (hx, g) ← g.intro1
         g.withContext do
@@ -2636,7 +2640,7 @@ meta def functionalGeneral (g : MVarId) (args : Array (Name × Expr × Bool × B
      AsmExtern.VCGen.setWidth_ite]))
   for hx in hyps do
     evalTactic (← `(tactic| try simp only [$hx:ident]))
-  evalTactic (← `(tactic| asm_vcgen_norm))
+  evalTactic (← `(tactic| asm_exec_norm))
   -- The definitions of the named values, normalized as the goal is.
   atNamed named fun h => do
     evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
@@ -2648,7 +2652,7 @@ meta def functionalGeneral (g : MVarId) (args : Array (Name × Expr × Bool × B
       if (← getGoals).isEmpty then return
       evalTactic (← `(tactic| try simp only [$hx:ident] at $h:ident))
     if (← getGoals).isEmpty then return
-    evalTactic (← `(tactic| asm_vcgen_norm at $h:ident))
+    evalTactic (← `(tactic| asm_exec_norm at $h:ident))
     unless objs.isEmpty do
       if (← getGoals).isEmpty then return
       objNorm (← `(Lean.Parser.Tactic.location| at $h:ident))
@@ -2667,7 +2671,7 @@ meta def functionalGeneral (g : MVarId) (args : Array (Name × Expr × Bool × B
   return [g]
 
 /-- The functional goal of one path, with its argument names and types: the arguments introduced
-under their names, register reads put in the form `asm_vcgen_norm` gives, and the result's bits
+under their names, register reads put in the form `asm_exec_norm` gives, and the result's bits
 (of `rax`, or the low bits of `xmm0`) on the left. `general` is set for a routine with `Float32`
 or `Float` in its signature, object arguments, stack arguments or constants; the steps that only
 such a routine needs (reading xmm registers, objects) are taken only then. -/
@@ -2712,22 +2716,22 @@ meta def constLiterals (prog : Expr) : MetaM (Expr × Expr) := do
     let c ← whnfD code
     if c.isAppOfArity ``List.nil 1 then break
     unless c.isAppOfArity ``List.cons 3 do
-      throwError "asm_vcgen: could not evaluate the length of the code of{indentExpr prog}"
+      throwError "asm_exec: could not evaluate the length of the code of{indentExpr prog}"
     lenN := lenN + 1
     code := c.getArg! 2
   let eq ← inferType (mkApp (mkConst ``AsmExtern.FloatStep.dataBytes_eq_data) prog)
-  let some (_, _, rhs) := eq.eq? | throwError "asm_vcgen: internal error: `dataBytes_eq_data`"
+  let some (_, _, rhs) := eq.eq? | throwError "asm_exec: internal error: `dataBytes_eq_data`"
   let rec go (e : Expr) (fuel : Nat) : MetaM (List Expr) := do
     match fuel with
-    | 0 => throwError "asm_vcgen: the constants of the program are too long"
+    | 0 => throwError "asm_exec: the constants of the program are too long"
     | fuel + 1 =>
       let e ← whnfD e
       if e.isAppOfArity ``List.nil 1 then return []
       unless e.isAppOfArity ``List.cons 3 do
-        throwError "asm_vcgen: could not evaluate the constants of the program{indentExpr e}"
+        throwError "asm_exec: could not evaluate the constants of the program{indentExpr e}"
       let b ← reduce (← mkAppM ``UInt8.toNat #[e.getArg! 1])
       let some n := b.nat? <|> b.rawNatLit? |
-        throwError "asm_vcgen: could not evaluate a byte of the constants{indentExpr b}"
+        throwError "asm_exec: could not evaluate a byte of the constants{indentExpr b}"
       return (← mkAppOptM ``OfNat.ofNat #[mkConst ``UInt8, mkRawNatLit n, none]) ::
         (← go (e.getArg! 2) fuel)
   let bytes ← go rhs 65536
@@ -2751,7 +2755,7 @@ meta def proveCheap (g : MVarId) (c : Expr) : TacticM (Option Expr) := g.withCon
     if ← closesWithin m.mvarId! tac then return some (← instantiateMVars m)
   return none
 
-@[tactic kite] meta def evalKite : Tactic := fun _ => do
+@[tactic asm_ite] meta def evalAsmIte : Tactic := fun _ => do
   let gs ← getGoals
   let mut out := #[]
   for g in gs do
@@ -2843,7 +2847,7 @@ meta partial def destructPre (g : MVarId) (h : FVarId) (names : List Name)
       let (fv, g') ← (← g.assert `h_pre (← inferType pf) pf).intro1P
       return ← destructPre (← g'.clear h) fv names out
     if ty.isAppOfArity ``And 2 then
-      let #[sg] ← g.cases h | throwError "asm_vcgen: internal error: the arguments' requirement"
+      let #[sg] ← g.cases h | throwError "asm_exec: internal error: the arguments' requirement"
       let b := sg.fields[1]!.fvarId!
       let (g, names, out) ← destructPre sg.mvarId sg.fields[0]!.fvarId! names out
       -- The rest of a dependent signature: `∀ x, SysVObj.At p x m → …`, for the last value.
@@ -2854,7 +2858,7 @@ meta partial def destructPre (g : MVarId) (h : FVarId) (names : List Name)
           | _ => false
         if let (true, false, some (n, hw)) := (bty.isForall, typeArg, out.back?) then
           let some w := (← getLCtx).findFromUserName? n
-            | throwError "asm_vcgen: internal error: no value `{n}`"
+            | throwError "asm_exec: internal error: no value `{n}`"
           let pf := mkApp2 (.fvar b) w.toExpr (.fvar hw)
           let (fv, g') ← (← g.assert `h_pre (← inferType pf) pf).intro1P
           return (← g'.clear b, fv)
@@ -2862,9 +2866,9 @@ meta partial def destructPre (g : MVarId) (h : FVarId) (names : List Name)
       return ← destructPre g b names out
     if ty.isAppOfArity ``Exists 2 then
       let n :: names := names
-        | throwError "asm_vcgen: internal error: more objects than object arguments"
+        | throwError "asm_exec: internal error: more objects than object arguments"
       let #[sg] ← g.cases h #[{ varNames := [n, n.appendBefore "h_pre_"] }]
-        | throwError "asm_vcgen: internal error: the arguments' requirement"
+        | throwError "asm_exec: internal error: the arguments' requirement"
       return (sg.mvarId, names, out.push (n, sg.fields[1]!.fvarId!))
     return (g, names, out)
 
@@ -2892,7 +2896,7 @@ meta partial def destructObj (g : MVarId) (h : FVarId) (x : Name) (mems : Array 
     return ← destructObj (← g.replaceLocalDeclDefEq h ty') h x mems k
   let ty ← whnfR ty
   if ty.isAppOfArity ``And 2 then
-    let #[sg] ← g.cases h | throwError "asm_vcgen: internal error: an object fact"
+    let #[sg] ← g.cases h | throwError "asm_exec: internal error: an object fact"
     let b := sg.fields[1]!.fvarId!
     let (g, mems, k) ← destructObj sg.mvarId sg.fields[0]!.fvarId! x mems k
     return ← destructObj g b x mems k
@@ -2903,7 +2907,7 @@ meta partial def destructObj (g : MVarId) (h : FVarId) (x : Name) (mems : Array 
         Name.mkSimple s!"R_{x}{(mems.size + 1).toSubscriptString}"
       else lam.bindingName!
     let #[sg] ← g.cases h #[{ varNames := [w, `h] }]
-      | throwError "asm_vcgen: internal error: an object fact"
+      | throwError "asm_exec: internal error: an object fact"
     let g ← sg.mvarId.rename sg.fields[0]!.fvarId! w
     return ← destructObj g sg.fields[1]!.fvarId! x mems k
   let n := Name.mkSimple s!"h_{x}_{k + 1}"
@@ -2918,7 +2922,7 @@ meta def introObjects (objs : Array Name) (hpre hpart : Name) : TacticM (Array N
   let g ← getMainGoal
   let (g, vals) ← g.withContext do
     let some h := (← getLCtx).findFromUserName? hpre
-      | throwError "asm_vcgen: internal error: no requirement"
+      | throwError "asm_exec: internal error: no requirement"
     let (g, _, vals) ← destructPre g h.fvarId objs.toList #[]
     return (g, vals)
   let mut g := g
@@ -2927,7 +2931,7 @@ meta def introObjects (objs : Array Name) (hpre hpart : Name) : TacticM (Array N
     let hx := Name.mkSimple s!"h_{x}"
     let (g', mems', k) ← g.withContext do
       let some hp := (← getLCtx).findFromUserName? hpart
-        | throwError "asm_vcgen: internal error: no part"
+        | throwError "asm_exec: internal error: no part"
       let pf ← mkAppM ``SysVObj.Lawful.part #[.fvar hw, hp.toExpr]
       let ty ← inferType pf
       let (_, g) ← (← g.assert hx ty pf).intro1P
@@ -2964,7 +2968,7 @@ meta def introObjects (objs : Array Name) (hpre hpart : Name) : TacticM (Array N
     g ← getMainGoal
   g ← g.withContext do
     let some hp := (← getLCtx).findFromUserName? hpart
-      | throwError "asm_vcgen: internal error: no part"
+      | throwError "asm_exec: internal error: no part"
     let mp ← instantiateMVars (← inferType hp.toExpr)
     let g ← g.clear hp.fvarId
     -- The part itself, if nothing else mentions it.
@@ -2982,7 +2986,7 @@ meta def closeExit (info : ProgInfo) (exits : Array (Expr × Option Nat)) (j : N
   let jS := Syntax.mkNumLit (toString j)
   let some (e, _) := exits.find? (·.2 == some j) <|>
       (if info.rets.contains j then exits.find? (·.2.isNone) else none)
-    | throwError "asm_vcgen: internal error: no exit at directive {j}"
+    | throwError "asm_exec: internal error: no exit at directive {j}"
   let e ← whnfD e
   if e.isAppOfArity ``AsmExtern.Exit.label 1 then
     let l ← g.withContext <| Term.exprToSyntax (e.getArg! 0)
@@ -2996,8 +3000,8 @@ meta def closeExit (info : ProgInfo) (exits : Array (Expr × Option Nat)) (j : N
   g.withContext do g.replaceTargetDefEq (← instantiateMVars (← g.getType)).headBeta
 
 /-- The postcondition of a block at one exit: with the named values, `Writes` and `Keeps`
-unfolded and split into one goal per register or fact, normalized as `asm_vcgen`'s functional goals
-are, and closed where `rfl`, `kclose`, `simp` or `decide` closes them quickly. -/
+unfolded and split into one goal per register or fact, normalized as `asm_exec`'s functional goals
+are, and closed where `rfl`, `asm_close`, `simp` or `decide` closes them quickly. -/
 meta def blockPost (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
     TacticM (List MVarId) := do
   setGoals [g]
@@ -3037,30 +3041,30 @@ meta def blockPost (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
     -- The bytes read from objects, as their elements.
     objNorm
     if (← getGoals).isEmpty then continue
-    evalTactic (← `(tactic| asm_vcgen_norm))
+    evalTactic (← `(tactic| asm_exec_norm))
     if (← getGoals).isEmpty then continue
     atNamed named fun h => do
       objNorm (← `(Lean.Parser.Tactic.location| at $h:ident))
-      evalTactic (← `(tactic| asm_vcgen_norm at $h:ident))
+      evalTactic (← `(tactic| asm_exec_norm at $h:ident))
     if (← getGoals).isEmpty then continue
     normBranchHyps
     if (← getGoals).isEmpty then continue
     factBranchHyps
     if (← getGoals).isEmpty then continue
     let g ← getMainGoal
-    if ← closesWithin g (← `(tactic| first | rfl | (kclose; done))) then continue
+    if ← closesWithin g (← `(tactic| first | rfl | (asm_close; done))) then continue
     out := out ++ (← tryClose g #[] #[])
   return out.toList
 
-/-- `asm_vcgen` on a goal `Block p start exits P Q`, with the block specs `specs`. -/
+/-- `asm_exec` on a goal `Block p start exits P Q`, with the block specs `specs`. -/
 meta def blockMode (specs : Array BlockSpec) : TacticM Unit := do
   let g ← getMainGoal
   let ty ← g.withContext do whnfR (← instantiateMVars (← g.getType))
   let #[p, _, start, exits, _, _] := ty.getAppArgs
-    | throwError "asm_vcgen: internal error: a block goal"
+    | throwError "asm_exec: internal error: a block goal"
   let info ← g.withContext <| progInfo p
   let some k0 ← g.withContext <| locIndex? info start
-    | throwError "asm_vcgen: a block starts at a label or an index"
+    | throwError "asm_exec: a block starts at a label or an index"
   let ex ← g.withContext <| exitIndices info exits
   let k0S := Syntax.mkNumLit (toString k0)
   withMsg m!"the start of the block is not directive {k0} of the program" do
@@ -3144,8 +3148,8 @@ meta def blockMode (specs : Array BlockSpec) : TacticM Unit := do
   let stops := exitStops info ex
   let ends ← tryCatchRuntimeEx (run rc g none stops true k0 {}) fun e => do
     if e.isRuntime then
-      throwError "asm_vcgen: symbolic execution ran out of resources ({e.toMessageData}). \
-        Split the block into smaller blocks (`asm_vcgen using`), or raise `maxHeartbeats`."
+      throwError "asm_exec: symbolic execution ran out of resources ({e.toMessageData}). \
+        Split the block into smaller blocks (`asm_exec using`), or raise `maxHeartbeats`."
     throw e
   let mut out := #[]
   for e in ends do
@@ -3157,7 +3161,7 @@ meta def blockMode (specs : Array BlockSpec) : TacticM Unit := do
       let ty ← instantiateMVars (← g.getType)
       let at_ := if ty.isAppOf ``Eventually then m!" The goal where it stopped:{indentExpr ty}"
         else m!""
-      throwError "asm_vcgen: a path of the block does not reach one of its exits: it runs a `ret` \
+      throwError "asm_exec: a path of the block does not reach one of its exits: it runs a `ret` \
         that is not an exit, or leaves the program.{at_}"
   setGoals ((← bounds.get) ++ out).toList
 
@@ -3165,16 +3169,16 @@ meta def blockMode (specs : Array BlockSpec) : TacticM Unit := do
 meta def blockSpec (h : Expr) : MetaM BlockSpec := do
   let ty ← whnfR (← instantiateMVars (← inferType h))
   unless ty.isAppOfArity ``AsmExtern.Block 6 do
-    throwError "asm_vcgen: a block spec must be a proof of `Block p start exits P Q`, but it is a \
+    throwError "asm_exec: a block spec must be a proof of `Block p start exits P Q`, but it is a \
       proof of{indentExpr ty}"
   let info ← progInfo (ty.getArg! 0)
   let some start ← locIndex? info (ty.getArg! 2)
-    | throwError "asm_vcgen: a block starts at a label or an index"
+    | throwError "asm_exec: a block starts at a label or an index"
   return { proof := h, start, exits := ← exitIndices info (ty.getArg! 3) }
 
 end AsmExtern.VCGen
 
-/-- `asm_vcgen` proves a goal `Implements prog entry f` up to its functional content.
+/-- `asm_exec` proves a goal `Implements prog entry f` up to its functional content.
 
 It applies `Implements.intro` (or, for a routine with constants, stack memory or object
 arguments, `Implements.introConsts`, `introArgs` or `introObj`), runs Kraken's `kstep` from the entry to the `ret`, splitting at
@@ -3201,25 +3205,25 @@ stack budget or stack arguments), each object is introduced under its binder's n
 their bounds goals as for the constants. A field reads back as its value, a byte as
 `bs[i]?.getD 0`.
 
-If `simp` (unfolding `f`), `simp_all` or `decide` closes an equation quickly, `asm_vcgen` closes
+If `simp` (unfolding `f`), `simp_all` or `decide` closes an equation quickly, `asm_exec` closes
 it. Otherwise the equation is left for `grind`, `bv_omega` or a short `simp` proof.
 
-`asm_vcgen` handles leaf routines whose only memory accesses are the `ret`, loads from the
+`asm_exec` handles leaf routines whose only memory accesses are the `ret`, loads from the
 routine's constants, its object arguments and its stack arguments, and stores to its stack
 reservation, with the stack budget and stack argument count of the goal. A goal
 `System.Platform.numBits = 64 → Implements …` (a `USize` or `ISize` spec) has its premise
 introduced as `h_bits`.
 
-On a goal `Block p start exits P Q`, `asm_vcgen` runs the block from `start` to its exits and
-leaves the postcondition at each, split and over the named values. `asm_vcgen using h₁, h₂, …`
+On a goal `Block p start exits P Q`, `asm_exec` runs the block from `start` to its exits and
+leaves the postcondition at each, split and over the named values. `asm_exec using h₁, h₂, …`
 applies the block specs `h₁, h₂, …` where a path reaches their start, instead of running them
 again, with their preconditions as goals and the paths continuing from their exits (see the
 module documentation). -/
-syntax (name := asmVcgen) "asm_vcgen" (" using " term,+)? : tactic
+syntax (name := asmExec) "asm_exec" (" using " term,+)? : tactic
 
 open AsmExtern AsmExtern.VCGen in
 elab_rules : tactic
-  | `(tactic| asm_vcgen $[using $hs,*]?) => do
+  | `(tactic| asm_exec $[using $hs,*]?) => do
     -- The block specs, elaborated in the context where the layout of the program is a local
     -- instance.
     let elabSpecs : TacticM (Array BlockSpec) := do
@@ -3243,7 +3247,7 @@ elab_rules : tactic
     let g ← getMainGoal
     let ty ← g.withContext do whnfR (← instantiateMVars (← g.getType))
     unless ty.isAppOfArity ``Implements 7 do
-      throwError "asm_vcgen: the goal must be `Implements prog entry f`, but it is{indentExpr ty}"
+      throwError "asm_exec: the goal must be `Implements prog entry f`, but it is{indentExpr ty}"
     let f := ty.getArg! 4
     let args ← g.withContext <| argBinders f
     let (t, hdf, hmem) := (mkIdent `t, mkIdent `h_df, mkIdent `h_mem)
@@ -3252,7 +3256,7 @@ elab_rules : tactic
       let e ← instantiateMVars (ty.getArg! i)
       let e ← if e.nat?.isSome || e.rawNatLit?.isSome then pure e else whnf e
       let some n := e.nat? <|> e.rawNatLit?
-        | throwError "asm_vcgen: the stack budget and the number of stack arguments must be \
+        | throwError "asm_exec: the stack budget and the number of stack arguments must be \
             numerals, but one is{indentExpr e}"
       return n
     let (d, k) := (← natArg 5, ← natArg 6)
@@ -3273,7 +3277,7 @@ elab_rules : tactic
       pure (sseOrObj || k > 0 || d > 0 || !(← memoryFree (ty.getArg! 2)))
     let stackMode := general && (d > 0 || k > 0)
     if !objArgs.isEmpty && stackMode then
-      throwError "asm_vcgen: a routine with object arguments must have no stack budget and no \
+      throwError "asm_exec: a routine with object arguments must have no stack budget and no \
         stack arguments"
     -- 1. The entry state.
     withMsg m!"the entry label is not a label of the program, the stack budget is above \
@@ -3351,7 +3355,7 @@ elab_rules : tactic
         let g ← getMainGoal
         let cAtom ← g.withContext do
           let some hd := (← getLCtx).findFromUserName? `h_consts
-            | throwError "asm_vcgen: internal error: no `h_consts`"
+            | throwError "asm_exec: internal error: no `h_consts`"
           return sepLeft (← instantiateMVars hd.type)
         let pieces : Array Piece :=
           if d > 0 then #[{ off := -(d : Int), len := d, slot := none }] else #[]
@@ -3372,8 +3376,8 @@ elab_rules : tactic
         counters := counters, joins := !stackMode, specs := specs }
     let ends ← tryCatchRuntimeEx (run rc (← getMainGoal) stk [] true 0 {}) fun e => do
       if e.isRuntime then
-        throwError "asm_vcgen: symbolic execution ran out of resources ({e.toMessageData}). \
-          Split the routine into blocks (`Block`, `asm_vcgen using`), or raise `maxHeartbeats`."
+        throwError "asm_exec: symbolic execution ran out of resources ({e.toMessageData}). \
+          Split the routine into blocks (`Block`, `asm_exec using`), or raise `maxHeartbeats`."
       throw e
     let paths := ends.map fun
       | .done g st => (g, st)

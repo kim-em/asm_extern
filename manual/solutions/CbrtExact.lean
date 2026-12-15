@@ -42,7 +42,7 @@ end
 section
 -- Frame
 
--- `kclean`/`knat` stand for simp sets, which one file cannot register and use;
+-- `asm_clean`/`knat` stand for simp sets, which one file cannot register and use;
 -- written out, not every lemma of a set fires in every call.
 set_option linter.unusedSimpArgs false
 
@@ -56,7 +56,7 @@ namespace AsmExtern
 
 `kstep` writes a register operand as `BitVec.ofNat 64 ((BitVec.ofNat 64 (x.toNat >>> 0)).toNat >>> 0)`,
 leaves width tests such as `(Width.W64 == Width.W8) = true` unreduced, and states the carry of a
-subtraction as `(a - b).unsigned != a.unsigned - b.unsigned` in `Int`. The simp set `kclean`
+subtraction as `(a - b).unsigned != a.unsigned - b.unsigned` in `Int`. The simp set `asm_clean`
 undoes the first two and states carries as comparisons of `toNat`. -/
 
 namespace KClean
@@ -151,7 +151,7 @@ theorem or_0x800000 (x : Nat) : x % 8388608 ||| 8388608 = x % 8388608 + 8388608 
 
 end KClean
 
-/-- Normalize the goal after `kstep`: inline the `let`s, clean up (`kclean`), go to `toNat`
+/-- Normalize the goal after `kstep`: inline the `let`s, clean up (`asm_clean`), go to `toNat`
 (`knat`) and drop the `%`s that do nothing (`lia` side goals, with the extra facts `hs`). -/
 syntax "knorm" (" [" Lean.Parser.Tactic.simpLemma,* "]")? (" at " ident)? : tactic
 macro_rules
@@ -632,7 +632,7 @@ end
 section
 -- Machine
 
--- `kclean`/`knat` stand for simp sets, which one file cannot register and use;
+-- `asm_clean`/`knat` stand for simp sets, which one file cannot register and use;
 -- written out, not every lemma of a set fires in every call.
 set_option linter.unusedSimpArgs false
 
@@ -1160,7 +1160,7 @@ end
 section
 -- Fast
 
--- `kclean`/`knat` stand for simp sets, which one file cannot register and use;
+-- `asm_clean`/`knat` stand for simp sets, which one file cannot register and use;
 -- written out, not every lemma of a set fires in every call.
 set_option linter.unusedSimpArgs false
 

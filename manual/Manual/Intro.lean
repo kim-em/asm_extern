@@ -47,7 +47,7 @@ double:
   ret⸩
 
 theorem double_spec : Implements prog "double" double_prototype := by
-  asm_vcgen
+  asm_exec
 
 @[asm_extern double_spec] def double := double_prototype
 ```

@@ -45,8 +45,8 @@ executable in the form that `kstep` leaves, `Kraken.Layout.apply p inst.toLayout
 postcondition `Block.Post p exits Q s`, so that the exit lemmas (`Block.exit_label`,
 `Block.exit_ret`) apply to the goals that `kstep` leaves.
 
-`asm_vcgen` proves a `Block` goal by running the region from `start` to its exits, and, given
-block specs (`asm_vcgen using blk₁, blk₂`), applies each spec where control reaches its start
+`asm_exec` proves a `Block` goal by running the region from `start` to its exits, and, given
+block specs (`asm_exec using blk₁, blk₂`), applies each spec where control reaches its start
 instead of running the region. The lemmas below compose blocks by hand: in sequence
 (`Block.seq`), with a weaker postcondition (`Block.mono`), as a loop with an invariant
 (`Block.loop`, over Kraken's `tailrec_loop`), and inside an `Eventually` proof (`Block.apply`).

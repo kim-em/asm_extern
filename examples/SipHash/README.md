@@ -42,7 +42,7 @@ is built).
 def prog : Program := include_asm "siphash13.s"
 
 theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
-  asm_vcgen
+  asm_exec
   simp (disch := decide) only [siphash13_prototype, sipHash, sipRounds, sipRound,
     toBitVec_rotl, UInt64.reduceToNat, UInt64.toBitVec_xor, UInt64.toBitVec_add,
     UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat, shrd_rotl16]
@@ -68,7 +68,7 @@ rounds, turns one rotate-after-xor into a `shrdq` that reads the word from befor
 drops an update in the last round whose two copies cancel in the output. The proof does not
 depend on these details. It has four steps:
 
-1. `asm_vcgen` runs the program in Kraken's x86-64 semantics, proves the calling convention
+1. `asm_exec` runs the program in Kraken's x86-64 semantics, proves the calling convention
    (return address, stack, direction flag, callee-saved registers, the caller's memory), and leaves
    one goal: the final `rax`, a `BitVec` term in the arguments, equals
    `(siphash13_prototype k0 k1 m).toBitVec`;
@@ -78,7 +78,7 @@ depend on these details. It has four steps:
    equal.
 
 The proof of `siphash13_spec` is 6 lines, plus 24 lines for the two lemmas. It elaborates in
-about 6 s with default heartbeats, the same as the proof written out by hand before `asm_vcgen`
+about 6 s with default heartbeats, the same as the proof written out by hand before `asm_exec`
 (5.8 s of CPU time for each, median of seven runs).
 
 ## What is checked

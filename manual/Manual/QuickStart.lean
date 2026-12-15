@@ -97,7 +97,7 @@ xor_entry:
   ret⸩
 
 /-- The procedure at `xor_entry` implements the prototype. -/
-theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_vcgen
+theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_exec
 
 /-- Exclusive or, running the assembly above. -/
 @[asm_extern xor_spec] def myXor := xor_prototype
@@ -111,7 +111,7 @@ means; {name MyLib.xorProg}`xorProg` is the program, AT&T-syntax assembly parsed
 {name}`Program`; the theorem {name MyLib.xor_spec}`xor_spec` says that the procedure at label
 `xor_entry` implements the prototype; and the attribute defines {name MyLib.myXor}`myXor` as the
 prototype and binds the assembly as its compiled code.
-{tactic}`asm_vcgen` runs the program symbolically, proves the calling convention, and closes the
+{tactic}`asm_exec` runs the program symbolically, proves the calling convention, and closes the
 remaining equation `rax = a ^^^ b`. {ref "specs"}[Writing specs and proofs] shows what it does
 step by step.
 
@@ -186,7 +186,7 @@ asm_extern def addThree (x : UInt64) : UInt64 := x + 3
 add_three:
   leaq 3(%rdi), %rax
   ret⸩ at "add_three"
-  proof by asm_vcgen
+  proof by asm_exec
 ```
 
 It adds {name}`addThree.prototype`, defined by the body; {name}`addThree.prog`, the program; the

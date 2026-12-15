@@ -24,7 +24,7 @@ xor_entry:
   ret⸩
 
 /-- The procedure at `xor_entry` implements the prototype. -/
-theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_vcgen
+theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_exec
 
 /-- Exclusive or, running the assembly above. -/
 @[asm_extern xor_spec] def myXor := xor_prototype

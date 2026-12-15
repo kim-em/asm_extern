@@ -9,7 +9,7 @@ import Utf8Hash.Blocks
 # The blocks composed
 
 One character from `.Lone` (`dec_blk`), one iteration from `.Lloop` (`iter_blk`), each by
-`asm_vcgen using` the block specs of `Utf8Hash.Blocks`, and the loop (`loop_blk`) by
+`asm_exec using` the block specs of `Utf8Hash.Blocks`, and the loop (`loop_blk`) by
 `Block.loop`.
 -/
 
@@ -79,7 +79,7 @@ theorem dec_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 64
           (decode bs s.regs.rdx.toNat).map UInt32.toUInt64 = some s'.regs.rsi ∧
           s'.regs.rdx.toNat = s.regs.rdx.toNat + width (byte bs s.regs.rdx.toNat)) ∧
         (e = ".Lbad" → s.regs.rdx.toNat < bs.length ∧ decode bs s.regs.rdx.toNat = none)) := by
-  asm_vcgen using multi_blk bs R, threeA_blk bs R, threeB_blk, fourA_blk bs R, fourB_blk bs R
+  asm_exec using multi_blk bs R, threeA_blk bs R, threeB_blk, fourA_blk bs R, fourB_blk bs R
   all_goals compose_close
 
 open Utf8 in
@@ -94,7 +94,7 @@ theorem iter_blk [Kraken.WellFormedLayout utf8Prog] (bs : List UInt8) (R : Mem 6
             loop bs s.regs.r8 s'.regs.rdx.toNat s'.regs.rax) ∧
         (e = ".Ldone" → loop bs s.regs.r8 s.regs.rdx.toNat s.regs.rax = s'.regs.rax) ∧
         (e = ".Lbad" → loop bs s.regs.r8 s.regs.rdx.toNat s.regs.rax = 0)) := by
-  asm_vcgen using test_blk bs R, hashA_blk bs R, hashB_blk bs R, dec_blk bs R, mix_blk
+  asm_exec using test_blk bs R, hashA_blk bs R, hashB_blk bs R, dec_blk bs R, mix_blk
   -- Whether the bytes at `rdx` take the fast path, from the conditions of the test.
   all_goals first
     | (have hl : bs.length < s.regs.rdx.toNat + 16 := by asm_omega

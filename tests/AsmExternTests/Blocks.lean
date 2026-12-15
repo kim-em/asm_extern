@@ -7,7 +7,7 @@ module
 
 public import AsmExtern
 
-/-! # Block specs: `asm_vcgen` on `Block` goals, `asm_vcgen using`, and loops -/
+/-! # Block specs: `asm_exec` on `Block` goals, `asm_exec using`, and loops -/
 
 open Kraken.X64 AsmExtern
 
@@ -24,20 +24,20 @@ maxadd:
   addq %rdx, %rax
   ret⸩
 
--- The first block ends at a label; `asm_vcgen` closes its postcondition.
+-- The first block ends at a label; `asm_exec` closes its postcondition.
 #guard_msgs (drop info, check all) in
 theorem max_blk [Kraken.WellFormedLayout maxAddProg] :
     Block maxAddProg "maxadd" [".Ladd"] (fun _ => True)
       (fun _ s s' => Writes s s'
         { s.regs with rax := if s.regs.rdi < s.regs.rsi then s.regs.rsi else s.regs.rdi }) := by
-  asm_vcgen
+  asm_exec
 
 -- The second block ends at the `ret`, which it does not run.
 #guard_msgs (drop info, check all) in
 theorem add_blk [Kraken.WellFormedLayout maxAddProg] :
     Block maxAddProg ".Ladd" [.ret] (fun _ => True)
       (fun _ s s' => Writes s s' { s.regs with rax := s.regs.rax + s.regs.rdx }) := by
-  asm_vcgen
+  asm_exec
 
 -- The two blocks, used where control reaches their starts, without running them again.
 #guard_msgs (drop info, check all) in
@@ -45,14 +45,14 @@ theorem maxadd_blk [Kraken.WellFormedLayout maxAddProg] :
     Block maxAddProg "maxadd" [.ret] (fun _ => True)
       (fun _ s s' => s'.regs.rax =
         (if s.regs.rdi < s.regs.rsi then s.regs.rsi else s.regs.rdi) + s.regs.rdx) := by
-  asm_vcgen using max_blk, add_blk
+  asm_exec using max_blk, add_blk
 
 def maxadd_prototype (a b c : UInt64) : UInt64 := (if a < b then b else a) + c
 
 -- A whole routine from its blocks.
 #guard_msgs (drop info, check all) in
 theorem maxadd_spec : Implements maxAddProg "maxadd" maxadd_prototype := by
-  asm_vcgen using max_blk, add_blk
+  asm_exec using max_blk, add_blk
 
 -- The same split at directive indices instead of labels (`.idx 4` is the `addq`).
 #guard_msgs (drop info, check all) in
@@ -60,14 +60,14 @@ theorem max_blk_idx [Kraken.WellFormedLayout maxAddProg] :
     Block maxAddProg (.idx 1) [.idx 4] (fun _ => True)
       (fun _ s s' => Writes s s'
         { s.regs with rax := if s.regs.rdi < s.regs.rsi then s.regs.rsi else s.regs.rdi }) := by
-  asm_vcgen
+  asm_exec
 
 -- A block's postcondition at a `ret` gives the routine's `CallSpec` (`Block.callSpec`); here
 -- from the block from the entry, with the frame (`Keeps`).
 #guard_msgs (drop info, check all) in
 theorem maxadd_keeps [Kraken.WellFormedLayout maxAddProg] :
     Block maxAddProg "maxadd" [.ret] (fun _ => True) (fun _ s s' => Keeps s s') := by
-  asm_vcgen using max_blk, add_blk
+  asm_exec using max_blk, add_blk
 
 /-! ## A postcondition that is not `Writes` -/
 
@@ -87,36 +87,36 @@ theorem add2_blk [Kraken.WellFormedLayout addProg] :
     Block addProg "add3" [".Lnext"] (fun _ => True)
       (fun _ s s' => Keeps s s' ∧ s'.regs.rax = s.regs.rdi + s.regs.rsi ∧
         s'.regs.rdx = s.regs.rdx) := by
-  asm_vcgen
+  asm_exec
 
 def add3_prototype (a b c : UInt64) : UInt64 := a + b + c
 
 -- After the block, the state is its fields, with the equations of the postcondition substituted.
 #guard_msgs (drop info, check all) in
 theorem add3_spec : Implements addProg "add3" add3_prototype := by
-  asm_vcgen using add2_blk
+  asm_exec using add2_blk
 
 /-! ## The goals it leaves -/
 
--- A postcondition that `asm_vcgen` does not close is left over the named values, as an
+-- A postcondition that `asm_exec` does not close is left over the named values, as an
 -- equation of bits.
 #guard_msgs (drop info, check all) in
 theorem add_twice [Kraken.WellFormedLayout maxAddProg] :
     Block maxAddProg ".Ladd" [.ret] (fun s => s.regs.rax = s.regs.rdx)
       (fun _ s s' => s'.regs.rax = 2 * s.regs.rdx) := by
-  asm_vcgen
+  asm_exec
   guard_target = s.regs.rdx.toBitVec + s.regs.rax.toBitVec = 2#64 * s.regs.rdx.toBitVec
   rw [h_pre]
   bv_omega
 
 -- A path that runs a `ret` that is not an exit is an error.
 /--
-error: asm_vcgen: a path of the block does not reach one of its exits: it runs a `ret` that is not an exit, or leaves the program.
+error: asm_exec: a path of the block does not reach one of its exits: it runs a `ret` that is not an exit, or leaves the program.
 -/
 #guard_msgs (drop info, error) in
 example [Kraken.WellFormedLayout maxAddProg] :
     Block maxAddProg ".Ladd" [.label "maxadd"] (fun _ => True) (fun _ _ _ => True) := by
-  asm_vcgen
+  asm_exec
 
 /-! ## A loop, by an invariant -/
 
@@ -152,7 +152,7 @@ theorem sum_body [Kraken.WellFormedLayout sumProg] (s₀ : MachineData) (a : Nat
       (fun e _ s' => (e = ".Lloop" ∧ ∃ a', a' < a ∧ SumInv s₀ a' s') ∨
         (e ∈ [Exit.label ".Ldone"] ∧ SumPost s₀ s')) := by
   unfold SumInv SumPost
-  asm_vcgen
+  asm_exec
   · have hlt := s₀.regs.rdi.toNat_lt
     have : a = 0 := by
       rw [← UInt64.toBitVec_ofNat 0, UInt64.toBitVec_inj, UInt64.ofNat_eq_iff_mod_eq_toNat] at hb₁
@@ -179,7 +179,7 @@ def sum_prototype (n : UInt64) : UInt64 := sumTo n.toNat
 -- The routine, with the loop as a block spec.
 #guard_msgs (drop info, check all) in
 theorem sum_spec : Implements sumProg "sum" sum_prototype := by
-  asm_vcgen using sum_loop
+  asm_exec using sum_loop
 
 /-! ## Loads from the constants -/
 
@@ -197,6 +197,6 @@ second:
 theorem second_blk [Kraken.WellFormedLayout constProg] (R : Mem 64 → Prop) :
     Block constProg "second" [".Lend"] (fun s => (Consts constProg ⋆ R) s.dmem)
       (fun _ _ s' => s'.regs.rax.toUInt32 = 10) := by
-  asm_vcgen
+  asm_exec
 
 end AsmExternTests.Blocks

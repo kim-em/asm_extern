@@ -95,15 +95,15 @@ of labels and instructions that Kraken gives a semantics to.
 The spec and its proof are:
 
 ```lean
-theorem double_spec : Implements prog "double" double_prototype := by asm_vcgen
+theorem double_spec : Implements prog "double" double_prototype := by asm_exec
 ```
 
-{tactic}`asm_vcgen` runs the program symbolically and proves the calling convention. That leaves one
+{tactic}`asm_exec` runs the program symbolically and proves the calling convention. That leaves one
 goal, `x.toBitVec + x.toBitVec = (double_prototype x).toBitVec` for every `x`, which {tactic}`simp`
-closes. When {tactic}`simp` does not close the goal, {tactic}`asm_vcgen` leaves it as the only goal, and a
+closes. When {tactic}`simp` does not close the goal, {tactic}`asm_exec` leaves it as the only goal, and a
 closing tactic such as {tactic}`grind` or {tactic}`bv_omega` follows ({ref "examples"}[Examples]).
 
-## What `asm_vcgen` does
+## What `asm_exec` does
 
 The same proof, written out:
 
@@ -140,7 +140,7 @@ example : Implements prog "double" double_prototype := by
     `double_prototype x` for every `x` held in `rdi`.
 
 Steps 1 to 3 are the same for every leaf routine that makes no memory access other than its
-`ret`, and {tactic}`asm_vcgen` does them. At a conditional jump it splits the path, names the branch
+`ret`, and {tactic}`asm_exec` does them. At a conditional jump it splits the path, names the branch
 condition `hb₁`, `hb₂`, …, and does them on each side, until the two sides meet again; there it
 joins them, and a register the sides set differently becomes a value `x` with
 `hx : x = if c then a else b`. For step 4 it introduces the prototype's arguments under their own
@@ -151,7 +151,7 @@ each with its definition as a hypothesis, unless they are used once. It then tri
 Beyond `ret`, it reads memory where it can frame the load: the routine's own
 constants, its stack slots and stack arguments, and the bytes of its object arguments, with each
 load's bounds as an arithmetic goal. It proves `Block` goals, the specs of regions of a program,
-and with `asm_vcgen using` it applies such specs where a path reaches them; a loop is proved this
+and with `asm_exec using` it applies such specs where a path reaches them; a loop is proved this
 way, from a spec at its head ({ref "large"}[Proving large routines]). It reports an error for a
 routine with a loop that no spec covers, a call, or a memory access it cannot frame, and for one
 that changes a callee-saved register.
@@ -216,7 +216,7 @@ A borrowed object is a read-only fact about the memory at entry, which a proof o
 call precondition. The routine may read the object's size fields and data
 ({ref "object-layouts"}[Object layouts]) and nothing else: not the header, whose reference count
 other threads may change, and it may not write the object. Each load from an object leaves a goal
-that the loaded bytes lie inside it; {tactic}`asm_vcgen` introduces the object under the argument's name
+that the loaded bytes lie inside it; {tactic}`asm_exec` introduces the object under the argument's name
 with its facts and closes these goals with {tactic}`omega` and the branch conditions when it can, and
 otherwise leaves them, tagged `bound`. As for a {name}`Float` argument, a {name}`Float` element may be stored
 as any encoding of its value, so the result must not depend on a NaN's sign or payload.
@@ -225,7 +225,7 @@ as any encoding of its value, so the result must not depend on a NaN's sign or p
 {name}`USize` and {name}`ISize` are accepted only when {name}`System.Platform.numBits` is 64, and a {name}`USize` is
 passed as its zero extension to 64 bits. The kernel does not know the platform's width, so a spec
 about wrapping {name}`USize` arithmetic needs the premise {lean}`System.Platform.numBits = 64`, which
-{tactic}`asm_vcgen` introduces as `h_bits` for {name}`usize_toUInt64_add`, {name}`usize_toUInt64_sub` and
+{tactic}`asm_exec` introduces as `h_bits` for {name}`usize_toUInt64_add`, {name}`usize_toUInt64_sub` and
 {name}`usize_toUInt64_mul`; the certificate is under that premise anyway, and the build's
 configuration check establishes it:
 
@@ -239,7 +239,7 @@ usize_add:
 
 theorem usizeAdd_spec :
     System.Platform.numBits = 64 → Implements usizeAddProg "usize_add" usizeAdd_prototype := by
-  asm_vcgen
+  asm_exec
   rw [usizeAdd_prototype, usize_toUInt64_add h_bits, UInt64.toBitVec_add]
 ```
 

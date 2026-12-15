@@ -13,7 +13,7 @@ double:
   leaq (%rdi,%rdi), %rax
   ret⸩
 
-theorem double_spec : Implements prog "double" double_prototype := by asm_vcgen
+theorem double_spec : Implements prog "double" double_prototype := by asm_exec
 
 @[asm_extern double_spec] def double := double_prototype
 ```
@@ -107,7 +107,7 @@ AsmExtern/
   Emit.lean              the audited emitter for the subset
   Command.lean           `asm_extern def …` (single-command form)
   Include.lean           include_asm "file.S"
-  Tactic/Vcgen.lean      asm_vcgen
+  Tactic/Vcgen.lean      asm_exec
   Info.lean              #asm_extern_info
   DiffTest.lean          differential-test generator
 lakefile.lean            the asm_extern.o facet, the library, tests
@@ -301,11 +301,11 @@ Planned improvements:
   test modules that use cwd-relative `include_x64` paths. We will send Kraken a small fix that
   makes `include_x64` file-relative.
 
-### Proof automation: `asm_vcgen`
+### Proof automation: `asm_exec`
 
 Today a leaf proof is `Implements.intro` followed by about ten lines of frame bookkeeping. These
 cover the return address, `rsp`, the saved registers and `Owned.intro`, and are the same in every
-proof. `asm_vcgen` will:
+proof. `asm_exec` will:
 
 1. apply `Implements.intro` with the program's `d`, read from the statement;
 2. unfold `CallSpec`, introduce the entry state and run Kraken's `sym => kstep` to the `ret`;
@@ -314,10 +314,10 @@ proof. `asm_vcgen` will:
 4. normalize the argument/result relation with the `Holds` simp set, and leave the purely
    functional goal (a `BitVec` or `Float32` equation) for `grind`, `omega`/`bv_omega`, `simp` or `decide`.
 
-The target is `by asm_vcgen` for straight-line leaf functions. Loops come in two forms:
-- now, `asm_vcgen (invariant at "loop" := …)` over Kraken's `tailrec_loop`;
+The target is `by asm_exec` for straight-line leaf functions. Loops come in two forms:
+- now, `asm_exec (invariant at "loop" := …)` over Kraken's `tailrec_loop`;
 - later, Kraken's weakest-precondition framework (Sebastian Graf's `vcgen` branch,
-  `Kraken/X64/WP`) once it lands upstream, with `asm_vcgen` becoming a thin wrapper that adds the
+  `Kraken/X64/WP`) once it lands upstream, with `asm_exec` becoming a thin wrapper that adds the
   calling-convention frame.
 
 ### `asm_extern def`
@@ -328,7 +328,7 @@ This is the single-command form, in the spirit of [alloy](https://github.com/tyd
 ```lean
 asm_extern def popcount (x : UInt64) : UInt64 := popcount_prototype x
   implemented_by ⸨prog| … ⸩ at "popcount"    -- or: include_asm "popcount.S" at "popcount"
-  proof by asm_vcgen <;> grind
+  proof by asm_exec <;> grind
 ```
 
 It elaborates to the four declarations (`foo.prototype` for the body, `foo.prog` unless the
@@ -394,7 +394,7 @@ All three live in `examples/`, and each is a page of the manual.
 
 ### 1. The smallest: `double`
 
-Shown at the top: `leaq (%rdi,%rdi), %rax; ret`, proved `by asm_vcgen`. Its companion
+Shown at the top: `leaq (%rdi,%rdi), %rax; ret`, proved `by asm_exec`. Its companion
 `isZero : UInt32 → Bool` (`testl`/`sete`) shows narrow types, where only `edi` and `al` count.
 A native test calls `isZero` with garbage in the upper bits of `rdi`, calls both with canaries in
 the callee-saved registers, and asserts the results and the preserved state.
@@ -410,7 +410,7 @@ the callee-saved registers, and asserts the results and the preserved state.
   `siphash13.s` and read with `include_asm`. It is 86 straight-line instructions of adds,
   xors, rotates and one `shrd`. "Unedited" describes the input file. `include_asm` rejects
   directives it does not understand rather than dropping them, and accepts the tabs compilers emit.
-- The proof is `by asm_vcgen <;> grind`, with one lemma about `shrd`. Clang does more than reorder
+- The proof is `by asm_exec <;> grind`, with one lemma about `shrd`. Clang does more than reorder
   commutative operations: it merges a rotate with an xor into `shrd`, and drops a final-round
   update whose two copies cancel in the output. `grind` handles both, given the `shrd` lemma.
 
@@ -749,8 +749,8 @@ Each milestone lists its acceptance criteria.
 | 0 | **Bootstrap.** Licence, NOTICE, headers, CI; port the prototype to v4.37.0-rc2 and Kraken#359; `DEPENDENCIES.md` and the `TRACKING:` breadcrumbs | CI green from a clean checkout; existing examples and tests pass; the downstream fixture runs in CI with assertions |
 | 1 | **Soundness closure.** Fixed `d ≤ 128` and the satisfiability lemma; constructed layouts; the freeze and kernel equality; the subset check and audited emitter; the object check and linked-image check; hard axiom errors; arity and lowered-signature checks; the manifest; facet hardening and `include_asm` tracking | the milestone-1 regressions pass |
 | 2 | **Adversarial ABI tests.** Difftest generator with the mismatched fixture, dirty upper bits and canaries; ABI `static_assert`s; audit script; error-message pass; the weekly dependency-tracking job | difftest and image check run in CI on every example |
-| 3 | **`asm_vcgen`** for leaf procedures; example 1 in final form | `double`, `isZero`, `umax` proved `by asm_vcgen` (+ one closer) |
-| 4 | **Example 2.** SipHash spike, then the example. **Release 0.1** (integer profile) | `by asm_vcgen <;> grind` (or the documented closer) on unedited compiler output; build time recorded; tagged |
+| 3 | **`asm_exec`** for leaf procedures; example 1 in final form | `double`, `isZero`, `umax` proved `by asm_exec` (+ one closer) |
+| 4 | **Example 2.** SipHash spike, then the example. **Release 0.1** (integer profile) | `by asm_exec <;> grind` (or the documented closer) on unedited compiler output; build time recorded; tagged |
 | 5 | **Float ABI.** xmm classification, `Float32`/`Float`, NaN rules, MXCSR profile, constants after the code, the per-step access rule, the instruction capability matrix | `fabs`- and `fmin`-style examples proved; the raw-NaN harness passes; the SSE and X86Float branches are pushed at public, immutable commits and build from an empty cache downstream |
 | 5c | **More scalar signatures.** `Int8`–`Int64` and `ISize`, `Char`, enumerations (passed as the constructor index), single-field structures and `Subtype`, erased `Prop` and type arguments. `Unit`, monadic types and closures are rejected with an error that says why | each admitted type has a manifest row, an instance, a Lean/C fixture checking its lowering, and a proved example |
 | 6 | **Float reals (Mathlib).** `toReal`, `isNormal`, `Real.toNearestFloat32`, general rounding facts, in a Mathlib-only library ready to move to Mathlib; the equivalence of example 3's rational contracts with their real forms; the `Float32.Model`↔X86Float bridge | the `mathlib/` package builds in CI; `Challenge.Accurate` and `Challenge.ieeeCbrt` are proved equivalent to the real forms; the bridge is proved for each operation it lists, and the list is published |
@@ -758,7 +758,7 @@ Each milestone lists its acceptance criteria.
 | 8a | **Stack memory.** `rsp`-relative memory operands: loads and stores in the red zone (making the `stack` budget usable), then more than six arguments (stack arguments at `rsp+8+8i`) | a routine that spills to the red zone and a routine with at least eight arguments are proved, object-checked and replayed |
 | 8 | **Lean objects.** Borrowed and read-only, in the order `ByteArray`, `FloatArray`, `String`, then arrays of scalars. Read-only permission model, with a guarded step for reads and syntactic writes (reservation only); `leanByteArray`/`leanString`/`leanFloatArray`, borrowed ABI, `fnv1a` | `fnv1a` proved with a loop invariant; the milestone-8 regressions pass; each admitted type has a runtime-to-model fixture (for each allocator and the compacted form) before it is accepted by the attribute |
 | 9 | **Ergonomics.** `asm_extern def`; `#asm_extern_info`, a pretty-printer for a declaration's manifest and build level; `#eval` via the upstream Kraken fix; `USize` specs under `System.Platform.numBits = 64 → Implements …`, with the premise discharged by the runtime ABI check, so width-dependent `USize` arithmetic can be proved (`docs/soundness.md` §2.4, §15) | the examples are rewritten in the command form where it reads better |
-| 9b | **Compositional proofs.** Block specs: a Hoare-style spec of a single-entry region (`AsmExtern.Block`, with exits at labels or at a `ret`), proved once and used where control reaches its start, with sequential composition, joins and loops by an invariant, and a frame predicate for the calling convention (`Keeps`); `asm_vcgen` goals over named values (`rax₁`, `xmm0₂`, flags as Booleans), branches joined at their immediate post-dominator into `if c then a else b`, path conditions as hypotheses, and `kclean`, the cleanup of what `kstep` leaves; prototypes written as compositions of small functions, one per block; build time and memory measured | a new example routine of at least about 200 instructions with at least about 10 branch or `cmov` points, from integer or byte code, proved compositionally with the default `maxHeartbeats` (no `set_option maxHeartbeats`), building in under 2 minutes and under 4 GB on the reference machine; the existing proofs still build, unchanged or simpler; no `set_option maxHeartbeats` anywhere outside `Challenge/`; a manual page teaches the method on the new example |
+| 9b | **Compositional proofs.** Block specs: a Hoare-style spec of a single-entry region (`AsmExtern.Block`, with exits at labels or at a `ret`), proved once and used where control reaches its start, with sequential composition, joins and loops by an invariant, and a frame predicate for the calling convention (`Keeps`); `asm_exec` goals over named values (`rax₁`, `xmm0₂`, flags as Booleans), branches joined at their immediate post-dominator into `if c then a else b`, path conditions as hypotheses, and `asm_clean`, the cleanup of what `kstep` leaves; prototypes written as compositions of small functions, one per block; build time and memory measured | a new example routine of at least about 200 instructions with at least about 10 branch or `cmov` points, from integer or byte code, proved compositionally with the default `maxHeartbeats` (no `set_option maxHeartbeats`), building in under 2 minutes and under 4 GB on the reference machine; the existing proofs still build, unchanged or simpler; no `set_option maxHeartbeats` anywhere outside `Challenge/`; a manual page teaches the method on the new example |
 | 10 | **Release 1.0.** Manual complete, Pages live, README | a newcomer can follow the manual from `lake new` to a verified extern |
 
 Note (milestone 5): `float-v1` also admits indexed loads from read-only data
@@ -775,7 +775,7 @@ Stretch goals:
 - in-place update of exclusive objects, through a fallback tail jump to the compiled prototype. A
   design note comes first: it weakens the guarantee to "the routine or the compiled prototype
   computes `f`" and needs a jump out of the assembly;
-- migration of `asm_vcgen` onto Kraken's WP framework.
+- migration of `asm_exec` onto Kraken's WP framework.
 
 ## Risks
 

@@ -19,7 +19,7 @@ def utf8hash_prototype (b : @& ByteArray) : UInt64 :=
   Utf8.loop b.data.toList 0x100000001b3 0 0xcbf29ce484222325
 
 theorem utf8hash_spec : Implements utf8Prog "utf8hash" utf8hash_prototype := by
-  asm_vcgen using loop_blk b.data.toList R_b₂
+  asm_exec using loop_blk b.data.toList R_b₂
   -- The precondition of the loop: the bytes, the index `0`, and the size bounded by the address.
   all_goals first
     | exact h_b_mem₂

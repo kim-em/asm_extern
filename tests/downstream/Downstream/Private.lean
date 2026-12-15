@@ -27,7 +27,7 @@ and_entry:
   andq %rsi, %rax
   ret⸩
 
-private theorem and_spec : Implements andProg "and_entry" and_prototype := by asm_vcgen
+private theorem and_spec : Implements andProg "and_entry" and_prototype := by asm_exec
 
 @[asm_extern and_spec] private def myAndPriv := and_prototype
 
@@ -39,7 +39,7 @@ or_entry:
   movq %rdi, %rax
   orq %rsi, %rax
   ret⸩ at "or_entry"
-  proof by asm_vcgen
+  proof by asm_exec
 
 /-- A public function that calls the private routine. -/
 def myAnd (a b : UInt64) : UInt64 := myAndPriv a b

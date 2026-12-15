@@ -89,7 +89,7 @@ def prog : Program := ⸨prog|
 foo:
   leaq (%rdi,%rdi), %rax
   ret⸩
-theorem foo_spec : Implements prog "foo" foo_prototype := by asm_vcgen
+theorem foo_spec : Implements prog "foo" foo_prototype := by asm_exec
 @[asm_extern foo_spec] def foo := foo_prototype
 ```
 

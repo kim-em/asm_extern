@@ -24,7 +24,7 @@ inc:
   addq $1, %rax
   ret⸩
 
-theorem inc_spec : Implements prog "inc" inc_prototype := by asm_vcgen
+theorem inc_spec : Implements prog "inc" inc_prototype := by asm_exec
 
 /-- The program is admitted by the profile (checked by the kernel). -/
 theorem inc_admits : Profile.admits prog "inc" = true := by decide +kernel

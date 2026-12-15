@@ -10,7 +10,7 @@ public import AsmExtern.ABI.FloatStep
 /-!
 # Stepping through stack accesses
 
-The lemmas `asm_vcgen` uses at a load from or a store to `disp(%rsp)` (`docs/stack.md`). Memory is
+The lemmas `asm_exec` uses at a load from or a store to `disp(%rsp)` (`docs/stack.md`). Memory is
 one separation-logic hypothesis; the reservation `[rsp - d, rsp)` is split into owned pieces at
 `slotAddr rsp o`, a piece is opened (`Owned.elim`) at its first access, and a store replaces the
 bytes of its slot (`store_slot`). The stack arguments are one word per slot (`stackArgs_words`).

@@ -17,7 +17,7 @@ import all Kraken.Mem
 * `sizeSum`, a routine with two borrowed `ByteArray` arguments that reads both size fields. Its
   precondition holds each object as a read-only fact about the same memory, so the two may be
   the same object: `Main` and `tests/objects` call it with an aliased pair. It is proved by
-  `asm_vcgen`, and also by hand.
+  `asm_exec`, and also by hand.
 * Regressions for reads outside the footprint (`docs/objects.md` §6). Each of `readRc` (the
   reference count in the header), `readCross` (eight bytes from offset 12, across the end of
   `m_size`) and `readPast` (the first data byte of an empty array) passes the subset check, and
@@ -32,8 +32,8 @@ import all Kraken.Mem
   counted by a loop over the bytes. `readNul`, a read of the NUL after the bytes of a string that
   may be empty, cannot be proved.
 * `byteAt`, the byte at an index of a `ByteArray` or `0` past the end, and `sizeXmm`, the size
-  field read with an SSE load: loads from objects in `asm_vcgen`. `byteSize`, `length64`,
-  `sizeSum` and `byteAt` are proved by `asm_vcgen`.
+  field read with an SSE load: loads from objects in `asm_exec`. `byteSize`, `length64`,
+  `sizeSum` and `byteAt` are proved by `asm_exec`.
 * The attribute's refusals of owned object arguments and of object results.
 -/
 
@@ -63,11 +63,11 @@ theorem size_of_bytes (n : Nat) (_hn : n < 2 ^ 64) :
   simp only [Int.take, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
   omega
 
-/-- `sizeSum` adds the two size fields. `asm_vcgen` reads each from its own `leanByteArray` fact;
+/-- `sizeSum` adds the two size fields. `asm_exec` reads each from its own `leanByteArray` fact;
 nothing relates the two pointers. -/
-theorem sizeSum_spec : Implements sizeSumProg "sizeSum" sizeSum_prototype := by asm_vcgen
+theorem sizeSum_spec : Implements sizeSumProg "sizeSum" sizeSum_prototype := by asm_exec
 
-/-- The same, by hand: the steps `asm_vcgen` takes. -/
+/-- The same, by hand: the steps `asm_exec` takes. -/
 theorem sizeSum_spec_by_hand : Implements sizeSumProg "sizeSum" sizeSum_prototype := by
   refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
@@ -806,7 +806,7 @@ byteSize:
 theorem byteSize_admits : Profile.admits byteSizeProg "byteSize" = true := by decide +kernel
 
 theorem byteSize_spec : Implements byteSizeProg "byteSize" byteSize_prototype := by
-  asm_vcgen
+  asm_exec
 
 def length64_prototype (s : @& String) : UInt64 := s.length.toUInt64
 
@@ -819,7 +819,7 @@ length64:
 theorem length64_admits : Profile.admits length64Prog "length64" = true := by decide +kernel
 
 theorem length64_spec : Implements length64Prog "length64" length64_prototype := by
-  asm_vcgen
+  asm_exec
 
 /-- Reads the byte after the last one of a `String` that may be empty: its NUL terminator, which
 is outside the footprint. -/
@@ -857,7 +857,7 @@ theorem readNul_not (f : String → UInt8) : ¬ Implements readNul "readNul" f :
 
 /-! ## Loads with an index, and an SSE load
 
-`asm_vcgen` reads the byte at `24 + i` from the bytes of the array. The bounds goal of the load
+`asm_exec` reads the byte at `24 + i` from the bytes of the array. The bounds goal of the load
 follows from the branch, and is closed. The two paths join at `done`, where the result is an
 `if` on the comparison: one functional goal is left. -/
 
@@ -878,7 +878,7 @@ done:
 theorem byteAt_admits : Profile.admits byteAtProg "byteAt" = true := by decide +kernel
 
 theorem byteAt_spec : Implements byteAtProg "byteAt" byteAt_prototype := by
-  asm_vcgen
+  asm_exec
   by_cases h0 : i.toNat < a.size
   · have h1 : i.toBitVec < BitVec.ofNat 64 a.size := by
       have := UInt64.toNat_toBitVec i; bv_omega
@@ -901,7 +901,7 @@ sizeXmm:
 theorem sizeXmm_admits : Profile.admits sizeXmmProg "sizeXmm" = true := by decide +kernel
 
 theorem sizeXmm_spec : Implements sizeXmmProg "sizeXmm" sizeXmm_prototype := by
-  asm_vcgen
+  asm_exec
 
 @[asm_extern byteAt_spec] def byteAt := byteAt_prototype
 @[asm_extern byteSize_spec] def byteSize := byteSize_prototype

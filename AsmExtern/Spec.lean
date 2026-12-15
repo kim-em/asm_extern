@@ -329,7 +329,7 @@ stack arguments, and `Implements (stack := 64) prog "f" f` reserves 64 bytes. Th
 constrains the final state only; that every step before the return accesses only what the
 profile allows is `Certified.firstReturn`, for an admitted program.
 
-Prove it with `asm_vcgen`, and give it to `@[asm_extern]` to use the routine as the compiled code
+Prove it with `asm_exec`, and give it to `@[asm_extern]` to use the routine as the compiled code
 of `f`. -/
 def Implements {α : Sort u} [SysVFn α] (prog : Program) (entry : Kraken.Label) (f : α)
     (stack : Nat := 0) (stackArgs : Nat := 0) : Prop :=

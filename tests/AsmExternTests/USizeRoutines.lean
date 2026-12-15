@@ -39,7 +39,7 @@ usize_xor:
   xorq %rsi, %rax
   ret⸩
 
-theorem xor_spec : Implements xorProg "usize_xor" xor_prototype := by asm_vcgen
+theorem xor_spec : Implements xorProg "usize_xor" xor_prototype := by asm_exec
 
 /-- The program is admitted by the profile (checked by the kernel). -/
 theorem xor_admits : Profile.admits xorProg "usize_xor" = true := by decide +kernel
@@ -53,7 +53,7 @@ usize_to_uint64:
   movq %rdi, %rax
   ret⸩
 
-theorem toUInt64_spec : Implements toUInt64Prog "usize_to_uint64" toUInt64_prototype := by asm_vcgen
+theorem toUInt64_spec : Implements toUInt64Prog "usize_to_uint64" toUInt64_prototype := by asm_exec
 
 @[asm_extern toUInt64_spec] def usizeToUInt64 := toUInt64_prototype
 
@@ -65,7 +65,7 @@ usize_zero:
   movq $0, %rax
   ret⸩
 
-theorem zero_spec : Implements zeroProg "usize_zero" zero_prototype := by asm_vcgen
+theorem zero_spec : Implements zeroProg "usize_zero" zero_prototype := by asm_exec
 
 @[asm_extern zero_spec] def usizeZero := zero_prototype
 
@@ -82,7 +82,7 @@ usize_add:
   ret⸩
 
 theorem add_spec : System.Platform.numBits = 64 → Implements addProg "usize_add" add_prototype := by
-  asm_vcgen
+  asm_exec
   rw [add_prototype, usize_toUInt64_add h_bits, UInt64.toBitVec_add]
 
 @[asm_extern add_spec] def usizeAdd := add_prototype
@@ -96,7 +96,7 @@ usize_mul:
   ret⸩
 
 theorem mul_spec : System.Platform.numBits = 64 → Implements mulProg "usize_mul" mul_prototype := by
-  asm_vcgen
+  asm_exec
   rw [mul_prototype, usize_toUInt64_mul h_bits, UInt64.toBitVec_mul]
 
 @[asm_extern mul_spec] def usizeMul := mul_prototype

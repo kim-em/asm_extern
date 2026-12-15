@@ -23,7 +23,7 @@ xor_entry:
   xorq %rsi, %rax
   ret⸩
 
-theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_vcgen
+theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_exec
 
 @[asm_extern xor_spec] def myXor := xor_prototype
 
@@ -38,7 +38,7 @@ and_entry:
   andq %rsi, %rax
   ret⸩
 
-private theorem and_spec : Implements andProg "and_entry" and_prototype := by asm_vcgen
+private theorem and_spec : Implements andProg "and_entry" and_prototype := by asm_exec
 
 @[asm_extern and_spec] private def myAndPriv := and_prototype
 

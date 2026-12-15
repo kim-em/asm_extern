@@ -23,6 +23,6 @@ namespace Fixtures
 
 /-- Proves `Implements p "f" ident_prototype` for a program whose entry `f` copies `rdi` to `rax`
 through registers other than `rsp` and the callee-saved ones, and returns. -/
-macro "ident_proof" : tactic => `(tactic| asm_vcgen)
+macro "ident_proof" : tactic => `(tactic| asm_exec)
 
 end Fixtures
