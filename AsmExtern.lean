@@ -23,6 +23,8 @@ public import AsmExtern.ABI.Float32Bits
 public import AsmExtern.ABI.FloatBits
 public import AsmExtern.ABI.FloatStep
 public import AsmExtern.FloatBridge
+public import AsmExtern.FloatCanon
+public import AsmExtern.AllBelow
 public import AsmExtern.FloatProfile
 public import AsmExtern.CertifiedFloat
 public import AsmExtern.NonVacuityFloat

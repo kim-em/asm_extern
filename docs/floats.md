@@ -188,6 +188,47 @@ counterpart of `Float32.Model`, so the rule is the same: any NaN encoding in, ex
 way (`F64.isNaNBits`, `F64.canon`, `F64.toBits_ofBits`, `F64.ofBits_toBits`, `F64.canon_toBits`,
 `F64.toBits_abs`). The `sd` rows of §5 were already admitted. The fixture is `fabs64` (§9).
 
+### 3.4 The rule in proofs (`AsmExtern/FloatCanon.lean`)
+
+The functional goal of a routine with a `Float32` result is `r = (f x).toBits.toBitVec`, for the
+bits `r` it returns and an argument `x = Float32.ofBits b`. By `toBits_ofBits` (§3.1) the bits of
+any value built from `Float32.ofBits` are `canon` of something, so a proof that works on the bits
+has to show two facts about `canon` for its prototype: that its result is canonical
+(`canon (g b) = g b`) and that it does not tell NaN patterns apart (`g (canon b) = g b`).
+`AsmExtern.FloatCanon` reduces both to simple sufficient conditions; the statement
+(`HoldsOut`, `ImplementsFloat`) is unchanged.
+
+- **Splitting the goal.** `F32.eq_toBits_iff : r = y.toBits.toBitVec ↔ canon r = r ∧
+  Float32.ofBits r = y` (`F32.holdsOut_iff` for `HoldsOut`). The first conjunct is about the
+  encoding only. The second is an equation between Lean values, in which the argument appears as
+  `Float32.ofBits b`, so no fact about `canon b` is needed. `F32.eq_toBits_of_eq_canon` takes the
+  first in the form a routine computes it, `r = canon s`, for the bits `s` of the result before
+  the routine replaces a NaN by `0x7fc00000`.
+- **The encoding.** `canon r = r` holds when `r` is not a NaN pattern
+  (`F32.canon_of_isNaNBits_eq_false`), when it is `0x7fc00000` (`F32.canon_nan`), or when it is
+  the bits of a Lean value (`F32.canon_toBits`, `F32.canon_of_eq_toBits`):
+  `F32.canon_eq_self_iff` is the exact condition. A routine's canonicalization, an integer test
+  on the magnitude and a load of `0x7fc00000`, is `canon s` by `F32.ite_eq_canon` (with
+  `F32.canon_eq_ite` and `F32.isNaNBits_eq_false_iff` for the test).
+- **The value.** For x86's operations on the bits, the bridge's `FloatBridge.F32.ofBits_add`,
+  `ofBits_sub`, `ofBits_mul`, `ofBits_div`, `ofBits_sqrt`, `ofBits_min` and `ofBits_max` (and
+  their `F64` forms) are `simp` lemmas: `Float32.ofBits (X86Float.F32.add a b) = Float32.ofBits a
+  + Float32.ofBits b` for all patterns `a`, `b`, NaNs included. So are `F32.ofBits_canon`,
+  `F32.ofBits_ofBitVec_toBits` and `F32.ofBits_and_abs` (clearing the sign bit is
+  `Float32.abs`), and `F32.ofBits_eq_ofBits_iff` says when two patterns denote the same value.
+- **A prototype given on the bits.** For `fun x => Float32.ofBits (g x.toBits)`,
+  `F32.toBits_ofBits_comp` (and `toBits_ofBits_comp₂` for two arguments) turns the goal into
+  `g b` from the two facts above, and they follow from `F32.canon_comp_of_eq` (`g` returns the
+  bits of Lean values) and `F32.comp_canon_of_eq` (`g` reads its argument only through
+  `Float32.ofBits`).
+
+The `Float` forms are the same lemmas in `AsmExtern.F64`. `tests/AsmExternTests/FloatCanon.lean`
+uses them: `fadd` (`addss`, then the canonical NaN if the sum is a NaN) is proved against `x + y`
+by `asm_vcgen` and one line, `fmul64` likewise for `Float`, and `fabs` (§9) again with
+`asm_vcgen` and the library, against `Float32.abs` and against a prototype on the bits. Without
+`ofBits_add`, the proof of `fadd` would need that `addss` turns every NaN operand into a NaN, to
+show `canon (add (canon a) (canon b)) = canon (add a b)`.
+
 ## 4. MXCSR, x87 and preserved state
 
 Kraken's `MachineData` has no MXCSR, and its SSE semantics is hardwarefloat's default environment
@@ -531,6 +572,8 @@ Accepted, proved, object- and image-checked, replayed (`tests/AsmExternTests/Flo
 | `nib : UInt32 → UInt32`, entry `i &&& 3` of a `UInt32` table after a 4-byte prefix | `andl $3,%edi; leaq .LT(%rip),%rcx; movl 4(%rcx,%rdi,4),%eax; ret` | the same, with an integer load and a displacement |
 | `one : Float32 → Float32`, the constant `1.0` | `movss .LC1(%rip),%xmm0; ret` | `asm_vcgen`, then `decide` |
 | `fabs64 : Float → Float := Float.abs` (milestone 5c, `Float64.lean`) | as `fabs`, in 64 bits: `movq`, `movabsq` masks, `cmpq`, `jbe` | `F64.toBits_abs` |
+| `fadd : Float32 → Float32 → Float32 := (· + ·)` (`FloatCanon.lean`) | `addss %xmm1,%xmm0`, then as `fabs`: the canonical NaN if the sum is a NaN | `asm_vcgen`, `F32.eq_toBits_of_eq_canon`, `F32.ite_eq_canon`, `FloatBridge.F32.ofBits_add` (§3.4) |
+| `fmul64 : Float → Float → Float := (· * ·)` (`FloatCanon.lean`) | `mulsd %xmm1,%xmm0`, then as `fabs64` | the same, for `Float` |
 
 The table fixtures are in `tests/AsmExternTests/FloatTable.lean`; the test executable checks
 them on every index, and on indices with high bits set.
@@ -539,7 +582,8 @@ Raw NaNs: a C harness (`tests/floats/rawnan.c`), linked with the module's object
 aggregate, copies signalling and quiet NaNs of both signs and several payloads into the argument
 registers (as `float`s built from bits), and checks that the returned bits are exactly
 `0x7fc00000` for every NaN result and bit-exact otherwise; since milestone 5c, the same for
-`fabs64` with `double`s and `0x7ff8000000000000`. The Lean runtime cannot do this test:
+`fabs64` with `double`s and `0x7ff8000000000000`, and for `fadd` and `fmul64` against the
+hardware's sum and product with a NaN result replaced by the canonical NaN. The Lean runtime cannot do this test:
 compiled `Float32.ofBits` already replaces every NaN by a quiet NaN, and compiled `toBits`
 returns `0x7fc00000` for any NaN, so the image-checked test executable checks values only
 (results against the prototypes, on ordinary values and on NaN).
@@ -672,12 +716,18 @@ them for Lean's types (through the bridge of the table above) and for `X86Float.
 `x y : Float32` finite (`hx : x.IsFinite`, `hy : y.IsFinite`) and `r ↦ r.toNearestFloat32`
 written `rnd`. Each Lean statement `x + y = rnd (x.toReal + y.toReal)` is an equality of
 `Float32`s, so the result is `±∞` exactly when the exact value overflows, which
-`Real.toNearestFloat32_isFinite_iff` puts at `|r| < 2 ^ 128 - 2 ^ 103`. The hardware statements
+`Real.toNearestFloat32_isFinite_iff` puts at `|r| < 2 ^ 128 - 2 ^ 103`
+(`Real.toNearestFloat32_isFinite_iff_emax`: `2 ^ (Float32.emax + 1) - 2 ^ (Float32.emax - 24)`). The hardware statements
 (namespace `F32`) take bit patterns `a b : BitVec 32` with `Format.binary32.IsFinite a.toNat`
 and give the result's bits, `F32.add a b = (rnd (toReal a + toReal b)).toBits.toBitVec`, where
 `toReal a` is `Format.binary32.toReal a.toNat`. The binary64 statements are the same with
 `Float`, `Real.toNearestFloat`, `F64`, the `sd` instructions, the threshold `2 ^ 1024 - 2 ^ 970`
-and the sign bit `0x8000000000000000`.
+and the sign bit `0x8000000000000000`. The `isFinite_*_iff` statements write the threshold with
+the irreducible exponents of `MathlibFloat`, `2 ^ (Float32.emax + 1) - 2 ^ (Float32.emax - 24)`
+and `2 ^ (Float.emax + 1) - 2 ^ (Float.emax - 53)`, so that unifying them with a goal does not
+evaluate the powers (a comparison of reals with a literal `2 ^ 1024`, or even `2 ^ 100`, exceeds
+`maxRecDepth` when it is reduced); `Float32.emax_eq` and `Float.emax_eq` give the values `127`
+and `1023`.
 
 | Instruction | Lean | Theorems (`Float32.*`, `F32.*`) | What is proved, for finite operands |
 |---|---|---|---|

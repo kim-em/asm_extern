@@ -18,6 +18,7 @@ off the bits.
 
 * `Float32.toReal`: the real value of a finite `Float32` (`0` for the infinities and NaN).
 * `Float32.IsFinite`, `Float32.IsPositiveNormal`: classification by the bit fields.
+* `Float32.emax`: the largest exponent of a finite `Float32`, `127` (`Float32.emax_eq`).
 
 ## Main statements
 
@@ -52,6 +53,15 @@ def IsFinite (x : Float32) : Prop :=
 neither all zeros nor all ones. -/
 def IsPositiveNormal (x : Float32) : Prop :=
   Format.binary32.sign x.toBits.toNat = 0 ∧ Format.binary32.IsNormal x.toBits.toNat
+
+/-- The largest exponent of a finite `Float32`, IEEE 754's `emax` for `binary32`: the exponent
+bias. The largest finite value is below `2 ^ (emax + 1)`. It is irreducible, as `Float.emax` is,
+so that powers of two written with it are not evaluated. -/
+@[irreducible] def emax : ℕ := Format.binary32.exponentBias
+
+theorem emax_def : emax = Format.binary32.exponentBias := by unfold emax; rfl
+
+theorem emax_eq : emax = 127 := by unfold emax; rfl
 
 instance (x : Float32) : Decidable x.IsFinite := inferInstanceAs (Decidable (_ ≠ _))
 instance (x : Float32) : Decidable x.IsPositiveNormal := inferInstanceAs (Decidable (_ ∧ _))

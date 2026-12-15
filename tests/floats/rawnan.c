@@ -4,7 +4,8 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 
 The raw-NaN harness of `docs/floats.md` §9. It calls the `Float32` fixtures of
-`tests/AsmExternTests/Float.lean`, and the `Float` one of `Float64.lean`, through their C
+`tests/AsmExternTests/Float.lean`, the `Float` one of `Float64.lean`, and `fadd` and `fmul64` of
+`FloatCanon.lean`, through their C
 symbols, linked from the modules' object-checked aggregates, with argument bit patterns that Lean's
 runtime cannot produce (signalling NaNs, NaNs with either sign and any payload), and checks the
 returned bits: exactly 0x7fc00000 for a NaN result (0x7ff8000000000000 for `Float`), bit-exact
@@ -19,6 +20,8 @@ float asm_extern_AsmExternTests_Float_fabs(float);
 float asm_extern_AsmExternTests_Float_fmin(float, float);
 float asm_extern_AsmExternTests_Float_fminOne(float);
 double asm_extern_AsmExternTests_Float64_fabs64(double);
+float asm_extern_AsmExternTests_FloatCanon_fadd(float, float);
+double asm_extern_AsmExternTests_FloatCanon_fmul64(double, double);
 
 static float of_bits(uint32_t b) { float f; memcpy(&f, &b, 4); return f; }
 static uint32_t to_bits(float f) { uint32_t b; memcpy(&b, &f, 4); return b; }
@@ -45,6 +48,18 @@ static const uint64_t pats64[] = {
 
 /* The order key: a monotone map from non-NaN patterns to unsigned integers (-0 below +0). */
 static uint32_t key(uint32_t b) { return (b & 0x80000000u) ? ~b : (b | 0x80000000u); }
+
+/* `x + y` and `x * y` as the hardware computes them, with a NaN result replaced by the canonical
+NaN. */
+static uint32_t exp_fadd(uint32_t a, uint32_t b) {
+  uint32_t r = to_bits(of_bits(a) + of_bits(b));
+  return is_nan(r) ? 0x7fc00000u : r;
+}
+
+static uint64_t exp_fmul64(uint64_t a, uint64_t b) {
+  uint64_t r = to_bits64(of_bits64(a) * of_bits64(b));
+  return (r & 0x7fffffffffffffffull) > 0x7ff0000000000000ull ? 0x7ff8000000000000ull : r;
+}
 
 static uint32_t exp_fabs(uint32_t a) { return is_nan(a) ? 0x7fc00000u : (a & 0x7fffffffu); }
 
@@ -88,6 +103,12 @@ int main(void) {
         printf("fmin(0x%08x, 0x%08x) = 0x%08x, expected 0x%08x\n", a, b, r, exp_fmin(a, b));
         failures++;
       }
+      r = to_bits(asm_extern_AsmExternTests_FloatCanon_fadd(of_bits(a), of_bits(b)));
+      checks++;
+      if (r != exp_fadd(a, b)) {
+        printf("fadd(0x%08x, 0x%08x) = 0x%08x, expected 0x%08x\n", a, b, r, exp_fadd(a, b));
+        failures++;
+      }
     }
   }
   for (int i = 0; i < (int)(sizeof pats64 / sizeof pats64[0]); i++) {
@@ -98,6 +119,17 @@ int main(void) {
       printf("fabs64(0x%016llx) = 0x%016llx, expected 0x%016llx\n", (unsigned long long)a,
              (unsigned long long)r, (unsigned long long)exp_fabs64(a));
       failures++;
+    }
+    for (int j = 0; j < (int)(sizeof pats64 / sizeof pats64[0]); j++) {
+      uint64_t b = pats64[j];
+      r = to_bits64(asm_extern_AsmExternTests_FloatCanon_fmul64(of_bits64(a), of_bits64(b)));
+      checks++;
+      if (r != exp_fmul64(a, b)) {
+        printf("fmul64(0x%016llx, 0x%016llx) = 0x%016llx, expected 0x%016llx\n",
+               (unsigned long long)a, (unsigned long long)b, (unsigned long long)r,
+               (unsigned long long)exp_fmul64(a, b));
+        failures++;
+      }
     }
   }
   printf("rawnan: %d checks, %d failures\n", checks, failures);

@@ -24,7 +24,7 @@ public import MathlibFloat.Data.Float.Basic
   value.
 * `Real.toReal_toNearestFloat_le`: rounding is monotone where the results are finite.
 * `Real.toNearestFloat_isFinite_iff`: `r.toNearestFloat` is finite iff
-  `|r| < 2 ^ 1024 - 2 ^ 970`.
+  `|r| < 2 ^ (emax + 1) - 2 ^ (emax - 53)`, that is `2 ^ 1024 - 2 ^ 970`.
 * `Real.toNearestFloat_zero`, `Real.toNearestFloat_one`: two values.
 
 ## Implementation notes
@@ -72,21 +72,19 @@ theorem isFinite_toNearestFloat_iff' (r : ℝ) :
     (toNearestFloat r).IsFinite ↔ Format.binary64.IsFinite (Real.toNearest Format.binary64 r) :=
   by rw [Float.IsFinite, toBits_toNearestFloat]
 
-set_option exponentiation.threshold 1100 in
-/-- `toNearestFloat r` is finite iff `|r| < 2 ^ 1024 - 2 ^ 970`, the midpoint between the
-largest finite `Float` value `2 ^ 1024 - 2 ^ 971` and `2 ^ 1024`. -/
+/-- `toNearestFloat r` is finite iff `|r| < 2 ^ (emax + 1) - 2 ^ (emax - 53)`, that is
+`2 ^ 1024 - 2 ^ 970`: halfway between the largest finite `Float` value
+`2 ^ (emax + 1) - 2 ^ (emax - 52)` and `2 ^ (emax + 1)`. -/
 theorem toNearestFloat_isFinite_iff (r : ℝ) :
-    (toNearestFloat r).IsFinite ↔ |r| < 2 ^ 1024 - 2 ^ 970 := by
+    (toNearestFloat r).IsFinite ↔ |r| < 2 ^ (Float.emax + 1) - 2 ^ (Float.emax - 53) := by
   rw [isFinite_toNearestFloat_iff', Format.isFinite_toNearest_iff,
-    Real.toNearestAbs_lt_infEnc_iff]
-  have h₁ : Format.binary64.absValue (Format.binary64.infEnc - 1) = 2 ^ 1024 - 2 ^ 971 := by
-    norm_num [Format.absValue, Format.infEnc, Format.biasedExp, Format.trailingSig,
-      Format.exponentBias]
-  have h₂ : Format.binary64.absValue Format.binary64.infEnc = 2 ^ 1024 := by
-    norm_num [Format.absValue, Format.infEnc, Format.biasedExp, Format.trailingSig,
-      Format.exponentBias]
+    Real.toNearestAbs_lt_infEnc_iff, Format.absValue_infEnc_sub_one_add_absValue_infEnc_div_two]
+  have h₁ : (2 : ℝ) ^ ((Format.binary64.exponentBias : ℤ) + 1) = 2 ^ (Float.emax + 1) := by
+    rw [← zpow_natCast, Float.emax_def]; rfl
+  have h₂ : (2 : ℝ) ^ ((Format.binary64.exponentBias : ℤ) -
+      Format.binary64.mantissaBitsWithoutImplicit - 1) = 2 ^ (Float.emax - 53) := by
+    rw [← zpow_natCast, Nat.cast_sub (by rw [Float.emax_eq]; norm_num), Float.emax_def]; rfl
   rw [h₁, h₂]
-  norm_num
 
 /-- Every finite `Float` other than `-0` is the rounding of its own value. -/
 theorem toNearestFloat_toReal {x : Float} (hx : x.IsFinite)
