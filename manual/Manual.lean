@@ -12,6 +12,7 @@ import Manual.Specs
 import Manual.Large
 import Manual.Trust
 import Manual.Roadmap
+import Manual.OddsAndEnds
 
 open Verso.Genre Manual
 
@@ -47,3 +48,5 @@ Lean and `@[asm_extern]` ensure correctness of the assembly code, and benchmarki
 {include 1 Manual.Trust}
 
 {include 1 Manual.Roadmap}
+
+{include 1 Manual.OddsAndEnds}

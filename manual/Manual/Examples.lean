@@ -360,8 +360,7 @@ passes as a `lean_object*`, and the routine reads the array's size and bytes fro
 directly, one byte per iteration of a loop.
 The example's files are in
 [`examples/FNV1a`](https://github.com/kim-em/asm_extern/tree/main/examples/FNV1a), and the
-object model in
-[`docs/objects.md`](https://github.com/kim-em/asm_extern/blob/main/docs/objects.md).
+object layouts in {ref "object-layouts"}[Object layouts].
 
 ## The prototype
 

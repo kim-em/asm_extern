@@ -1,0 +1,466 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Kim Morrison
+-/
+import VersoManual
+import Manual.Imports
+
+open Verso.Genre Manual
+open Verso.Genre.Manual.InlineLean
+
+set_option verso.code.warnLineLength 100
+
+#doc (Manual) "Odds and ends" =>
+%%%
+tag := "odds-and-ends"
+file := "odds-and-ends"
+%%%
+
+```lean -show
+open Kraken.X64 Kraken.X64.Stack AsmExtern
+namespace Manual.OddsAndEnds
+```
+
+This chapter collects details that the other chapters leave out: what the profile admits, the
+float rules a proof has to meet, what the build accepts, and the exact assumptions behind the
+guarantee.
+
+# What the profile admits
+%%%
+tag := "profile-admits"
+%%%
+
+The profile is a leaf routine in x86-64-v1, with the integer instructions on registers and
+immediates, and the SSE and SSE2 scalar instructions on `xmm0`–`xmm15` ({ref "specs"}[Writing specs
+and proofs]). Some exclusions are not implied by that summary:
+
+:::table +header
+*
+  * Excluded
+  * Why
+*
+  * `tzcnt`, `lzcnt`, `popcnt`, the BMI1 and BMI2 instructions (`mulx`, `rorx`, `shlx`, …), ADX
+    (`adcx`, `adox`)
+  * They are outside x86-64-v1. On older CPUs the encoding of `tzcnt` runs as `bsf`, and that of
+    `lzcnt` as `bsr`, with different results.
+*
+  * `bsf`, `bsr`
+  * For a zero source the SDM leaves the destination undefined, and Kraken leaves it unchanged; a
+    proof could rely on that.
+*
+  * `btc`
+  * The SDM says ZF is unaffected and the AMD APM says it is undefined. Kraken follows the SDM, so
+    a proof could rely on a ZF that AMD processors need not produce.
+*
+  * `xchg`
+  * GNU `as` encodes both operand orders of `xchgl %eax, %ecx` identically, and
+    `xchgq %rax, %rax` as `nop`, so the object check's exact comparison would fail.
+*
+  * `push`, `pop`, `call`, indirect `jmp`, `movs`, `stos`, `prefetch`, `std`
+  * They move `rsp`, leave the routine, access memory outside the routine's footprint, or set
+    the direction flag.
+*
+  * `%ah`, `%bh`, `%ch`, `%dh`
+  * Whether they can be encoded depends on the presence of a REX prefix.
+*
+  * a multi-byte `nop`, alignment directives inside the routine
+  * GNU `as` fills an alignment with padding of its own choice, and Kraken's printer does not
+    print a multi-byte `nop` as one.
+*
+  * an immediate shift or rotate count whose masked value is 0
+  * Such an instruction leaves the flags alone and changes nothing but, at 32 bits, the upper
+    half of the register. A count in `%cl` is admitted at every width.
+*
+  * packed SSE, the VEX and EVEX forms, `xmm16`–`xmm31`
+  * The profile is scalar SSE and SSE2; the VEX and EVEX encodings, which the upper registers
+    need, are outside x86-64-v1.
+*
+  * `ldmxcsr`, `stmxcsr`, x87 and MMX instructions
+  * The pinned Kraken has no semantics for them, so no admitted instruction changes the control
+    bits of MXCSR or the x87 state ({ref "call-profile"}[B8]).
+*
+  * `andps`, `xorps` and the other SSE bitwise instructions, `roundss` and `roundsd`
+  * The pinned Kraken has no semantics for them. Clear a sign bit with an integer `and` on the
+    bits instead (`movd`, `andl`, `movd`).
+*
+  * the memory forms of `movaps` and `movapd`
+  * They check 16-byte alignment, which the constants need not have.
+:::
+
+Memory operands are restricted too. An integer ALU instruction (`add`, `and`, `cmp`, …) takes no
+memory operand: only a `mov` into a register and the SSE rows read memory. The one store is a
+`mov` from a general-purpose register, or a `movss` or `movsd` from an xmm register, into the
+stack reservation at `disp(%rsp)`. A RIP-relative operand must name a label of the routine's
+constants, and `lea` of a code label is refused.
+
+*Constants.* A routine's constants are read-only data after its last instruction: a tail of
+labels and `byteArray` directives only. They cannot come from the assembly text, because
+`include_asm` refuses `.byte` and Kraken parses `.short`, `.long` and `.quad` as a `word`
+directive, which the profile refuses. So the tail is written in Lean, with its type:
+
+```lean
+def oneProg : Program := ⸨prog|
+one:
+  movss .LC(%rip), %xmm0
+  ret
+⸩ ++ ([.label ".LC", .byteArray ⟨#[0, 0, 128, 63]⟩] : Program)
+```
+
+Without the type ascription, elaborating `++` unfolds the parsed program while it unifies the
+types of the two lists, which costs memory in the file that defines it. A constant is read at
+`L(%rip)`, which the profile checks lies inside the data, or by an indexed load
+`disp(%base,%index,scale)` after a `leaq L(%rip)`, whose bounds are a goal of the proof (tagged
+`bound`, closed by {tactic}`omega` when it can be).
+
+# Float results and the canonical NaN
+%%%
+tag := "canonical-nan"
+%%%
+
+A {name}`Float32` or {name}`Float` argument may hold any NaN encoding, of either sign and with
+any payload: each denotes Lean's one NaN. A result is stricter. It must be exactly
+`toBits` of the value, so a NaN result must be `0x7fc00000` for {name}`Float32` and
+`0x7ff8000000000000` for {name}`Float`; every other result is bit-exact, including the sign of
+zero.
+
+The hardware does not produce these patterns by itself. The SSE default NaN, the result of an
+invalid operation on numbers, is `0xffc00000`, with the sign bit set. Arithmetic on a NaN operand
+returns that operand, quieted, so a NaN argument with a payload comes back with it. `minss` and
+`maxss` return their source operand unchanged when either operand is a NaN, even a signalling
+one. A routine whose result can be NaN therefore ends by replacing it with the canonical
+pattern: a test on the bits and a move of the constant.
+
+`AsmExtern.FloatCanon` turns the goal into two separate ones. For a result `r` that the routine
+computes as `canon s`, from the bits `s` of the result before the replacement,
+{name}`F32.eq_toBits_of_eq_canon` needs `r = canon s`, an encoding fact, and
+`Float32.ofBits s = f x`, an equation between Lean values. {name}`F32.ite_eq_canon` proves the
+first from the routine's test, and the bridge's {tactic}`simp` lemmas
+({ref "float-bridge"}[Float instructions in Lean's terms]) prove the second for every NaN
+encoding of the arguments. {name}`F32.eq_toBits_iff` is the general split, and the same lemmas
+for {name}`Float` are in the namespace `AsmExtern.F64`. Addition:
+
+```lean
+def faddProg : Program := ⸨prog|
+fadd:
+  addss %xmm1, %xmm0
+  movd %xmm0, %eax
+  movl %eax, %ecx
+  andl $0x7fffffff, %ecx
+  cmpl $0x7f800000, %ecx
+  jbe .Ldone
+  movl $0x7fc00000, %eax
+.Ldone:
+  movd %eax, %xmm0
+  ret
+⸩
+
+theorem below_iff (r c : BitVec 32) : ((decide (r < c) || r - c == 0#32) = true) ↔ r ≤ c := by
+  simp only [Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq]
+  bv_omega
+
+theorem fadd_spec : ImplementsFloat faddProg "fadd" (fun x y : Float32 => x + y) := by
+  asm_vcgen
+  subst hd hx hy
+  simp (disch := decide) only [BitVec.setWidth_setWidth_of_le]
+  exact F32.eq_toBits_of_eq_canon (F32.ite_eq_canon (below_iff _ _) (by decide)) (by simp)
+```
+
+The {tactic}`simp` in the last line proves the value with {name}`FloatBridge.F32.ofBits_add`:
+`addss` on any two patterns denotes the sum of the values they denote.
+
+# Float instructions in Lean's terms
+%%%
+tag := "float-bridge"
+%%%
+
+Kraken computes the SSE instructions with hardwarefloat's `X86Float.F32` and `X86Float.F64`, at
+the level of bits. `AsmExtern.FloatBridge` relates them to Lean's {name}`Float32` and
+{name}`Float` operations, without Mathlib:
+
+ * `addss`, `subss`, `mulss`, `divss` and `sqrtss` are `+`, `-`, `*`, `/` and `sqrt`, up to the
+   NaN encoding ({name}`FloatBridge.F32.ofBits_add`, {name}`FloatBridge.F32.toBits_add`, and so
+   on);
+ * `ucomiss` and `comiss` give `<`, `≤`, `==` and the unordered case in terms of `isNaN`
+   ({name}`FloatBridge.F32.lt_iff`, {name}`FloatBridge.F32.cmp_unordered_iff`), and their flags
+   as one value ({name}`FloatBridge.F32.cmpRflags_eq`);
+ * `minss` and `maxss` are `if x < y then x else y` and `if y < x then x else y`, for the
+   destination `x` and the source `y` ({name}`FloatBridge.F32.ofBits_min`,
+   {name}`FloatBridge.F32.ofBits_max`);
+ * `cvtsi2ss` is {name}`Int32.toFloat32` or {name}`Int64.toFloat32`, bit-exact;
+ * `cvttss2si` is {name}`Float32.toInt32` or {name}`Float32.toInt64` in range
+   ({name}`FloatBridge.F32.toInt32_ofBits`).
+
+The `sd` instructions have the same theorems in `FloatBridge.F64`.
+
+Three differences need care. {name}`Float32.minimum` is IEEE 754's `minimum`: a NaN if either
+operand is one, and `-0 < +0`. `minss` returns its source operand when either operand is a NaN
+or both are zeros, so it is not {name}`Float32.minimum`, and no theorem says when the two agree.
+Out of range, or for a NaN, `cvttss2si` gives `0x80000000`, while {name}`Float32.toInt32` gives
+`0` for a NaN and saturates otherwise, so the two agree only for negative inputs
+({name}`FloatBridge.F32.toInt32_ofBits_of_none`). And `cvtss2sd` and `cvtsd2ss` are not
+bridged, because {name}`Float32.toFloat` and {name}`Float.toFloat32` are `opaque` in core.
+
+Over the reals, the package `floatreal/` (library `FloatReal`, which needs Mathlib) states the
+same operations, for finite operands, as `Real.toNearestFloat32` of the exact result (round to
+nearest, ties to even, overflowing to infinity), and the `Float` forms with
+`Real.toNearestFloat`. For example `AsmExtern.FloatReal.Float32.add_eq_toNearestFloat32` says
+`x + y = (x.toReal + y.toReal).toNearestFloat32` when the exact sum is not zero, and
+`Real.toNearestFloat32_isFinite_iff` gives the threshold of overflow.
+
+# Programs computed in Lean
+%%%
+tag := "computed-programs"
+%%%
+
+The program need not be written out. The attribute evaluates it with compiled code, and the
+kernel must then unfold the definition to the same literal, so any definition that the kernel can
+reduce is accepted, such as an unrolled loop or a table built by a function. In particular:
+
+ * structural recursion works, and so does well-founded recursion on a {name}`Nat` measure
+   (`termination_by n`);
+ * a lexicographic or other general measure fails, since its `Acc` proofs do not reduce; the
+   error suggests structural recursion or a {name}`Nat` measure;
+ * an `opaque`, `partial` or `noncomputable` definition fails, and so does one whose
+   computation reaches an `@[implemented_by]` or `@[extern]` function, whose compiled code may
+   differ from its definition;
+ * a program from another module needs the bodies of every definition its computation uses:
+   mark them `@[expose]`, or `import all` their module. In a `module`, the evaluation also needs
+   their compiled code, so the defining module must be imported with `meta import` as well;
+ * a program has at most 16384 directives.
+
+When the kernel cannot unfold a definition, the error names it and says how to expose it.
+
+# The supported configuration
+%%%
+tag := "supported-configuration"
+%%%
+
+Every build checks the configuration of each library with the facet, and the image check checks
+that of every library linked into the image. The check is an exact allowlist, not a parser of
+options: a `-D` could rename the routine's symbol after its prototype has been checked, and a
+`-Wl,--wrap` could redirect the references to it.
+
+:::table +header
+*
+  * Setting
+  * Allowed
+*
+  * `moreLeancArgs`
+  * each one of `-O0`, `-O1`, `-O2`, `-O3`, `-Os`, `-g`, `-g0`, `-fomit-frame-pointer`,
+    `-fno-omit-frame-pointer`
+*
+  * `weakLeancArgs`, `moreLinkArgs`, `weakLinkArgs`
+  * empty
+*
+  * `backend`
+  * the C backend
+*
+  * `bootstrap`
+  * not `true`
+*
+  * the C compiler
+  * the toolchain's own, targeting `x86_64-*-linux-gnu`, with 64-bit pointers and `size_t`
+*
+  * the environment
+  * none of `LEAN_CC`, `CCC_OVERRIDE_OPTIONS`, `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`,
+    `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`, `COMPILER_PATH`, `GCC_EXEC_PREFIX`,
+    `LIBRARY_PATH`, `LEAN_AR`, `LAKE_OVERRIDE_LEAN` set
+:::
+
+The settings are read from the library, from its package and every library and executable of
+the package, and from the root package and all of its libraries and executables, since a
+sibling's flags reach the objects linked with the routine. The tools of
+{ref "quickstart"}[Quick start] are checked by path and version on every build.
+
+# What a checked link may contain
+%%%
+tag := "link-inputs"
+%%%
+
+The image check performs the link with Lake's link command, and every object it links, besides
+Lean's runtime and the system libraries that command adds, must be one of two kinds: the C object
+of a Lean module linked into the target, which it recompiles and compares byte for byte, or the
+`asm_extern.o` aggregate of such a module. Anything else is refused: extern libraries,
+`moreLinkLibs`, `moreLinkObjs` (so no plain C objects), and the shared libraries of
+`precompileModules`. Today, then, a program that links a C library cannot be image-checked.
+
+Some images are refused for other reasons:
+
+ * The check reads each routine's symbol in `.symtab`, so a stripped image cannot be checked,
+   and stripping the checked image leaves a file that is no longer image-checked.
+ * A checked `LIB:shared` links only the library's own modules, so a call to a routine of a
+   library it imports is a reference to another component, and is refused.
+ * An image marked for indirect-branch tracking (IBT) is refused: the routines have no `endbr64`.
+
+Within one component, a routine's symbol is hidden, so every reference from the same link
+resolves to the one checked definition. An indirect call through a function pointer from the
+same component meets the call profile like a direct one and is covered. A call from another
+component cannot resolve to the hidden symbol at all.
+
+# The call profile
+%%%
+tag := "call-profile"
+%%%
+
+The guarantee ({ref "trust"}[What is checked, and what you trust]) is about calls that meet the
+following conditions. Each is a fact about the caller, the runtime or the loader that no build
+step can check, and Kraken's {name}`SysV.Call` and the spec's precondition assume them. Here
+`ra` is the return address and `k` the number of stack argument words.
+
+:::table +header
+*
+  * #
+  * At every call
+  * Source
+*
+  * B1
+  * On entry, `(rsp + 8) % 16 = 0`.
+  * psABI §3.2.2; Lean's C is compiled by a conforming C compiler, and the runtime's thread
+    stacks are aligned.
+*
+  * B2
+  * The 8 bytes at `rsp` hold `ra`, and transferring control to `ra` with `rsp + 8` and the
+    registers of B8 resumes the caller, for a `call` and for a tail `jmp`. `ra` is outside the
+    routine.
+  * psABI §3.2; the routine has no `call` and is the whole of its section.
+*
+  * B3
+  * The direction flag is clear on entry, and the caller expects it clear on return.
+  * psABI §3.2.1.
+*
+  * B4a
+  * Signal handlers and other asynchronous code of the thread do not modify the 128 bytes below
+    `rsp`, and the caller keeps no live data there across the call.
+  * psABI §3.2.2 (the red zone). Tools that write into a stopped thread's stack, such as a
+    debugger calling a function in the inferior, are outside this assumption.
+*
+  * B4b
+  * Those 128 bytes are mapped and writable, and no other thread reads or writes them during the
+    call.
+  * The runtime's stacks, which no two threads share; Lean's runtime runs its stack-overflow
+    handler on an alternate signal stack.
+*
+  * B5
+  * The return slot is readable, and nothing else changes it before the routine's `ret`.
+  * B2, B10, and no writes to another thread's stack.
+*
+  * B6
+  * The routine's code and constants are mapped readable and executable, and are not modified
+    during the call.
+  * The loader; the image check requires a readable, executable, non-writable segment.
+*
+  * B7
+  * Each integer argument is in the low bits of its register, as its C type, with nothing
+    assumed about the other bits; `size_t` is 64 bits. A `float` is in the low 32 bits and a
+    `double` in the low 64 bits of the next of `xmm0`–`xmm7`, counted separately from the
+    integer registers. An object argument is a pointer.
+  * Lean's C ABI and the psABI's classification. Clang's unwritten extension of narrow
+    arguments to 32 bits is not assumed.
+*
+  * B8
+  * The caller expects `rbx`, `rbp`, `r12`–`r15`, `rsp`, the direction flag, the control bits
+    of MXCSR and the x87 control word preserved, and nothing else. No admitted instruction writes
+    MXCSR or touches x87 or MMX state.
+  * psABI §3.2.1, the register usage figure.
+*
+  * B9
+  * A result is read from the low bits of `rax`, or for a `float` or `double` of `xmm0`, that
+    its C type covers. A {name}`Bool` is 0 or 1.
+  * psABI §3.2.3.
+*
+  * B10
+  * No other agent changes the routine's registers; a signal handler restores every register
+    and flag it changes.
+  * The kernel's signal delivery and `sigreturn`.
+*
+  * B11
+  * No exception, `longjmp` or asynchronous cancellation unwinds through the routine, which has
+    no unwind tables.
+  * Lean's C code uses no C++ exceptions or `longjmp` across externs.
+*
+  * B12
+  * The caller was compiled by Lean's C backend and a C compiler for x86-64 Linux, in the
+    {ref "supported-configuration"}[supported configuration].
+  * Checked by the build.
+*
+  * B13
+  * If a CET shadow stack is active, its top entry on entry is `ra`.
+  * A `call` pushes both; a tail `jmp` leaves the caller's entry, which matches the slot.
+*
+  * B14
+  * The control bits of MXCSR are the default: round to nearest even, all exceptions masked, no
+    FTZ, no DAZ (`MXCSR & 0xffc0 = 0x1f80`).
+  * The psABI's initial state, kept because the control bits are callee-saved. Lean's runtime
+    and compiled code never change them, and `-ffast-math` is not in the allowlist. FFI that
+    calls `fesetround` or `_mm_setcsr` voids the guarantee.
+*
+  * B15
+  * Alignment checking is off (`RFLAGS.AC = 0`), so an unaligned load raises no `#AC`.
+  * Linux starts processes with `AC` clear, and Lean's runtime never sets it. Constants need not
+    be naturally aligned.
+*
+  * B16
+  * The words `[rsp + 8, rsp + 8 + 8k)` hold, in argument order, the arguments for which no
+    register of their class is left, each in the low bits of its word as in B7; they are
+    readable and unchanged during the call.
+  * psABI §3.2.3. The signature tests check the placement from C and from compiled Lean code.
+:::
+
+The guarantee says nothing about the MXCSR status flags or the arithmetic flags on return, which
+are caller-saved, exactly as for Lean's own float code.
+
+# Why the borrowed-object assumptions hold
+%%%
+tag := "borrowed-objects"
+%%%
+
+The trusted base assumes that a borrowed object is live, of the right layout, and unchanged
+during the call. The reasons are short. Lean's compiler passes a borrowed argument only while the
+caller holds a reference, so the object is not freed. An object is updated in place only when its
+reference count is one, by the thread holding that reference, and that thread is busy with the
+call. So the bytes the routine may read do not change; only the reference count can, as another
+thread takes or drops a reference to a shared object, and the routine never reads it. The boxes
+of an array's elements are referenced by the array, so they live as long as it does.
+
+Two object arguments may be the same object. The spec still holds, because the facts about each
+are read-only and are not separated from each other.
+
+The {name}`String` invariant (well-formed UTF-8, with the right byte and character counts) is
+kept by every constructor except `lean.h`'s unchecked ones: C code that calls
+`lean_mk_string_unchecked`, `lean_mk_string_from_bytes_unchecked` or
+`lean_mk_ascii_string_unchecked` with arguments that do not match breaks it.
+
+The model also assumes that every object is at a non-null, 8-byte aligned address and that its
+footprint does not wrap around the address space ({name}`ObjAddr`). Lean's allocators and its
+compactor align every object to 8 bytes, and the object tests check this for each allocator and
+for compacted objects.
+
+# Extern and export names
+%%%
+tag := "extern-names"
+%%%
+
+Lean writes extern symbols, export names and inline extern patterns into the C files of the
+image verbatim, so the reader checks them in every module it reads: the whole import closure
+outside the toolchain, dependencies included.
+
+ * Every extern symbol and every `@[export]` name is a plain C identifier.
+ * An extern symbol with the prefix `asm_extern_` belongs to an `@[asm_extern]` routine with its
+   certificate. No `@[export]` name and no inline pattern may contain the prefix.
+ * An inline `@[extern]` pattern may not contain `{`, `}`, `;`, a string or character literal,
+   a `#` other than `#N`, a backslash or line break, a digraph such as `%:` or a trigraph such as
+   `??=`, `_Pragma` or `__pragma`, `asm`, `__attribute__`, `__declspec`, `__extension__`,
+   `typeof`, or unbalanced parentheses.
+
+A dependency with such a pattern fails the build. These rules keep a pattern a single C
+expression: Lean source cannot use one to close the caller's function and add C at file scope, to
+declare an alias of a routine, or to spell the prefix in pieces. This is why arbitrary Lean source
+cannot add C that patches a routine.
+The filter works on substrings and is not a C parser. An allowed expression can still call a
+function with side effects, which is why "no other code in the image writes the routine's bytes
+at run time" stays in the trusted base.
+
+```lean -show
+end Manual.OddsAndEnds
+```

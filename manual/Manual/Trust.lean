@@ -23,9 +23,6 @@ The guarantee for a verified routine depends on each step from the theorem to th
 runs.
 This chapter describes those steps: what each build step checks, what the guarantee says, which
 mistakes and adversaries it is designed against, and which components you trust.
-The design note
-[`docs/soundness.md`](https://github.com/kim-em/asm_extern/blob/main/docs/soundness.md) describes
-every check in full; the section numbers below refer to it.
 
 # The three build levels
 
@@ -42,10 +39,11 @@ It does the following:
  * The attribute checks the proof, freezes the program into a literal that the kernel confirms
    is the proved program, checks that it is in the supported subset, and stores a certificate
    about that literal.
- * A _reader_, run once per library, checks that the build is in the supported configuration
-   (Lean's C backend, an x86-64 Linux target, no unsupported C or link flags), reads the compiled
-   modules, and audits every certificate: its type, its axioms, the declaration's signature as the
-   compiler will lower it, and the C prototype Lean emits for it.
+ * A _reader_, run once per library, checks that the build is in the
+   {ref "supported-configuration"}[supported configuration] (Lean's C backend, an x86-64 Linux
+   target, no C or link flags outside an allowlist), reads the compiled modules, and audits
+   every certificate: its type, its axioms, the declaration's signature as the compiler will
+   lower it, and the C prototype Lean emits for it.
  * For every routine, the facet prints assembly from the certified literal, assembles it with GNU
    `as`, decodes the object file with LLVM's disassembler, and compares it, instruction by
    instruction, with the literal. A misprinted or misassembled routine fails the build.
@@ -61,7 +59,9 @@ These checks do not cover the final executable.
 lake run asm_extern_imagecheck my_exe     # or LIB:shared for a shared library
 ```
 
-This performs the link itself, then checks the result (§9.3–9.5).
+This performs the link itself, then checks the result. Besides Lean's runtime, it links only
+Lean modules' C objects and the facets' aggregates
+({ref "link-inputs"}[What a checked link may contain]).
 It recompiles every linked module's C file and requires the result to be byte-identical to the
 object that was linked, and it reads the linker's map, input trace and symbol trace.
 Then, for every routine, it requires the bytes at the routine's symbol, in a single executable,
@@ -81,7 +81,7 @@ lake run asm_extern_replay --image my_exe
 
 This re-runs Lean's kernel on everything each certificate of that image depends on, in a fresh
 process per module, against the pinned base modules (`Init`, `Std`, `Lean`, `Kraken` and
-`AsmExtern`), and checks the axioms again (§5.5).
+`AsmExtern`), and checks the axioms again.
 It removes the assumption that every `.olean` file in the build was produced with kernel checking
 on.
 Its record, `replay.json`, sits next to `image.json`.
@@ -115,13 +115,12 @@ checked, and a kernel-checked theorem, in Kraken's model of x86-64, proves that 
 to the caller with the Lean definition's value in `rax`._
 :::
 
-"In the standard way" is a precise list, the call profile B1–B13 of §3.3: among other things, an
-aligned stack, a usable red zone, a clear direction flag, no unwinding through the routine, a
-caller compiled by Lean's C backend in the supported configuration, and a CET shadow stack, if
-active, that agrees with the return slot.
+"In the standard way" is a precise list, the {ref "call-profile"}[call profile]: among other
+things, an aligned stack, a usable red zone, a clear direction flag, no unwinding through the
+routine, a caller compiled by Lean's C backend in the supported configuration, the default MXCSR
+control bits, and a CET shadow stack, if active, that agrees with the return slot.
 The guarantee also assumes that no other code in the process rewrites the routine's bytes at run
 time.
-The exact statement is §1 of the design note.
 
 The guarantee is limited in two ways:
 
@@ -132,12 +131,13 @@ The guarantee is limited in two ways:
 
 # The threat model
 
-The checks are designed against these mistakes and adversaries, and no others (§1.1).
+The checks are designed against these mistakes and adversaries, and no others.
 
 *In scope*:
 
  * arbitrary Lean source, in your package and in every package it depends on (lakefiles
-   excluded), including hand-written declarations, extern registrations and environment entries;
+   excluded), including hand-written declarations, extern registrations and environment entries
+   ({ref "extern-names"}[Extern and export names] says what the reader requires of them);
  * lakefile settings made by mistake that leave the supported configuration, such as extra C or
    link flags or another backend: these are caught;
  * stale or partial build state from earlier genuine builds, including restores from Lake's
@@ -157,7 +157,7 @@ followed by the image check and `lake run asm_extern_replay --image`.
 
 # What you trust
 
-The guarantee rests on the following trusted components and assumptions (§14):
+The guarantee rests on the following trusted components and assumptions:
 
 :::table +header
 *
@@ -218,23 +218,26 @@ The guarantee rests on the following trusted components and assumptions (§14):
   * A {name}`String` object holds well-formed UTF-8, and its stored lengths are right
   * Lean's runtime keeps this invariant and Lean's own code relies on it ({name}`String.length` reads
     the stored number of characters). The fixtures check it for the runtime's constructors, for
-    strings built by Lean code and for compacted strings.
+    strings built by Lean code and for compacted strings
+    ({ref "borrowed-objects"}[Why the borrowed-object assumptions hold]).
 *
-  * A borrowed object is live and unchanged during the call
+  * A borrowed object is live, 8-byte aligned and unchanged during the call
   * The call precondition describes the object's size field and bytes, not its header, as part
     of the caller's memory, and the postcondition requires them unchanged. The header's reference
     count may change during the call; a theorem shows that a run in the whole process's memory
-    reads only what the run in the object's bytes reads, so it is never read.
+    reads only what the run in the object's bytes reads, so it is never read
+    ({ref "borrowed-objects"}[Why the borrowed-object assumptions hold]).
 *
   * No other code in the image writes the routine's bytes at run time
   * The image check shows what the file maps, not what the process does later: any FFI or C linked
-    into the image could patch the routine.
+    into the image could patch the routine. Lean source adds C only through inline extern
+    patterns, which are filtered ({ref "extern-names"}[Extern and export names]).
 *
   * A real call meets Kraken's {name}`SysV.Call`
   * The call precondition assumes it, including that the 128 bytes below `rsp`, the red zone, are
     usable by the callee and keep what it stores there until it returns, and that arguments
     passed on the stack are in the words above the return address, as the System V ABI places
-    them.
+    them ({ref "call-profile"}[The call profile]).
 :::
 
 Each admitted instruction's behaviour is cited to the Intel SDM and AMD APM in
