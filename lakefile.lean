@@ -75,6 +75,7 @@ To use it from another package, declare the facet's type and add it to the libra
 module_data asm_extern.o : FilePath
 
 lean_lib MyLib where
+  globs := #[.submodules `MyLib]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 ```

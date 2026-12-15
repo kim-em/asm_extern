@@ -9,20 +9,11 @@ public import AsmExtern
 
 open Kraken.X64 Kraken.X64.Stack AsmExtern
 
-/-! # An `@[asm_extern]` function defined in a downstream package -/
+/-! # Private `@[asm_extern]` routines in a downstream package -/
 
 public section
 
 namespace Downstream
-
-/-- Exclusive or, written with `asm_extern def`. -/
-asm_extern def myXor (a b : UInt64) : UInt64 := a ^^^ b
-  implemented_by ⸨prog|
-xor_entry:
-  movq %rdi, %rax
-  xorq %rsi, %rax
-  ret⸩ at "xor_entry"
-  proof by asm_vcgen
 
 /-! A private attributed declaration, written out as the four declarations that
 `asm_extern def` would add: its certificate and manifest have private names, and exist only in

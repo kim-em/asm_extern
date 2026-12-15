@@ -24,8 +24,8 @@ namespace Manual.Specs
 ```
 
 A routine has three parts that you write: a prototype, a program and a spec.
-This chapter explains what the spec says, walks through a proof, shows how `asm_extern def` writes
-all of it in one command, and shows the two ways to supply the assembly.
+This chapter explains what the spec says, walks through a proof, lists the supported signatures,
+and shows the two ways to supply the assembly.
 
 # What `Implements` says
 
@@ -158,69 +158,82 @@ and `Quot.sound`), and that the program is in the supported subset. It then eval
 once, has the kernel check that the result is a fixed literal, and stores a certificate about that
 literal. The build emits assembly from the literal alone.
 
-# The command form: `asm_extern def`
-%%%
-tag := "asm-extern-def"
-%%%
-
-`asm_extern def` writes the four declarations in one command:
-
-```lean
-asm_extern def addThree (x : UInt64) : UInt64 := x + 3
-  implemented_by ⸨prog|
-add_three:
-  leaq 3(%rdi), %rax
-  ret⸩ at "add_three"
-  proof by asm_vcgen
-```
-
-It adds `addThree.prototype`, defined by the body; `addThree.prog`, the program; the theorem
-`addThree.spec`, proved by the term after `proof`; and `addThree`, defined as
-`addThree.prototype` and marked `@[asm_extern addThree.spec]`:
-
-```lean
-example : addThree.prototype = fun x => x + 3 := rfl
-example : Implements addThree.prog "add_three" addThree.prototype := addThree.spec
-```
-
-The program may be any term of type `Program`, such as `include_asm "f.s"`. If it is a name, the
-command uses it as it is and adds no `addThree.prog`, so that lemmas about the named program
-apply to the spec's goal; a long proof with lemmas of its own is easier to write that way.
-
-The statement is `Implements` or, if the signature needs it (a `Float32`, `Float` or object
-argument or result, or arguments on the stack), `ImplementsFloat` with the signature's number of
-stack argument words. Two options after the entry label change it: `(stack := d)` sets the stack
-budget, and `(profile := float)` states `ImplementsFloat` for an integer signature, for a routine
-that uses its stack reservation.
-
-The doc comment and attributes go to `addThree`, the visibility (`private`) to all four
-declarations. Nothing is checked by the command itself: the attribute checks everything it checks
-for the long form, and its errors are reported on `asm_extern def addThree`.
-
 # Supported signatures
 
 `@[asm_extern spec] def foo := P` needs `foo` to be defined as its prototype `P` (or its
 eta-expansion). Each argument and the result must have one of the types below, and arguments may
 be borrowed (`@&`).
 
-| Lean type | Passed as (C type) | Register |
-|---|---|---|
-| `UInt8`, `UInt16`, `UInt32`, `UInt64` | `uint8_t` … `uint64_t` | general-purpose |
-| `Bool` | `uint8_t`, 0 or 1 | general-purpose |
-| `USize` | `size_t` | general-purpose |
-| `Int8`, `Int16`, `Int32`, `Int64` | the unsigned type of the same width: the two's-complement bits | general-purpose |
-| `ISize` | `size_t` | general-purpose |
-| `Char` | `uint32_t`, the scalar value | general-purpose |
-| an enumeration | `uint8_t` (fewer than 256 constructors), `uint16_t` or `uint32_t`: the constructor index | general-purpose |
-| a structure with one relevant field, such as `Subtype` | the field | the field's |
-| a `Prop` | nothing: the argument is erased | none |
-| `(α : Type)` | nothing: the argument is erased | none |
-| `Float32` | `float` | `xmm`, low 32 bits |
-| `Float` | `double` | `xmm`, low 64 bits |
-| `@& ByteArray` (borrowed) | `lean_object*` | general-purpose (a pointer) |
-| `@& FloatArray` (borrowed) | `lean_object*` | general-purpose (a pointer) |
-| `@& String` (borrowed) | `lean_object*` | general-purpose (a pointer) |
-| `@& Array T` (borrowed), `T` one of `UInt8`, `UInt32`, `UInt64`, `Float` | `lean_object*` | general-purpose (a pointer) |
+:::table +header
+*
+  * Lean type
+  * Passed as (C type)
+  * Register
+*
+  * `UInt8`, `UInt16`, `UInt32`, `UInt64`
+  * `uint8_t` … `uint64_t`
+  * general-purpose
+*
+  * `Bool`
+  * `uint8_t`, 0 or 1
+  * general-purpose
+*
+  * `USize`
+  * `size_t`
+  * general-purpose
+*
+  * `Int8`, `Int16`, `Int32`, `Int64`
+  * the unsigned type of the same width: the two's-complement bits
+  * general-purpose
+*
+  * `ISize`
+  * `size_t`
+  * general-purpose
+*
+  * `Char`
+  * `uint32_t`, the scalar value
+  * general-purpose
+*
+  * an enumeration
+  * `uint8_t` (fewer than 256 constructors), `uint16_t` or `uint32_t`: the constructor index
+  * general-purpose
+*
+  * a structure with one relevant field, such as `Subtype`
+  * the field
+  * the field's
+*
+  * a `Prop`
+  * nothing: the argument is erased
+  * none
+*
+  * `(α : Type)`
+  * nothing: the argument is erased
+  * none
+*
+  * `Float32`
+  * `float`
+  * `xmm`, low 32 bits
+*
+  * `Float`
+  * `double`
+  * `xmm`, low 64 bits
+*
+  * `@& ByteArray` (borrowed)
+  * `lean_object*`
+  * general-purpose (a pointer)
+*
+  * `@& FloatArray` (borrowed)
+  * `lean_object*`
+  * general-purpose (a pointer)
+*
+  * `@& String` (borrowed)
+  * `lean_object*`
+  * general-purpose (a pointer)
+*
+  * `@& Array T` (borrowed), `T` one of `UInt8`, `UInt32`, `UInt64`, `Float`
+  * `lean_object*`
+  * general-purpose (a pointer)
+:::
 
 Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, at most six of them, and an
 integer result in `rax`. In the float profile, the arguments for which no register of their class

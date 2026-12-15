@@ -69,33 +69,13 @@ If the proof of `double_spec` fails or uses `sorry`, Lean rejects the attribute.
 The kernel sees `double = double_prototype`.
 The compiled program executes `leaq` and `ret`.
 
-The command `asm_extern def` writes the four declarations in one
-({ref "asm-extern-def"}[The command form]):
-
-```lean -show
-namespace Manual.Intro
-open Kraken.X64 AsmExtern
-```
-
-```lean
-asm_extern def double (x : UInt64) : UInt64 := x + x
-  implemented_by ⸨prog|
-double:
-  leaq (%rdi,%rdi), %rax
-  ret⸩ at "double"
-  proof by asm_vcgen
-```
-
-```lean -show
-end Manual.Intro
-```
-
 The rest of this manual shows how to set this up in your own package ({ref "quickstart"}[Quick
-start]), how to write the spec and its proof ({ref "specs"}[Writing specs and proofs]), exactly
-what is checked and what you are trusting ({ref "trust"}[What is checked, and what you trust]),
-worked {ref "examples"}[examples], from one instruction to the 86 that clang writes for
-{ref "siphash"}[SipHash-1-3], and what is not supported yet ({ref "roadmap"}[Limitations and
-roadmap]).
+start]), worked {ref "examples"}[examples], from a branch-free maximum to the 86 instructions that
+clang writes for {ref "siphash"}[SipHash-1-3], an AI agent inventing and proving its own routines
+({ref "agent"}[Inventing fast assembly with an agent]), how to write the spec and its proof
+({ref "specs"}[Writing specs and proofs]), exactly what is checked and what you are trusting
+({ref "trust"}[What is checked, and what you trust]), and what is not supported yet
+({ref "roadmap"}[Limitations and roadmap]).
 
 `asm_extern` is pre-release software.
 It supports x86-64 Linux only. Arguments and results can be integers, `Bool`, `Char`, `Float32`

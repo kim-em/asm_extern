@@ -6,10 +6,10 @@ Authors: Kim Morrison
 import VersoManual
 import Manual.Intro
 import Manual.QuickStart
-import Manual.Specs
-import Manual.Trust
 import Manual.Examples
 import Manual.Agent
+import Manual.Specs
+import Manual.Trust
 import Manual.Roadmap
 
 open Verso.Genre Manual
@@ -35,12 +35,12 @@ Lean and `@[asm_extern]` ensure correctness of the assembly code, and benchmarki
 
 {include 1 Manual.QuickStart}
 
-{include 1 Manual.Specs}
-
-{include 1 Manual.Trust}
-
 {include 1 Manual.Examples}
 
 {include 1 Manual.Agent}
+
+{include 1 Manual.Specs}
+
+{include 1 Manual.Trust}
 
 {include 1 Manual.Roadmap}

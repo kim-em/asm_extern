@@ -181,6 +181,8 @@ jobs:
             exit 1
           fi
           lake exe downstream
+          # The Quick start's executable (manual/Manual/QuickStart.lean shows its files).
+          test "$(.lake/build/bin/my_exe)" = 15
           lake run asm_extern_replay
           # The end-to-end fixture (docs/soundness.md §13): routines of two packages, from the
           # attribute through the image check and the replay bound to the image, and the checked
