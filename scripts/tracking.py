@@ -8,7 +8,9 @@
 
 1. Reads the table of DEPENDENCIES.md and every `TRACKING: OWNER/REPO#N` breadcrumb in the
    tracked files (Markdown excluded: it describes the breadcrumbs). A row is tracked when its
-   Status starts with "in use"; its "Waiting on" column names the upstream PR. Rows with any
+   Status starts with "in use"; its "Waiting on" column names the upstream PR. A row whose
+   Status starts with "fork only" is a change of ours in a pinned fork that has no upstream PR
+   yet: it is not queried, and it must name no PR (one that does is "in use"). Rows with any
    other status (such as "not yet depended on", for a draft PR nothing pins yet, or "not yet
    required") are skipped and never queried.
 2. Checks that the two agree: every breadcrumb names the PR of a tracked row, and every tracked
@@ -180,6 +182,9 @@ def main(argv):
     for row in rows:
         refs = ["#".join(m) for m in REF.findall(row["Waiting on"])]
         status = plain(row["Status"])
+        if status.startswith("fork only") and refs:
+            errors.append(f"the row `{plain(row['Dependency'])}` is fork only but names the PR "
+                          f"{', '.join(refs)}; a row waiting on a PR is in use")
         if not status.startswith("in use"):
             what = ", ".join(refs) if refs else "no PR"
             print(f"skip: {plain(row['Dependency'])} ({what}): {status}")

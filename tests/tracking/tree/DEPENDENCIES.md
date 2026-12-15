@@ -8,5 +8,6 @@
 | Delta | `example/delta` `fix` @ `4444444` | example/delta#4 | a tag | in use (`lakefile.lean`) |
 | Epsilon | `example/epsilon` `draft` @ `5555555` | example/epsilon#5 (draft) | example `main` | not yet depended on |
 | Zeta | a branch (to be pushed) | PR, to be opened | `main` | not yet required |
+| Eta | `example/eta` `ours` @ `7777777`, a commit of ours | no upstream PR yet | example `main` | fork only |
 
 A breadcrumb in prose is not one: `-- TRACKING: example/epsilon#5`.

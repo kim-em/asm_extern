@@ -1,5 +1,6 @@
 skip: Epsilon (example/epsilon#5): not yet depended on
 skip: Zeta (no PR): not yet required
+skip: Eta (no PR): fork only
 track: Alpha: example/alpha#1 (lakefile.lean:8)
 track: Beta: example/beta#2 (lakefile.lean:9)
 track: Delta: example/delta#4 (lakefile.lean:11)
