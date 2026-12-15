@@ -611,9 +611,15 @@ where
     | _ => acc
 
 /-- Write each named value `a + c` with `c` a large literal as `c + a` (by `BitVec.add_comm`, a
-rewrite). A later step's definitional check can put the value in weak head normal form, and
-`Nat.add` recurses on its second argument: with the literal there, the kernel unfolds it in
-unary. -/
+rewrite).
+
+This works around a kernel behaviour. When a definitional check reduces `Nat.add n c` with `c` a
+literal and `n` not one, the kernel unfolds `Nat.add` on `c` in unary. For example,
+`example (x : BitVec 64) : (x + 1000000#64).toNat = (x.toNat + 1000000) % 2^64 := rfl` takes
+about 30 s. `kstep`'s definitional casts, unfolding a later instruction, can put a named value in
+weak head normal form, and `a + c` reaches that `Nat.add`. `c + a` gets stuck on `a` at once.
+`run` calls this after each `kstep`, at one place. Remove both once the kernel reduces such
+sums without unfolding the literal (`tests/memory/Literals.lean` checks it). -/
 meta def commuteLitAdds (g : MVarId) : MetaM MVarId := g.withContext do
   let mut fvars : Array FVarId := #[]
   for d in (← getLCtx) do
@@ -2064,6 +2070,7 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
       pure (0, cur, visited)
   let s ← saveState
   let gs ← runKStep g (some count)
+  -- A kernel workaround, see `commuteLitAdds`.
   let gs ← gs.mapM fun g => do
     if ← g.isAssigned then return g
     commuteLitAdds g
