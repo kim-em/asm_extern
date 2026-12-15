@@ -46,16 +46,15 @@ The second half, with what the agents did, is written after the runs.
 # The file
 
 The first setup file is shown below exactly as the agent receives it, including its {tactic}`sorry`s.
-The rules are stated in the file's header comment, and the prompt does not repeat them.
+The file states the task and the contracts; the checker, described below, enforces the rules.
 
 {highlightedFile "Challenge/RSqrt/Fast.lean" "manual/highlighted/Challenge.RSqrt.Fast.json"}
 
 The file does not build as distributed, because `@[asm_extern]` refuses a spec that is proved by
 {tactic}`sorry`; the error, and the warnings for the other {tactic}`sorry`s, are marked where
 Lean reports them.
-The contracts `Accurate` and `Frugal` are defined in modules that the checker owns.
-The checker uses its own copies of them, so a solution that edits them is still checked against
-the originals.
+The contracts `Accurate` and `Frugal` are defined in the file.
+The checker compares them with its own frozen copies, so a solution that edits them is refused.
 
 The second setup file asks for the cube root, correctly rounded to nearest with ties to even, on
 every {name}`Float32`, including zeros, infinities, NaNs, negative inputs and subnormal inputs.

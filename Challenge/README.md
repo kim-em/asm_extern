@@ -23,8 +23,10 @@ modules are named after their files from the repository's root, so `Challenge.RS
 | [`Check.lean`](Check.lean) | the checker, `lake exe check` |
 | [`bench/`](bench/bench.c) | the benchmark, `bench/run.sh cbrt` or `bench/run.sh rsqrt` |
 
-The contracts are frozen definitions, owned by the checker. A solution must not change them; the
-checker uses its own copies. They exist in two equivalent forms: over the reals, with Mathlib
+The setup files state the contracts (`Accurate` and `Frugal`, `ieeeCbrt`), and the checker
+compares them with its frozen copies, in `ContractReal.lean` and `Contract.lean`: a solution must
+not change them. It also requires every `sorry` filled in, the theorems' statements unchanged, and
+no axiom beyond `propext`, `Classical.choice` and `Quot.sound`. The contracts exist in two equivalent forms: over the reals, with Mathlib
 (`ChallengeReal`), and in exact rational arithmetic (`Challenge`), since every finite binary32 is a
 rational number. The setup files state one of them, the form named by `Challenge.Check.form`; the
 setup files of the other form are kept in `docs/example3-real/` or `docs/example3-rational/` for

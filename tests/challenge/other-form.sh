@@ -7,12 +7,13 @@
 # `docs/example3-rational/`, kept for comparison; `Challenge.Check.form` names the form in use)
 # still elaborate in the package of example 3, and fail exactly as the setup files in use do
 # (tests/challenge/*.expected): with the same messages in the same order, line numbers aside. Their
-# declarations (the lines starting with `def`, `theorem` or `@[`) are those of the setup files.
+# declarations to fill in (the lines starting with `def rsqrt`, `def cbrt`, `theorem` or `@[`) are
+# those of the setup files; the contracts they state differ, being of the other form.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 (cd Challenge && lake build AsmExtern Challenge > /dev/null)
 strip() { sed -E 's/^[^:]+:[0-9]+:[0-9]+: //'; }
-decls() { grep -E '^(def|theorem|@\[)' "$1"; }
+decls() { grep -E '^(def (rsqrt|cbrt)|theorem|@\[)' "$1"; }
 failed=0
 found=0
 for dir in docs/example3-real docs/example3-rational; do
