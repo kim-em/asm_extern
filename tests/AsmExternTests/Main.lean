@@ -24,6 +24,7 @@ import AsmExternTests.FloatTable
 import AsmExternTests.ConstLoads
 import AsmExternTests.VCGen
 import AsmExternTests.Float64
+import AsmExternTests.FloatCanon
 import AsmExternTests.Signatures
 import AsmExternTests.StackMem
 import AsmExternTests.Objects
@@ -213,6 +214,19 @@ unsafe def main : IO UInt32 := do
       (Float.abs x).toBits
   check "fabs64 (-0.5)" (Float64.fabs64 (-0.5)).toBits 0x3fe0000000000000
   check "fabs64 nan" (Float64.fabs64 (0 / 0)).toBits 0x7ff8000000000000
+  -- `fadd` and `fmul64` (`AsmExternTests.FloatCanon`), against Lean's `+` and `*`.
+  for a in pats do
+    for b in pats do
+      let x := Float32.ofBits a
+      let y := Float32.ofBits b
+      check s!"fadd 0x{String.ofList (Nat.toDigits 16 a.toNat)} 0x{String.ofList (Nat.toDigits 16 b.toNat)}"
+        (FloatCanon.fadd x y).toBits (x + y).toBits
+  for a in pats64 do
+    for b in pats64 do
+      let x := Float.ofBits a
+      let y := Float.ofBits b
+      check s!"fmul64 0x{String.ofList (Nat.toDigits 16 a.toNat)} 0x{String.ofList (Nat.toDigits 16 b.toNat)}"
+        (FloatCanon.fmul64 x y).toBits (x * y).toBits
   -- The signatures of milestone 5c (`docs/soundness.md` §10), called from compiled Lean code:
   -- an enumeration is passed and returned as its constructor index, a structure as its field, a
   -- signed type as its bits, `Char` as its scalar value, and a `Prop` argument not at all.
