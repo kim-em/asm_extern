@@ -56,8 +56,6 @@ acceptance criteria for each milestone, in
  * *Adversarial ABI tests*: differential tests that call every routine and its compiled prototype
    on edge cases, with garbage in the unused register bits and canaries in the callee-saved ones.
  * *`asm_vcgen` for loops*, over Kraken's `tailrec_loop` with a user-supplied invariant.
- * *Floats*: `Float32` and `Float` arguments and results in `xmm` registers, with precise rules for
-   NaNs, and a bridge to real-number reasoning through Mathlib.
  * *Owned Lean objects and object results*, which need a contract for the allocator and the
    reference counts.
  * *AArch64*, as a stretch goal: Kraken has a model of the AAPCS64 calling convention, so one
