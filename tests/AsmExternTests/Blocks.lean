@@ -190,7 +190,7 @@ second:
 .Lend:
   ret
 .LT:
-⸩ ++ [.byteArray ⟨#[0xff, 0xff, 0xff, 0xff, 10, 0, 0, 0]⟩]
+⸩ ++ ([.byteArray ⟨#[0xff, 0xff, 0xff, 0xff, 10, 0, 0, 0]⟩] : Program)
 
 -- A precondition `(Consts p ⋆ R) s.dmem`: loads from the constants read their bytes.
 #guard_msgs (drop info, check all) in

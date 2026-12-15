@@ -233,7 +233,7 @@ error: asm_extern: label `.Lend` follows the last instruction, so jumping to it 
 @[asm_extern fall_spec] def fallIdent := id_prototype
 
 /-- Data directives. -/
-def dataProg : Program := idProg ++ [.byteArray ⟨#[1, 2]⟩, .instr (.regular .W64 .W64 .ret)]
+def dataProg : Program := idProg ++ ([.byteArray ⟨#[1, 2]⟩, .instr (.regular .W64 .W64 .ret)] : Program)
 
 theorem data_spec : Implements dataProg "f" id_prototype := by id_proof
 

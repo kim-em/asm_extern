@@ -50,7 +50,7 @@ f:
   movss .LC(%rip), %xmm1
   addss %xmm1, %xmm0
   ret
-.LC:⸩ ++ [.byteArray ⟨#[0, 0, 0x80, 0x3f]⟩]
+.LC:⸩ ++ ([.byteArray ⟨#[0, 0, 0x80, 0x3f]⟩] : Program)
 
 theorem ok_spec : ImplementsFloat okProg "f" id_prototype := by idf_proof
 
@@ -64,7 +64,7 @@ f:
   ret
   movss %xmm0, .LC(%rip)
   ret
-.LC:⸩ ++ [.byteArray ⟨#[0, 0, 0, 0]⟩]
+.LC:⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0]⟩] : Program)
 
 theorem store_spec : ImplementsFloat storeProg "f" id_prototype := by idf_proof
 
@@ -128,7 +128,7 @@ f:
   ret
   movss .LC(%rax,%rcx,4), %xmm0
   ret
-.LC:⸩ ++ [.byteArray ⟨#[0, 0, 0, 0]⟩]
+.LC:⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0]⟩] : Program)
 
 theorem labelDisp_spec : ImplementsFloat labelDispProg "f" id_prototype := by idf_proof
 
@@ -211,7 +211,7 @@ f:
   ret
   movss .LC2(%rip), %xmm0
   ret
-.LC:⸩ ++ [.byteArray ⟨#[0, 0]⟩, .label ".LC2", .byteArray ⟨#[0, 0]⟩]
+.LC:⸩ ++ ([.byteArray ⟨#[0, 0]⟩, .label ".LC2", .byteArray ⟨#[0, 0]⟩] : Program)
 
 theorem span_spec : ImplementsFloat spanProg "f" id_prototype := by idf_proof
 
@@ -225,7 +225,7 @@ error: asm_extern: the program is outside the float profile: directive 3: the 4-
 def earlyDataProg : Program := ⸨prog|
 f:
   movq %rdi, %rax
-  ret⸩ ++ [.byteArray ⟨#[0, 0, 0, 0]⟩] ++ ⸨prog|
+  ret⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0]⟩] : Program) ++ ⸨prog|
   ret⸩
 
 theorem earlyData_spec : ImplementsFloat earlyDataProg "f" id_prototype := by idf_proof
@@ -243,7 +243,7 @@ f:
   ret
   jmp .LC
   ret
-.LC:⸩ ++ [.byteArray ⟨#[0xc3]⟩]
+.LC:⸩ ++ ([.byteArray ⟨#[0xc3]⟩] : Program)
 
 theorem jumpData_spec : ImplementsFloat jumpDataProg "f" id_prototype := by idf_proof
 

@@ -441,7 +441,9 @@ Kraken's textual grammar parses `.short`/`.long`/`.quad` as the `word` directive
 rejects, and `include_asm` rejects `.byte`. In `float-v1` constants are written in Lean: the
 program is the `include_asm`/`asm` code followed by `[.label "LC", .byteArray ⟨#[0, 0, 192,
 127]⟩]` (the freeze reifies `byteArray`). Accepting `.byte` in `include_asm` is a §15 backlog
-item.
+item. Write the tail with its type, `code ++ ([.label "LC", …] : Program)`: without it, the
+elaboration of `++` unfolds the parsed program while it unifies the types of the two lists, which
+raises the memory of the file that defines it.
 
 ### 6.6 Loads from the constants in a proof
 

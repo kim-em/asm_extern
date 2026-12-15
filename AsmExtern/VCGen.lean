@@ -409,12 +409,21 @@ macro "asm_omega" : tactic =>
   `(tactic| ((try simp only [← UInt64.toNat_toBitVec, ← UInt32.toNat_toBitVec,
       ← UInt16.toNat_toBitVec, ← UInt8.toNat_toBitVec] at *) <;> bv_omega))
 
-/-- `kclose`: `kclean`, then `rfl`, `omega`, `asm_omega`, `simp_all` or `decide` on what is left.
-It succeeds when `kclean` alone closes the goal (or there is no goal), so a proof that uses it
-does not change when a change to the cleanup starts closing goals, and its steps are not
-reported by the linters for unused tactics or simp arguments. It fails if a goal remains. -/
+/-- `kite`: resolve each `if c then a else b` of the goal whose condition follows from the
+hypotheses (by `assumption`, `omega` or `asm_omega`, within a small budget), by rewriting with
+`ite_eq_left h` or `ite_eq_right h`. Rewriting with the proof of the condition keeps the kernel
+from evaluating the condition or the branches, which closing such a goal by `decide`, `rfl` or
+`simp` can make it do. Never fails. -/
+syntax (name := kite) "kite" : tactic
+
+/-- `kclose`: `kite` and `rfl`, or `kclean`, then `kite` again and `rfl`, `omega`, `asm_omega`, `simp_all` or `decide` on
+what is left. It succeeds when `kclean` alone closes the goal (or there is no goal), so a proof
+that uses it does not change when a change to the cleanup starts closing goals, and its steps are
+not reported by the linters for unused tactics or simp arguments. It fails if a goal remains. -/
 macro "kclose" : tactic =>
-  `(tactic| (kclean; all_goals first | rfl | omega | asm_omega | (simp_all; done) | decide))
+  `(tactic| (kite; all_goals first
+    | rfl
+    | (kclean; all_goals (kite; first | rfl | omega | asm_omega | (simp_all; done) | decide))))
 
 /-- Rewrites that inline Kraken's address arithmetic and put register reads in the form
 `r.toBitVec` or `r.toBitVec.setWidth n`; then `kclean`. -/
@@ -477,7 +486,7 @@ meta def runKStep (g : MVarId) (count : Option Nat := none) : TacticM (List MVar
   try runKStep' g finally modifyThe Core.State fun s => { s with messages := msgs }
 where
   runKStep' (g : MVarId) : TacticM (List MVarId) := do
-    let params ← mkGrindParams {} false #[] g (identity := `sym)
+    let params ← mkGrindParams { splits := 0, ematch := 0, ring := false, linarith := false, lia := false, ac := false, mbtc := false, lookahead := false } false #[] g (identity := `sym)
     let (gs, _) ← Grind.GrindTacticM.runAtGoal g params (sym := true) do
       -- `grind` closes a goal with contradictory hypotheses (an infeasible branch) on entry.
       if (← get).goals.isEmpty then return []
@@ -526,6 +535,17 @@ meta def normBranchHyps : TacticM Unit := do
     evalTactic (← `(tactic| asm_vcgen_norm at $hid:ident))
     if (← getGoals).isEmpty then return
     objNorm (← `(Lean.Parser.Tactic.location| at $hid:ident))
+
+/-- The branch conditions as facts that `omega` reads: a displacement `Int64.toInt 16` as a
+literal, and a condition `(a && b) = false` as its cases. -/
+meta def factBranchHyps : TacticM Unit := do
+  for h in ← branchHyps (← getMainGoal) do
+    if (← getGoals).isEmpty then return
+    let hid := mkIdent h
+    evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
+      [Int64.reduceToInt, BitVec.ofInt_ofNat, Bool.and_eq_false_iff, Bool.and_eq_true,
+       Bool.not_eq_false', Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not,
+       beq_iff_eq, bne_iff_ne, beq_eq_false_iff_ne, ne_eq] at $hid:ident))
 
 /-- The instruction index that a side of a branch continues at, if it is a literal. -/
 meta def branchTarget? (side : Expr) : Option Nat := do
@@ -613,6 +633,10 @@ meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) :
   setGoals [g]
   if objs then
     normBranchHyps
+    if (← getGoals).isEmpty then return []
+    -- The branch conditions as facts that `omega` reads: a displacement `Int64.toInt 16` as a
+    -- literal, and a condition `(a && b) = false` as its cases.
+    factBranchHyps
     if (← getGoals).isEmpty then return []
   normAddr
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
@@ -1859,7 +1883,7 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
   let h ← g.withContext <| Term.exprToSyntax sp.proof
   let kS := Syntax.mkNumLit (toString sp.start)
   withMsg m!"could not apply the block spec{indentExpr sp.proof}\nat directive {sp.start}" do
-    evalTactic (← `(tactic| refine AsmExtern.Block.apply_at (k := $kS) $h rfl ?_ ?_))
+    evalTactic (← `(tactic| refine AsmExtern.Block.apply_at (k := $kS) $h (by decide +kernel) ?_ ?_))
   let [pre, cont] ← getGoals | throwError "asm_vcgen: internal error: applying a block spec"
   let pre ← pre.withContext do pre.replaceTargetDefEq (← instantiateMVars (← pre.getType)).headBeta
   unless ← closesWithin pre (← `(tactic| first | trivial | (kclose; done) | (simp_all; done))) do
@@ -1884,7 +1908,7 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
     | some k =>
       let kS := Syntax.mkNumLit (toString k)
       evalTactic (← `(tactic| first
-        | (have _e := AsmExtern.Exit.at_label (k := $kS) _hpc rfl; subst _e)
+        | (have _e := AsmExtern.Exit.at_label (k := $kS) _hpc (by decide +kernel); subst _e)
         | (have _e := AsmExtern.Exit.at_idx _hpc; subst _e)))
     | none =>
       let rs ← mkListLit (mkConst ``Nat) (c.info.rets.map mkNatLit)
@@ -1892,7 +1916,7 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
       evalTactic (← `(tactic|
         (obtain ⟨_k, _hk, _e⟩ := _hpc
          subst _e
-         have _hm := AsmExtern.Block.mem_rets (rs := $rsS) rfl _hk
+         have _hm := AsmExtern.Block.mem_rets (rs := $rsS) (by decide +kernel) _hk
          simp only [List.mem_cons, List.not_mem_nil, or_false] at _hm
          clear _hk)))
       let mut done := #[]
@@ -2589,6 +2613,54 @@ meta def constLiterals (prog : Expr) : MetaM (Expr × Expr) := do
   let bytes ← go rhs 65536
   return (mkNatLit lenN, ← mkListLit (mkConst ``UInt8) bytes)
 
+/-- The non-dependent `if`s of `e` whose conditions mention no bound variable. -/
+meta partial def closedItes (e : Expr) (acc : Array Expr := #[]) : Array Expr :=
+  let acc := if e.isAppOfArity ``ite 5 && !(e.getArg! 1).hasLooseBVars &&
+      !(e.getArg! 1).hasMVar && !acc.contains e then acc.push e else acc
+  match e with
+  | .app f a => closedItes a (closedItes f acc)
+  | .lam _ t b _ | .forallE _ t b _ => closedItes b (closedItes t acc)
+  | .letE _ t v b _ => closedItes b (closedItes v (closedItes t acc))
+  | .mdata _ b | .proj _ _ b => closedItes b acc
+  | _ => acc
+
+/-- Prove `c` in the context of `g` cheaply, or `none`. -/
+meta def proveCheap (g : MVarId) (c : Expr) : TacticM (Option Expr) := g.withContext do
+  let m ← mkFreshExprMVar c
+  for tac in #[← `(tactic| assumption), ← `(tactic| omega), ← `(tactic| asm_omega)] do
+    if ← closesWithin m.mvarId! tac then return some (← instantiateMVars m)
+  return none
+
+@[tactic kite] meta def evalKite : Tactic := fun _ => do
+  let gs ← getGoals
+  let mut out := #[]
+  for g in gs do
+    let mut g := g
+    let mut tried : Array Expr := #[]
+    let mut progress := true
+    while progress do
+      progress := false
+      let ty ← instantiateMVars (← g.getType)
+      for ite in closedItes ty do
+        let c := ite.getArg! 1
+        if tried.contains c then continue
+        tried := tried.push c
+        let some r ← (do
+            if let some h ← proveCheap g c then
+              return some (← g.withContext (mkAppOptM ``ite_eq_left
+                #[c, ite.getArg! 2, h, ite.getArg! 0, ite.getArg! 3, ite.getArg! 4]))
+            if let some h ← proveCheap g (mkNot c) then
+              return some (← g.withContext (mkAppOptM ``ite_eq_right
+                #[c, ite.getArg! 2, h, ite.getArg! 0, ite.getArg! 3, ite.getArg! 4]))
+            return none : TacticM (Option Expr))
+          | continue
+        let res ← g.withContext do g.rewrite ty r
+        g ← g.replaceTargetEq res.eNew res.eqProof
+        progress := true
+        break
+    out := out.push g
+  setGoals out.toList
+
 /-- Try to close the functional goal `g` with `simp` (unfolding the prototype `f`, if it is a
 constant, in `unfold`), with `simp_all` and the comparison lemmas of the fixed-width types, or with `decide`. -/
 meta def tryClose (g : MVarId) (unfold : Array Ident) (enums : Array Name) :
@@ -2795,11 +2867,11 @@ meta def closeExit (info : ProgInfo) (exits : Array (Expr × Option Nat)) (j : N
   if e.isAppOfArity ``AsmExtern.Exit.label 1 then
     let l ← g.withContext <| Term.exprToSyntax (e.getArg! 0)
     evalTactic (← `(tactic|
-      refine AsmExtern.Block.exit_label (l := $l) (k := $jS) (by decide) rfl ?_))
+      refine AsmExtern.Block.exit_label (l := $l) (k := $jS) (by decide) (by decide +kernel) ?_))
   else if e.isAppOfArity ``AsmExtern.Exit.idx 1 then
     evalTactic (← `(tactic| refine AsmExtern.Block.exit_idx (k := $jS) (by decide) ?_))
   else
-    evalTactic (← `(tactic| refine AsmExtern.Block.exit_ret (k := $jS) (by decide) rfl ?_))
+    evalTactic (← `(tactic| refine AsmExtern.Block.exit_ret (k := $jS) (by decide) (by decide +kernel) ?_))
   let g ← getMainGoal
   g.withContext do g.replaceTargetDefEq (← instantiateMVars (← g.getType)).headBeta
 
@@ -2811,7 +2883,8 @@ meta def blockPost (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
   setGoals [g]
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false, decide := true }) only [AsmExtern.Writes,
     AsmExtern.Keeps, Kraken.X64.SysV.SavedRegs, Reg64s.mk.injEq, RegZmms.mk.injEq,
-    MachineData.mk.injEq, eq_self_iff_true, and_true, true_and, AsmExtern.Exit.label.injEq,
+    MachineData.mk.injEq, eq_self_iff_true, and_true, true_and, true_implies, forall_const,
+    AsmExtern.Exit.label.injEq,
     AsmExtern.Exit.idx.injEq, reduceCtorEq, List.mem_cons, List.mem_singleton,
     List.not_mem_nil, or_false, false_or, and_false, false_and, true_or, or_true]))
   if (← getGoals).isEmpty then return []
@@ -2841,9 +2914,11 @@ meta def blockPost (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
     setGoals [g]
     evalTactic (← `(tactic| asm_vcgen_norm))
     if (← getGoals).isEmpty then continue
-    atNamed named fun h => do evalTactic (← `(tactic| try asm_vcgen_norm at $h:ident))
+    atNamed named fun h => do evalTactic (← `(tactic| asm_vcgen_norm at $h:ident))
     if (← getGoals).isEmpty then continue
     normBranchHyps
+    if (← getGoals).isEmpty then continue
+    factBranchHyps
     if (← getGoals).isEmpty then continue
     let g ← getMainGoal
     if ← closesWithin g (← `(tactic| first | rfl | (kclose; done))) then continue
@@ -2863,7 +2938,7 @@ meta def blockMode (specs : Array BlockSpec) : TacticM Unit := do
   let k0S := Syntax.mkNumLit (toString k0)
   withMsg m!"the start of the block is not directive {k0} of the program" do
     evalTactic (← `(tactic|
-      refine AsmExtern.Block.intro (k := $k0S) rfl (fun $(mkIdent `s):ident $(mkIdent `h_pre):ident => ?_)))
+      refine AsmExtern.Block.intro (k := $k0S) (by decide +kernel) (fun $(mkIdent `s):ident $(mkIdent `h_pre):ident => ?_)))
   -- The precondition, split into its conjuncts; those about memory are read by loads.
   let g ← getMainGoal
   let g ← g.withContext do

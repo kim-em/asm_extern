@@ -139,8 +139,8 @@ f:
   cvttsd2si %xmm1, %eax
   cvttsd2si %xmm1, %rax
   cvttsd2si C8(%rip), %rax
-  ret⸩ ++ [.label "C8", .byteArray ⟨#[0, 0, 192, 127, 0, 0, 0, 0]⟩, .label "C8end",
-    .byteArray ⟨(List.range 40).toArray.map (·.toUInt8)⟩]
+  ret⸩ ++ ([.label "C8", .byteArray ⟨#[0, 0, 192, 127, 0, 0, 0, 0]⟩, .label "C8end",
+    .byteArray ⟨(List.range 40).toArray.map (·.toUInt8)⟩] : Program)
 
 /-- Two constants; `loadB` loads the second, `loadA` the first. -/
 def retI : Directive := .instr (.regular .W64 .W64 .ret)
@@ -682,7 +682,8 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "float_load_code_label" (⸨prog| f: movss f(%rip), %xmm0; ret⸩ ++ nanConst)
     "must name a label after the last instruction"
   caseEmitRejects c "float_load_span"
-    (⸨prog| f: movss LC(%rip), %xmm0; ret⸩ ++ [.byteArray ⟨#[0, 0]⟩, .label "LC", .byteArray ⟨#[0, 0]⟩])
+    (⸨prog| f: movss LC(%rip), %xmm0; ret⸩ ++
+      ([.byteArray ⟨#[0, 0]⟩, .label "LC", .byteArray ⟨#[0, 0]⟩] : Program))
     "the 4-byte load at label `LC` does not lie inside the constants"
   caseEmitRejects c "float_data_in_code"
     ([.label "f", .byteArray ⟨#[0]⟩] ++ ⸨prog| ret⸩) "data must follow the last instruction"

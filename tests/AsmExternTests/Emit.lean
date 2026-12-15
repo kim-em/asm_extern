@@ -157,7 +157,7 @@ f:
   mulsd 128(%r10,%r9,8), %xmm5
   movss (%r10), %xmm0
   ret
-T:⸩ ++ [.byteArray ⟨#[0, 0, 128, 63]⟩]
+T:⸩ ++ ([.byteArray ⟨#[0, 0, 128, 63]⟩] : Program)
 
 /--
 info: .Lasm_extern_f_0:
