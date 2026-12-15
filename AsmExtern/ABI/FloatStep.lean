@@ -34,7 +34,8 @@ open Kraken.X64 Kraken.X64.Stack
 @[expose] public section
 
 -- TRACKING: Kraken's kstep does not unfold the SSE semantics; upstream these attributes
-attribute [kstep] AvxOperation.interp AvxRegOrMem.interpScalar MachineData.sseScalar
+attribute [kstep] AvxOperation.interp AvxRegOrMem.interpScalar AvxRegOrMem.interp MachineData.sseScalar
+  MachineData.setAvxLegacy
   MachineData.setAvxLegacyReg RegZmms.get RegZmms.setLegacy
 
 namespace AsmExtern.FloatStep
@@ -278,5 +279,43 @@ theorem toNat_setWidth_mul (x : BitVec 32) (k : Nat) (hk : k ≤ 8) :
   exact Nat.mod_eq_of_lt (by
     have : x.toNat * k ≤ x.toNat * 8 := Nat.mul_le_mul_left _ hk
     omega)
+
+/-- The number of data bytes, in a form that `decide` evaluates (`ByteArray.toList` is defined by
+well-founded recursion, which `decide` does not unfold). -/
+theorem dataSize_eq_data (p : Program) :
+    FloatProfile.dataSize p = (p.flatMap fun
+      | .byteArray a => a.data.toList
+      | _ => []).length := by
+  rw [FloatProfile.dataSize, dataBytes_eq_data]
+
+/-- In an admitted program, the `n` bytes at the `j`-th directive of the tail (a label, say) are
+the bytes of the constants at its data offset, framed: the premise `h_mem` of a load of the
+constants. -/
+theorem tail_slice {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label} {S K : Nat}
+    (h : FloatProfile.admits p entry S K = true) {R : DataMem → Prop} {m : DataMem}
+    (hm : (Consts p ⋆ R) m) (j n : Nat) (hj : j ≤ (FloatProfile.tail p).length)
+    (hn : (((FloatProfile.tail p).take j).map unitSize).sum + n ≤ (dataBytes p).length) :
+    ∃ R', m =⋆ Eq ((((dataBytes p).drop (((FloatProfile.tail p).take j).map unitSize).sum).take
+      n).At (p.toExecutable.addrOf ((FloatProfile.code p).length + j)).toBitVec) ⋆ R' := by
+  rw [consts_at_code h] at hm
+  have hlt : (dataBytes p).length < 2 ^ 64 := by
+    rw [FloatProfile.dataBytes_eq (FloatProfile.shape_of_admits h)]
+    exact FloatProfile.dataSize_tail_lt
+  have hlen : (dataBytes p).length ≤ 2 ^ 64 := Nat.le_of_lt hlt
+  have ho : (((FloatProfile.tail p).take j).map unitSize).sum < 2 ^ 64 := by omega
+  rw [FloatProfile.addrOf_tail j hj]
+  have e : ((p.toExecutable.addrOf (FloatProfile.code p).length +
+      Int64.ofNat (((FloatProfile.tail p).take j).map unitSize).sum).toBitVec -
+      (p.toExecutable.addrOf (FloatProfile.code p).length).toBitVec).toNat =
+      (((FloatProfile.tail p).take j).map unitSize).sum := by
+    rw [Int64.toBitVec_add, add_sub_base', Int64.toBitVec_ofNat', BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt ho]
+  obtain ⟨R', hR'⟩ := consts_slice_ex
+    (base := (p.toExecutable.addrOf (FloatProfile.code p).length).toBitVec)
+    (R := R) (m := m) hm hlen (addr := (p.toExecutable.addrOf (FloatProfile.code p).length +
+      Int64.ofNat (((FloatProfile.tail p).take j).map unitSize).sum).toBitVec) (n := n)
+    (by rw [e]; exact hn)
+  rw [e] at hR'
+  exact ⟨R', hR'⟩
 
 end AsmExtern.FloatStep

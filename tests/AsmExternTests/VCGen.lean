@@ -96,7 +96,7 @@ f:
   ret⸩
 
 /--
-error: asm_vcgen: the routine has a loop (a path reaches instruction 2 twice). asm_vcgen handles routines without loops
+error: asm_vcgen: the routine has a loop (a path reaches instruction 3 twice). asm_vcgen runs a loop given as a block spec with an invariant (`Block.loop`)
 -/
 #guard_msgs (drop info, check all) in
 example : Implements loopProg "f" id_prototype := by asm_vcgen
@@ -142,5 +142,99 @@ theorem sizeT_spec : ImplementsFloat sizeProg "size" sizeT_prototype := by asm_v
 
 #guard_msgs (drop info, check all) in
 theorem sizeT'_spec : ImplementsFloat sizeProg "size" sizeT'_prototype := by asm_vcgen
+
+/-! ## Two-word comparisons and products
+
+The carry of `sbb` is the comparison with the borrow in (`AsmExtern.VCGen.sbb_borrow_eq`), and a
+two-word comparison is one over numbers by `AsmExtern.VCGen.lt_add_borrow_iff`. The high word of
+`mulq` is the product divided by `2 ^ 64`. The prototype of the comparison is not reduced by the
+kernel while `asm_vcgen` shapes the goal (its `2 ^ 64` would take a long time). -/
+
+def lt128_prototype (a0 a1 b0 b1 : UInt64) : Bool :=
+  decide (a1.toNat * 2 ^ 64 + a0.toNat < b1.toNat * 2 ^ 64 + b0.toNat)
+
+def lt128Prog : Program := ⸨prog|
+lt128:
+  cmpq %rdx, %rdi
+  sbbq %rcx, %rsi
+  setb %al
+  ret⸩
+
+theorem lt128_spec : Implements lt128Prog "lt128" lt128_prototype := by
+  asm_vcgen
+  subst hc
+  simp only [lt128_prototype, ← UInt64.toNat_toBitVec, AsmExtern.VCGen.lt_add_borrow_iff]
+
+def mulhi_prototype (a b : UInt64) : UInt64 := (a.toNat * b.toNat / 2 ^ 64).toUInt64
+
+def mulhiProg : Program := ⸨prog|
+mulhi:
+  movq %rdi, %rax
+  mulq %rsi
+  movq %rdx, %rax
+  ret⸩
+
+/-- `mul` writes `rdx:rax` at 64 bits (Kraken's test of its width is decided as it runs). -/
+theorem mulhi_spec : Implements mulhiProg "mulhi" mulhi_prototype := by
+  asm_vcgen
+
+/-! ## `kclean` -/
+
+example (x : UInt64) : BitVec.ofNat 64 ((BitVec.ofNat 64 (x.toBitVec.toNat >>> 0)).toNat >>> 0) =
+    x.toBitVec := by
+  kclean
+
+example : ((Width.W64 == Width.W8) = true) = False := by kclean
+
+example (a b : BitVec 64) :
+    (((a - b).toNat : Int) != (a.toNat : Int) - (b.toNat : Int)) = decide (a < b) := by
+  kclean
+
+example (a b : BitVec 64) :
+    BitVec.ofInt 64 (((a.toNat : Int) * (b.toNat : Int)) >>> 64) =
+      BitVec.ofNat 64 (a.toNat * b.toNat / 2 ^ 64) := by
+  kclean
+
+/-- After `kclean`, a number is `x.toNat`, so a hypothesis about `x.toNat` applies. -/
+example (x : UInt64) (h : x.toNat < 10) : x.toBitVec.toNat < 10 := by
+  kclean
+  exact h
+
+/-- A product with a 64-bit literal: `kclean` leaves it a product (no `BitVec.toNat_mul`), and the
+kernel checks the result at the default limits. -/
+def mulk_prototype (x : UInt64) : UInt64 := x * 0x9E3779B97F4A7C15
+
+def mulkProg : Program := ⸨prog|
+mulk:
+  movabsq $0x9E3779B97F4A7C15, %rax
+  imulq %rdi, %rax
+  ret⸩
+
+theorem mulk_spec : Implements mulkProg "mulk" mulk_prototype := by
+  asm_vcgen
+
+example (x : BitVec 64) (h : x * 0x9E3779B97F4A7C15#64 = 7#64) :
+    BitVec.ofNat 64 ((BitVec.ofNat 64 (x.toNat >>> 0)).toNat >>> 0) * 0x9E3779B97F4A7C15#64 =
+      7#64 := by
+  kclean
+  exact h
+
+/-- `kclose` closes what `kclean` leaves, and succeeds when `kclean` closes the goal itself. -/
+example (x : UInt64) (h : x.toNat < 10) : x.toBitVec.toNat < 11 := by kclose
+
+example : ((Width.W32 == Width.W32) = true) := by kclose
+
+/-- `movaps` between registers: `kstep` unfolds its operands and the write. -/
+def through_prototype (x : UInt64) : UInt64 := x
+
+def throughProg : Program := ⸨prog|
+through:
+  movq %rdi, %xmm0
+  movaps %xmm0, %xmm1
+  movq %xmm1, %rax
+  ret⸩
+
+theorem through_spec : ImplementsFloat throughProg "through" through_prototype := by
+  asm_vcgen
 
 end AsmExternTests.VCGen

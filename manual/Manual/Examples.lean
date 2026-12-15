@@ -276,15 +276,14 @@ theorem shrd_rotl16 (x : BitVec 64) :
 The complete proof is:
 
 ```lean
--- The unfolded prototype is one deep term: `simp` needs more recursion depth than the default.
-set_option maxRecDepth 2000 in
 -- `kstep` logs every step it takes; the log is dropped.
 #guard_msgs (drop info) in
 theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
   asm_vcgen
+  rw [hrdx₁, shrd_rotl16] at hrdx₃
   simp (disch := decide) only [siphash13_prototype, sipHash, sipRounds, sipRound,
     toBitVec_rotl, UInt64.reduceToNat, UInt64.toBitVec_xor, UInt64.toBitVec_add,
-    UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat, shrd_rotl16]
+    UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat]
   grind -lia -linarith
 ```
 
@@ -292,14 +291,18 @@ The proof has these steps:
 
  1. `asm_vcgen` runs all 86 instructions in Kraken's x86-64 semantics and proves the calling
     convention: nothing touched the stack or a callee-saved register, and `ret` returned to `ra`.
-    It leaves one goal, `e = (siphash13_prototype k0 k1 m).toBitVec`, where `e` is the final `rax`
-    as a `BitVec` term in the three arguments.
- 2. `simp` unfolds the prototype into `BitVec` additions, xors and rotates, using the two lemmas
-    for `rotl` and for the `shrdq`.
- 3. Both sides are now 64-bit expressions that differ in the order of operations and in one update
-    that cancels.
-    `grind`, with its commutative-ring and associative-commutative reasoning (and its linear
-    arithmetic switched off, since nothing here needs it), proves them equal.
+    It leaves one goal, the final `rax` against `(siphash13_prototype k0 k1 m).toBitVec`. The
+    values the instructions compute are named after the register that holds them, `rax₁`, `r8₂`,
+    and so on, each with its definition as a hypothesis, such as
+    `hrax₁ : rax₁ = 7237128888997146477#64 ^^^ k1.toBitVec`. A value used once is substituted
+    into its use.
+ 2. `rw` turns the `shrdq` into the rotation it computes, in the definition of `rdx₃`.
+ 3. `simp` unfolds the prototype into `BitVec` additions, xors and rotates, using the lemma for
+    `rotl`.
+ 4. The two sides now agree up to the order of operations and one update that cancels. `grind`,
+    with its commutative-ring and associative-commutative reasoning (and its linear arithmetic
+    switched off, since nothing here needs it), proves them equal, working through the
+    definitions of the named values.
 
 ## The binding
 

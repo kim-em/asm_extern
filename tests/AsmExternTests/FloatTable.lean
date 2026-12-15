@@ -43,6 +43,10 @@ def pick_prototype (i : UInt32) : Float32 := Float32.ofBits (table[(i &&& 3).toN
 
 theorem pick_admits : FloatProfile.admits prog "pick" = true := by decide +kernel
 
+/-- The number of data bytes, by `decide` after `FloatStep.dataSize_eq_data`. -/
+example : FloatProfile.dataSize prog = 16 := by
+  rw [AsmExtern.FloatStep.dataSize_eq_data]; decide
+
 theorem pick_spec : ImplementsFloat prog "pick" pick_prototype := by
   asm_vcgen
   simp only [pick_prototype, F32.toBits_ofBits, toNat_setWidth_mul _ _ (by decide : 4 ≤ 8),
@@ -148,7 +152,6 @@ h_consts :
           ((Kraken.Layout.apply prog x.toLayout).addrOf 4).toBitVec) ⋆
       (Eq ((Int.toBytes 8 ra.toBitVec.toInt).At t.regs.rsp.toBitVec) ⋆ (Owned 0 (t.regs.rsp.toBitVec - 0#64) ⋆ R)))
     t.dmem
-rsp✝ : BitVec 64 := t.regs.rsp.toBitVec
 i : UInt32
 hi : BitVec.setWidth 32 t.regs.rdi.toBitVec = i.toBitVec
 ⊢ BitVec.ofInt 32

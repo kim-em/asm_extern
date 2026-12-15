@@ -137,9 +137,12 @@ example : Implements prog "double" double_prototype := by
 
 Steps 1 to 3 are the same for every leaf routine that makes no memory access other than its
 `ret`, and `asm_vcgen` does them. At a conditional jump it splits the path, names the branch
-condition `hb₁`, `hb₂`, …, and does them on each side. For step 4 it introduces the prototype's
-arguments under their own names, replaces each argument register by its argument, and states the
-goal in `BitVec`. It then tries `simp` with the prototype's definition, `simp_all` and `decide`. It reports an
+condition `hb₁`, `hb₂`, …, and does them on each side, until the two sides meet again; there it
+joins them, and a register the sides set differently becomes a value `x` with
+`hx : x = if c then a else b`. For step 4 it introduces the prototype's arguments under their own
+names, replaces each argument register by its argument, and states the goal in `BitVec`. The
+values the instructions compute stay variables named after their register, `rax₁`, `rax₂`, …,
+each with its definition as a hypothesis, unless they are used once. It then tries `simp` with the prototype's definition, `simp_all` and `decide`. It reports an
 error for a routine with a loop, a call or a memory access, and for one that changes a
 callee-saved register.
 

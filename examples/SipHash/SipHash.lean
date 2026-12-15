@@ -143,20 +143,21 @@ theorem shrd_rotl16 (x : BitVec 64) :
   · simp [h, show ¬ 48 + i < 64 by omega, show i - 16 ≠ 59 by omega,
       show 48 + i - 64 = i - 16 by omega, BitVec.getLsbD_eq_getElem, show i - 16 < 64 by omega]
 
--- The unfolded prototype is one deep term: `simp` needs more recursion depth than the default.
-set_option maxRecDepth 2000 in
 -- `kstep` logs every step it takes; the log is dropped.
 #guard_msgs (drop info) in
 /-- `prog`, entered at `siphash13`, computes `siphash13_prototype` (with no stack use). -/
 theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
-  -- Run all 86 instructions and discharge the calling convention. What is left is
-  -- `e = (siphash13_prototype k0 k1 m).toBitVec`, with `e` the final `rax` in `BitVec`.
+  -- Run all 86 instructions and discharge the calling convention. What is left is the final
+  -- `rax` against the prototype, over the named values `rax₁`, `r8₂`, … that the instructions
+  -- compute, each with its definition (`hrax₁ : rax₁ = 7237128888997146477#64 ^^^ k1.toBitVec`).
   asm_vcgen
-  -- Unfold the prototype into `BitVec` operations, and let `grind` match clang's expression
+  -- The one step that is not a SipRound operation: clang's `shrdq` for a rotation.
+  rw [hrdx₁, shrd_rotl16] at hrdx₃
+  -- Unfold the prototype into `BitVec` operations, and let `grind` match the named values
   -- against it.
   simp (disch := decide) only [siphash13_prototype, sipHash, sipRounds, sipRound,
     toBitVec_rotl, UInt64.reduceToNat, UInt64.toBitVec_xor, UInt64.toBitVec_add,
-    UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat, shrd_rotl16]
+    UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat]
   grind -lia -linarith
 
 /-- The program is in the integer profile (also checked by `@[asm_extern]`). -/
