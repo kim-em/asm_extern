@@ -104,8 +104,7 @@ which comes in at about 4.5ns throughput and 15ns latency.
 
 Each agent works alone in a snapshot of a tagged commit of this repository, with web search and
 fetch disabled, on the benchmark machine (an AMD EPYC (Zen 4), shared VM). The snapshot leaves out
-the plans, the design notes, the benchmark protocol and the rest of this chapter. There is no time
-limit.
+the plans, `docs/`, the benchmark protocol and the rest of this chapter. There is no time limit.
 
 `lake exe check` copies only the solution files into a fresh, pinned build, and checks that the
 contracts are the frozen ones, that the theorems are about the routine `@[asm_extern]` registered,
