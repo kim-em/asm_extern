@@ -17,8 +17,8 @@ its rational form:
 * `Challenge.ieeeCbrt_eq : Challenge.ieeeCbrt x = ChallengeReal.ieeeCbrt x`;
 * `Challenge.accurate_iff : Challenge.Accurate f ↔ ChallengeReal.Accurate f`.
 
-They are frozen definitions, owned by the checker: `lake exe check` checks the setup files against
-the form in use (`Challenge.Check.form`).
+`ChallengeReal.ieeeCbrt` and `ChallengeReal.Accurate` unfold to the statements that the setup files
+write out (`Challenge.Check.Statement`).
 -/
 
 @[expose] public section

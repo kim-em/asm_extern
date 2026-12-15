@@ -6,7 +6,6 @@ Authors: Kim Morrison
 import Mathlib
 import AsmExtern
 import Challenge
-import ChallengeFixture
 
 /-! The contracts of example 3, the library and all of Mathlib load together: no name is declared
 twice. `lake env lean ../tests/challenge/WithMathlib.lean`, in `Challenge/`. -/

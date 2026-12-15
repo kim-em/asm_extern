@@ -4,20 +4,18 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import AsmExtern
-import Challenge.Contract
-import Challenge.ContractReal
-import ChallengeFixture
+import MathlibFloat
+import Mathlib.Analysis.SpecialFunctions.Pow.Real
 import Kraken.Tactics
 import Kraken.X64.Parser
 
 /-! # The completed fixture for `Challenge/Cbrt/Exact.lean` (not a solution)
 
 `cbrt` returns its argument (with NaN canonical), so it is correct only on `±0`, `±∞` and NaN. It
-is proved against `ChallengeFixture.CbrtRelaxedReal` instead of `∀ x, cbrt x = ieeeCbrt x`.
-With the real form in use, `lake exe check --fixture` copies this file to
-`Challenge/Cbrt/Exact.lean` and checks it. -/
+proves a relaxed `cbrt_correct`, on those inputs only, and `cbrt_small` as stated.
+`lake exe check --fixture` copies this file to `Challenge/Cbrt/Exact.lean` and checks it. -/
 
-open Kraken.X64 Kraken.X64.Stack AsmExtern AsmExtern.FloatStep Challenge ChallengeFixture
+open Kraken.X64 Kraken.X64.Stack AsmExtern AsmExtern.FloatStep
 
 /-- A 32-bit `cmp x, c` followed by `jbe`: the jump is not taken exactly when `c < x`. -/
 theorem above_iff (x c : BitVec 32) :
@@ -74,8 +72,9 @@ theorem cbrt_spec : AsmExtern.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype :=
 
 @[asm_extern cbrt_spec] def cbrt := cbrt_prototype
 
-theorem cbrt_correct : CbrtRelaxedReal cbrt := by
-  intro x hx
-  show x = ChallengeReal.ieeeCbrt x
-  unfold ChallengeReal.ieeeCbrt
-  rcases hx with h | h <;> simp [h]
+theorem cbrt_correct : ∀ x : Float32, (¬ x.IsFinite ∨ x.toReal = 0) → cbrt x = x :=
+  fun _ _ => rfl
+
+theorem cbrt_small : (∀ i ∈ cbrt_prog.instructions, ¬ i.isCall) ∧
+    (AsmExtern.dataBytes cbrt_prog).length ≤ 1024 := by
+  decide

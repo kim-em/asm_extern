@@ -9,7 +9,9 @@
 # package of example 3 (`Challenge/`).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-(cd Challenge && lake build AsmExtern Challenge > /dev/null)
+# The imports of the setup files.
+(cd Challenge && lake build AsmExtern MathlibFloat Mathlib.Analysis.Real.Sqrt \
+  Mathlib.Analysis.SpecialFunctions.Pow.Real > /dev/null)
 failed=0
 for f in Challenge/RSqrt/Fast.lean Challenge/Cbrt/Exact.lean; do
   expected="tests/challenge/$(basename "$f" .lean).expected"

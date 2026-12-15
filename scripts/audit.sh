@@ -63,12 +63,6 @@ CHALLENGE_EXPECTED_MESSAGES=(
   tests/challenge/Fast.expected
   tests/challenge/Exact.expected
 )
-# The setup files of the form of the contracts not in use (`Challenge.Check.form`), kept under
-# `docs/` for comparison; nothing builds them (tests/challenge/other-form.sh checks them).
-CHALLENGE_OTHER_FORM_SETUP_FILES=(
-  docs/example3-rational/RSqrt/Fast.lean
-  docs/example3-rational/Cbrt/Exact.lean
-)
 # Manual chapters whose prose names `sorry` (the introduction and the agent-challenge chapter; the
 # Lean code they elaborate builds with `warningAsError`, so a real `sorry` there fails the build),
 # and the placeholder stand-in solution file the agent chapter shows until the runs are done
@@ -102,7 +96,7 @@ if [ "$only" != "lean" ]; then
   echo "== audit: sources (sorry, native, override) in $root"
   allow=()
   for f in "${REJECTION_FIXTURES[@]}" ${CHALLENGE_SETUP_FILES[@]+"${CHALLENGE_SETUP_FILES[@]}"} \
-      "${CHALLENGE_OTHER_FORM_SETUP_FILES[@]}" "${CHALLENGE_EXPECTED_MESSAGES[@]}" "${MANUAL_FILES[@]}"; do
+      "${CHALLENGE_EXPECTED_MESSAGES[@]}" "${MANUAL_FILES[@]}"; do
     allow+=(--allow-sorry "$f")
   done
   if ! list_files | while read -r f; do

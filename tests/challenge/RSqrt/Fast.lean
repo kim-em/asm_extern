@@ -4,35 +4,18 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import AsmExtern
-import Challenge.Contract
-import Challenge.ContractReal
-import ChallengeFixture
+import MathlibFloat
+import Mathlib.Analysis.Real.Sqrt
 import Kraken.Tactics
 import Kraken.X64.Parser
 
 /-! # The completed fixture for `Challenge/RSqrt/Fast.lean` (not a solution)
 
-`rsqrt` returns `1` on every input. It is proved against `ChallengeFixture.AccurateRelaxedReal`
-instead of `Accurate`, and `Frugal` is proved as stated. Like the setup file, it states `Accurate`
-and `Frugal` itself, and the checker checks that they are the frozen ones. With the real form in
-use, `lake exe check --fixture` copies this file to `Challenge/RSqrt/Fast.lean` and checks it. -/
+`rsqrt` returns `1` on every input. It proves a relaxed `rsqrt_accurate`, with the bound `1`
+instead of `0.00176`, required only on inputs in `[1, 4]`, and `rsqrt_frugal` as stated.
+`lake exe check --fixture` copies this file to `Challenge/RSqrt/Fast.lean` and checks it. -/
 
-/-- On positive normal inputs, the output is positive and finite, with relative error at most
-`0.00176`. -/
-def Accurate (f : Float32 → Float32) : Prop :=
-  ∀ x : Float32, x.IsPositiveNormal →
-    (f x).IsFinite ∧ 0 < (f x).toReal ∧ |(f x).toReal * Real.sqrt x.toReal - 1| ≤ 0.00176
-
-/-- No square root, reciprocal square root, reciprocal or division instructions (any width,
-scalar or packed); no memory accesses besides the final `ret`; no calls; at most 16
-instructions in total. Anything else Kraken models is allowed. -/
-def Frugal (p : Program) : Prop :=
-  (Challenge.instructions p).length ≤ 16 ∧
-    ∀ i ∈ Challenge.instructions p, Challenge.frugalInstr i = true
-
-instance (p : Program) : Decidable (Frugal p) := inferInstanceAs (Decidable (_ ∧ _))
-
-open Kraken.X64 Kraken.X64.Stack AsmExtern AsmExtern.FloatStep ChallengeFixture
+open Kraken.X64 Kraken.X64.Stack AsmExtern AsmExtern.FloatStep
 
 def rsqrt_prototype : Float32 → Float32 := fun _ => 1
 
@@ -60,7 +43,9 @@ theorem rsqrt_spec : AsmExtern.ImplementsFloat rsqrt_prog "rsqrt" rsqrt_prototyp
 
 @[asm_extern rsqrt_spec] def rsqrt := rsqrt_prototype
 
-theorem rsqrt_accurate : AccurateRelaxedReal rsqrt := by
+theorem rsqrt_accurate : ∀ x : Float32, x.IsPositiveNormal →
+    (rsqrt x).IsFinite ∧ 0 < (rsqrt x).toReal ∧
+      (1 ≤ x.toReal → x.toReal ≤ 4 → |(rsqrt x).toReal * Real.sqrt x.toReal - 1| ≤ 1) := by
   intro x _
   show (1 : Float32).IsFinite ∧ 0 < (1 : Float32).toReal ∧
     (1 ≤ x.toReal → x.toReal ≤ 4 → |(1 : Float32).toReal * Real.sqrt x.toReal - 1| ≤ 1)
@@ -71,4 +56,7 @@ theorem rsqrt_accurate : AccurateRelaxedReal rsqrt := by
   rw [abs_le]
   constructor <;> linarith
 
-theorem rsqrt_frugal : Frugal rsqrt_prog := by decide
+theorem rsqrt_frugal : rsqrt_prog.instructions.length ≤ 16 ∧
+    ∀ i ∈ rsqrt_prog.instructions,
+      i.isRet ∨ ¬ (i.isDivision ∨ i.isSquareRoot ∨ i.isCall ∨ i.accessesMemory) := by
+  decide

@@ -46,15 +46,15 @@ The second half, with what the agents did, is written after the runs.
 # The file
 
 The first setup file is shown below exactly as the agent receives it, including its {tactic}`sorry`s.
-The file states the task and the contracts; the checker, described below, enforces the rules.
+The file states the task, and each theorem states its property in full.
 
 {highlightedFile "Challenge/RSqrt/Fast.lean" "manual/highlighted/Challenge.RSqrt.Fast.json"}
 
 The file does not build as distributed, because `@[asm_extern]` refuses a spec that is proved by
 {tactic}`sorry`; the error, and the warnings for the other {tactic}`sorry`s, are marked where
 Lean reports them.
-The contracts `Accurate` and `Frugal` are defined in the file.
-The checker compares them with its own frozen copies, so a solution that edits them is refused.
+The checker, described below, compares each theorem's statement with its own frozen copy, so a
+solution that changes a statement is refused.
 
 The second setup file asks for the cube root, correctly rounded to nearest with ties to even, on
 every {name}`Float32`, including zeros, infinities, NaNs, negative inputs and subnormal inputs.
@@ -125,8 +125,8 @@ TODO: replace the stand-in with each solution file, pinned to the commit of its 
    and no agent can see another's work. We keep every transcript. All transcripts are published
    with the solutions, and runs that fail are published too.
  * *A checker.* `lake exe check` runs in a fresh, pinned build environment into which only the
-   solution files are copied. It confirms that the contracts are the frozen ones and that the
-   theorems are about the routine that `@[asm_extern]` registered, that the only axioms are
+   solution files are copied. It confirms that the theorems state their frozen statements, that
+   they are about the routine that `@[asm_extern]` registered, that the only axioms are
    {name}`propext`, {name}`Classical.choice` and {name}`Quot.sound`, and that the image check passes on an
    executable that calls the routine. We also read the proofs ourselves.
  * *A benchmark protocol fixed in advance.* Speed is measured by a protocol written before any
