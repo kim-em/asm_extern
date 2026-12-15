@@ -6,7 +6,17 @@ Authors: Kim Morrison
 import MathlibFloat
 import Batteries.Linter
 
-/-! Mathlib's environment linters on `MathlibFloat`: `lake env lean scripts/Lint.lean` fails if
-any of them reports a problem. -/
+/-! The Mathlib-shaped part of `MathlibFloat` (the modules that `MathlibFloat` imports):
+`lake env lean scripts/Lint.lean` fails if it imports a module of `asm_extern` or of its
+dependencies (`AsmExtern`, `X86Float`, `Kraken`), or if any of Mathlib's environment linters
+reports a problem in it. -/
+
+open Lean Elab Command
+
+run_cmd do
+  let roots := [`AsmExtern, `X86Float, `Kraken]
+  let bad := (← getEnv).header.moduleNames.filter fun m => roots.any (·.isPrefixOf m)
+  unless bad.isEmpty do
+    throwError m!"the Mathlib-shaped part of MathlibFloat imports {bad.toList}"
 
 #lint in MathlibFloat

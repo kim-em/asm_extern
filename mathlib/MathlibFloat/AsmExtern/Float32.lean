@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import FloatReal.Ops
+public import MathlibFloat.AsmExtern.Ops
 
 /-!
 # `Float32` and `X86Float.F32` over the reals
@@ -83,7 +83,8 @@ theorem toBits_eq_of_toNat {x : Float32} {c : BitVec 32} (hx : x = Float32.ofBit
     {n : UInt32} (hc : c.toNat = n.toNat) (hn : n = 0 ∨ n = 0x80000000) : x.toBits = n :=
   UInt32.toNat_inj.1 (toBits_of_toNat hx hc (by rcases hn with rfl | rfl <;> decide))
 
-theorem toReal_of_toBits {x : Float32} {n : UInt32} (h : x.toBits = n) (hn : n = 0 ∨ n = 0x80000000) :
+theorem toReal_of_toBits {x : Float32} {n : UInt32} (h : x.toBits = n)
+    (hn : n = 0 ∨ n = 0x80000000) :
     x.toReal = 0 :=
   toReal_of_toNat (by rcases hn with rfl | rfl <;> rw [h] <;> decide)
 

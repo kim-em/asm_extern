@@ -12,7 +12,7 @@ public import Challenge.Round
 
 /-! # `Float32` over the reals, and example 3's exact rational definitions
 
-The library `MathlibFloat` (which depends on Mathlib only) gives `Float32.toReal`,
+The module `MathlibFloat` (which depends on Mathlib only) gives `Float32.toReal`,
 `Float32.IsFinite`, `Float32.IsPositiveNormal` and `Real.toNearestFloat32`. This file proves that
 they agree with the exact rational definitions of `Challenge.Value` and `Challenge.Round`:
 * `Float32.toRat?_eq_some_iff`: `x.toRat? = some v` iff `x` is finite with `x.toReal = v`;
