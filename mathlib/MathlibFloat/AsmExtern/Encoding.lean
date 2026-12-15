@@ -23,7 +23,7 @@ sign.
 
 open X86Float Float.Model AsmExtern.FloatBridge
 
-namespace AsmExtern.FloatReal
+namespace MathlibFloat.AsmExtern
 
 variable (F : Float.Model.Format)
 
@@ -180,4 +180,4 @@ theorem isZero_iff_of_isFinite {a : Bits (x86 F)} (ha : a.isFinite = true) :
     have h₂ : a.frac = 0 := by lia
     simp [h₁, h₂]
 
-end AsmExtern.FloatReal
+end MathlibFloat.AsmExtern
