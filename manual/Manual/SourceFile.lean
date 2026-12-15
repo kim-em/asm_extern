@@ -22,6 +22,10 @@ exactly those lines of the file on GitHub at `commit`. The count is taken from t
 manual is built. A body is `proof` for a theorem or lemma, `assembly` for a declaration whose
 header mentions `Program`, and `code` otherwise. Short declarations are shown in full.
 
+A leading copyright comment (a block comment at the start of the file that is not a doc or module
+comment), with the blank lines after it, is not shown. Elision links still give the lines of the
+whole file.
+
 Declarations are found lexically, not by parsing: a declaration ends at the next line that
 starts, in column 0 and outside a block comment, with a command keyword, an attribute `@[`, a
 comment, or a `#` command. Assembly labels in column 0 do not end one.
@@ -180,6 +184,69 @@ def splitLines (s : String) : Array String :=
   let ls := (s.splitOn "\n").toArray
   if ls.back? == some "" then ls.pop else ls
 
+/-- The length, in characters, of the leading copyright comment of a file's contents: a block
+comment at the very start that is not a doc or module comment, with the rest of its last line and
+the blank lines after it. It is `0` if there is no such comment, or if code follows it on its last
+line, so that what is dropped is always whole lines. -/
+def copyrightLength (contents : String) : Nat := Id.run do
+  let cs := contents.toList
+  unless cs.take 2 == ['/', '-'] && !(cs.drop 2).head?.any (fun c => c == '-' || c == '!') do
+    return 0
+  -- The comment ends at the first `-/`: a copyright comment does not nest.
+  let rec commentEnd : List Char → Nat → Option Nat
+    | '-' :: '/' :: _, i => some (i + 2)
+    | _ :: cs, i => commentEnd cs (i + 1)
+    | [], _ => none
+  let some e := commentEnd (cs.drop 2) 2 | return 0
+  let mut n := e
+  let mut rest := cs.drop e
+  -- Take the rest of the comment's last line, then each following blank line.
+  for _ in [0:cs.length] do
+    let line := rest.takeWhile (· != '\n')
+    unless line.all Char.isWhitespace && line.length < rest.length do break
+    n := n + line.length + 1
+    rest := rest.drop (line.length + 1)
+  return if n == e then 0 else n
+
+/-- `hl` without its first `n` characters, and the number of characters still to drop (`0` once
+`hl` was long enough). It is `none` if the cut falls inside a token. Spans and tactic blocks
+that the cut enters keep their information. -/
+partial def dropChars (n : Nat) (hl : SubVerso.Highlighting.Highlighted) :
+    Option (SubVerso.Highlighting.Highlighted × Nat) := do
+  if n == 0 then return (hl, 0)
+  let cut (s : String) : Option (String × Nat) :=
+    if s.length ≤ n then some ("", n - s.length) else some (String.ofList (s.toList.drop n), 0)
+  match hl with
+  | .text s => let (s, k) ← cut s; return (.text s, k)
+  | .unparsed s => let (s, k) ← cut s; return (.unparsed s, k)
+  | .seq xs =>
+    let mut k := n
+    let mut out := #[]
+    for x in xs do
+      let (x, k') ← dropChars k x
+      out := out.push x
+      k := k'
+    return (.seq out, k)
+  | .span info x =>
+    let len := x.toString.length
+    if len ≤ n then return (.empty, n - len)
+    let (x, k) ← dropChars n x
+    return (.span info x, k)
+  | .tactics info a b x =>
+    let len := x.toString.length
+    if len ≤ n then return (.empty, n - len)
+    let (x, k) ← dropChars n x
+    return (.tactics info a b x, k)
+  | other =>
+    let len := other.toString.length
+    if len ≤ n then return (.empty, n - len) else none
+
+#guard copyrightLength "/-\nCopyright\n-/\n\nimport A\n" == "/-\nCopyright\n-/\n\n".length
+#guard copyrightLength "/-\nCopyright\n-/\nimport A\n" == "/-\nCopyright\n-/\n".length
+#guard copyrightLength "/-! A module doc. -/\nimport A\n" == 0
+#guard copyrightLength "/- A comment. -/ def x := 1\n" == 0
+#guard copyrightLength "import A\n" == 0
+
 #guard withCommas 9812 == "9,812" && withCommas 23 == "23" && withCommas 1234567 == "1,234,567"
 
 #guard
@@ -272,9 +339,17 @@ def sourceFile : BlockCommandOf Config
     unless ← file.pathExists do throwError "sourceFile: {file} does not exist"
     let contents ← IO.FS.readFile file
     let lines := splitLines contents
-    let pieces ← match cfg.elideOver with
-      | none => pure #[Piece.text (String.join (lines.toList.map (· ++ "\n")))]
-      | some over => pure (merge (elide lines over))
+    -- The copyright comment is whole lines, so it is a prefix of the first verbatim piece;
+    -- elision is done on the whole file, so the line numbers are the file's.
+    let header := String.ofList (contents.toList.take (copyrightLength contents))
+    let pieces := match cfg.elideOver with
+      | none => #[Piece.text (String.join (lines.toList.map (· ++ "\n")))]
+      | some over => merge (elide lines over)
+    let pieces := match pieces[0]? with
+      | some (.text s) =>
+        if s.startsWith header then pieces.set! 0 (.text (String.ofList (s.toList.drop header.length)))
+        else pieces
+      | _ => pieces
     let rev ← match cfg.commit, cfg.elideOver with
       | some c, _ =>
         unless c.length == 40 && c.all (fun ch => ch.isDigit || ('a' ≤ ch && ch ≤ 'f')) do
@@ -295,7 +370,9 @@ shows a Lean file of the repository with the highlighting, hovers and messages t
 `subverso-extract-mod` recorded when it elaborated the module in its own package
 (`manual/highlighted/generate.sh`), for a module the manual cannot import (the challenge's setup
 files need Mathlib). The block checks that
-the recorded text is the file, byte for byte, so the display is the file as it is now. -/
+the recorded text is the file, byte for byte, so the display is the file as it is now. Like
+`sourceFile`, it does not show a leading copyright comment: the recorded highlighting is cut at
+the end of it (`copyrightLength`, `dropChars`), after the check against the whole file. -/
 
 -- A file shown with recorded highlighting, in the box of `Manual.FileListing`, with a tab that links to it.
 block_extension Block.highlightedFile (path url : String) where
@@ -343,6 +420,8 @@ def highlightedFile : BlockCommandOf HighlightedConfig
     unless hl.toString == contents do
       throwError "highlightedFile: {cfg.json} does not record the current {cfg.path}; regenerate \
         it with manual/highlighted/generate.sh"
+    let some (hl, 0) := dropChars (copyrightLength contents) hl
+      | throwError "highlightedFile: the copyright comment of {cfg.path} does not end between tokens"
     let url := s!"{repoUrl}/blob/main/{cfg.path}"
     ``(Verso.Doc.Block.other (Block.highlightedFile $(quote cfg.path) $(quote url))
         #[Verso.Doc.Block.other
