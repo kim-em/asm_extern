@@ -537,6 +537,16 @@ def runCases (c : Ctx) : IO Unit := do
     (.reject "instruction 1")
   caseSource c "f2_bswap" "\t.byte\t0xf2, 0x0f, 0xc8\n\tret\n" ⸨prog| f: bswapl %eax; ret⸩
     (.reject "instruction 1")
+  -- `f3 0f bc` and `f3 0f bd` are `tzcnt` and `lzcnt`, which run as `bsf` and `bsr` only on CPUs
+  -- without BMI1 and LZCNT; and the two opcodes must not be swapped.
+  caseSource c "f3_bsf_is_tzcnt" "\t.byte\t0xf3, 0x0f, 0xbc, 0xc7\n\tret\n"
+    ⸨prog| f: bsfl %edi, %eax; ret⸩ (.reject "instruction 1")
+  caseSource c "f3_bsr_is_lzcnt" "\t.byte\t0xf3, 0x48, 0x0f, 0xbd, 0xc7\n\tret\n"
+    ⸨prog| f: bsrq %rdi, %rax; ret⸩ (.reject "instruction 1")
+  caseSource c "bsr_for_bsf" "\t.byte\t0x0f, 0xbd, 0xc7\n\tret\n"
+    ⸨prog| f: bsfl %edi, %eax; ret⸩ (.reject "instruction 1")
+  caseSource c "bsf_operands_swapped" "\t.byte\t0x0f, 0xbc, 0xf8\n\tret\n"
+    ⸨prog| f: bsfl %edi, %eax; ret⸩ (.reject "instruction 1")
   caseSource c "f3_sete" "\t.byte\t0xf3, 0x0f, 0x94, 0xc0\n\tret\n" ⸨prog| f: sete %al; ret⸩
     (.reject "instruction 1")
   caseSource c "f3_imul" "\t.byte\t0xf3, 0x48, 0x0f, 0xaf, 0xc7\n\tret\n"
@@ -903,7 +913,8 @@ integer test programs, admitted or not. -/
 def admissionCases (c : Ctx) : IO Unit := do
   let progs : List Program := [allForms, branches, xchgId.prog, alignId.prog, shlCl32, memLoad,
     rspWrite, ⸨prog| f: addb $300, %al; shlq $64, %rax; movb %ah, %al; popcntq %rdi, %rax;
-      shll $0, %eax; leaw 1(%rax), %ax; imulw %cx; pushq %rax; bsfq %rax, %rcx; ret⸩] ++
+      shll $0, %eax; leaw 1(%rax), %ax; imulw %cx; pushq %rax; bsfq (%rax), %rcx;
+      bsrl %eax, %esp; ret⸩] ++
     boundaryPrograms.map (·.2)
   let mut n := 0
   let mut bad := []

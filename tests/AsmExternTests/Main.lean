@@ -7,6 +7,7 @@ import AsmExternTests.Double
 import AsmExternTests.Inc
 import AsmExternTests.IsZero
 import AsmExternTests.Max
+import AsmExternTests.BitScan
 import AsmExternTests.Errors
 import AsmExternTests.Stack
 import AsmExternTests.Access
@@ -133,6 +134,15 @@ unsafe def main : IO UInt32 := do
   check "umax 7 3" (Max.umax 7 3) 7
   check "umax 1 (2^63)" (Max.umax 1 (2^63)) (2^63)
   check "umax (2^63) 1" (Max.umax (2^63) 1) (2^63)
+  check "ctz64 0" (BitScan.ctz64 0) 64
+  check "ctz64 40" (BitScan.ctz64 40) 3
+  check "ctz64 (2^63)" (BitScan.ctz64 (2^63)) 63
+  check "ctz32 0" (BitScan.ctz32 0) 32
+  check "ctz32 0x80000000" (BitScan.ctz32 0x80000000) 31
+  check "msb16 0" (BitScan.msb16 0) 0
+  check "msb16 1" (BitScan.msb16 1) 0
+  check "msb16 0x0f0f" (BitScan.msb16 0x0f0f) 11
+  check "msb16 0x8000" (BitScan.msb16 0x8000) 15
   check "isZero 0" (IsZero.isZero 0) true
   check "isZero 5" (IsZero.isZero 5) false
   check "isZero 0x80000000" (IsZero.isZero 0x80000000) false

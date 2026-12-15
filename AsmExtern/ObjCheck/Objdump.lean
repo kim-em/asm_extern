@@ -421,6 +421,9 @@ def parseInsn (sym : String) (text : String) (next : Nat := 0) : Except String N
   if base == "bswap" then
     let [.reg d] := ops | throw badMsg
     return .bswap w d
+  if base == "bsf" || base == "bsr" then
+    let [.reg s, .reg d] := ops | throw badMsg
+    return .bitScan (base == "bsr") w d s
   if base == "lea" then
     let [.addr a, .reg d] := ops | throw badMsg
     return .lea w d a
@@ -443,7 +446,7 @@ segment overrides) is rejected, so every `lea` has 64-bit address size. Branches
 `movsx`/`movzx` it is the destination width. -/
 def NInstr.width? : NInstr → Option Width
   | .mov w .. | .movx _ w .. | .cmovcc _ w .. | .lea w .. | .bin _ w .. | .un _ w ..
-  | .imul2 w .. | .imul3 w .. | .sh _ w .. | .dsh _ w .. | .bswap w .. | .load w ..
+  | .imul2 w .. | .imul3 w .. | .sh _ w .. | .dsh _ w .. | .bswap w .. | .bitScan _ w .. | .load w ..
   | .store w .. | .storeImm w .. => some w
   | .leaRip .. => some .W64
   | .setcc .. => some .W8

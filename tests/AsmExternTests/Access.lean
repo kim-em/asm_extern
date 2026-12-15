@@ -7,6 +7,7 @@ module
 
 import Kraken.X64.Parser
 public import AsmExtern
+public import AsmExternTests.BitScan
 public import AsmExternTests.Double
 public import AsmExternTests.Inc
 public import AsmExternTests.IsZero
@@ -44,6 +45,13 @@ example [L : WellFormedLayout Double.double.prog] (hal : ConstsAligned Double.do
       WithPre (Eq ∅) (SysVFn.Pre (UInt64 → UInt64) (entryArgs t)))) ra t) :=
   firstReturn_footprint Double.double_admits Double.double.spec hal ∅ ra hra [] rfl t ht
 
+example [L : WellFormedLayout BitScan.ctz32.prog] (hal : ConstsAligned BitScan.ctz32.prog)
+    (R : Mem 64 → Prop) (ra : Int64)
+    (hra : ¬ Kraken.Program.ContainsAddr BitScan.ctz32.prog ra) (t : MachineData)
+    (ht : SysV.Call 0 (Consts BitScan.ctz32.prog ⋆ (StackArgs [] t.regs.rsp.toBitVec ⋆
+      WithPre R (SysVFn.Pre (UInt32 → UInt32) (entryArgs t)))) ra t) :=
+  firstReturn BitScan.ctz32_admits BitScan.ctz32.spec hal R ra hra [] rfl t ht
+
 /-- Branches, an early `ret`, a full-width immediate, a 32-bit `%cl` shift (Q16) and a trailing
 label are admitted. -/
 def branchy : Program := ⸨prog|
@@ -80,6 +88,14 @@ f:
   ret⸩
 
 theorem btc_rejected : admits btcId.prog "f" = false := by decide +kernel
+
+/-- `bsf` from memory is rejected (the integer rows take register operands only). -/
+def bsfMem : Program := ⸨prog|
+f:
+  bsfq (%rdi), %rax
+  ret⸩
+
+theorem bsfMem_rejected : admits bsfMem "f" = false := by decide +kernel
 
 /-- A store outside the reservation is rejected. -/
 def stores : Program := ⸨prog|

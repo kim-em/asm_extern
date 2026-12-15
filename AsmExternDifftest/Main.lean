@@ -7,6 +7,7 @@ import AsmExternTests.Access
 import AsmExternTests.Aligned
 import AsmExternTests.AllBelow
 import AsmExternTests.Arrays
+import AsmExternTests.BitScan
 import AsmExternTests.Blocks
 import AsmExternTests.Command
 import AsmExternTests.ConstLoads

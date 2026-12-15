@@ -45,10 +45,6 @@ and proofs]). Some exclusions are not implied by that summary:
   * They are outside x86-64-v1. On older CPUs the encoding of `tzcnt` runs as `bsf`, and that of
     `lzcnt` as `bsr`, with different results.
 *
-  * `bsf`, `bsr`
-  * For a zero source the SDM leaves the destination undefined, and Kraken leaves it unchanged; a
-    proof could rely on that.
-*
   * `btc`
   * The SDM says ZF is unaffected and the AMD APM says it is undefined. Kraken follows the SDM, so
     a proof could rely on a ZF that AMD processors need not produce.

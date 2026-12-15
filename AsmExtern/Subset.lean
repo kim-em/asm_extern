@@ -94,6 +94,7 @@ def op {w} : Operation w → Bool
   | .shl d c | .shr d c | .sar d c | .rol d c | .ror d c | .rcl d c | .rcr d c => rmWr d && count w c
   | .shld d s c | .shrd d s c => wide w && rmWr d && rd s && count w c
   | .bswap d => wr d && (w == .W32 || w == .W64)
+  | .bsf d s | .bsr d s => wr d && rmRd s && wide w
   -- operation width fixed at W64 for the forms whose width index Kraken ignores
   | .cld | .jcc _ _ | .jrcxz _ | .ret | .nop 1 => w == .W64
   | .jmp (.rel (.sub (.label _) .after_current_instruction)) => w == .W64
