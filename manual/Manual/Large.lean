@@ -22,11 +22,11 @@ open Kraken.X64 AsmExtern
 namespace Manual.Large
 ```
 
-{tactic}`asm_vcgen` proves a routine by running every path through it. That works for a few dozen
+{tactic}`asm_exec` proves a routine by running every path through it. That works for a few dozen
 instructions. A large routine with many branches has too many paths, and each path's goal is too
 big, to prove at once. This chapter shows how to prove such a routine from its parts: each region
 of the program gets a spec of its own (a block spec), the blocks are proved one at a time, and
-{tactic}`asm_vcgen` composes them. The worked example is
+{tactic}`asm_exec` composes them. The worked example is
 [`examples/Utf8Hash`](https://github.com/kim-em/asm_extern/tree/main/examples/Utf8Hash), a UTF-8
 decoder and hash of 225 instructions with 21 conditional jumps, proved with the default
 `maxHeartbeats`.
@@ -41,7 +41,7 @@ or a `ret` that the block does not run (`.ret`). Two predicates help to state `Q
 `s s'` says that `s'` has the same stack pointer, callee-saved registers, direction flag and
 memory as `s`.
 
-{tactic}`asm_vcgen` proves a goal `Block p start exits P Q` as it proves an {name}`Implements` goal:
+{tactic}`asm_exec` proves a goal `Block p start exits P Q` as it proves an {name}`Implements` goal:
 it runs each path from `start` until it reaches an exit, and splits the postcondition there into
 one goal per register or fact. Here is a two-block program, its blocks, and the routine from
 them:
@@ -60,25 +60,25 @@ theorem max_blk [Kraken.WellFormedLayout maxAddProg] :
     Block maxAddProg "maxadd" [".Ladd"] (fun _ => True)
       (fun _ s s' => Writes s s'
         { s.regs with rax := if s.regs.rdi < s.regs.rsi then s.regs.rsi else s.regs.rdi }) := by
-  asm_vcgen
+  asm_exec
 
 theorem add_blk [Kraken.WellFormedLayout maxAddProg] :
     Block maxAddProg ".Ladd" [.ret] (fun _ => True)
       (fun _ s s' => Writes s s' { s.regs with rax := s.regs.rax + s.regs.rdx }) := by
-  asm_vcgen
+  asm_exec
 
 def maxadd_prototype (a b c : UInt64) : UInt64 := (if a < b then b else a) + c
 
 theorem maxadd_spec : Implements maxAddProg "maxadd" maxadd_prototype := by
-  asm_vcgen using max_blk, add_blk
+  asm_exec using max_blk, add_blk
 ```
 
-`asm_vcgen using h₁, h₂, …` takes block specs. Where a path reaches the start of one, it applies
+`asm_exec using h₁, h₂, …` takes block specs. Where a path reaches the start of one, it applies
 the spec instead of running the region, and continues from each of the spec's exits, in the state
 that the postcondition describes. With {name}`Writes` that is the state itself. Otherwise the state's
 fields become variables (`rax₃`, …), the equations of the postcondition are substituted for them,
 and its other facts are hypotheses `h_blk₁`, `h_blk₂`, …. The spec's precondition is a goal; the
-conjuncts that {tactic}`asm_vcgen` does not close are left first, tagged `pre`. A spec does not apply at
+conjuncts that {tactic}`asm_exec` does not close are left first, tagged `pre`. A spec does not apply at
 the start of the block being proved, so a block that starts where a spec starts runs that region.
 
 Two paths that meet are joined, but not at the start of a spec: there each path keeps its own
@@ -90,7 +90,7 @@ A loop is a block spec at its head, proved by {name}`Block.loop` from one iterat
 a block from the head back to the head or out to an exit, for an invariant `Inv s₀ a s` about the
 state `s` at the head, for the state `s₀` at the first visit and a value `a` that decreases for a
 well-founded relation. `tests/AsmExternTests/Blocks.lean` has a small one (`sum_body`,
-`sum_loop`). With the loop as a spec, `asm_vcgen using` proves the routine around it.
+`sum_loop`). With the loop as a spec, `asm_exec using` proves the routine around it.
 
 # Model functions, one per block
 
@@ -109,15 +109,15 @@ sixteen-byte test of `.Lloop` as `Utf8.fast`. The prototype is
 
 The proof has three layers:
 
- 1. `Utf8Hash/Blocks.lean`: a spec for each block, proved by {tactic}`asm_vcgen` and a closing tactic
+ 1. `Utf8Hash/Blocks.lean`: a spec for each block, proved by {tactic}`asm_exec` and a closing tactic
     that unfolds that block's function (`utf8_close`).
- 2. `Utf8Hash/Loop.lean`: one character (`dec_blk`, `asm_vcgen using` the decoding blocks), one
-    iteration (`iter_blk`, `asm_vcgen using` the test, hash, character and `.Lmix` blocks), with
+ 2. `Utf8Hash/Loop.lean`: one character (`dec_blk`, `asm_exec using` the decoding blocks), one
+    iteration (`iter_blk`, `asm_exec using` the test, hash, character and `.Lmix` blocks), with
     lemmas that unfold `Utf8.loop` once per path (`loop_fast`, `loop_mix`, `loop_bad`,
     `loop_done`), and the loop (`loop_blk`, by {name}`Block.loop`, with the number of bytes left
     as the measure).
- 3. `Utf8Hash/Spec.lean`: the routine, `asm_vcgen using loop_blk b.data.toList R_b₂`, where `b` is
-    the argument and `R_b₂` the frame of its bytes, named by {tactic}`asm_vcgen` (see
+ 3. `Utf8Hash/Spec.lean`: the routine, `asm_exec using loop_blk b.data.toList R_b₂`, where `b` is
+    the argument and `R_b₂` the frame of its bytes, named by {tactic}`asm_exec` (see
     {ref "specs"}[Writing specs and proofs] for objects).
 
 The whole example builds in about 100 s with a peak of 2.2 GB.
@@ -125,10 +125,10 @@ The whole example builds in about 100 s with a peak of 2.2 GB.
 # Build time
 
 Lean limits each declaration to `maxHeartbeats` (200000 by default), a measure of the work done
-in elaborating it. A block that is too big shows it in one of two ways: {tactic}`asm_vcgen` stops
+in elaborating it. A block that is too big shows it in one of two ways: {tactic}`asm_exec` stops
 with "symbolic execution ran out of resources", or the declaration fails with "(deterministic)
 timeout … maximum number of heartbeats (200000) has been reached", often in the closing tactic
-after {tactic}`asm_vcgen`. With Mathlib, `count_heartbeats in` before the declaration reports what it
+after {tactic}`asm_exec`. With Mathlib, `count_heartbeats in` before the declaration reports what it
 uses. Without it, raise `maxHeartbeats` in a scratch file and lower it until the declaration
 fails. Do not keep a raised limit in the proof.
 
@@ -141,9 +141,9 @@ the code point of a three-byte character is computed) and index 214 (before the 
 read), with the functions `Utf8.three2` and `Utf8.four3`.
 
 Most of the cost is in the postcondition, not in running the paths. On the whole three-byte
-region, {tactic}`asm_vcgen` takes about 43000 heartbeats with the postcondition {name}`Keeps` alone and about
+region, {tactic}`asm_exec` takes about 43000 heartbeats with the postcondition {name}`Keeps` alone and about
 156000 with the real one. The difference is spent on the goals of the postcondition, one per fact
-at each exit of each path: normalizing them, and trying {tactic}`kclose`, {tactic}`simp` and {tactic}`simp_all` on
+at each exit of each path: normalizing them, and trying {tactic}`asm_close`, {tactic}`simp` and {tactic}`simp_all` on
 each, with a small budget per attempt. The attempts that fail (on the facts about the model
 functions, which the block's closing tactic proves) cost about a third of the total, and every
 attempt costs more on the later paths, which carry more branch conditions. The closing tactic took
@@ -161,7 +161,7 @@ Some proofs that elaborate quickly take very long in the kernel. Two causes are 
    are not `@[defeq]`, such as {name}`UInt64.toNat_add`, or rewrite with {tactic}`rw`.
  * *The order of a literal in a sum.* The kernel reduces `Nat.add n c`, with `c` a literal and `n`
    not one, by unfolding `Nat.add` on `c` in unary, and `kstep`'s definitional steps can reach such
-   a sum through a named value `x + c`. {tactic}`asm_vcgen` writes such values, with a literal of at
+   a sum through a named value `x + c`. {tactic}`asm_exec` writes such values, with a literal of at
    least `2^16`, as `c + x`, which
    gets stuck on `x` at once.
 

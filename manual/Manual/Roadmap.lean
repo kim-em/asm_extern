@@ -54,7 +54,7 @@ acceptance criteria for each milestone, in
    "could not find native implementation" error.
  * *`include_asm` files are tracked per library*, so editing one `.s` file rebuilds every module
    of its library.
- * *{tactic}`asm_vcgen` handles leaf routines whose memory accesses are loads* of the
+ * *{tactic}`asm_exec` handles leaf routines whose memory accesses are loads* of the
    routine's own constants (at `L(%rip)` or through a table index) and of its object arguments,
    whose bounds it states as arithmetic goals, and accesses to its stack slots and stack
    arguments. A loop needs a block spec at its head, proved by {name}`Block.loop` with an invariant

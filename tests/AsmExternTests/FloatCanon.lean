@@ -22,7 +22,7 @@ for every NaN pattern of the arguments.
   the proof would need that x86's `addss` turns every NaN operand into a NaN, to show that
   `canon (add (canon a) (canon b)) = canon (add a b)`.
 * `fmul64` is the same for `Float` multiplication.
-* `fabs` is `AsmExternTests.Float.Fabs.prog` again, proved with `asm_vcgen` and the library
+* `fabs` is `AsmExternTests.Float.Fabs.prog` again, proved with `asm_exec` and the library
   (compare `Fabs.fabs_spec`, which unfolds `canon` and `isNaNBits` by hand).
 * `fabsBits` is the same program against a prototype given by a bit-level function `g`, with
   `F32.toBits_ofBits_comp`: the obligations `canon (g b) = g b` and `g (canon b) = g b` follow
@@ -62,7 +62,7 @@ fadd:
 def fadd_prototype (x y : Float32) : Float32 := x + y
 
 theorem fadd_spec : Implements faddProg "fadd" fadd_prototype := by
-  asm_vcgen
+  asm_exec
   subst hd hx hy
   simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fadd_prototype]
   exact F32.eq_toBits_of_eq_canon (F32.ite_eq_canon (below_iff _ _) (by decide)) (by simp)
@@ -85,16 +85,16 @@ fmul64:
 def fmul_prototype (x y : Float) : Float := x * y
 
 theorem fmul_spec : Implements fmulProg "fmul64" fmul_prototype := by
-  asm_vcgen
+  asm_exec
   subst hd hx hy
   simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fmul_prototype]
   exact F64.eq_toBits_of_eq_canon
     (F64.ite_eq_canon (by rw [below_iff64, BitVec.and_comm]) (by decide)) (by simp)
 
-/-- `fabs`, with `asm_vcgen` and the library. -/
+/-- `fabs`, with `asm_exec` and the library. -/
 theorem fabs_spec :
     Implements Float.Fabs.prog "fabs" Float.Fabs.fabs_prototype := by
-  asm_vcgen
+  asm_exec
   subst hv hx
   simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, Float.Fabs.fabs_prototype]
   refine F32.eq_toBits_of_eq_canon (F32.ite_eq_canon ?_ (by decide)) (by simp)
@@ -112,7 +112,7 @@ theorem absBits_eq (b : BitVec 32) :
   rw [absBits, ← F32.toBits_ofBits_ofBitVec, F32.ofBits_and_abs]
 
 theorem fabsBits_spec : Implements Float.Fabs.prog "fabs" fabsBits_prototype := by
-  asm_vcgen
+  asm_exec
   subst hv hx
   simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fabsBits_prototype]
   rw [F32.toBits_ofBits_comp (F32.canon_comp_of_eq (fun b => (Float32.ofBits (.ofBitVec b)).abs)

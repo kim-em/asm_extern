@@ -28,7 +28,7 @@ def id_prototype (x : UInt64) : UInt64 := x
 
 /-- Proves `Implements p "f" id_prototype` for a program whose entry `f` runs
 `movq %rdi, %rax; ret`, whatever follows (so also for a program outside the profile, which
-`asm_vcgen` does not start on). -/
+`asm_exec` does not start on). -/
 macro "id_proof" : tactic => `(tactic| (
   refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]

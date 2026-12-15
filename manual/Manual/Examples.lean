@@ -27,7 +27,7 @@ comparison, narrow argument and result types, 86 instructions of compiler output
 a Lean object. Each is elaborated, proved and accepted by `@[asm_extern]` when this manual is
 built. The short ones are written with {ref "asm-extern-def"}[the command form], `asm_extern def`;
 SipHash-1-3 and FNV-1a are written out as separate declarations, each explained in turn.
-{ref "specs"}[Writing specs and proofs] explains the spec and the proof tactic {tactic}`asm_vcgen`
+{ref "specs"}[Writing specs and proofs] explains the spec and the proof tactic {tactic}`asm_exec`
 in detail.
 The first two are also among the repository's tests
 ([`tests/AsmExternTests`](https://github.com/kim-em/asm_extern/tree/main/tests/AsmExternTests)),
@@ -52,7 +52,7 @@ umax:
   cmpq %rsi, %rax
   cmovbq %rsi, %rax
   ret⸩ at "umax"
-  proof by asm_vcgen
+  proof by asm_exec
 ```
 
 In the repository the assembly lives in a file,
@@ -60,11 +60,11 @@ In the repository the assembly lives in a file,
 `implemented_by include_asm "Max.S" at "umax"`; here it is inline, with the same instructions.
 
 After `cmpq`, the carry flag records whether `a - b` borrowed, that is whether `a < b` as
-unsigned numbers, and `cmovb` moves `b` exactly then. {tactic}`asm_vcgen` runs the program
+unsigned numbers, and `cmovb` moves `b` exactly then. {tactic}`asm_exec` runs the program
 symbolically, proves the calling convention, and rewrites Kraken's carry flag to that comparison,
 so the functional goal is
 `(if a.toBitVec < b.toBitVec then b.toBitVec else a.toBitVec) = (umax.prototype a b).toBitVec`,
-and {tactic}`asm_vcgen` closes it with {tactic}`simp`.
+and {tactic}`asm_exec` closes it with {tactic}`simp`.
 
 ```lean -show
 end Manual.Examples.Max
@@ -87,7 +87,7 @@ is_zero:
   testl %edi, %edi
   sete %al
   ret⸩ at "is_zero"
-  proof by asm_vcgen
+  proof by asm_exec
 ```
 
 `testl %edi, %edi` sets the zero flag from the low 32 bits only, and `sete %al` writes that flag
@@ -95,9 +95,9 @@ to the low byte of `rax`, leaving the rest of `rax` alone.
 This meets the spec, because the spec statement {name}`Implements` does not constrain the upper bits of
 a narrow result ({ref "specs"}[Writing specs and proofs] lists the signatures and how each type is
 passed).
-The argument hypothesis says only that the low 32 bits of `rdi` are `x`, and {tactic}`asm_vcgen` rewrites
+The argument hypothesis says only that the low 32 bits of `rdi` are `x`, and {tactic}`asm_exec` rewrites
 those bits to `x.toBitVec`. Reading the low byte back after `sete` gives the byte `sete` wrote. The
-functional goal is `(x.toBitVec == 0#32) = isZero.prototype x`, which {tactic}`asm_vcgen` closes
+functional goal is `(x.toBitVec == 0#32) = isZero.prototype x`, which {tactic}`asm_exec` closes
 with {tactic}`simp`.
 
 ```lean -show
@@ -271,7 +271,7 @@ The complete proof is:
 -- `kstep` logs every step it takes; the log is dropped.
 #guard_msgs (drop info) in
 theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
-  asm_vcgen
+  asm_exec
   rw [hrdx₁, shrd_rotl16] at hrdx₃
   simp (disch := decide) only [siphash13_prototype, sipHash, sipRounds, sipRound,
     toBitVec_rotl, UInt64.reduceToNat, UInt64.toBitVec_xor, UInt64.toBitVec_add,
@@ -281,7 +281,7 @@ theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
 
 The proof has these steps:
 
- 1. {tactic}`asm_vcgen` runs all 86 instructions in Kraken's x86-64 semantics and proves the calling
+ 1. {tactic}`asm_exec` runs all 86 instructions in Kraken's x86-64 semantics and proves the calling
     convention: nothing touched the stack or a callee-saved register, and `ret` returned to `ra`.
     It leaves one goal, the final `rax` against `(siphash13_prototype k0 k1 m).toBitVec`. The
     values the instructions compute are named after the register that holds them, `rax₁`, `r8₂`,
@@ -314,7 +314,7 @@ end Manual.Examples.SipHash
 ## The numbers
 
 The proof of {name Manual.Examples.SipHash.siphash13_spec}`siphash13_spec` elaborates in about 6 s at the default heartbeats, as fast as
-the same proof written out without {tactic}`asm_vcgen`.
+the same proof written out without {tactic}`asm_exec`.
 
 The demo executable,
 [`SipHashDemo.lean`](https://github.com/kim-em/asm_extern/blob/main/examples/SipHash/SipHashDemo.lean),
@@ -422,7 +422,7 @@ object's header, so a proof cannot read it (its reference count may change while
 runs), and nothing about the bytes after the last one. Each load from the object leaves a goal
 that the loaded byte lies inside `bs`.
 
-{tactic}`asm_vcgen` does not handle loops, so the proof is written out with Kraken's
+{tactic}`asm_exec` does not handle loops, so the proof is written out with Kraken's
 {name}`tailrec_loop` and
 an invariant: at `loop:`, `rdx` is an index `i ≤ bs.length` and `rax` is the hash of the first `i`
 bytes.

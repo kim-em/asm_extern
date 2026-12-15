@@ -20,7 +20,7 @@ four parts:
 2. `prog`, the assembly: it loads the size field `m_size` at offset 8 of the object, then hashes
    the bytes at offset 24 one at a time;
 3. `fnv1a_spec`, a proof that `prog` computes `fnv1a_prototype` under the System V calling
-   convention, in Kraken's model of x86-64. `asm_vcgen` does not handle loops, so the proof is
+   convention, in Kraken's model of x86-64. `asm_exec` does not handle loops, so the proof is
    written out: the loop is proved with `tailrec_loop` and an invariant (the index, and the hash
    of the bytes before it), one iteration at a time (`loop_body`);
 4. the one-line `@[asm_extern fnv1a_spec] def ByteArray.fnv1a := fnv1a_prototype`.

@@ -22,7 +22,7 @@ is_zero:
   testl %edi, %edi
   sete %al
   ret⸩ at "is_zero"
-  proof by asm_vcgen
+  proof by asm_exec
 
 /-- The program is admitted by the profile (checked by the kernel). -/
 theorem isZero_admits : Profile.admits isZero.prog "is_zero" = true := by decide +kernel

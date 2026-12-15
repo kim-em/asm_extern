@@ -26,7 +26,7 @@ asm_extern def succ (x : UInt64) : UInt64 := x + 1
 succ:
   leaq 1(%rdi), %rax
   ret⸩ at "succ"
-  proof by asm_vcgen
+  proof by asm_exec
 
 -- The four declarations.
 example : succ.prototype = fun x => x + 1 := rfl
@@ -49,7 +49,7 @@ ident:
 -- A program given by name is used as it is: no `foo.prog` is added.
 asm_extern def ident (x : UInt64) : UInt64 := x
   implemented_by idProg at "ident" (stack := 8)
-  proof by asm_vcgen
+  proof by asm_exec
 
 example : Implements (stack := 8) idProg "ident" ident.prototype := ident.spec
 /-- info: false -/
@@ -60,7 +60,7 @@ example : Implements (stack := 8) idProg "ident" ident.prototype := ident.spec
 set_option linter.unusedVariables false in
 asm_extern def first (x : UInt64) (b : @& ByteArray) : UInt64 := x
   implemented_by idProg at "ident"
-  proof by asm_vcgen
+  proof by asm_exec
 
 example : Implements idProg "ident" first.prototype := first.spec
 
@@ -72,25 +72,25 @@ error: asm_extern def: the only option is `stack`
 #guard_msgs in
 asm_extern def bad₂ (x : UInt64) : UInt64 := x
   implemented_by idProg at "ident" (stackArgs := 1)
-  proof by asm_vcgen
+  proof by asm_exec
 
 /-- error: asm_extern def: `stack` is given twice -/
 #guard_msgs in
 asm_extern def bad₃ (x : UInt64) : UInt64 := x
   implemented_by idProg at "ident" (stack := 8) (stack := 16)
-  proof by asm_vcgen
+  proof by asm_exec
 
 /-- error: asm_extern def: the declaration must not be universe polymorphic -/
 #guard_msgs in
 asm_extern def bad₄.{u} (x : UInt64) : UInt64 := x
   implemented_by idProg at "ident"
-  proof by asm_vcgen
+  proof by asm_exec
 
 /-- error: asm_extern def: this modifier is not supported -/
 #guard_msgs in
 unsafe asm_extern def bad₅ (x : UInt64) : UInt64 := x
   implemented_by idProg at "ident"
-  proof by asm_vcgen
+  proof by asm_exec
 
 -- An unsupported type is reported by the classification, before the spec is stated.
 /--
@@ -101,7 +101,7 @@ Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64
 #guard_msgs in
 asm_extern def bad₆ (x : Nat) : Nat := x
   implemented_by idProg at "ident"
-  proof by asm_vcgen
+  proof by asm_exec
 
 -- A failing proof is reported in the proof, and the attribute then refuses the spec.
 /--
@@ -114,7 +114,7 @@ x : UInt64
 #guard_msgs in
 asm_extern def bad₇ (x : UInt64) : UInt64 := x + 2
   implemented_by idProg at "ident"
-  proof by asm_vcgen
+  proof by asm_exec
 
 -- The attribute's own checks.
 /--
@@ -124,6 +124,6 @@ error: asm_extern: `AsmExternTests.Command.bad₈` has `USize` in its signature,
 set_option asm_extern.testing.assume32Bit true in
 asm_extern def bad₈ (x : USize) : USize := x
   implemented_by idProg at "ident"
-  proof by asm_vcgen
+  proof by asm_exec
 
 end AsmExternTests.Command

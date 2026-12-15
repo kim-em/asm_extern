@@ -476,7 +476,7 @@ theorem SysV.Call.pre {d : Nat} {C S R P : Mem 64 → Prop} {ra : Int64} {t : Ma
   exact ⟨m4, h4.2, p4.trans (p3.trans (p2.trans p1))⟩
 
 /-- What a proof needs of an object representation: a larger memory also holds it, and it
-determines the value. `asm_vcgen` uses it to carry the objects of `SysVFn.Pre` to the entry
+determines the value. `asm_exec` uses it to carry the objects of `SysVFn.Pre` to the entry
 memory and to identify each argument with the value that memory holds. -/
 class SysVObj.Lawful (α : Type) [SysVObj α] : Prop where
   part : ∀ {p : BitVec 64} {x : α} {m m' : Mem 64}, SysVObj.At p x m' → Part m' m →
@@ -522,7 +522,7 @@ instance : SysVObj.Lawful (Array Float) := SysVObj.lawful_array (fun _ _ => rfl)
 
 /-- `Implements` for a routine with object arguments and no stack arguments: the frame is
 `Consts prog ⋆ R`, and a part of the entry memory holds what the arguments require
-(`SysVFn.Pre`). This is the form `asm_vcgen` starts from. -/
+(`SysVFn.Pre`). This is the form `asm_exec` starts from. -/
 theorem Implements.introObj {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label}
     {f : α} {stack : Nat} (hd : stack ≤ maxStack := by decide)
     (h : entry ∈ Kraken.Program.labels prog := by decide)

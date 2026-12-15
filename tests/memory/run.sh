@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
-# Memory regressions for the closers of `asm_vcgen`'s goals, after `lake build`: each file must
+# Memory regressions for the closers of `asm_exec`'s goals, after `lake build`: each file must
 # elaborate (with the kernel's checks) within the budget, in kilobytes.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

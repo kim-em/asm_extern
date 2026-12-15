@@ -288,7 +288,7 @@ c:
   movq $7, %rax
   ret⸩
 
-theorem c_spec : Implements cProg "c" c_prototype := by asm_vcgen
+theorem c_spec : Implements cProg "c" c_prototype := by asm_exec
 
 -- Fixture 7: a nullary extern.
 /--

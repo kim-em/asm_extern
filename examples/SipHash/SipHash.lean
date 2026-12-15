@@ -150,7 +150,7 @@ theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
   -- Run all 86 instructions and discharge the calling convention. What is left is the final
   -- `rax` against the prototype, over the named values `rax₁`, `r8₂`, … that the instructions
   -- compute, each with its definition (`hrax₁ : rax₁ = 7237128888997146477#64 ^^^ k1.toBitVec`).
-  asm_vcgen
+  asm_exec
   -- The one step that is not a SipRound operation: clang's `shrdq` for a rotation.
   rw [hrdx₁, shrd_rotl16] at hrdx₃
   -- Unfold the prototype into `BitVec` operations, and let `grind` match the named values

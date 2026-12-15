@@ -19,8 +19,8 @@ The proof is compositional (`manual`, "Proving large routines"):
 
 * `Utf8Hash.Blocks`: the program, one model function per block (`Utf8.two`, `Utf8.three`, …,
   composed in `Utf8.decode` and `Utf8.loop`), and a `Block` spec for each block, proved by
-  `asm_vcgen`;
-* `Utf8Hash.Loop`: the blocks composed with `asm_vcgen using` into one character (`dec_blk`) and
+  `asm_exec`;
+* `Utf8Hash.Loop`: the blocks composed with `asm_exec using` into one character (`dec_blk`) and
   one iteration (`iter_blk`), and the loop by its invariant (`Block.loop`);
-* `Utf8Hash.Spec`: the routine, `asm_vcgen using loop_blk`, the binding and test vectors.
+* `Utf8Hash.Spec`: the routine, `asm_exec using loop_blk`, the binding and test vectors.
 -/

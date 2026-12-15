@@ -14,7 +14,7 @@ One routine per kind of signature beyond the plain integers: enumerations
 (a user-defined one and `Ordering`), an erased `Prop` argument, single-field structures and
 `Subtype` (as argument and as result), the signed integer types and `ISize`, and `Char`; and one
 routine with arguments on the stack (`docs/stack.md`). Each is proved with
-`asm_vcgen`. `Main` calls each one from compiled Lean code, and
+`asm_exec`. `Main` calls each one from compiled Lean code, and
 `tests/signatures/run.sh` calls them from C through the C prototypes. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExtern
@@ -45,7 +45,7 @@ color_next:
   ret⸩
 
 theorem next_spec : Implements nextProg "color_next" next_prototype := by
-  asm_vcgen
+  asm_exec
 
 @[asm_extern next_spec] def next := next_prototype
 
@@ -60,7 +60,7 @@ ordering_swap:
   ret⸩
 
 theorem swap_spec : Implements swapProg "ordering_swap" swap_prototype := by
-  asm_vcgen
+  asm_exec
 
 @[asm_extern swap_spec] def swap := swap_prototype
 
@@ -78,7 +78,7 @@ low32:
   ret⸩
 
 theorem low32_spec : Implements low32Prog "low32" low32_prototype := by
-  asm_vcgen
+  asm_exec
   simp only [low32_prototype]
   apply BitVec.eq_of_toNat_eq
   simp at h ⊢
@@ -104,7 +104,7 @@ meters_add:
   ret⸩
 
 theorem addM_spec : Implements addMProg "meters_add" addM_prototype := by
-  asm_vcgen
+  asm_exec
 
 @[asm_extern addM_spec] def addM := addM_prototype
 
@@ -112,7 +112,7 @@ theorem addM_spec : Implements addMProg "meters_add" addM_prototype := by
 def subLow32_prototype (x : {x : UInt64 // x.toNat < 2 ^ 32}) : UInt64 := x.val
 
 theorem subLow32_spec : Implements low32Prog "low32" subLow32_prototype := by
-  asm_vcgen
+  asm_exec
   have h := x.property
   simp only [subLow32_prototype]
   apply BitVec.eq_of_toNat_eq
@@ -134,7 +134,7 @@ clamp255:
   ret⸩
 
 theorem clamp_spec : Implements clampProg "clamp255" clamp_prototype := by
-  asm_vcgen
+  asm_exec
   have h255 : (255 : UInt64).toBitVec = 255#64 := rfl
   simp only [clamp_prototype, UInt64.le_iff_toBitVec_le, h255]
   split <;> split <;> rename_i h1 h2 <;>
@@ -154,7 +154,7 @@ neg8:
   ret⸩
 
 theorem neg8_spec : Implements neg8Prog "neg8" neg8_prototype := by
-  asm_vcgen
+  asm_exec
 
 @[asm_extern neg8_spec] def neg8 := neg8_prototype
 
@@ -167,7 +167,7 @@ add16:
   ret⸩
 
 theorem add16_spec : Implements add16Prog "add16" add16_prototype := by
-  asm_vcgen
+  asm_exec
 
 @[asm_extern add16_spec] def add16 := add16_prototype
 
@@ -180,7 +180,7 @@ sub32:
   ret⸩
 
 theorem sub32_spec : Implements sub32Prog "sub32" sub32_prototype := by
-  asm_vcgen
+  asm_exec
 
 @[asm_extern sub32_spec] def sub32 := sub32_prototype
 
@@ -194,7 +194,7 @@ sar1:
   ret⸩
 
 theorem sar1_spec : Implements sar1Prog "sar1" sar1_prototype := by
-  asm_vcgen
+  asm_exec
 
 @[asm_extern sar1_spec] def sar1 := sar1_prototype
 
@@ -209,7 +209,7 @@ movq:
   ret⸩
 
 theorem isizeToInt64_spec : Implements movqProg "movq" isizeToInt64_prototype := by
-  asm_vcgen
+  asm_exec
 
 @[asm_extern isizeToInt64_spec] def isizeToInt64 := isizeToInt64_prototype
 
@@ -223,7 +223,7 @@ charval:
   ret⸩
 
 theorem charVal_spec : Implements movlProg "charval" charVal_prototype := by
-  asm_vcgen
+  asm_exec
 
 @[asm_extern charVal_spec] def charVal := charVal_prototype
 
@@ -248,7 +248,7 @@ stack_mix:
 
 theorem stackMix_spec :
     Implements (stackArgs := 3) stackMixProg "stack_mix" stackMix_prototype := by
-  asm_vcgen
+  asm_exec
   rw [ha7]
   simp only [stackMix_prototype, UInt64.toBitVec_add, UInt8.toBitVec_toUInt64]
   rw [BitVec.add_comm]

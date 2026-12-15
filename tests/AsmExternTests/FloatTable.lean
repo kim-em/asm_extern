@@ -15,7 +15,7 @@ public import AsmExtern
 Lookup tables in the routine's constants, read at `disp(%base,%index,scale)` with the base from
 `lea T(%rip), %reg`: `pick` selects one of four `Float32` values by the low two bits of its
 argument (`movss`), `nib` one of four `UInt32` values (an integer `movl`, with a displacement).
-`asm_vcgen` proves the bounds goal of each load (the masked index keeps it inside the table) and
+`asm_exec` proves the bounds goal of each load (the masked index keeps it inside the table) and
 leaves an equation on the table entry. `one` is a load at `L(%rip)`. -/
 
 open Kraken (WellFormedLayout)
@@ -48,7 +48,7 @@ example : Profile.dataSize prog = 16 := by
   rw [AsmExtern.FloatStep.dataSize_eq_data]; decide
 
 theorem pick_spec : Implements prog "pick" pick_prototype := by
-  asm_vcgen
+  asm_exec
   simp only [pick_prototype, F32.toBits_ofBits, toNat_setWidth_mul _ _ (by decide : 4 ≤ 8),
     BitVec.toNat_and, UInt32.toNat_and, UInt32.toNat_toBitVec, BitVec.toNat_ofNat,
     UInt32.reduceToNat]
@@ -78,7 +78,7 @@ def nib_prototype (i : UInt32) : UInt32 := [10, 20, 30, 40][(i &&& 3).toNat]!
 theorem nib_admits : Profile.admits prog "nib" = true := by decide +kernel
 
 theorem nib_spec : Implements prog "nib" nib_prototype := by
-  asm_vcgen
+  asm_exec
   simp only [nib_prototype, BitVec.toNat_add, toNat_setWidth_mul _ _ (by decide : 4 ≤ 8),
     BitVec.toNat_and, UInt32.toNat_and, UInt32.toNat_toBitVec, BitVec.toNat_ofNat,
     UInt32.reduceToNat]
@@ -106,7 +106,7 @@ def one_prototype (_ : Float32) : Float32 := Float32.ofBits 0x3f800000
 theorem one_admits : Profile.admits prog "one" = true := by decide +kernel
 
 theorem one_spec : Implements prog "one" one_prototype := by
-  asm_vcgen
+  asm_exec
   simp only [one_prototype, F32.toBits_ofBits]
   decide
 
@@ -115,7 +115,7 @@ end One
 @[asm_extern One.one_spec] def one := One.one_prototype
 
 /-! An unmasked index: the routine reads at `rdi * 4` past the table, for any `rdi`. The
-bounds goal of the load is false (`rdi = 4`), and `asm_vcgen` leaves it. -/
+bounds goal of the load is false (`rdi = 4`), and `asm_exec` leaves it. -/
 
 namespace Unmasked
 
@@ -162,7 +162,7 @@ hi : BitVec.setWidth 32 t.regs.rdi.toBitVec = i.toBitVec
 -/
 #guard_msgs (drop info, check all) in
 example : Implements prog "pick" Pick.pick_prototype := by
-  asm_vcgen
+  asm_exec
   case bound => omega
 
 end Unmasked

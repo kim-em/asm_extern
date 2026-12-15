@@ -30,7 +30,7 @@ inc:
 /-- A type argument first. -/
 def tagged_prototype (_α : Type) (x : UInt64) : UInt64 := x + 1
 
-theorem tagged_spec : Implements incProg "inc" tagged_prototype := by asm_vcgen
+theorem tagged_spec : Implements incProg "inc" tagged_prototype := by asm_exec
 
 @[asm_extern tagged_spec] def tagged := tagged_prototype
 
@@ -47,7 +47,7 @@ add:
 /-- A type argument between two integer arguments, which therefore stay in `rdi` and `rsi`. -/
 def addAt_prototype (x : UInt64) (_β : Type) (y : UInt64) : UInt64 := x + y
 
-theorem addAt_spec : Implements addProg "add" addAt_prototype := by asm_vcgen
+theorem addAt_spec : Implements addProg "add" addAt_prototype := by asm_exec
 
 @[asm_extern addAt_spec] def addAt := addAt_prototype
 
@@ -60,13 +60,13 @@ instance {α : Type} : SysVScalar (Handle α) := .ofField Handle.val
 /-- A structure whose type mentions the type argument. -/
 def bump_prototype (α : Type) (h : Handle α) : Handle α := ⟨h.val + 1⟩
 
-theorem bump_spec : Implements incProg "inc" bump_prototype := by asm_vcgen
+theorem bump_spec : Implements incProg "inc" bump_prototype := by asm_exec
 
 @[asm_extern bump_spec] def bump := bump_prototype
 
 /-- The command form. -/
 asm_extern def taggedF (_α : Type) (x : UInt64) : UInt64 := x + 1
   implemented_by incProg at "inc"
-  proof by asm_vcgen
+  proof by asm_exec
 
 end AsmExternTests.TypeArgs

@@ -80,7 +80,7 @@ theorem spec [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) :
   case h_mem =>
     tactic =>
       simp only [BitVec.setWidth_eq, ofInt_int64]
-      asm_vcgen_norm
+      asm_exec_norm
       rw [rip_base]
       exact consts_slice hc hlen hin1
   case h_len => tactic => exact slice_length hin1
@@ -98,7 +98,7 @@ theorem spec [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) :
   case h_mem =>
     tactic =>
       simp only [BitVec.setWidth_eq, ofInt_int64]
-      asm_vcgen_norm
+      asm_exec_norm
       rw [rip_base]
       exact consts_slice hc hlen hin2
   case h_len => tactic => exact slice_length hin2
