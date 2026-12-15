@@ -22,7 +22,7 @@ second.
 
 open X86Float Float.Model AsmExtern.FloatBridge
 
-namespace AsmExtern.FloatReal
+namespace MathlibFloat.AsmExtern
 
 variable {F : Float.Model.Format}
 
@@ -188,4 +188,4 @@ theorem toNat_encode_round (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (q : ℚ) 
         rw [x86_fracBits, hc] at h
         lia
 
-end AsmExtern.FloatReal
+end MathlibFloat.AsmExtern

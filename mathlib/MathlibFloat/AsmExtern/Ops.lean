@@ -27,7 +27,7 @@ bit) is the encoding of `-0`.
 
 open X86Float Float.Model AsmExtern.FloatBridge
 
-namespace AsmExtern.FloatReal
+namespace MathlibFloat.AsmExtern
 
 variable {F : Float.Model.Format}
 
@@ -341,4 +341,4 @@ theorem toInt?_eq_none {a : Bits (x86 F)} (ha : a.isFinite = true) {lo hi : ℤ}
     have : hi + 1 ≤ ⌊F.toReal a.toNat⌋ := Int.le_floor.2 (by push_cast; exact h)
     lia
 
-end AsmExtern.FloatReal
+end MathlibFloat.AsmExtern

@@ -24,7 +24,7 @@ midpoint, which `√x` never equals (`X86Float.Spec.sqrtNoTie`).
 
 open X86Float Float.Model AsmExtern.FloatBridge
 
-namespace AsmExtern.FloatReal
+namespace MathlibFloat.AsmExtern
 
 variable {F : Float.Model.Format}
 
@@ -226,4 +226,4 @@ theorem toNat_sqrtPos (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (x86 
       simpa [sq] using this
     rw [ite_eq_left h]
 
-end AsmExtern.FloatReal
+end MathlibFloat.AsmExtern

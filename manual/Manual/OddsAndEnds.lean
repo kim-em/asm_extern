@@ -204,7 +204,7 @@ bridged, because {name}`Float32.toFloat` and {name}`Float.toFloat32` are `opaque
 Over the reals, the package `mathlib/` (library `MathlibFloat`, which needs Mathlib) states the
 same operations, for finite operands, as `Real.toNearestFloat32` of the exact result (round to
 nearest, ties to even, overflowing to infinity), and the `Float` forms with
-`Real.toNearestFloat`. For example `AsmExtern.FloatReal.Float32.add_eq_toNearestFloat32` says
+`Real.toNearestFloat`. For example `MathlibFloat.AsmExtern.Float32.add_eq_toNearestFloat32` says
 `x + y = (x.toReal + y.toReal).toNearestFloat32` when the exact sum is not zero, and
 `Real.toNearestFloat32_isFinite_iff` gives the threshold of overflow.
 

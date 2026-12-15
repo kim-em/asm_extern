@@ -18,14 +18,14 @@ exact zero results have the IEEE 754 signs (`toBits_add_of_eq_zero` etc.). `Int3
 `Int64.toFloat` round the integer, and `Float.toInt32`/`toInt64` truncate toward zero in
 range. The same statements hold for hardwarefloat's `X86Float.F64`, the semantics of `addsd`,
 `subsd`, `mulsd`, `divsd`, `sqrtsd`, `cvtsi2sd` and `cvttsd2si` (namespace
-`AsmExtern.FloatReal.F64`); the bridge `AsmExtern.FloatBridge` relates the two.
+`MathlibFloat.AsmExtern.F64`); the bridge `AsmExtern.FloatBridge` relates the two.
 -/
 
 @[expose] public section
 
 open X86Float Float.Model AsmExtern.FloatBridge
 
-namespace AsmExtern.FloatReal
+namespace MathlibFloat.AsmExtern
 
 theorem hM64 : 2 ≤ Format.binary64.mantissaBitsWithoutImplicit := by decide
 
@@ -168,23 +168,23 @@ variable {x y : Float}
 
 theorem add_eq_ofBits (x y : Float) :
     x + y = Float.ofBits (.ofBitVec (X86Float.F64.add x.toBits.toBitVec y.toBits.toBitVec)) := by
-  rw [FloatBridge.F64.ofBits_add, ofBits_bits64, ofBits_bits64]
+  rw [AsmExtern.FloatBridge.F64.ofBits_add, ofBits_bits64, ofBits_bits64]
 
 theorem sub_eq_ofBits (x y : Float) :
     x - y = Float.ofBits (.ofBitVec (X86Float.F64.sub x.toBits.toBitVec y.toBits.toBitVec)) := by
-  rw [FloatBridge.F64.ofBits_sub, ofBits_bits64, ofBits_bits64]
+  rw [AsmExtern.FloatBridge.F64.ofBits_sub, ofBits_bits64, ofBits_bits64]
 
 theorem mul_eq_ofBits (x y : Float) :
     x * y = Float.ofBits (.ofBitVec (X86Float.F64.mul x.toBits.toBitVec y.toBits.toBitVec)) := by
-  rw [FloatBridge.F64.ofBits_mul, ofBits_bits64, ofBits_bits64]
+  rw [AsmExtern.FloatBridge.F64.ofBits_mul, ofBits_bits64, ofBits_bits64]
 
 theorem div_eq_ofBits (x y : Float) :
     x / y = Float.ofBits (.ofBitVec (X86Float.F64.div x.toBits.toBitVec y.toBits.toBitVec)) := by
-  rw [FloatBridge.F64.ofBits_div, ofBits_bits64, ofBits_bits64]
+  rw [AsmExtern.FloatBridge.F64.ofBits_div, ofBits_bits64, ofBits_bits64]
 
 theorem sqrt_eq_ofBits (x : Float) :
     x.sqrt = Float.ofBits (.ofBitVec (X86Float.F64.sqrt x.toBits.toBitVec)) := by
-  rw [FloatBridge.F64.ofBits_sqrt, ofBits_bits64]
+  rw [AsmExtern.FloatBridge.F64.ofBits_sqrt, ofBits_bits64]
 
 /-- For finite `x` and `y` whose sum is not zero, `x + y` is the sum rounded to nearest, ties to
 even; in particular it is `±∞` exactly when the sum overflows. -/
@@ -357,7 +357,7 @@ theorem toBits_div_zero (hx : x.IsFinite) (hy : y.IsFinite) (hy0 : y.toReal = 0)
 theorem isNaN_div_zero (hx : x.IsFinite) (hy : y.IsFinite) (hx0 : x.toReal = 0)
     (hy0 : y.toReal = 0) : (x / y).isNaN = true := by
   rw [div_eq_ofBits, isNaN_ofBits64]
-  exact FloatReal.isNaN_div_zero hM64 (isFinite_bits64 hx) (isFinite_bits64 hy) hx0 hy0
+  exact MathlibFloat.AsmExtern.isNaN_div_zero hM64 (isFinite_bits64 hx) (isFinite_bits64 hy) hx0 hy0
 
 /-- For finite positive `x`, `x.sqrt` is the real square root rounded to nearest, ties to even. -/
 theorem sqrt_eq_toNearestFloat (hx : x.IsFinite) (h : 0 < x.toReal) :
@@ -368,14 +368,14 @@ theorem sqrt_eq_toNearestFloat (hx : x.IsFinite) (h : 0 < x.toReal) :
 /-- The square root of a zero is that zero. -/
 theorem sqrt_of_toReal_eq_zero (hx : x.IsFinite) (h : x.toReal = 0) : x.sqrt = x := by
   rw [sqrt_eq_ofBits]
-  have h' := FloatReal.sqrt_of_toReal_eq_zero (isFinite_bits64 hx) h
+  have h' := MathlibFloat.AsmExtern.sqrt_of_toReal_eq_zero (isFinite_bits64 hx) h
   change Float.ofBits (.ofBitVec (Spec.sqrt (x86 .binary64) .nearestEven x.toBits.toBitVec).1) = x
   rw [h', ofBits_bits64]
 
 /-- The square root of a finite negative number is a NaN. -/
 theorem isNaN_sqrt_of_neg (hx : x.IsFinite) (h : x.toReal < 0) : x.sqrt.isNaN = true := by
   rw [sqrt_eq_ofBits, isNaN_ofBits64]
-  exact FloatReal.isNaN_sqrt_of_neg hM64 (isFinite_bits64 hx) h
+  exact MathlibFloat.AsmExtern.isNaN_sqrt_of_neg hM64 (isFinite_bits64 hx) h
 
 theorem toReal_sqrt (hx : x.IsFinite) (h : 0 ≤ x.toReal) :
     x.sqrt.toReal = (Real.sqrt x.toReal).toNearestFloat.toReal := by
@@ -390,7 +390,7 @@ theorem toInt_toInt32 (hx : x.IsFinite) (h₁ : -2 ^ 31 - 1 < x.toReal) (h₂ : 
   have h := toInt?_eq_some (isFinite_bits64 hx) (lo := -2 ^ 31) (hi := 2 ^ 31 - 1) (by norm_num)
     (by norm_num) (by change _ < x.toReal; push_cast; linarith)
     (by change x.toReal < _; push_cast; linarith)
-  have := (FloatBridge.F64.toInt32_ofBits x.toBits.toBitVec _ h).1
+  have := (AsmExtern.FloatBridge.F64.toInt32_ofBits x.toBits.toBitVec _ h).1
   rwa [ofBits_bits64] at this
 
 /-- In range, `Float.toInt64` truncates the real value toward zero. -/
@@ -399,14 +399,14 @@ theorem toInt_toInt64 (hx : x.IsFinite) (h₁ : -2 ^ 63 - 1 < x.toReal) (h₂ : 
   have h := toInt?_eq_some (isFinite_bits64 hx) (lo := -2 ^ 63) (hi := 2 ^ 63 - 1) (by norm_num)
     (by norm_num) (by change _ < x.toReal; push_cast; linarith)
     (by change x.toReal < _; push_cast; linarith)
-  have := (FloatBridge.F64.toInt64_ofBits x.toBits.toBitVec _ h).1
+  have := (AsmExtern.FloatBridge.F64.toInt64_ofBits x.toBits.toBitVec _ h).1
   rwa [ofBits_bits64] at this
 
 /-- Out of range, `Float.toInt32` saturates. -/
 theorem toInt32_of_le (hx : x.IsFinite) (h : 2 ^ 31 ≤ x.toReal) : x.toInt32 = Int32.maxValue := by
   have hn := toInt?_eq_none (isFinite_bits64 hx) (lo := -2 ^ 31) (hi := 2 ^ 31 - 1) (by norm_num)
     (by norm_num) (Or.inr (by change _ ≤ x.toReal; push_cast; linarith))
-  have := (FloatBridge.F64.toInt32_ofBits_of_none x.toBits.toBitVec hn).2
+  have := (AsmExtern.FloatBridge.F64.toInt32_ofBits_of_none x.toBits.toBitVec hn).2
   rw [ofBits_bits64, isNaN_eq_false64 hx, ← sign_bits64,
     sign_eq_false_of_pos (isFinite_bits64 hx) (by change 0 < x.toReal; linarith)] at this
   simpa using this
@@ -415,7 +415,7 @@ theorem toInt32_of_le_neg (hx : x.IsFinite) (h : x.toReal ≤ -2 ^ 31 - 1) :
     x.toInt32 = Int32.minValue := by
   have hn := toInt?_eq_none (isFinite_bits64 hx) (lo := -2 ^ 31) (hi := 2 ^ 31 - 1) (by norm_num)
     (by norm_num) (Or.inl (by change x.toReal ≤ _; push_cast; linarith))
-  have := (FloatBridge.F64.toInt32_ofBits_of_none x.toBits.toBitVec hn).2
+  have := (AsmExtern.FloatBridge.F64.toInt32_ofBits_of_none x.toBits.toBitVec hn).2
   rw [ofBits_bits64, isNaN_eq_false64 hx, ← sign_bits64,
     sign_eq_true_of_neg (isFinite_bits64 hx) (by change x.toReal < 0; linarith)] at this
   simpa using this
@@ -423,7 +423,7 @@ theorem toInt32_of_le_neg (hx : x.IsFinite) (h : x.toReal ≤ -2 ^ 31 - 1) :
 theorem toInt64_of_le (hx : x.IsFinite) (h : 2 ^ 63 ≤ x.toReal) : x.toInt64 = Int64.maxValue := by
   have hn := toInt?_eq_none (isFinite_bits64 hx) (lo := -2 ^ 63) (hi := 2 ^ 63 - 1) (by norm_num)
     (by norm_num) (Or.inr (by change _ ≤ x.toReal; push_cast; linarith))
-  have := (FloatBridge.F64.toInt64_ofBits_of_none x.toBits.toBitVec hn).2
+  have := (AsmExtern.FloatBridge.F64.toInt64_ofBits_of_none x.toBits.toBitVec hn).2
   rw [ofBits_bits64, isNaN_eq_false64 hx, ← sign_bits64,
     sign_eq_false_of_pos (isFinite_bits64 hx) (by change 0 < x.toReal; linarith)] at this
   simpa using this
@@ -432,7 +432,7 @@ theorem toInt64_of_le_neg (hx : x.IsFinite) (h : x.toReal ≤ -2 ^ 63 - 1) :
     x.toInt64 = Int64.minValue := by
   have hn := toInt?_eq_none (isFinite_bits64 hx) (lo := -2 ^ 63) (hi := 2 ^ 63 - 1) (by norm_num)
     (by norm_num) (Or.inl (by change x.toReal ≤ _; push_cast; linarith))
-  have := (FloatBridge.F64.toInt64_ofBits_of_none x.toBits.toBitVec hn).2
+  have := (AsmExtern.FloatBridge.F64.toInt64_ofBits_of_none x.toBits.toBitVec hn).2
   rw [ofBits_bits64, isNaN_eq_false64 hx, ← sign_bits64,
     sign_eq_true_of_neg (isFinite_bits64 hx) (by change x.toReal < 0; linarith)] at this
   simpa using this
@@ -443,7 +443,7 @@ end Float
 theorem Int32.toFloat_eq (n : Int32) : n.toFloat = (n.toInt : ℝ).toNearestFloat := by
   apply _root_.Float.toBits_injective
   apply UInt64.toBitVec_inj.1
-  have h := FloatBridge.F64.toBits_int32ToFloat n.toBitVec
+  have h := AsmExtern.FloatBridge.F64.toBits_int32ToFloat n.toBitVec
   rw [Int32.ofBitVec_toBitVec] at h
   rw [h, F64.ofInt32_eq]
   rfl
@@ -452,10 +452,10 @@ theorem Int32.toFloat_eq (n : Int32) : n.toFloat = (n.toInt : ℝ).toNearestFloa
 theorem Int64.toFloat_eq (n : Int64) : n.toFloat = (n.toInt : ℝ).toNearestFloat := by
   apply _root_.Float.toBits_injective
   apply UInt64.toBitVec_inj.1
-  have h := FloatBridge.F64.toBits_int64ToFloat n.toBitVec
+  have h := AsmExtern.FloatBridge.F64.toBits_int64ToFloat n.toBitVec
   rw [Int64.ofBitVec_toBitVec] at h
   rw [h, F64.ofInt64_eq]
   rfl
 
 
-end AsmExtern.FloatReal
+end MathlibFloat.AsmExtern
