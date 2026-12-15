@@ -450,4 +450,12 @@ grep -qF "Add the directory to the library's \`needs\` (see the manual)." "$work
 cp "$work/saved/NoNeeds/g.s" NoNeeds/g.s
 expect_ok 9b-restored "+NoNeeds.G:asm_extern.o"
 
+# --- A library without the `asm_extern.o` facet (§11) ---------------------------------------------
+# The link of an executable that imports its routine fails before the linker runs, with the lines to
+# add to the lakefile, the library's name filled in.
+expect_fail NoFacet 'asm_extern: `Cases.NoFacet` has `@[asm_extern]` routines, but the library `NoFacet` (package `asm_extern_reader_fixture`) does not build them: its `nativeFacets` do not include the facet `asm_extern.o`, so the executable `nofacet_app` would not link (`asm_extern_Cases_NoFacet_f` is undefined).' nofacet_app
+grep -qxF 'lean_lib NoFacet where' "$work/NoFacet.log" ||
+  { echo "FAIL: NoFacet: no lakefile lines"; fail=1; }
+check "NoFacet: the linker did not run" notf grep -qE 'undefined (reference|symbol)' "$work/NoFacet.log"
+
 exit $fail

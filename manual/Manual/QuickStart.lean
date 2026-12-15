@@ -68,6 +68,8 @@ Both the `module_data` line and the `nativeFacets` override are needed. Lake lin
 executable the native facets of each library its modules belong to, and a dependency cannot add
 a facet to your library; `module_data` gives the facet's name its type in your lakefile, which
 cannot import code from `asm_extern`.
+If a library with routines omits the facet, linking an executable that calls them from another
+module fails before the linker runs, with an error that names the library and gives the lines to add.
 
 Then run `lake update` to fetch `asm_extern` and Kraken.
 
