@@ -475,7 +475,8 @@ during the call. The reasons are short. Lean's compiler passes a borrowed argume
 caller holds a reference, so the object is not freed. An object is updated in place only when its
 reference count is one, by the thread holding that reference, and that thread is busy with the
 call. So the bytes the routine may read do not change; only the reference count can, as another
-thread takes or drops a reference to a shared object, and the routine never reads it. The boxes
+thread takes or drops a reference to a shared object, and the routine never reads it
+({name}`AsmExtern.Certified.firstReturn_footprint`). The boxes
 of an array's elements are referenced by the array, so they live as long as it does.
 
 Two object arguments may be the same object. The spec still holds, because the facts about each
