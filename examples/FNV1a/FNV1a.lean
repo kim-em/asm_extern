@@ -216,8 +216,8 @@ theorem fnv1a.spec : Implements prog "fnv1a" fnv1a.prototype := by
           hdm'.trans hdm⟩
       · refine .loop (i + 1) ⟨hpc', hlt, hrdi'.trans hrdi, by rw [hrcx']; exact hrcx, ?_,
           ?_, hr8'.trans hr8, hrsp'.trans hrsp, hdf''.trans hdf', hsaved_t, hdm'.trans hdm⟩
-          (by lia) (fun _ h => h)
-        · rw [hrdx', UInt64.toNat_add, hrdx]; simp; lia
+          (Nat.sub_lt_sub_left hlt (Nat.lt_succ_self i)) (fun _ h => h)
+        · rw [hrdx', UInt64.toNat_add, hrdx]; simp; exact Nat.lt_of_le_of_lt hlt hn
         · rw [hrax', hrax, hashTake_succ bs i hlt]
   · rintro ⟨s, pc⟩ ⟨hpc, hrax, hrsp, hdf', hsaved, hdm⟩
     dsimp only at hpc hrax hrsp hdf' hsaved hdm
