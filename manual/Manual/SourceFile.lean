@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import VersoManual
+import Manual.FileListing
 
 /-! # The `sourceFile` block command
 
@@ -204,30 +205,22 @@ instance : FromArgs Config DocElabM where
     Config.mk <$> .positional `path .string <*> .named `commit .string true
       <*> .named `elideOver .nat true
 
-/-- The style sheet, added once to every page. Like `chat`'s, it follows the page's
-`color-scheme`. -/
+/-- Additions to `Manual.FileListing.css`, whose box and tab these blocks share: a bare `pre`
+inside the box, and the elision links. -/
 def css : String := r#"
-.source-file {
-  margin: var(--verso--box-vertical-margin, 1.5rem) 0;
-}
-.source-file figcaption {
-  font-size: 0.9rem;
-  margin-bottom: 0.25rem;
-}
-.source-file pre {
-  padding: 0.75rem;
-  border: 1px solid #d0d0d0;
-  border-color: light-dark(#d0d0d0, #55555c);
-  border-radius: 0.3rem;
+.file-listing > .file-body > pre {
   margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
 }
-.source-file a.elision {
+.file-listing a.elision {
   color: #4b4b52;
   color: light-dark(#4b4b52, #c2c2c8);
   font-style: italic;
   text-decoration: underline dotted;
 }
-.source-file a.elision:hover {
+.file-listing a.elision:hover {
   text-decoration: underline solid;
 }
 "#
@@ -237,7 +230,7 @@ block_extension Block.sourceFile (path url : String) (pieces : Array (Piece × O
   data := Json.arr #[.str path, .str url, toJson pieces]
   traverse _ _ _ := pure none
   toTeX := none
-  extraCss := [css]
+  extraCss := [Manual.FileListing.css, css]
   toHtml :=
     open Verso.Output.Html in
     some fun _ _ _ data _ => do
@@ -251,10 +244,10 @@ block_extension Block.sourceFile (path url : String) (pieces : Array (Piece × O
           let href := href.getD url
           html%{{indent}<a class="elision" href={href}>{note}</a>{"\n"}}
       pure html%{
-        <figure class="source-file">
-          <figcaption><a href={url}><code>{path}</code></a></figcaption>
-          <pre>{body}</pre>
-        </figure>
+        <div class="file-listing">
+          <div class="file-tab"><a href={url}>{path}</a></div>
+          <div class="file-body"><pre>{body}</pre></div>
+        </div>
       }
 
 /-- The root of the repository: the nearest directory above the current file that has
@@ -304,22 +297,22 @@ shows a Lean file of the repository with the highlighting, hovers and messages t
 files need Mathlib). The block checks that
 the recorded text is the file, byte for byte, so the display is the file as it is now. -/
 
--- A file shown with recorded highlighting, under a caption that links to it.
+-- A file shown with recorded highlighting, in the box of `Manual.FileListing`, with a tab that links to it.
 block_extension Block.highlightedFile (path url : String) where
   data := Json.arr #[.str path, .str url]
   traverse _ _ _ := pure none
   toTeX := none
-  extraCss := [css]
+  extraCss := [Manual.FileListing.css, css]
   toHtml :=
     open Verso.Output.Html in
     some fun _ goB _ data blocks => do
       let .arr #[.str path, .str url] := data
         | Verso.reportError s!"highlightedFile: malformed data {data.compress}"; pure .empty
       pure html%{
-        <figure class="source-file">
-          <figcaption><a href={url}><code>{path}</code></a></figcaption>
-          {← blocks.mapM goB}
-        </figure>
+        <div class="file-listing">
+          <div class="file-tab"><a href={url}>{path}</a></div>
+          <div class="file-body">{← blocks.mapM goB}</div>
+        </div>
       }
 
 /-- The arguments of `highlightedFile`: the file and its recorded highlighting. -/
