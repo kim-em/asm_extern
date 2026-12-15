@@ -21,7 +21,7 @@ Sources. Line numbers refer to:
 Snippets marked **[elaborated]** were type-checked against Lean `v4.37.0-rc2` and Kraken
 `75260379d`, in a scratch Lake project that is not part of this PR. That project imports a
 **predecessor** of this repository's library (package `AsmExtern`, with the same `SysVScalar`,
-`Holds`, `SysVFn` and `argRegs` definitions), not this repository's `AsmExternal` module. §16 lists
+`Holds`, `SysVFn` and `argRegs` definitions), not this repository's library. §16 lists
 exactly what was checked, against which artifact. Snippets marked **[statement]** were elaborated
 with `sorry` proofs. Unmarked snippets are specifications that have not been elaborated.
 
@@ -31,9 +31,9 @@ with `sorry` proofs. Unmarked snippets are specifications that have not been ela
 
 | Hole in milestone 0 | Where | Closed by |
 |---|---|---|
-| `Implements` is `∃ d, …`, with no bound on `d`. A `d` near `2^64` makes the reservation overlap the return slot, so the precondition is unsatisfiable and any program "implements" anything | `AsmExternal/Spec.lean:76-85` | §2: `d` is a named argument with `d ≤ 128` inside the statement. §3: a satisfiability lemma |
+| `Implements` is `∃ d, …`, with no bound on `d`. A `d` near `2^64` makes the reservation overlap the return slot, so the precondition is unsatisfiable and any program "implements" anything | `AsmExtern/Spec.lean:76-85` | §2: `d` is a named argument with `d ≤ 128` inside the statement. §3: a satisfiability lemma |
 | `∀ [WellFormedLayout prog]` is vacuous when `prog` has duplicate labels (no such instance exists) | `Spec.lean:78`, Kraken `Layout.lean:104-106` | §4: the attribute constructs the layout in the kernel |
-| The linked text is `toATT prog`, computed by compiled code | `AsmExternal/Attr.lean:162-163` | §5: the freeze, a kernel-checked `prog = literal`. §8–9: the object is checked against the literal in the kernel-checked certificate |
+| The linked text is `toATT prog`, computed by compiled code | `AsmExtern/Attr.lean:162-163` | §5: the freeze, a kernel-checked `prog = literal`. §8–9: the object is checked against the literal in the kernel-checked certificate |
 | `toATT` prints `.align` (from `nopalign`) and `nop n`, and prints every program label as a raw assembler name (`l:`, `PrintATT.lean:186`). A label or branch target is then resolved by `as`/`ld`, not by Kraken: a jump to an undefined label becomes a reference to an outside symbol. The attribute exports the routine through `.globl sym` and `.set sym, entry` | Kraken `X64/PrintATT.lean:131-139, 183-193`; `Attr.lean:112-121` | §6: the subset. §9: our own emitter with `.L` labels |
 | Non-standard axioms only warn | `Attr.lean:150-157` | §12: a hard error |
 | Kernel checking can be skipped: `addDecl` passes `!debug.skipKernelTC` to the kernel (`AddDecl.lean:27-38`), and a proof added that way has no axiom to detect | Lean | §5.1: forced checking for the generated declarations. §5.5: a replay of each certificate's closure against the pinned trusted modules |
@@ -41,7 +41,7 @@ with `sorry` proofs. Unmarked snippets are specifications that have not been ela
 | No check of the compiler's lowered signature | — | §10 |
 | No check of which binary calls the routine, or how | — | §3.4 (configuration), §9.4 (binding) |
 | The facet casts erased entries with `unsafeCast`, treats a missing extension as "no entries", and exits early before the target check | `lakefile.lean:43-45, 57-62` | §8, §11 |
-| `include_asm` silently drops every line that starts with `.` and has no `:`, including alignment and data directives | `AsmExternal/Include.lean:36`, Kraken `Parser.lean:84-87` | §11 |
+| `include_asm` silently drops every line that starts with `.` and has no `:`, including alignment and data directives | `AsmExtern/Include.lean:36`, Kraken `Parser.lean:84-87` | §11 |
 | `include_asm` files are not tracked by Lake | `Include.lean` | §11 |
 
 **The milestone-1 guarantee.** Let `@[asm_extern spec] def foo := P` be accepted, with symbol
@@ -105,7 +105,7 @@ The checks are designed against these mistakes and adversaries, and no others.
 - Lakefile settings made by mistake that leave the supported configuration (§3.4): C and link
   flags (including those of a sibling library without the facet), the backend, `bootstrap`, a
   target named like one of this package's executables, a root package that is itself named
-  `asm_external`. The
+  `asm_extern`. The
   configuration checks are for these: they catch an unsupported configuration, not a malicious
   one.
 - Stale or partial build state left by genuine earlier builds, of any version of the source,
@@ -123,7 +123,7 @@ The checks are designed against these mistakes and adversaries, and no others.
   pins.)
 - Lakefile code written to subvert the checks: rebinding facets or packages, for example a
   dependency that redefines `library_facet asm_extern.read`, a `require` that makes another
-  package stand in for `asm_external`, or a replaced facet in the workspace's facet registry; or
+  package stand in for `asm_extern`, or a replaced facet in the workspace's facet registry; or
   code run at configure time that rewrites build files. A lakefile is arbitrary Lean code run at
   configure time, and could equally replace the final binary.
 - A process that modifies files *while* a build runs, including code a lakefile runs concurrently
@@ -163,10 +163,10 @@ What this means for the implementation (PR 1e):
 ### 2.1 Definition [elaborated]
 
 The argument and result classes (`SysVScalar`, `Holds`, `SysVFn`, `argRegs`) stay as in
-`AsmExternal/Spec.lean:42-72`. `USize` is added in §2.4. Only the top-level statement changes.
+`AsmExtern/Spec.lean:42-72`. `USize` is added in §2.4. Only the top-level statement changes.
 
 ```lean
-namespace AsmExternal
+namespace AsmExtern
 
 /-- The largest stack budget of the supported (leaf, red-zone) profile. -/
 def maxStack : Nat := 128
@@ -323,8 +323,8 @@ part of B7 (§3.3) and of the supported configuration (§3.4): the build checks 
 in the C configuration probe, and the attribute refuses `USize` signatures when the elaborating
 Lean reports `System.Platform.numBits ≠ 64`. Fixtures pass and return values with bit 63 set.
 
-*As implemented (PR 1g).* The instance and both lemmas are in `AsmExternal/Spec.lean`. The
-manifest's scalar types (`AsmExternal/Manifest.lean`) include `USize`: Lean type `USize`, C type
+*As implemented (PR 1g).* The instance and both lemmas are in `AsmExtern/Spec.lean`. The
+manifest's scalar types (`AsmExtern/Manifest.lean`) include `USize`: Lean type `USize`, C type
 `size_t`, final type `USize`, and canonical instance `instSysVScalarUSize`. The canonical instance
 builder (`Signature.fnInst`, shared by the attribute and the reader) passes that instance as the
 `SysVScalar` argument of `instSysVFnArg` or `instSysVFnRet`. Its width is the literal `64`
@@ -349,20 +349,20 @@ cannot wrap at either width is not affected.
 `ISize` (`Signature.hasPlatformWidth`) is
 
 ```lean
-theorem foo._asm_verified : System.Platform.numBits = 64 → AsmExternal.Certified lit elit foo n
+theorem foo._asm_verified : System.Platform.numBits = 64 → AsmExtern.Certified lit elit foo n
 ```
 
 (`CertifiedFloat` for the float profile), with the premise `Manifest.platformPremise`, `64` as
 `OfNat.ofNat` elaborates it. The type is still a function of the manifest and the classification
 alone: the reader rebuilds it with the premise exactly when the signature has `USize` or `ISize`
 and requires equality (§8.2), and replay requires each certificate to state `Certified` or
-`CertifiedFloat`, under exactly this premise or none (`AsmExternalTools/Replay.lean`). A spec may state
+`CertifiedFloat`, under exactly this premise or none (`AsmExternTools/Replay.lean`). A spec may state
 `System.Platform.numBits = 64 → Implements …` (or `ImplementsFloat`); a spec without it is
 accepted as before, and its certificate does not use the hypothesis. The attribute refuses the
 premise on a signature without `USize` or `ISize`, and any other premise is not recognized (the
 spec does not state `Implements`). `asm_vcgen` introduces the premise as `h_bits` and keeps it in
 the functional goals. Under it, `usize_toUInt64_add`, `usize_toUInt64_sub` and
-`usize_toUInt64_mul` (`AsmExternal/Spec.lean`) give `(x + y).toUInt64 = x.toUInt64 + y.toUInt64`
+`usize_toUInt64_mul` (`AsmExtern/Spec.lean`) give `(x + y).toUInt64 = x.toUInt64 + y.toUInt64`
 and the same for `-` and `*`, so `leaq (%rdi,%rsi), %rax` implements `USize` addition.
 
 The kernel never assumes the premise: a certificate under it says nothing about a 32-bit runtime.
@@ -371,11 +371,11 @@ image links reports `numBits = 64` and that `size_t` is 64 bits, so the premise 
 calls the guarantee of §1 is about, and the certificate's conclusion applies to them. The premise
 adds no row to the trusted base: B7 and the co-location assumption of §3.4 already contain it.
 
-The fixtures (`tests/AsmExternalTests/USizeRoutines.lean`) prove `x ^^^ y`, `x.toUInt64` and a
+The fixtures (`tests/AsmExternTests/USizeRoutines.lean`) prove `x ^^^ y`, `x.toUInt64` and a
 constant without the premise, and `x + y` and `x * y` under it; `asm_extern_demo` calls the latter
-with carries out of bit 31 and out of bit 63. `tests/AsmExternalTests/Manifest.lean` checks that
+with carries out of bit 31 and out of bit 63. `tests/AsmExternTests/Manifest.lean` checks that
 the certificates of `usizeXor` and `usizeAdd` are under the premise and that of `umax` is not, and
-`tests/AsmExternalTests/Errors.lean` the refusals. In `tests/reader-fixture`, `USizeNoPremise`
+`tests/AsmExternTests/Errors.lean` the refusals. In `tests/reader-fixture`, `USizeNoPremise`
 builds a `USize` certificate without the premise (the testing option
 `asm_extern.testing.dropPremise`), which the reader rejects.
 
@@ -737,7 +737,7 @@ Given `spec : Implements prog entry f d`, after the type checks of §12:
      subset : IntProfile.admits lit entry = true
      layout : Nonempty (WellFormedLayout lit)
 
-   theorem foo._asm_verified : AsmExternal.Certified lit elit foo n :=
+   theorem foo._asm_verified : AsmExtern.Certified lit elit foo n :=
      ⟨foo._asm_frozen.1 ▸ foo._asm_frozen.2 ▸ spec, foo._asm_subset, ⟨foo._asm_layout⟩⟩
      -- sketch; the kernel also checks `f ≡ foo` and that the spec's stack argument ≡ `n`
    ```
@@ -883,7 +883,7 @@ manifest reader (§8.2) uses the same `unreifyProgram` on the certificate's type
 - **Procedure.** `asm_extern_replay` is an executable of this package, run as one subprocess per
   module.
   1. It builds a *base environment* by importing only the pinned trusted modules: `Init`, `Std`
-     and `Lean` from the toolchain, and `Kraken` and `AsmExternal` as built from the revisions in
+     and `Lean` from the toolchain, and `Kraken` and `AsmExtern` as built from the revisions in
      the package's `lake-manifest.json`.
   2. It imports the target module separately and collects the dependency closure of each
      certificate named in the inventory it is given (constants used by types and values, plus each
@@ -913,10 +913,10 @@ manifest reader (§8.2) uses the same `unreifyProgram` on the certificate's type
      writes `replay.json`: the target, the ELF digest, the digests of the image record, the
      inventory and every per-module record, the toolchain, and the status `replay-checked`. The image record must
      be that target's (its kind, package and name, §9.3), not another's at a colliding path. The
-     pinned `Kraken` is the package that `asm_external`'s own dependency edge resolves to (Lake
+     pinned `Kraken` is the package that `asm_extern`'s own dependency edge resolves to (Lake
      resolves a dependency to any workspace package of that name, so a root package named
      `Kraken` would otherwise be taken); it must not be the root package, and must be a git
-     checkout of its own at the revision `asm_external`'s `lake-manifest.json` pins, with no
+     checkout of its own at the revision `asm_extern`'s `lake-manifest.json` pins, with no
      change to a tracked file. This is checked before anything is built (`tests/samekraken` for a
      root package named `Kraken`, `tests/krakenpin` for another revision and a changed file).
      *Artifacts.* Each module is imported from exactly the `.olean` files of the reader request
@@ -973,7 +973,7 @@ through every check of §12, starting from a clean `Implements` proof.
 
 ### 6.1 The check [elaborated]
 
-The subset is a Boolean function in `AsmExternal`, and `foo._asm_subset : admits lit elit = true`
+The subset is a Boolean function in `AsmExtern`, and `foo._asm_subset : admits lit elit = true`
 is checked by the kernel. The checker's *code* is therefore not trusted, only its *meaning* (§7
 connects that meaning to Kraken's semantics). The attribute runs the same function first, in
 compiled code, to report the first offending directive with its index and a reason.
@@ -1115,7 +1115,7 @@ the Kraken lines that model it. A row whose architectural result is unresolved f
 operands is narrowed until it is resolved. The kernel proves the chosen `admits` predicate. Its
 correspondence to hardware, and to LLVM's decoder, stays in the trusted base (§14).
 
-*Status after PR 2c:* the citation table is in `AsmExternal/Access/Rows.lean` and is
+*Status after PR 2c:* the citation table is in `AsmExtern/Access/Rows.lean` and is
 **verified**: every row was checked against the Intel SDM (order number 325462-093US, September
 2026) and the AMD APM (Volume 3, publication 24594 revision 3.39, October 2026; Volume 1,
 24592 revision 3.25, May 2026), with page references per row. The audit found one disagreement
@@ -1201,7 +1201,7 @@ registers. Kraken has no instructions for any of them (`ldmxcsr`, `fninit`, `emm
 `int-v1` rejects every `AvxOperation`.
 
 **ISA baseline.** Every admitted instruction is in x86-64-v1 (the AMD64 baseline: CMOV, CX8,
-FPU, FXSR, MMX, OSFXSR, SCE, SSE, SSE2). The manifest records the profile (shown by `#asm_extern_info`, `AsmExternal/Info.lean`). The table above
+FPU, FXSR, MMX, OSFXSR, SCE, SSE, SSE2). The manifest records the profile (shown by `#asm_extern_info`, `AsmExtern/Info.lean`). The table above
 is the published capability matrix for `int-v1`.
 
 **Edge-case tests.** The difftest corpus for the admitted shift, rotate and double-shift rows
@@ -1426,7 +1426,7 @@ One JSON document per `@[asm_extern]` declaration, produced with `Lean.Json`
 - Unknown fields are errors. A reader accepts exactly the versions it knows. Any change to the
   meaning of a field bumps `version`.
 
-*As implemented (PR 1e, `AsmExternal/Manifest.lean`).* Names (`module`, `decl`, `prototype`,
+*As implemented (PR 1e, `AsmExtern/Manifest.lean`).* Names (`module`, `decl`, `prototype`,
 `spec`, `certificate`, and an input's `module`) are arrays of components, each a string or
 `{"num": "k"}`, as in the example, not dotted strings, so that private names
 (`_private.<M>.0.foo`) and components containing dots round-trip exactly. An entry of `inputs` is
@@ -1445,8 +1445,8 @@ context, like the other generated declarations of PR 1b, so in a `module` they a
 `.olean.private` part, and the reader, which imports every part, finds them for public and private
 declarations alike (the downstream fixture has both). For a private `foo`, both names are
 private (`_private.<Module>.0.foo._asm_manifest`) and exist only in the module's `.olean.private`
-part [observed]. The environment extension `AsmExternal.manifestExt` keeps the names, for in-Lean
-tools (the difftest generator). `#asm_extern_info foo` (`AsmExternal/Info.lean`) prints a manifest, from the environment or, when it is in the private part of an imported module, from that module's `.olean.private` file, and the build level its build directories show; it is not part of any check.
+part [observed]. The environment extension `AsmExtern.manifestExt` keeps the names, for in-Lean
+tools (the difftest generator). `#asm_extern_info foo` (`AsmExtern/Info.lean`) prints a manifest, from the environment or, when it is in the private part of an imported module, from that module's `.olean.private` file, and the build level its build directories show; it is not part of any check.
 
 **The reader process.** `asm_extern_read <request.json> <out-dir>` is an executable of this
 package. The facet runs it once per library, as a separate, short-lived process, on every build. It imports the modules with
@@ -1467,7 +1467,7 @@ asm_extern_privg` with `getExternNameFor`. It read the final impure signatures w
 
 **Exact artifacts.** Which parts a module has depends on its format: a `module` file produces
 `.olean`, `.olean.server` and `.olean.private`, and a legacy (non-`module`) file, such as this
-repository's `tests/AsmExternalTests/Main.lean`, produces only `.olean`. The facet selects the
+repository's `tests/AsmExternTests/Main.lean`, produces only `.olean`. The facet selects the
 parts from Lake's module-format metadata for that module and fetches exactly those facets
 (`Build/Facets.lean:160-166`) as job dependencies, rather than testing which files exist. It
 passes the reader the exact paths and the hashes from that one build result, and the reader
@@ -1542,7 +1542,7 @@ into the image (all audited), and checks every caller C file's prototypes agains
 Then, for each `X`:
 - `X._asm_verified` is a theorem (`ConstantInfo.thmInfo`), and its type is *equal* (up to binder
   names, `Expr.eqv`) to the type the reader reconstructs from the manifest:
-  `@AsmExternal.Certified α inst lit elit (.const X []) (.lit (.natVal n))`. Here `α` is built from
+  `@AsmExtern.Certified α inst lit elit (.const X []) (.lit (.natVal n))`. Here `α` is built from
   `signature`, `inst` is the canonical `SysVFn` instance term for `α` (the same builder as §12,
   check 5), `lit` is `reifyProgram` of the manifest's `program`, `elit` is the string literal
   `entry`, and `n` is `stack`. The reader matches the whole application once;
@@ -1806,7 +1806,7 @@ What it cannot see is listed in the manual: whether a caller's *code* passes the
 (that is the C compiler and §3.4, B7), which Lean calls compile to a transfer to `S` (§1), and
 whether the loader maps the bytes as the file says.
 
-*As implemented (PR 1f, `AsmExternal/ImageCheck.lean`, `AsmExternalTools/ImageCheck.lean`).* The
+*As implemented (PR 1f, `AsmExtern/ImageCheck.lean`, `AsmExternTools/ImageCheck.lean`).* The
 request names the image, the link map, the linker's standard output, the reader's output for every
 module linked into the image (its inventory and per-module records, each checked against the
 digest the inventory lists), the inventories of the libraries whose aggregates were linked (whose
@@ -1910,7 +1910,7 @@ outside, and how it fails:
   entry matters only under IBT, which is out of scope (§9.5).
 - **The interpreter.** The interpreter has no native implementation for the hidden symbol.
   `#eval` of a term that names `foo` warns that the assembly is not run and uses the prototype in
-  its place (`AsmExternal/Eval.lean`; the attribute records the prototype in `prototypeExt`);
+  its place (`AsmExtern/Eval.lean`; the attribute records the prototype in `prototypeExt`);
   `#reduce` warns likewise. `#eval` of a term that calls `foo` through another definition is
   refused when the definition's body is visible (the same module), and otherwise fails with Lean's
   "could not find native implementation" error. None of this is covered by the guarantee: the
@@ -1936,7 +1936,7 @@ it prints that `provider_inc(41)` is 42 (the checked routine) and its own functi
 its own image check rejects it (a reserved symbol that is not a checked routine). The PLT and GOT
 consumers are shared libraries with an `R_X86_64_JUMP_SLOT` and an `R_X86_64_GLOB_DAT` naming the
 routine, both rejected as references from another component. The two-package link is
-`tests/downstream` (routines from `Downstream` and from this repository's `AsmExternalTests`),
+`tests/downstream` (routines from `Downstream` and from this repository's `AsmExternTests`),
 image-checked and run in CI; LLD gives the routines `LOCAL HIDDEN` there (§9.3), and the
 `-no-pie` (`ET_EXEC`) relink of the image fixture is accepted too. A fully static Lean executable
 is not built: the toolchain links glibc dynamically.
@@ -2077,7 +2077,7 @@ enumeration, `uint8_t`, `uint16_t` or `uint32_t` by the number of constructors
 (`impureTypeForEnum`); and an erased parameter (a proof or a type) has the final type `◾`
 (`lcErased`), and no C parameter (`paramsWithoutErased` in `emitFnDeclAux`). Each row below was
 observed with probes compiled by the pinned toolchain's `lean -c`, and the fixtures of
-`tests/AsmExternalTests/Signatures.lean` check it in every build (below).
+`tests/AsmExternTests/Signatures.lean` check it in every build (below).
 
 | Lean type | Kind | C type | Final type | Canonical instance | Value in the register |
 |---|---|---|---|---|---|
@@ -2110,7 +2110,7 @@ routine must still return, without faulting, from every entry state, whatever th
 registers hold. A `Prop` argument can therefore not be used to rule out a fault (`div` by zero),
 and the property of S§7 that an admitted routine cannot fault on any register value is kept.
 
-**Classification.** `AsmExternal.Classify.classify` replaces the attribute's scalar matcher. It
+**Classification.** `AsmExtern.Classify.classify` replaces the attribute's scalar matcher. It
 walks the declaration's type with `whnfR`, classifies each binder and the result, and builds the
 canonical type and instance of each; `Manifest.canonFn` assembles the function type and the
 `SysVFn` (or `SysVFnF`) instance. For a signature of §10's types it builds exactly the previous
@@ -2129,7 +2129,7 @@ checked rather than trusted. `E.ctorIdx` can be written by hand when `genCtorIdx
 (`ConstructorVal.cidx`) on each constructor, applied to proofs of its fields. Since every value of
 `E` is a constructor, this fixes the function. The projection named by the structure's metadata can
 be registered as any function, so `checkProjFn` requires its value to be `fun ps s => s.i`
-(`Expr.proj` of the field the compiler passes). `tests/AsmExternalTests/Errors.lean` has one
+(`Expr.proj` of the field the compiler passes). `tests/AsmExternTests/Errors.lean` has one
 rejected case of each.
 
 **Manifest.** Version 2. Each parameter and the result records its `kind` (`scalar`, `enum`,
@@ -2150,13 +2150,13 @@ enumeration or structure that the compiler did not lower to the expected scalar 
 for a scalar or an enumeration, the structure's name at the head for a structure, `lcErased` for a
 proof.
 
-**Fixtures.** `tests/AsmExternalTests/Signatures.lean` proves one routine for each row with
+**Fixtures.** `tests/AsmExternTests/Signatures.lean` proves one routine for each row with
 `asm_vcgen`: a user enumeration and `Ordering`, a `Prop` argument, a structure, `Subtype` as
 argument and result, `Int8`, `Int16`, `Int32`, `Int64`, `ISize` and `Char`. Each is object-checked
 and image-checked, and the reader checks its final signature. `Main` calls each from compiled Lean
 (every constructor of the enumerations, signed edge values), and `tests/signatures/run.sh` calls
 each from C, after checking that its declarations are exactly the prototypes in the module's
-generated C. `tests/AsmExternalTests/Errors.lean` has one rejection per refused kind.
+generated C. `tests/AsmExternTests/Errors.lean` has one rejection per refused kind.
 
 ### 10.2 Borrowed objects (milestone 8)
 
@@ -2197,11 +2197,11 @@ before. A later type may mention the type argument, for example a structure `Han
 The manifest, version 4, records a type argument with the kind `type` (no `lean` or `c` type).
 The early lowering check expects the pure LCNF type `Type` at its position, and the final-signature
 comparison `lcErased`, as for a `Prop` argument. `asm_vcgen` introduces a type argument as it does a
-`Prop` argument. The fixtures (`tests/AsmExternalTests/TypeArgs.lean`) have a type argument first,
+`Prop` argument. The fixtures (`tests/AsmExternTests/TypeArgs.lean`) have a type argument first,
 between two integer arguments, in front of a structure over it, and in the float profile through
-`asm_extern def`; `Main` calls each, `tests/AsmExternalTests/Manifest.lean` checks the manifest's
+`asm_extern def`; `Main` calls each, `tests/AsmExternTests/Manifest.lean` checks the manifest's
 kinds and C prototype and that the certificate is at universe `2`, and
-`tests/AsmExternalTests/Errors.lean` has the refusals.
+`tests/AsmExternTests/Errors.lean` has the refusals.
 
 ---
 
@@ -2247,14 +2247,14 @@ so every item above is checked again each time rather than compared through a tr
 matter only to Lake's consumers of the facets (the link of an executable): the read facet's trace
 is the inventory's content, and the object facet's is the aggregate's SHA-256, the records'
 SHA-256 and the configuration (with the tool paths and versions). The checker executables are
-those of the `asm_external` package (`Package.findLeanExe?`), not the first target of that name
+those of the `asm_extern` package (`Package.findLeanExe?`), not the first target of that name
 in the workspace, which would be the root package's. The package itself is identified by its
 directory (the lakefile's `__dir__`), not by name, and the facets reject a workspace with another
-package of the same name: Lake resolves `findPackageByName? asm_external` to a root package that
-is itself named `asm_external` (fixture `tests/samename`; Lake loads both packages only when it
+package of the same name: Lake resolves `findPackageByName? asm_extern` to a root package that
+is itself named `asm_extern` (fixture `tests/samename`; Lake loads both packages only when it
 resolves the dependencies afresh). That guards against a mistake (a root target
 named like a checker, fixture in `tests/downstream`); a substituted checker binary in `.lake`, an
-alias that rebinds `asm_external`, or a replaced facet is out of scope (§1.1).
+alias that rebinds `asm_extern`, or a replaced facet is out of scope (§1.1).
 
 **`include_asm`.**
 - It no longer calls `stripDirectives`. It parses the file with an explicit directive table
@@ -2270,13 +2270,13 @@ alias that rebinds `asm_external`, or a replaced facet is out of scope (§1.1).
   - **an error anywhere else**: any alignment directive after the entry label, data directives
     (`.byte`, `.long`, `.quad`, … until milestone 5), `.section` other than the above, `.org`,
     `.fill`, `.skip`, `.set`, `.equ`, macros, and every directive not in the table.
-- *As implemented (PR 1e, `AsmExternal/Include.lean`):* tabs are read as spaces (Kraken's parser
+- *As implemented (PR 1e, `AsmExtern/Include.lean`):* tabs are read as spaces (Kraken's parser
   does not accept them), and each dropped line becomes an empty comment, so line numbers in
   Kraken's errors still match the file. `.globl`, `.global` and `.type` must name the entry label;
   `.size S, …` (also only for the entry) ends the routine. Errors have the form
   "include_asm: `<line>` at FILE:N: <reason>".
 - **Provenance.** *As implemented (PR 1e):* `include_asm "f.s"` elaborates to
-  `AsmExternal.includedAsm input lit`, where `includedAsm` is the identity and `input` is the
+  `AsmExtern.includedAsm input lit`, where `includedAsm` is the identity and `input` is the
   JSON record of the file (module, path, SHA-256). The record is part of the term, so it survives
   in a definition's value, directly in a spec's statement (`Implements (include_asm "f.s") …`), in
   an entry computed from a file, and when no declaration is being elaborated. `inputsIn` collects
@@ -2324,7 +2324,7 @@ alias that rebinds `asm_external`, or a replaced facet is out of scope (§1.1).
 `@[asm_extern spec] def foo := P`, at `afterTypeChecking`, `global` only:
 
 1. `spec` exists, has no universe parameters, and its type is a proposition of the form
-   `AsmExternal.Implements prog entry f stack` (after `instantiateMVars`, `consumeMData`).
+   `AsmExtern.Implements prog entry f stack` (after `instantiateMVars`, `consumeMData`).
    `ImplementsWith` is rejected. Its original kind is not an axiom (`getOriginalConstKind?`, since
    imported theorems in the module system are exported as axioms; `AddDecl.lean:128-131`).
 2. `stack` is a raw literal or `@OfNat.ofNat Nat n (instOfNatNat n)` (§2.1), and `≤ 128`.
@@ -2377,7 +2377,7 @@ tests are in §5.6.
 
 | # | PLAN item | Fixture | Expected |
 |---|---|---|---|
-| 1a | impossible stack reservation | `theorem s : ImplementsWith (2^64) p "f" f` (provable vacuously; the fixture proves it, by unsatisfiability of `Call`), then `@[asm_extern s]` | `asm_extern: `s` must state `AsmExternal.Implements prog entry f (stack := d)`, but its type is …ImplementsWith…` |
+| 1a | impossible stack reservation | `theorem s : ImplementsWith (2^64) p "f" f` (provable vacuously; the fixture proves it, by unsatisfiability of `Call`), then `@[asm_extern s]` | `asm_extern: `s` must state `AsmExtern.Implements prog entry f (stack := d)`, but its type is …ImplementsWith…` |
 | 1b | | `Implements.intro (stack := 200) …` | `decide` failure: `200 ≤ maxStack` is false |
 | 1c | | `Implements (stack := n) …` with `def n := 64` | `asm_extern: the stack budget in `s` must be a numeral, but it is `n`` |
 | 1d | | a local `instance : OfNat Nat 64 := ⟨0⟩` in scope at the spec | `asm_extern: the stack budget in `s` must be a numeral …` (non-canonical instance) |
@@ -2401,8 +2401,8 @@ tests are in §5.6.
 | 9b | | *(build)* without `needs`: the same edit | facet, on the cache hit: `asm_extern: `f.s` changed since `M` was elaborated (sha256 … recorded, now …). Add the directory to the library's `needs` (see the manual).` |
 
 *As implemented (PR 1e).* 7 (with a correct nullary spec, so that only the arity check rejects
-it) and 8a are in `tests/AsmExternalTests/Errors.lean`; 3b, 3c, the tightened directive table and
-the provenance cases in `tests/AsmExternalTests/Include.lean`; the aggregate check's negatives in
+it) and 8a are in `tests/AsmExternTests/Errors.lean`; 3b, 3c, the tightened directive table and
+the provenance cases in `tests/AsmExternTests/Include.lean`; the aggregate check's negatives in
 `tests/objcheck/cli.sh`; 8b, 8c, 9a and 9b, and the correspondence, reader, object-check,
 configuration and state-substitution rows, in `tests/reader-fixture` (`run.sh`, run by CI); the
 private declaration and the same-named executables in `tests/downstream`. In 9a the edited file is
@@ -2424,7 +2424,7 @@ prototype line changed, missing and duplicated (a substituted C file with its La
 substituted records, aggregate, evidence, `.olean` part and C file, a wrong set of parts, a
 missing dependency, `weakLinkArgs`, the probe (`-m32`), package- and executable-level options,
 `CCC_OVERRIDE_OPTIONS`, `bootstrap := true` (`Bootstrap`), a sibling library's `-D`
-(`SiblingFlag`), a root package named `asm_external` (`tests/samename`), and a non-GNU `as` and `ld` and
+(`SiblingFlag`), a root package named `asm_extern` (`tests/samename`), and a non-GNU `as` and `ld` and
 non-15 `llvm-objdump` and `llvm-readobj` on a warm build. The substitution rows model stale or
 partial state; under §1.1 hand-written files in `.lake` are out of scope, and those checks are
 defence in depth. Wording that
@@ -2461,7 +2461,7 @@ check"):
 | | high-byte register | `…: `%ah`, `%bh`, `%ch` and `%dh` are not supported` |
 | | immediate out of range (`addb $300, %al`) | `…: immediate 300 does not fit in 8 bits` |
 | types | 7 arguments | `asm_extern: `foo` takes 7 integer arguments; at most 6 are passed in registers` |
-| | `USize` argument and result with bit 63 set *(build)* | the call returns the expected value. *(As implemented, PR 1g: `tests/AsmExternalTests/USizeRoutines.lean` proves `Implements` for `usizeXor : USize → USize → USize`, `usizeToUInt64 : USize → UInt64` and `usizeZero : UInt64 → USize`. `asm_extern_demo` calls them with bit 63 set, and CI runs the image-checked copy. `tests/usize/imagecheck.sh` checks that all three are retained routines of the checked image, and that a caller that declares one over `uint64_t` is rejected. `tests/reader-fixture` has the `size_t` probe cases (`ProbeSizeT`, and `ProbeTypedef`, which only an assertion on `size_t` itself catches), the `numBits` and `LAKE_OVERRIDE_LEAN` cases, and the C-prototype case. `tests/AsmExternalTests/Errors.lean` checks the attribute's refusal on a simulated 32-bit platform, for `USize` in arguments and result, in arguments only (`usizeToUInt64`) and in the result only (`usizeZero`))* |
+| | `USize` argument and result with bit 63 set *(build)* | the call returns the expected value. *(As implemented, PR 1g: `tests/AsmExternTests/USizeRoutines.lean` proves `Implements` for `usizeXor : USize → USize → USize`, `usizeToUInt64 : USize → UInt64` and `usizeZero : UInt64 → USize`. `asm_extern_demo` calls them with bit 63 set, and CI runs the image-checked copy. `tests/usize/imagecheck.sh` checks that all three are retained routines of the checked image, and that a caller that declares one over `uint64_t` is rejected. `tests/reader-fixture` has the `size_t` probe cases (`ProbeSizeT`, and `ProbeTypedef`, which only an assertion on `size_t` itself catches), the `numBits` and `LAKE_OVERRIDE_LEAN` cases, and the C-prototype case. `tests/AsmExternTests/Errors.lean` checks the attribute's refusal on a simulated 32-bit platform, for `USize` in arguments and result, in arguments only (`usizeToUInt64`) and in the result only (`usizeZero`))* |
 | correspondence | *(build)* `asm_extern.testing.jointFault`: the attribute changes one operand in both the manifest's `program` and `source` | reader: `asm_extern: the certificate type of `foo` does not match its manifest (directive 2)`. The source-only fault is the object-check row below |
 | | *(build)* a manifest whose `prototype` is not `foo`'s value | reader: `asm_extern: `foo` is defined as `P'`, but its manifest records the prototype `P`` |
 | | *(build)* a module where `asm_extern.testing.dropCertificate` omits both `_asm_verified` and `_asm_manifest` but keeps the extern | reader: `asm_extern: `foo` is registered as `asm_extern_foo` but has no certificate` |
@@ -2489,8 +2489,8 @@ check"):
 | | *(build, PR 1f)* `Routines:shared` and an executable `Routines_shared`, both image-checked; the executable's record put in the library's directory | separate directories and records; the replay rejects: `it is the record of another target` |
 | replay | *(build, PR 1f)* `--image`: the scan inventory changed after the image check; an image record whose routine set is not the inventory's; a transitive `.olean` (`Kraken/Attribute.olean`) with another digest; the positive case, every digest of `replay.json` recomputed | `the inventory … no longer has the digest the image record lists` / `the routines of the image record are not those of its inventory` / `… is not the file the reader read` / all digests match |
 | | *(build, PR 1f)* executables with `exeName` `image.json` and `replay.json`; a shared library with `moreLinkLibs`; an image record of another toolchain; a replay that fails after one that passed | the image in `elf/`, the records intact / `` `Linked:shared` links `moreLinkLibs` or extern libraries `` / `it was checked with another toolchain` / the earlier records and `replay.json` unchanged |
-| | *(build, PR 1f)* the pinned Kraken at another revision, or with a tracked file changed (`tests/krakenpin`) | `the dependency `Kraken` (…) is at X, but `asm_external` pins Y` / `… has changes to tracked files` |
-| | *(build, PR 1f)* a root package named `Kraken` (`tests/samekraken`) | `the dependency `Kraken` of `asm_external` resolves to the root package …`, before anything is built |
+| | *(build, PR 1f)* the pinned Kraken at another revision, or with a tracked file changed (`tests/krakenpin`) | `the dependency `Kraken` (…) is at X, but `asm_extern` pins Y` / `… has changes to tracked files` |
+| | *(build, PR 1f)* a root package named `Kraken` (`tests/samekraken`) | `the dependency `Kraken` of `asm_extern` resolves to the root package …`, before anything is built |
 | binding | *(build)* the provider/consumer fixtures of §9.4 | as described there |
 | CET | *(build)* default, `-z shstk` and `-z ibt` links | the output properties as §9.5 says; IBT-marked image reported. *(As implemented: LLD's `-z force-ibt` for `-z ibt`; the `-z shstk` link is a standalone checker fixture, since the supported invocation rejects the flag, §9.5)* |
 | configuration | *(build)* `backend := .llvm` | `asm_extern: the LLVM backend is not supported (C backend only)` |
@@ -2500,7 +2500,7 @@ check"):
 | | *(build)* a cross-target configuration (`LEAN_CC` targeting `aarch64-linux-gnu`) | `asm_extern: target `aarch64-unknown-linux-gnu` is not supported (x86-64 Linux LP64 SysV, C backend only)` |
 | facet | *(build)* private and public declarations, cache hit, transitive import, shared library | build and run, image check passes |
 | non-vacuity | every accepted fixture | `Certified.exists_run foo._asm_verified ra` elaborates, giving the `Eventually` run, not just the precondition |
-| end to end | *(build)* one fixture against this repository's `AsmExternal` module, from the attribute through the image check and replay | passes. This is the check that §16's scratch results carry over |
+| end to end | *(build)* one fixture against this repository's `AsmExtern` module, from the attribute through the image check and replay | passes. This is the check that §16's scratch results carry over |
 
 ---
 
@@ -2513,7 +2513,7 @@ The rows of PLAN.md's table that milestone 1 makes true, and the rows it adds or
 | ~~`Kraken.X64.toATT`, and compiled code that runs it~~ | removed: `toATT` is not used |
 | The Lean kernel | checks every generated declaration (forced, §5.1), and, for replay-checked builds, re-checks the non-pinned part of each certificate's closure against the pinned modules (§5.5) |
 | Lean's compiler, including its call-site substitutions | **stated explicitly.** Which source-level calls of `foo` compile to a transfer to `S` (`@[csimp]`, `@[implemented_by]` and `@[extern]` anywhere, specialisation, inlining) is trusted, exactly as for all compiled Lean code. The guarantee is about transfers to `S` (§1) |
-| Provenance of `.olean` files, native plugins and compiler extensions | **new.** For object- and image-checked builds: every contributing `.olean` was produced by an unmodified Lean with kernel checking on, and no plugin, `--load-dynlib` library or compiler extension loaded during elaboration altered the environment or the elaborator. For replay-checked builds, the first part is reduced to the pinned modules (`Init`, `Std`, `Lean`, `Kraken`, `AsmExternal` as built from their pinned revisions); for every other module in a certificate's closure, a skipped kernel check is detected. The second part remains, insofar as it could change what the reader or the replay reads |
+| Provenance of `.olean` files, native plugins and compiler extensions | **new.** For object- and image-checked builds: every contributing `.olean` was produced by an unmodified Lean with kernel checking on, and no plugin, `--load-dynlib` library or compiler extension loaded during elaboration altered the environment or the elaborator. For replay-checked builds, the first part is reduced to the pinned modules (`Init`, `Std`, `Lean`, `Kraken`, `AsmExtern` as built from their pinned revisions); for every other module in a certificate's closure, a skipped kernel check is detected. The second part remains, insofar as it could change what the reader or the replay reads |
 | Process integrity during `evalExpr` | **new.** Compiled code that the freeze evaluates (§5.1, step 2) does not corrupt the elaborating process. A wrong *value* is caught by the kernel; a corrupted process could store a declaration that was never checked; replay re-runs the check, and rejects it if it is ill-typed |
 | Compiled code of Init, Std, Lean and Kraken | only evaluates `prog` once. The kernel checks `prog = literal`, so a wrong value fails the build |
 | Our emitter and GNU `as` agree with Kraken's reading | the emitter covers only §6.2. The object check decodes with LLVM and compares the comparison representation of §9.2 with the certified literal. The representation's immediate rule is proved against Kraken (`imm_interp_congr`) |
@@ -2544,7 +2544,7 @@ must discharge it (§17). None is left to "later".
 |---|---|---|
 | `call_satisfiable_frame` (§3.1) | prove it (currently a statement) | 1a |
 | the existing attribute's `Implements` matcher | update it for the new `stack` argument | 1a |
-| hand-written reifier and decoder (§5.2) | write them, with the `unreify ∘ reify = id` test; the full freeze, with the `entry` conjunct, against this repository's `AsmExternal` | 1b |
+| hand-written reifier and decoder (§5.2) | write them, with the `unreify ∘ reify = id` test; the full freeze, with the `entry` conjunct, against this repository's `AsmExtern` | 1b |
 | replay (§5.5) | base environment of pinned modules, conflict check, closure axiom walk, replay record, multi-module CI fixture with one subprocess per module | 1b (logical replay); binding the record to an image's inventory: 1f (done) |
 | access rule (§7) | `div`/`idiv`, `shld`/`shrd`, `btc`; the full-width immediate `mov`; lifting through `eventually_of_interp`; the dispatcher; the stuttering lemma; the induction to the first `ret`; the external-`ra` boundary (§2.2) | 1c |
 | per-row ISA citations and the edge-case corpus (§6.2) | write them | 1c (citations; verified in 2c); the difftest corpus, with milestone 4's difftest |
@@ -2556,7 +2556,7 @@ must discharge it (§17). None is left to "later".
 | comparison-representation congruence lemmas for the other immediate positions (§9.2) | prove them, or compare those positions exactly | 1d |
 | reader (§8.2–8.3) | the correspondence, proof-policy and prototype checks; module-format part selection; the private-declaration fixture; the forbidden-axiom triple | 1e |
 | Q19: reader cost | measure the per-library import on the test library and the examples; record it in the manual | 1e (measured, in the README's manual section: about 0.5 s of import and 0.3 s of checks per library, about 1.1 s per reader process, on every build) |
-| override hygiene (§12 check 6) and fixtures 4d–4e | implement them | 1f (done: 4d in `tests/AsmExternalTests/Errors.lean`, 4e in `tests/image-fixture`) |
+| override hygiene (§12 check 6) and fixtures 4d–4e | implement them | 1f (done: 4d in `tests/AsmExternTests/Errors.lean`, 4e in `tests/image-fixture`) |
 | Q8: tracking granularity | keep library `needs`; no per-module mechanism exists in rc2 | 1e (documented in the README's manual section; not solved) |
 | configuration (§3.4) | the exact allowlists and their fixtures | 1e |
 | image-wide correspondence (§8.3) | scan every module linked into the image (not only those an audited library imports) for reserved extern symbols and inline patterns, and check the prototype of every reference to an `asm_extern_*` symbol against the reader's records | 1f (done: the reader runs on every linked module; the image check compares every caller C file's prototypes, §9.3) |
@@ -2611,7 +2611,7 @@ must discharge it (§17). None is left to "later".
 ## 16. What was elaborated and measured
 
 All against Lean `v4.37.0-rc2` and Kraken `75260379d`, in a scratch Lake project that imports
-the predecessor package `AsmExtern` (§ Sources), not this repository's `AsmExternal`. The end-to-end
+the predecessor package `AsmExtern` (§ Sources), not this repository's library. The end-to-end
 fixture of §13 is what checks the results below against the real module, and the full freeze is
 not "elaborated" until it passes.
 
@@ -2652,9 +2652,9 @@ fixtures of §13.
 
 | Item (this repository, PR 1e) | Status |
 |---|---|
-| Q19: `asm_extern_read` on `AsmExternalTests` (16 modules, 12 routines, 72 imported modules outside the toolchain) | import 480–500 ms, checks about 280 ms, about 1.0 s per process, 1.1 GB peak resident (mostly the memory-mapped `.olean` files of Lean and Kraken). A no-op `lake build` of the repository, which runs both facets for every test module, takes about 5.5 s |
+| Q19: `asm_extern_read` on `AsmExternTests` (16 modules, 12 routines, 72 imported modules outside the toolchain) | import 480–500 ms, checks about 280 ms, about 1.0 s per process, 1.1 GB peak resident (mostly the memory-mapped `.olean` files of Lean and Kraken). A no-op `lake build` of the repository, which runs both facets for every test module, takes about 5.5 s |
 | Q19: `asm_extern_read` on `tests/downstream` (1 module, 2 routines, 56 imported) | import about 510 ms, checks about 260 ms, about 1.1 s per process; a no-op `lake build` takes about 2.2 s |
-| the reader's axiom walk, shared across a library's certificates | checks fell from 2.5–2.7 s to 0.3 s on `AsmExternalTests` |
+| the reader's axiom walk, shared across a library's certificates | checks fell from 2.5–2.7 s to 0.3 s on `AsmExternTests` |
 
 ---
 
@@ -2674,5 +2674,5 @@ lands with CI green. The ISA citation audit stays with milestone 2 (§15); PR 2c
 | **1c. Access and first-return proofs** | every `Quiet` lemma including `div`/`idiv`, `shld`/`shrd`, `btc`; `ret_of_call`; the dispatcher; lifting through `eventually_of_interp`; the stuttering lemma; the induction to the first `ret` and the external-`ra` boundary (§2.2, §7); the per-row ISA citations; Q16 | In the model, every execution of an admitted, certified routine from `SysV.Call` with an external `ra` issues no data request before its first `ret`, reads exactly the slot there, and ends in the postcondition. Still no claim about bytes. The SHSTK note is deferred to 1f |
 | **1d. Emitter and standalone object check** | `Emit.lean` with `.hidden` and `.L` labels; `asm_extern_objcheck` with the comparison representation and the physical layout, tested on unit inputs; `imm_interp_congr`; Q13; the source-only emitter-fault fixture and the alias fixtures | The object checker accepts exactly the objects that match a given literal, on unit inputs. No public status: nothing yet ties its input to an audited certificate |
 | **1e. Reader integration, correspondence, configuration** | `asm_extern_read` (§8.2–8.3) replacing the cast, with the proof-policy and prototype checks; module-format part selection; the expected-object records, evidence produced by objcheck after comparison, and the `ld -r` member records; signature checks (§10, all three parts); the configuration checks of §3.4; `include_asm`'s directive table, `inputs`, `extraDepTrace` and the `needs` setup; fixtures 7, 8a–8c, 9a–9b, the correspondence rows (joint fault, prototype mismatch, missing pair, reserved prefix, forbidden-axiom triple), the reader rows and the configuration rows other than incompatible→clean | **Object-checked**: the facet's object for each routine matches the literal of a certificate that passed the reader's audit, built in the supported configuration |
-| **1f. Image, binding, CET, replay binding** | `asm_extern_imagecheck` and `lake run asm_extern_imagecheck`, with the checked link invocation (input hashes, recompiled caller objects, the incompatible→clean fixture), link-map provenance and the ELF checks of §9.3; binding (§9.4) and its fixtures; the SHSTK note with the empty-object, `ld -r` and forced-link tests (§9.5); binding the replay record to an image's inventory, transitive `.olean` hashes and ELF digest; the end-to-end fixture against this repository's `AsmExternal`; the manual's account of the three build levels | **Image-checked**: the guarantee of §1, for images that pass. **Replay-checked** for an image whose exact inventory and `.olean` inputs were replayed against the pinned modules |
+| **1f. Image, binding, CET, replay binding** | `asm_extern_imagecheck` and `lake run asm_extern_imagecheck`, with the checked link invocation (input hashes, recompiled caller objects, the incompatible→clean fixture), link-map provenance and the ELF checks of §9.3; binding (§9.4) and its fixtures; the SHSTK note with the empty-object, `ld -r` and forced-link tests (§9.5); binding the replay record to an image's inventory, transitive `.olean` hashes and ELF digest; the end-to-end fixture against this repository's `AsmExtern`; the manual's account of the three build levels | **Image-checked**: the guarantee of §1, for images that pass. **Replay-checked** for an image whose exact inventory and `.olean` inputs were replayed against the pinned modules |
 | **1g. `USize`** | `USize` arguments and results (§2.4, §10): the width argument in the canonical instance builder, the `size_t` probe, the bit-63 fixture of §13. *(Done: also the attribute's `numBits` refusal, and the `numBits` check of the configuration, §2.4, §3.4)* | The guarantee of §1 for routines with `USize` in their signature. Milestone 1 is complete after this PR |

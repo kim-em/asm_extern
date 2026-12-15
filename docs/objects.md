@@ -112,7 +112,7 @@ bit-fields are outside every footprint, and only the header's size is relied on.
 
 ## 3. The model and the statement
 
-`AsmExternal/ABI/Object.lean`:
+`AsmExtern/ABI/Object.lean`:
 
 ```lean
 def Readable (bs : List UInt8) (a : BitVec 64) (m : Mem 64) : Prop :=
@@ -249,7 +249,7 @@ facts (they are under a `∀`), so `asm_vcgen` does not read them.
 entry. With an object argument, a real call's memory is much larger than the footprint: it holds
 the object's header (whose `m_rc` may change), the rest of the heap and everything else mapped.
 That the routine's reads stay inside the footprint is `CertifiedFloat.firstReturn_frame`
-(`AsmExternal/Access/Frame.lean`):
+(`AsmExtern/Access/Frame.lean`):
 
 ```lean
 theorem CertifiedFloat.firstReturn_frame (c : CertifiedFloat lit entry f stack stackArgs)
@@ -283,7 +283,7 @@ This also closes the locality item of F§6.3 for indexed loads of the constants 
 
 ## 5. Non-vacuity
 
-`ImplementsFloat.exists_run_byteArray` (`AsmExternal/NonVacuityObject.lean`): for a signature
+`ImplementsFloat.exists_run_byteArray` (`AsmExtern/NonVacuityObject.lean`): for a signature
 whose first argument is a borrowed `ByteArray` and whose other arguments require nothing of
 memory, a proof of `ImplementsFloat` gives an entry state with `rdi = 2^33` and an empty
 `ByteArray`'s footprint there (its `m_size`, eight zero bytes at `2^33 + 8`), satisfying the call
@@ -299,7 +299,7 @@ element type); for the empty `String` it is `m_size = 1` and `m_length = 0` (`em
 
 ## 6. Regressions
 
-`tests/AsmExternalTests/Objects.lean`:
+`tests/AsmExternTests/Objects.lean`:
 
 * **Aliased pair.** `sizeSum (a b : @& ByteArray) : UInt64` reads both size fields. Its
   specification is proved from two `leanByteArray` facts about the same memory, which nothing
@@ -330,7 +330,7 @@ element type); for the empty `String` it is `m_size = 1` and `m_length = 0` (`em
   string they build, which checks `m_length` against the bytes independently of the runtime.
 * **Read past the end of a string.** `readNul` loads the byte at offset 32 of a string that may be
   empty: its NUL terminator. `readNul_not`.
-* **Arrays of scalars** (`tests/AsmExternalTests/Arrays.lean`). `sumU8` and `sumU32`, one
+* **Arrays of scalars** (`tests/AsmExternTests/Arrays.lean`). `sumU8` and `sumU32`, one
   program over an `Array UInt8` or an `Array UInt32`, add `w >>> 1` for each element word `w`;
   `sumBoxed_impl` proves it for any element type whose box `w` has `w >>> 1` the element's value.
   `sumU64` loads each element word and then the eight bytes at offset 8 of the box it points to.
@@ -361,7 +361,7 @@ attribute accepts it:
 * **The compacted form.** `examples/FNV1a/FNV1aDemo.lean` writes arrays with Lean's compactor
   (`saveModuleData`, the `.olean` format), maps them back (`readModuleData`) and compares
   `ByteArray.fnv1a` with the Lean prototype on them. Where the mapping succeeds (it does on
-  Linux), the region is a read-only mapping of the file. `tests/AsmExternalTests/Main.lean` (run
+  Linux), the region is a read-only mapping of the file. `tests/AsmExternTests/Main.lean` (run
   by `lake test`) does the same for `FloatArray`s, from empty to 100000 elements, comparing
   `xorBits` with its prototype and the elements' bit patterns with the originals.
 * **Strings.** `tests/objects/objects.c` builds strings with the runtime's constructors
@@ -416,7 +416,7 @@ literals in `lake test` check.
 
 ## 8. Signature, manifest and reader
 
-* **Classification** (`AsmExternal/Classify.lean`). A parameter whose type is one of
+* **Classification** (`AsmExtern/Classify.lean`). A parameter whose type is one of
   `Manifest.objectTypes` (`ByteArray`, `FloatArray`, `String`, and `Array T` for `T` one of
   `UInt8`, `UInt32`, `UInt64` and `Float`) is an object parameter. An array type is recorded as
   the name `Array.T` (`objectTypeName?`, `objectTypeExpr`), and printed as `Array T`.

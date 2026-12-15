@@ -5,8 +5,8 @@ Authors: Kim Morrison
 -/
 -- PLACEHOLDER, NOT A SOLUTION. This stand-in only shows how the manual elides long bodies. Its
 -- routine returns its argument unchanged, its proofs are `sorry`, and it is never built.
-import AsmExternal
-import AsmExternalMathlib.FloatReal   -- Float32.toReal, isPositiveNormal, toNearestFloat32
+import AsmExtern
+import AsmExternMathlib.FloatReal   -- Float32.toReal, isPositiveNormal, toNearestFloat32
 import Challenge.Contract
 
 /-! # An inverse square root
@@ -42,7 +42,7 @@ rsqrt:
   # Stand-in: the argument, in xmm0, is returned unchanged.
   ret⸩
 
-theorem rsqrt_spec : AsmExternal.Implements rsqrt_prog "rsqrt" rsqrt_prototype := by
+theorem rsqrt_spec : AsmExtern.Implements rsqrt_prog "rsqrt" rsqrt_prototype := by
   -- Stand-in: not a proof.
   sorry
 

@@ -5,11 +5,11 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternal
+public import AsmExtern
 public import Kraken.Tactics
 public import Kraken.X64.Parser
 public import Kraken.X64.Sep
 public import Kraken.SeparationTactics
 
-/-! The parts of `asm_external` and Kraken that the manual's Lean examples use. Kraken is built for
+/-! The parts of `asm_extern` and Kraken that the manual's Lean examples use. Kraken is built for
 the module system, so the (non-module) chapters import it through this module. -/

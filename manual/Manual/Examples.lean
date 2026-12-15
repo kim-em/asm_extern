@@ -19,14 +19,14 @@ file := "examples"
 %%%
 
 ```lean -show
-open Kraken.X64 Kraken.X64.Stack AsmExternal
+open Kraken.X64 Kraken.X64.Stack AsmExtern
 ```
 
 Each example here is elaborated, proved and accepted by `@[asm_extern]` when this manual is
 built. The short ones are written with `asm_extern def`; SipHash-1-3 and FNV-1a are written out as
 separate declarations, each explained in turn.
 The first three are also among the repository's tests
-([`tests/AsmExternalTests`](https://github.com/kim-em/asm_external/tree/main/tests/AsmExternalTests)),
+([`tests/AsmExternTests`](https://github.com/kim-em/asm_extern/tree/main/tests/AsmExternTests)),
 where the test executable calls the linked assembly and checks its results; SipHash-1-3 and
 FNV-1a have their own demo executables.
 
@@ -67,7 +67,7 @@ umax:
 ```
 
 In the repository the assembly lives in a file,
-[`Max.S`](https://github.com/kim-em/asm_external/blob/main/tests/AsmExternalTests/Max.S), read with
+[`Max.S`](https://github.com/kim-em/asm_extern/blob/main/tests/AsmExternTests/Max.S), read with
 `implemented_by include_asm "Max.S" at "umax"`; here it is inline, with the same instructions.
 
 After `cmpq`, the carry flag records whether `a - b` borrowed, that is whether `a < b` as
@@ -130,7 +130,7 @@ the key cannot construct collisions, which lets a hash table resist flooding.
 SipHash-1-3, with one round per message block and three to finish, is the variant Rust's standard
 library uses for its hash maps.
 The example's files are in
-[`examples/SipHash`](https://github.com/kim-em/asm_external/tree/main/examples/SipHash).
+[`examples/SipHash`](https://github.com/kim-em/asm_extern/tree/main/examples/SipHash).
 
 ## The prototype
 
@@ -192,7 +192,7 @@ In the repository, `#guard`s check `sipHash 2 4` against the published SipHash-2
 ## The assembly
 
 The assembly is what clang 15.0.7 writes for the C reference,
-[`siphash13.c`](https://github.com/kim-em/asm_external/blob/main/examples/SipHash/siphash13.c),
+[`siphash13.c`](https://github.com/kim-em/asm_extern/blob/main/examples/SipHash/siphash13.c),
 with
 
 ```
@@ -202,7 +202,7 @@ clang -O2 -fno-asynchronous-unwind-tables -fno-addrsig -fno-ident -S siphash13.c
 The three `-fno-*` flags only remove directives (unwind tables, `.addrsig` and the compiler's
 build string); the instructions are the same as with plain `-O2`.
 The file is not edited, and CI reruns
-[`regenerate.sh`](https://github.com/kim-em/asm_external/blob/main/examples/SipHash/regenerate.sh)
+[`regenerate.sh`](https://github.com/kim-em/asm_extern/blob/main/examples/SipHash/regenerate.sh)
 with clang 15 and checks that the output is the committed file, byte for byte.
 The function begins:
 
@@ -221,7 +221,7 @@ siphash13:                              # @siphash13
 It continues for 86 instructions in all: `movabsq`, `movq`, `addq`, `xorq`, `rolq`, one `shrdq`
 and the `retq`.
 The whole file is
-[`siphash13.s`](https://github.com/kim-em/asm_external/blob/main/examples/SipHash/siphash13.s).
+[`siphash13.s`](https://github.com/kim-em/asm_extern/blob/main/examples/SipHash/siphash13.s).
 `include_asm` reads it as clang wrote it, comments and directives included, and rejects any
 directive it does not know:
 
@@ -241,7 +241,7 @@ from before the xor, and drops an update in the last round whose two copies canc
 
 The proof does not depend on these details.
 It uses two small lemmas, both in
-[`SipHash.lean`](https://github.com/kim-em/asm_external/blob/main/examples/SipHash/SipHash.lean):
+[`SipHash.lean`](https://github.com/kim-em/asm_extern/blob/main/examples/SipHash/SipHash.lean):
 `toBitVec_rotl` says that `rotl` is `BitVec.rotateLeft`, which is how Kraken specifies `rolq`, and
 `shrd_rotl16` says that clang's `shrdq` computes the rotate it replaces.
 
@@ -322,7 +322,7 @@ The proof of `siphash13_spec` elaborates in about 6 s at the default heartbeats,
 same proof written out without `asm_vcgen`.
 
 The demo executable,
-[`SipHashDemo.lean`](https://github.com/kim-em/asm_external/blob/main/examples/SipHash/SipHashDemo.lean),
+[`SipHashDemo.lean`](https://github.com/kim-em/asm_extern/blob/main/examples/SipHash/SipHashDemo.lean),
 checks the test vectors against both implementations and compares them on a million random
 inputs.
 Then it times ten million calls of each in the same loop, which derives each call's key and
@@ -363,9 +363,9 @@ This example reads a Lean object. `ByteArray.fnv1a` takes a borrowed `@& ByteArr
 passes as a `lean_object*`, and the routine reads the array's size and bytes from the object
 directly, one byte per iteration of a loop.
 The example's files are in
-[`examples/FNV1a`](https://github.com/kim-em/asm_external/tree/main/examples/FNV1a), and the
+[`examples/FNV1a`](https://github.com/kim-em/asm_extern/tree/main/examples/FNV1a), and the
 object model in
-[`docs/objects.md`](https://github.com/kim-em/asm_external/blob/main/docs/objects.md).
+[`docs/objects.md`](https://github.com/kim-em/asm_extern/blob/main/docs/objects.md).
 
 ## The prototype
 
@@ -502,8 +502,8 @@ theorem loop_body [WellFormedLayout prog] (s : MachineData) (bs : List UInt8) (i
     kstep 1
     case h_mem => tactic =>
       simp (config := { zetaDelta := true })
-      exact AsmExternal.FloatStep.consts_slice h (by omega) hin'
-    case h_len => exact AsmExternal.FloatStep.slice_length hin'
+      exact AsmExtern.FloatStep.consts_slice h (by omega) hin'
+    case h_len => exact AsmExtern.FloatStep.slice_length hin'
     kstep 4
     tactic =>
     refine .done _ ⟨rfl, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, .inr ⟨hlt, rfl, ?_, ?_⟩⟩
@@ -617,7 +617,7 @@ end Manual.Examples.FNV1a
 ## Running it
 
 The demo executable,
-[`FNV1aDemo.lean`](https://github.com/kim-em/asm_external/blob/main/examples/FNV1a/FNV1aDemo.lean),
+[`FNV1aDemo.lean`](https://github.com/kim-em/asm_extern/blob/main/examples/FNV1a/FNV1aDemo.lean),
 checks the published test vectors and compares the assembly with the compiled prototype on arrays
 of every length up to 5000 bytes and on larger ones (so from each of the runtime's allocation
 paths), on slices, and on arrays in a compacted region, the form of `.olean` data, mapped

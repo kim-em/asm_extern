@@ -6,7 +6,7 @@ Authors: Kim Morrison
 module
 
 public import MathlibFloat
-public import AsmExternal.FloatBridge
+public import AsmExtern.FloatBridge
 public import X86Float.Theory.Characterisation
 
 /-!
@@ -21,9 +21,9 @@ sign.
 
 @[expose] public section
 
-open X86Float Float.Model AsmExternal.FloatBridge
+open X86Float Float.Model AsmExtern.FloatBridge
 
-namespace AsmExternal.FloatReal
+namespace AsmExtern.FloatReal
 
 variable (F : Float.Model.Format)
 
@@ -178,4 +178,4 @@ theorem isZero_iff_of_isFinite {a : Bits (x86 F)} (ha : a.isFinite = true) :
     have h₂ : a.frac = 0 := by omega
     simp [h₁, h₂]
 
-end AsmExternal.FloatReal
+end AsmExtern.FloatReal

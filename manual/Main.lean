@@ -14,7 +14,7 @@ def config : Config where
   emitHtmlSingle := .no
   emitHtmlMulti := .immediately
   htmlDepth := 1
-  sourceLink := some "https://github.com/kim-em/asm_external"
-  issueLink := some "https://github.com/kim-em/asm_external/issues"
+  sourceLink := some "https://github.com/kim-em/asm_extern"
+  issueLink := some "https://github.com/kim-em/asm_extern/issues"
 
 def main := manualMain (%doc Manual) (config := { config with })

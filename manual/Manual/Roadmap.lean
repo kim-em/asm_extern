@@ -13,11 +13,11 @@ tag := "roadmap"
 file := "roadmap"
 %%%
 
-`asm_external` is pre-release. The soundness work of its first milestone is complete; most of the
+`asm_extern` is pre-release. The soundness work of its first milestone is complete; most of the
 work on usability is still to come. The current status is in
-[`STATUS.md`](https://github.com/kim-em/asm_external/blob/main/STATUS.md), and the plan, with
+[`STATUS.md`](https://github.com/kim-em/asm_extern/blob/main/STATUS.md), and the plan, with
 acceptance criteria for each milestone, in
-[`PLAN.md`](https://github.com/kim-em/asm_external/blob/main/PLAN.md).
+[`PLAN.md`](https://github.com/kim-em/asm_extern/blob/main/PLAN.md).
 
 # Limitations today
 

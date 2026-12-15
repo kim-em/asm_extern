@@ -7,7 +7,7 @@ Authors: Kim Morrison
 /*
 The runtime-to-model fixture for borrowed `ByteArray`s, `FloatArray`s, `String`s and arrays of
 scalars (`docs/objects.md` §7), linked by `run.sh` with the object-checked aggregates of `FNV1a`,
-`AsmExternalTests.Objects` and `AsmExternalTests.Arrays` and with Lean's runtime.
+`AsmExternTests.Objects` and `AsmExternTests.Arrays` and with Lean's runtime.
 
 1. For objects allocated by the runtime (`lean_alloc_sarray`) with sizes on both sides of
    mimalloc's small-size limit `MI_SMALL_SIZE_MAX` and of `LEAN_MAX_SMALL_OBJECT_SIZE`, so through
@@ -37,7 +37,7 @@ scalars (`docs/objects.md` §7), linked by `run.sh` with the object-checked aggr
    inaccessible page, or the element words against one.
 
 The compacted form (objects in an `.olean`-style region) is covered from Lean, by
-`examples/FNV1a/FNV1aDemo.lean` for `ByteArray` and by `tests/AsmExternalTests/Main.lean` for
+`examples/FNV1a/FNV1aDemo.lean` for `ByteArray` and by `tests/AsmExternTests/Main.lean` for
 `FloatArray`, `String` and the arrays of scalars.
 */
 
@@ -57,16 +57,16 @@ The compacted form (objects in an `.olean`-style region) is covered from Lean, b
 void lean_initialize_runtime_module(void);
 
 uint64_t asm_extern_ByteArray_fnv1a(lean_object*);
-uint64_t asm_extern_AsmExternalTests_Objects_sizeSum(lean_object*, lean_object*);
-uint8_t asm_extern_AsmExternalTests_Objects_byteAt(lean_object*, uint64_t);
-uint64_t asm_extern_AsmExternalTests_Objects_xorBits(lean_object*);
-uint64_t asm_extern_AsmExternalTests_Objects_byteSize(lean_object*);
-uint64_t asm_extern_AsmExternalTests_Objects_length64(lean_object*);
-uint64_t asm_extern_AsmExternalTests_Objects_leadBytes(lean_object*);
-uint64_t asm_extern_AsmExternalTests_Arrays_sumU8(lean_object*);
-uint64_t asm_extern_AsmExternalTests_Arrays_sumU32(lean_object*);
-uint64_t asm_extern_AsmExternalTests_Arrays_sumU64(lean_object*);
-uint64_t asm_extern_AsmExternalTests_Arrays_xorF(lean_object*);
+uint64_t asm_extern_AsmExternTests_Objects_sizeSum(lean_object*, lean_object*);
+uint8_t asm_extern_AsmExternTests_Objects_byteAt(lean_object*, uint64_t);
+uint64_t asm_extern_AsmExternTests_Objects_xorBits(lean_object*);
+uint64_t asm_extern_AsmExternTests_Objects_byteSize(lean_object*);
+uint64_t asm_extern_AsmExternTests_Objects_length64(lean_object*);
+uint64_t asm_extern_AsmExternTests_Objects_leadBytes(lean_object*);
+uint64_t asm_extern_AsmExternTests_Arrays_sumU8(lean_object*);
+uint64_t asm_extern_AsmExternTests_Arrays_sumU32(lean_object*);
+uint64_t asm_extern_AsmExternTests_Arrays_sumU64(lean_object*);
+uint64_t asm_extern_AsmExternTests_Arrays_xorF(lean_object*);
 
 static int failures = 0;
 
@@ -148,18 +148,18 @@ static void run_routines(const unsigned char *p, size_t elem, const uint8_t *bs,
     snprintf(what, sizeof what, "%zu-byte array %s: fnv1a", n, where);
     check(asm_extern_ByteArray_fnv1a(o) == fnv1a_ref(bs, n), what);
     snprintf(what, sizeof what, "%zu-byte array %s: sizeSum of an aliased pair", n, where);
-    check(asm_extern_AsmExternalTests_Objects_sizeSum(o, o) == 2 * (uint64_t)n, what);
+    check(asm_extern_AsmExternTests_Objects_sizeSum(o, o) == 2 * (uint64_t)n, what);
     snprintf(what, sizeof what, "%zu-byte array %s: byteAt at each index and past the end", n,
              where);
     int ok = 1;
     for (size_t i = 0; i < n; i++)
-      ok &= asm_extern_AsmExternalTests_Objects_byteAt(o, i) == bs[i];
-    ok &= asm_extern_AsmExternalTests_Objects_byteAt(o, n) == 0;
-    ok &= asm_extern_AsmExternalTests_Objects_byteAt(o, UINT64_MAX) == 0;
+      ok &= asm_extern_AsmExternTests_Objects_byteAt(o, i) == bs[i];
+    ok &= asm_extern_AsmExternTests_Objects_byteAt(o, n) == 0;
+    ok &= asm_extern_AsmExternTests_Objects_byteAt(o, UINT64_MAX) == 0;
     check(ok, what);
   } else {
     snprintf(what, sizeof what, "%zu-element FloatArray %s: xorBits", n, where);
-    check(asm_extern_AsmExternalTests_Objects_xorBits(o) == xor_ref(bits, n), what);
+    check(asm_extern_AsmExternTests_Objects_xorBits(o) == xor_ref(bits, n), what);
   }
 }
 
@@ -300,11 +300,11 @@ static void check_string(const unsigned char *p, const uint8_t *bytes, size_t n,
   valid_utf8(p + 32, size - 1, &cps);
   lean_object *o = (lean_object *)p;
   snprintf(what, sizeof what, "string %s: byteSize", where);
-  check(asm_extern_AsmExternalTests_Objects_byteSize(o) == size - 1, what);
+  check(asm_extern_AsmExternTests_Objects_byteSize(o) == size - 1, what);
   snprintf(what, sizeof what, "string %s: length64", where);
-  check(asm_extern_AsmExternalTests_Objects_length64(o) == cps, what);
+  check(asm_extern_AsmExternTests_Objects_length64(o) == cps, what);
   snprintf(what, sizeof what, "string %s: leadBytes", where);
-  check(asm_extern_AsmExternalTests_Objects_leadBytes(o) == cps, what);
+  check(asm_extern_AsmExternTests_Objects_leadBytes(o) == cps, what);
 }
 
 /* Appends to `buf` the UTF-8 encoding of a pseudo-random code point of 1 to 4 bytes (no
@@ -504,10 +504,10 @@ static uint64_t array_ref(enum kind k, const uint64_t *vals, size_t n) {
 
 static uint64_t array_routine(enum kind k, lean_object *o) {
   switch (k) {
-  case K_U8: return asm_extern_AsmExternalTests_Arrays_sumU8(o);
-  case K_U32: return asm_extern_AsmExternalTests_Arrays_sumU32(o);
-  case K_U64: return asm_extern_AsmExternalTests_Arrays_sumU64(o);
-  default: return asm_extern_AsmExternalTests_Arrays_xorF(o);
+  case K_U8: return asm_extern_AsmExternTests_Arrays_sumU8(o);
+  case K_U32: return asm_extern_AsmExternTests_Arrays_sumU32(o);
+  case K_U64: return asm_extern_AsmExternTests_Arrays_sumU64(o);
+  default: return asm_extern_AsmExternTests_Arrays_xorF(o);
   }
 }
 

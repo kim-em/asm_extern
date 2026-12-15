@@ -6,15 +6,15 @@ Authors: Kim Morrison
 import Lake
 open Lake DSL System
 
-/-! A root package that is itself named `asm_external`, with executables named like the
+/-! A root package that is itself named `asm_extern`, with executables named like the
 checkers. The facets identify their own package by its directory, not by name, so they still use
-the checkers of the required `asm_external`: these executables are never built or run. -/
+the checkers of the required `asm_extern`: these executables are never built or run. -/
 
-package asm_external where
+package asm_extern where
   packagesDir := "../../.lake/packages"
   leanOptions := #[⟨`warningAsError, true⟩]
 
-require asm_external from ".." / ".."
+require asm_extern from ".." / ".."
 
 module_data asm_extern.o : FilePath
 

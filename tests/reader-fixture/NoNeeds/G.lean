@@ -11,7 +11,7 @@ import Kraken.X64.Sep
 
 /-! # Fixture 9b: an `include_asm` routine in a library without `needs` -/
 
-open Kraken.X64 Kraken.X64.Stack AsmExternal Fixtures
+open Kraken.X64 Kraken.X64.Stack AsmExtern Fixtures
 
 public section
 

@@ -33,7 +33,7 @@ check=../../.lake/build/bin/asm_extern_imagecheck
 clang="$(lean --print-prefix)/bin/clang"
 img=.lake/build/asm_extern/image
 # The checked images: `image/<kind>/<package>/<name>`.
-app=$img/exe/asm_external_image_fixture/app
+app=$img/exe/asm_extern_image_fixture/app
 fail=0
 here=$(pwd -P)
 
@@ -363,8 +363,8 @@ reject ibt "IBT-marked image"
 
 # §9.4 binding. The shared library's routine is hidden: a consumer executable with its own
 # definition of the symbol does not interpose on the library's internal call.
-so=$img/shared/asm_external_image_fixture/Routines
-cc $cflags -o "$work/consumer" consumers/consumer.c -L "$so/elf" -lasm__external__image__fixture_Routines \
+so=$img/shared/asm_extern_image_fixture/Routines
+cc $cflags -o "$work/consumer" consumers/consumer.c -L "$so/elf" -lasm__extern__image__fixture_Routines \
   -Wl,-rpath,"$PWD/$so/elf" -Wl,--allow-shlib-undefined
 "$work/consumer"
 echo "ok: consumer (the library's call runs the checked routine)"
@@ -392,14 +392,14 @@ import hashlib, json, sys
 r = json.load(open(sys.argv[1]))
 sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
 assert r["status"] == "replay-checked"
-assert r["target"] == {"kind": "exe", "package": "asm_external_image_fixture", "name": "app"}
+assert r["target"] == {"kind": "exe", "package": "asm_extern_image_fixture", "name": "app"}
 img = json.load(open(r["imageRecord"]["path"]))
 assert img["toolchain"] == r["toolchain"] and r["toolchain"]["githash"], r["toolchain"]
 assert sha(r["image"]) == r["sha256"]
 for k in ("imageRecord", "inventory"):
     assert sha(r[k]["path"]) == r[k]["sha256"], k
 assert {".".join(m["module"]) if isinstance(m["module"], list) else m["module"]
-        for m in r["modules"]} == {"AsmExternalTests.Inc", "Routines.Inc"}, r["modules"]
+        for m in r["modules"]} == {"AsmExternTests.Inc", "Routines.Inc"}, r["modules"]
 for m in r["modules"]:
     assert sha(m["record"]) == m["sha256"], m
     rec = json.load(open(m["record"]))
@@ -488,13 +488,13 @@ else echo "FAIL: replay-staged: a failed replay changed a record"; fail=1; fi
 # §5.5, §9.3 target identity: the shared library `Routines:shared` and the executable
 # `Routines_shared` have separate records, each naming its target, and a replay refuses the
 # record of another target.
-shared=$img/shared/asm_external_image_fixture/Routines
-named=$img/exe/asm_external_image_fixture/Routines_shared
+shared=$img/shared/asm_extern_image_fixture/Routines
+named=$img/exe/asm_extern_image_fixture/Routines_shared
 python3 -I -c "
 import json, sys
 a, b = (json.load(open(f + '/image.json'))['target'] for f in sys.argv[1:])
-assert a == {'kind': 'shared', 'package': 'asm_external_image_fixture', 'name': 'Routines'}, a
-assert b == {'kind': 'exe', 'package': 'asm_external_image_fixture', 'name': 'Routines_shared'}, b
+assert a == {'kind': 'shared', 'package': 'asm_extern_image_fixture', 'name': 'Routines'}, a
+assert b == {'kind': 'exe', 'package': 'asm_extern_image_fixture', 'name': 'Routines_shared'}, b
 " "$shared" "$named" && echo "ok: target records" || { echo "FAIL: target records"; fail=1; }
 lake run asm_extern_replay --image Routines:shared Routines_shared > /dev/null
 python3 -I -c "
@@ -515,7 +515,7 @@ restore
 lake build recname replayname > /dev/null
 lake run asm_extern_imagecheck recname replayname > /dev/null
 lake run asm_extern_replay --image recname replayname > /dev/null
-if python3 -I - "$img/exe/asm_external_image_fixture" <<'PY'
+if python3 -I - "$img/exe/asm_extern_image_fixture" <<'PY'
 import hashlib, json, sys
 for target, file in (("recname", "image.json"), ("replayname", "replay.json")):
     d = sys.argv[1] + "/" + target
@@ -546,7 +546,7 @@ restore
 replay_rejects leftover "is not a native object of a module linked into \`staleapp\`" \
   lake -R -K leftover=1 run asm_extern_imagecheck staleapp
 # A failed image check leaves no record of the target behind (`staleapp` was image-checked above).
-[ ! -e "$img/exe/asm_external_image_fixture/staleapp/image.json" ] && echo "ok: no stale record" ||
+[ ! -e "$img/exe/asm_extern_image_fixture/staleapp/image.json" ] && echo "ok: no stale record" ||
   { echo "FAIL: a failed image check left the record of staleapp"; fail=1; }
 lake -R build staleapp > /dev/null
 replay_rejects samelib "\`-DSAMELIB_OPTION=1\` is not allowed" \

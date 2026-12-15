@@ -18,7 +18,7 @@ runs.
 This chapter describes those steps: what each build step checks, what the guarantee says, which
 mistakes and adversaries it is designed against, and which components you trust.
 The design note
-[`docs/soundness.md`](https://github.com/kim-em/asm_external/blob/main/docs/soundness.md) describes
+[`docs/soundness.md`](https://github.com/kim-em/asm_extern/blob/main/docs/soundness.md) describes
 every check in full; the section numbers below refer to it.
 
 # The three build levels
@@ -75,7 +75,7 @@ lake run asm_extern_replay --image my_exe
 
 This re-runs Lean's kernel on everything each certificate of that image depends on, in a fresh
 process per module, against the pinned base modules (`Init`, `Std`, `Lean`, `Kraken` and
-`AsmExternal`), and checks the axioms again (§5.5).
+`AsmExtern`), and checks the axioms again (§5.5).
 It removes the assumption that every `.olean` file in the build was produced with kernel checking
 on.
 Its record, `replay.json`, sits next to `image.json`.
@@ -142,7 +142,7 @@ The checks are designed against these mistakes and adversaries, and no others (�
  * files in `.lake` written by anything other than Lake and the facets, such as a substituted
    checker executable or a hand-written `.olean` or C file with a matching hash;
  * lakefile code written to subvert the checks, such as a package that stands in for
-   `asm_external` or a replaced facet;
+   `asm_extern` or a replaced facet;
  * files modified while a build is running.
 
 A writer of `.lake` or a malicious lakefile could replace the final binary anyway.
@@ -174,7 +174,7 @@ The guarantee rests on the following trusted components and assumptions (§14):
     a corrupted process could store an unchecked declaration, which replay re-checks.
 *
   * The code that decodes the certified literal
-  * `AsmExternal.unreifyProgram`, and the compiled code of Init, Std, Lean and Kraken that runs
+  * `AsmExtern.unreifyProgram`, and the compiled code of Init, Std, Lean and Kraken that runs
     the reader and the object checker.
 *
   * GNU `as` and `ld`
@@ -232,7 +232,7 @@ The guarantee rests on the following trusted components and assumptions (§14):
 :::
 
 Each admitted instruction's behaviour is cited to the Intel SDM and AMD APM in
-`AsmExternal/Access/Rows.lean`; those manuals are trusted.
+`AsmExtern/Access/Rows.lean`; those manuals are trusted.
 
 The table does not include the assembly printer (a misprinted object fails the object check),
 the subset check (the kernel evaluates it), or the proof automation (the kernel checks the

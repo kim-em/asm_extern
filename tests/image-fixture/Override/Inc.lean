@@ -5,8 +5,8 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternalTests.Inc
-import all AsmExternalTests.Inc
+public import AsmExternTests.Inc
+import all AsmExternTests.Inc
 
 /-! # Fixture 4e (`docs/soundness.md` §13): a prototype with a compiler override
 
@@ -24,8 +24,8 @@ def incOther (x : UInt64) : UInt64 := x + 2
 
 @[implemented_by incOther] def incImpl (x : UInt64) : UInt64 := x + 1
 
-theorem incImpl_spec : AsmExternal.Implements AsmExternalTests.Inc.prog "inc" incImpl :=
-  AsmExternalTests.Inc.inc_spec
+theorem incImpl_spec : AsmExtern.Implements AsmExternTests.Inc.prog "inc" incImpl :=
+  AsmExternTests.Inc.inc_spec
 
 set_option asm_extern.testing.skipPrototypeOverrideCheck true in
 @[asm_extern incImpl_spec] def inc := incImpl

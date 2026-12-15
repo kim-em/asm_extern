@@ -143,7 +143,7 @@ canonicalizes every NaN to it (`Model/Float32.lean`, `ofBits := pack (unpack …
 [elaborated] `Float32.nan.toBits = 0x7fc00000 := by decide` (and `Float.nan.toBits =
 0x7ff8000000000000 := by decide`).
 
-The lemmas a proof uses (PR 5b, `AsmExternal/ABI/Float32Bits.lean`, all proved without native
+The lemmas a proof uses (PR 5b, `AsmExtern/ABI/Float32Bits.lean`, all proved without native
 evaluation):
 
 ```lean
@@ -181,7 +181,7 @@ instance instSysVSSEFloat : SysVSSE Float :=
 `Float32` (§2.2). In `v4.37.0-rc2`, `Float` is a structure over `Float.Model`, the binary64
 counterpart of `Float32.Model`, so the rule is the same: any NaN encoding in, exactly
 `0x7ff8000000000000` (`Float.nan.toBits`, checked by `decide` in §3.1) out.
-`AsmExternal/ABI/FloatBits.lean` gives the binary64 versions of §3.1's lemmas, proved the same
+`AsmExtern/ABI/FloatBits.lean` gives the binary64 versions of §3.1's lemmas, proved the same
 way (`F64.isNaNBits`, `F64.canon`, `F64.toBits_ofBits`, `F64.ofBits_toBits`, `F64.canon_toBits`,
 `F64.toBits_abs`). The `sd` rows of §5 were already admitted. The fixture is `fabs64` (§9).
 
@@ -484,7 +484,7 @@ satisfies `Holds 2 x`), as in S§3.2, and the witness state chooses valid intege
 
 ## 9. Fixtures, and what milestone 5 adds to S§13
 
-Accepted, proved, object- and image-checked, replayed (`tests/AsmExternalTests/Float*.lean`):
+Accepted, proved, object- and image-checked, replayed (`tests/AsmExternTests/Float*.lean`):
 
 | Fixture | Program | Proof uses |
 |---|---|---|
@@ -496,7 +496,7 @@ Accepted, proved, object- and image-checked, replayed (`tests/AsmExternalTests/F
 | `one : Float32 → Float32`, the constant `1.0` | `movss .LC1(%rip),%xmm0; ret` | `asm_vcgen`, then `decide` |
 | `fabs64 : Float → Float := Float.abs` (milestone 5c, `Float64.lean`) | as `fabs`, in 64 bits: `movq`, `movabsq` masks, `cmpq`, `jbe` | `F64.toBits_abs` |
 
-The table fixtures are in `tests/AsmExternalTests/FloatTable.lean`; the test executable checks
+The table fixtures are in `tests/AsmExternTests/FloatTable.lean`; the test executable checks
 them on every index, and on indices with high bits set.
 
 Raw NaNs: a C harness (`tests/floats/rawnan.c`), linked with the module's object-checked
@@ -508,8 +508,8 @@ compiled `Float32.ofBits` already replaces every NaN by a quiet NaN, and compile
 returns `0x7fc00000` for any NaN, so the image-checked test executable checks values only
 (results against the prototypes, on ordinary values and on NaN).
 
-Rejections (`#guard_msgs` in `tests/AsmExternalTests/FloatSubset.lean`, and the object-check
-unit cases in `tests/AsmExternalTests/ObjCheck.lean`):
+Rejections (`#guard_msgs` in `tests/AsmExternTests/FloatSubset.lean`, and the object-check
+unit cases in `tests/AsmExternTests/ObjCheck.lean`):
 
 | Check | Fixture |
 |---|---|
@@ -551,7 +551,7 @@ Hardening ideas that milestone 5 does not chase are recorded in S§15 (*Mileston
 
 Kraken's scalar SSE rows compute with hardwarefloat's `X86Float.F32` and `X86Float.F64`
 (`Kraken/X64/Semantics.lean`); Lean's `Float32` and `Float` are specified by `Float32.Model`
-and `Float.Model` in core. `AsmExternal/FloatBridge` proves, for each row of §5 whose Lean
+and `Float.Model` in core. `AsmExtern/FloatBridge` proves, for each row of §5 whose Lean
 counterpart has a model, how the two results relate. A routine proof can then reason about the
 machine's result in terms of Lean's operation instead of the bit-level rounding algorithm.
 
@@ -562,7 +562,7 @@ and are instantiated for binary32 (`FloatBridge/Float32.lean`) and binary64
 (`FloatBridge/Float64.lean`). They use no native evaluation and no axiom beyond `propext`,
 `Classical.choice` and `Quot.sound`, and they do not depend on Mathlib.
 
-**Reading the statements.** All theorems are in the namespace `AsmExternal.FloatBridge`, with
+**Reading the statements.** All theorems are in the namespace `AsmExtern.FloatBridge`, with
 `a b : BitVec 32` and `Float32.ofBits (.ofBitVec a)` written `⟦a⟧` here. Since `Float32.ofBits`
 maps every NaN encoding to Lean's one NaN (§3.1), an equation `⟦F32.add a b⟧ = ⟦a⟧ + ⟦b⟧` says that
 the bits agree, except that where x86 produces a NaN (with whatever sign and payload: the operand
@@ -616,12 +616,12 @@ importing module; `FloatBridge/Float32.lean` and `Float64.lean` read them with
 The package `floatreal/` (library `FloatReal`) states the operations of the table over `ℝ`, with
 `MathlibFloat`'s `Float32.toReal`, `Float32.IsFinite` and `Real.toNearestFloat32` (round to nearest,
 ties to even, overflowing to `±∞`), and their binary64 counterparts `Float.toReal`,
-`Float.IsFinite` and `Real.toNearestFloat`. It requires both `asm_external` (for the bridge and
-hardwarefloat) and `asm_external_mathlib` (for `MathlibFloat` and Mathlib); `asm_external` does not
+`Float.IsFinite` and `Real.toNearestFloat`. It requires both `asm_extern` (for the bridge and
+hardwarefloat) and `asm_extern_mathlib` (for `MathlibFloat` and Mathlib); `asm_extern` does not
 depend on Mathlib, and `MathlibFloat` depends on Mathlib only. Its declarations use no axiom beyond
 `propext`, `Classical.choice` and `Quot.sound` (`floatreal/scripts/Axioms.lean`, run in CI).
 
-**The rounding.** `AsmExternal.FloatReal.toNat_encode_round`: for every core format `F` with at
+**The rounding.** `AsmExtern.FloatReal.toNat_encode_round`: for every core format `F` with at
 least two trailing significand bits and every rational `q`, the encoding of hardwarefloat's
 `round (x86 F) .nearestEven q` is `Real.toNearest F (q : ℝ)`. Both are characterized as the
 nearest representable value, with ties to even and overflow at the same threshold
@@ -632,7 +632,7 @@ statements for `Spec.add`, `Spec.sub`, `Spec.mul`, `Spec.div`, `Spec.sqrt`, `Spe
 `Spec.toInt?` are in `FloatReal/Ops.lean`; `FloatReal/Float32.lean` and `Float64.lean` instantiate
 them for Lean's types (through the bridge of the table above) and for `X86Float.F32`/`F64`.
 
-**Reading the statements.** The theorems are in the namespace `AsmExternal.FloatReal`, with
+**Reading the statements.** The theorems are in the namespace `AsmExtern.FloatReal`, with
 `x y : Float32` finite (`hx : x.IsFinite`, `hy : y.IsFinite`) and `r ↦ r.toNearestFloat32`
 written `rnd`. Each Lean statement `x + y = rnd (x.toReal + y.toReal)` is an equality of
 `Float32`s, so the result is `±∞` exactly when the exact value overflows, which

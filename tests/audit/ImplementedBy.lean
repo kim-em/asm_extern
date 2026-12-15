@@ -5,10 +5,10 @@ Authors: Kim Morrison
 -/
 /-! Audit fixture (extern check): a hand-written `@[implemented_by]` in the library. -/
 
-namespace AsmExternal.AuditFixture
+namespace AsmExtern.AuditFixture
 
 def fixtureOther (n : Nat) : Nat := n + 2
 
 @[implemented_by fixtureOther] def fixtureSucc (n : Nat) : Nat := n + 1
 
-end AsmExternal.AuditFixture
+end AsmExtern.AuditFixture

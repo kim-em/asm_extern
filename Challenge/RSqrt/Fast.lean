@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
-import AsmExternal
+import AsmExtern
 import Challenge.ContractReal
 
 /-! # An inverse square root
@@ -38,7 +38,7 @@ open Challenge (Frugal)
 
 def rsqrt_prototype : Float32 → Float32 := sorry
 def rsqrt_prog : Program := sorry
-theorem rsqrt_spec : AsmExternal.ImplementsFloat rsqrt_prog "rsqrt" rsqrt_prototype := sorry
+theorem rsqrt_spec : AsmExtern.ImplementsFloat rsqrt_prog "rsqrt" rsqrt_prototype := sorry
 @[asm_extern rsqrt_spec] def rsqrt := rsqrt_prototype
 
 theorem rsqrt_accurate : Accurate rsqrt := sorry

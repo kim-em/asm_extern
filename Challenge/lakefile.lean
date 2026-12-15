@@ -9,20 +9,20 @@ open Lake DSL System
 /-! # Example 3, the package (`README.md`)
 
 The contracts, the setup files, the completed fixture of `tests/challenge/`, `challenge_main` and
-the checker `lake exe check`. They need Mathlib, which `asm_external` itself does not require, so
-they are this package, which requires `asm_external` (`..`) and `asm_external_mathlib`
+the checker `lake exe check`. They need Mathlib, which `asm_extern` itself does not require, so
+they are this package, which requires `asm_extern` (`..`) and `asm_extern_mathlib`
 (`../mathlib`, and through it Mathlib). Run `lake` in this directory.
 
 The modules are named after their files from the repository's root (`srcDir := ".."`), so
 `Challenge.RSqrt.Fast` is `Challenge/RSqrt/Fast.lean`. -/
 
-package asm_external_challenge where
+package asm_extern_challenge where
   -- The dependency checkouts of `mathlib/`, so that Mathlib and its cache are there only once.
   packagesDir := "../mathlib/.lake/packages"
   leanOptions := #[⟨`warningAsError, true⟩]
 
-require asm_external from ".."
-require asm_external_mathlib from ".." / "mathlib"
+require asm_extern from ".."
+require asm_extern_mathlib from ".." / "mathlib"
 
 module_data asm_extern.o : FilePath
 

@@ -5,8 +5,8 @@ Authors: Kim Morrison
 -/
 /-! Audit fixture (extern check): a hand-written `@[extern]` in the library. -/
 
-namespace AsmExternal.AuditFixture
+namespace AsmExtern.AuditFixture
 
 @[extern "lean_nat_add"] def fixtureAdd (a b : Nat) : Nat := a + b
 
-end AsmExternal.AuditFixture
+end AsmExtern.AuditFixture

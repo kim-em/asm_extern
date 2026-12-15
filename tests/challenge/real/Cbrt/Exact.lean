@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
-import AsmExternal
+import AsmExtern
 import Challenge.Contract
 import Challenge.ContractReal
 import ChallengeFixture
@@ -17,7 +17,7 @@ is proved against `ChallengeFixture.CbrtRelaxedReal` instead of `∀ x, cbrt x =
 With the real form in use, `lake exe check --fixture` copies this file to
 `Challenge/Cbrt/Exact.lean` and checks it. -/
 
-open Kraken.X64 Kraken.X64.Stack AsmExternal AsmExternal.FloatStep Challenge ChallengeFixture
+open Kraken.X64 Kraken.X64.Stack AsmExtern AsmExtern.FloatStep Challenge ChallengeFixture
 
 /-- A 32-bit `cmp x, c` followed by `jbe`: the jump is not taken exactly when `c < x`. -/
 theorem above_iff (x c : BitVec 32) :
@@ -44,7 +44,7 @@ cbrt:
   ret
 ⸩
 
-theorem cbrt_spec : AsmExternal.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype := by
+theorem cbrt_spec : AsmExtern.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype := by
   refine ImplementsFloat.intro (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩

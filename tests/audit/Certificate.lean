@@ -6,7 +6,7 @@ Authors: Kim Morrison
 /-! Audit fixture (axioms check): a certificate, in a test module, proved from an axiom other
 than the three allowed ones. -/
 
-namespace AsmExternalTests.AuditFixture
+namespace AsmExternTests.AuditFixture
 
 axiom fixtureCheat : False
 
@@ -14,4 +14,4 @@ def fixtureRoutine (x : UInt64) : UInt64 := x
 
 theorem fixtureRoutine._asm_verified : True := fixtureCheat.elim
 
-end AsmExternalTests.AuditFixture
+end AsmExternTests.AuditFixture

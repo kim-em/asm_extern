@@ -19,7 +19,7 @@ file := "specs"
 %%%
 
 ```lean -show
-open Kraken.X64 Kraken.X64.Stack AsmExternal
+open Kraken.X64 Kraken.X64.Stack AsmExtern
 namespace Manual.Specs
 ```
 

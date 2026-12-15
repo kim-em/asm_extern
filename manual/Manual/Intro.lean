@@ -64,7 +64,7 @@ The command `asm_extern def` writes the four declarations in one
 
 ```lean -show
 namespace Manual.Intro
-open Kraken.X64 AsmExternal
+open Kraken.X64 AsmExtern
 ```
 
 ```lean
@@ -87,5 +87,5 @@ worked {ref "examples"}[examples], from one instruction to the 86 that clang wri
 {ref "siphash"}[SipHash-1-3], and what is not supported yet ({ref "roadmap"}[Limitations and
 roadmap]).
 
-`asm_external` is pre-release software.
+`asm_extern` is pre-release software.
 It supports x86-64 Linux only, with integer and `Bool` arguments and results.

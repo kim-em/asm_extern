@@ -6,10 +6,10 @@ Authors: Kim Morrison
 /-! Audit fixture (axioms check): a library theorem proved from an axiom other than the three
 allowed ones. -/
 
-namespace AsmExternal.AuditFixture
+namespace AsmExtern.AuditFixture
 
 axiom fixtureCheat : False
 
 theorem fixtureLemma : 0 = 1 := fixtureCheat.elim
 
-end AsmExternal.AuditFixture
+end AsmExtern.AuditFixture

@@ -10,7 +10,7 @@
 # declarations (the lines starting with `def`, `theorem` or `@[`) are those of the setup files.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-(cd Challenge && lake build AsmExternal Challenge > /dev/null)
+(cd Challenge && lake build AsmExtern Challenge > /dev/null)
 strip() { sed -E 's/^[^:]+:[0-9]+:[0-9]+: //'; }
 decls() { grep -E '^(def|theorem|@\[)' "$1"; }
 failed=0

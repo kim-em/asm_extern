@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
-import AsmExternal
+import AsmExtern
 import Challenge.Contract
 import ChallengeFixture
 import Kraken.Tactics
@@ -15,7 +15,7 @@ import Kraken.X64.Parser
 instead of `Accurate`, and `Frugal` is proved as stated. With the rational form in use,
 `lake exe check --fixture` copies this file to `Challenge/RSqrt/Fast.lean` and checks it. -/
 
-open Kraken.X64 Kraken.X64.Stack AsmExternal AsmExternal.FloatStep Challenge ChallengeFixture
+open Kraken.X64 Kraken.X64.Stack AsmExtern AsmExtern.FloatStep Challenge ChallengeFixture
 
 def rsqrt_prototype : Float32 → Float32 := fun _ => 1
 
@@ -26,7 +26,7 @@ rsqrt:
   ret
 ⸩
 
-theorem rsqrt_spec : AsmExternal.ImplementsFloat rsqrt_prog "rsqrt" rsqrt_prototype := by
+theorem rsqrt_spec : AsmExtern.ImplementsFloat rsqrt_prog "rsqrt" rsqrt_prototype := by
   refine ImplementsFloat.intro (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩

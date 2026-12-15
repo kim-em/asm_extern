@@ -11,7 +11,7 @@ open Lake DSL System
 reader runs once per library. `run.sh` builds each case's `asm_extern.o` facet and checks the
 outcome. No library here is a default target. -/
 
-package asm_external_reader_fixture where
+package asm_extern_reader_fixture where
   -- Share the parent package's dependency checkouts, so that Kraken is built only once.
   packagesDir := "../../.lake/packages"
   -- `lake build -K pkgFlag=1`: a package-level C option, which every library's check must see.
@@ -19,7 +19,7 @@ package asm_external_reader_fixture where
   -- `lake build -K bootstrap=1`: Lake then compiles the package's C against other headers.
   bootstrap := (get_config? bootstrap).isSome
 
-require asm_external from ".." / ".."
+require asm_extern from ".." / ".."
 
 module_data asm_extern.o : FilePath
 

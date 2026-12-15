@@ -4,8 +4,8 @@ These are the files of example 3: an inverse square root and a correctly rounded
 be written in x86-64 assembly behind `@[asm_extern]` and proved.
 
 This directory is also a Lake package (`lakefile.lean`): example 3 needs Mathlib, which the
-`asm_external` library does not require, so everything here is built by running `lake` in this
-directory. The package requires `asm_external` (`..`) and the Mathlib package `asm_external_mathlib`
+`asm_extern` library does not require, so everything here is built by running `lake` in this
+directory. The package requires `asm_extern` (`..`) and the Mathlib package `asm_extern_mathlib`
 (`../mathlib`), and shares the latter's dependency checkouts, `../mathlib/.lake/packages`. Its
 modules are named after their files from the repository's root, so `Challenge.RSqrt.Fast` is
 `Challenge/RSqrt/Fast.lean`.

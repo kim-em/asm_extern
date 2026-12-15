@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternal
+public import AsmExtern
 
 /-!
 # SipHash-1-3, from clang's output
@@ -25,7 +25,7 @@ proof does not follow any of that: it runs the program symbolically and hands th
 equation to `grind`, with one lemma about the `shrd`.
 -/
 
-open Kraken.X64 Kraken.X64.Stack AsmExternal
+open Kraken.X64 Kraken.X64.Stack AsmExtern
 
 public section
 

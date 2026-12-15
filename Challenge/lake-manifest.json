@@ -3,7 +3,7 @@
  "packages":
  [{"type": "path",
    "scope": "",
-   "name": "asm_external_mathlib",
+   "name": "asm_extern_mathlib",
    "manifestFile": "lake-manifest.json",
    "inherited": false,
    "dir": "../mathlib",
@@ -11,7 +11,7 @@
    "configFile": "lakefile.lean"},
   {"type": "path",
    "scope": "",
-   "name": "asm_external",
+   "name": "asm_extern",
    "manifestFile": "lake-manifest.json",
    "inherited": false,
    "dir": "..",
@@ -127,6 +127,6 @@
    "inputRev": "v4.37.0-rc2",
    "inherited": true,
    "configFile": "lakefile.toml"}],
- "name": "asm_external_challenge",
+ "name": "asm_extern_challenge",
  "lakeDir": ".lake",
  "fixedToolchain": false}

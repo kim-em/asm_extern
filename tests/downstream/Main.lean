@@ -4,7 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import Downstream.Xor
-import AsmExternalTests.Max
+import AsmExternTests.Max
 
 /-! Calls assembly defined in this package (`myXor`) and in a dependency (`umax`), and exits with
 a nonzero code if any result is wrong. -/
@@ -19,8 +19,8 @@ def main : IO UInt32 := do
       ("myAnd 0xFFFFFFFFFFFFFFFF 0x8000000000000001",
         Downstream.myAnd 0xFFFFFFFFFFFFFFFF 0x8000000000000001, 0x8000000000000001),
       ("myOr 0xF0 0x0F", Downstream.myOr 0xF0 0x0F, 0xFF),
-      ("umax 2 9", AsmExternalTests.Max.umax 2 9, 9),
-      ("umax (2^63) 9", AsmExternalTests.Max.umax (2^63) 9, 2^63)] do
+      ("umax 2 9", AsmExternTests.Max.umax 2 9, 9),
+      ("umax (2^63) 9", AsmExternTests.Max.umax (2^63) 9, 2^63)] do
     if actual == expected then
       IO.println s!"ok: {name} = {actual}"
     else

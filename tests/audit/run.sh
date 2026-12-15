@@ -15,7 +15,7 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 here="$repo/tests/audit"
 work="$(mktemp -d)"
 lib="$repo/.lake/build/lib/lean"
-fixture_oleans=("$lib/AsmExternal/AuditFixture.olean" "$lib/AsmExternalTests/AuditFixture.olean")
+fixture_oleans=("$lib/AsmExtern/AuditFixture.olean" "$lib/AsmExternTests/AuditFixture.olean")
 cleanup() { rm -rf "$work"; rm -f "${fixture_oleans[@]}"; }
 trap cleanup EXIT
 n=0
@@ -67,22 +67,22 @@ run_case() {
 }
 
 # Source checks.
-run_case clean Clean.lean AsmExternal/AuditFixture.lean . sources pass
-run_case sorry Sorry.lean AsmExternal/AuditFixture.lean . sources \
-  "AsmExternal/AuditFixture.lean:8: \`sorry\` outside the allowed files (sorry check)"
-run_case native Native.lean tests/AsmExternalTests/AuditFixture.lean tests sources \
-  "tests/AsmExternalTests/AuditFixture.lean:9: \`native_""decide\` is not allowed anywhere (native check)"
-run_case extern-source Extern.lean AsmExternal/AuditFixture.lean . sources \
-  "AsmExternal/AuditFixture.lean:10: \`extern\` in the library (override check)"
-run_case implemented-by-source ImplementedBy.lean AsmExternal/AuditFixture.lean . sources \
-  "AsmExternal/AuditFixture.lean:12: \`implemented_by\` in the library (override check)"
+run_case clean Clean.lean AsmExtern/AuditFixture.lean . sources pass
+run_case sorry Sorry.lean AsmExtern/AuditFixture.lean . sources \
+  "AsmExtern/AuditFixture.lean:8: \`sorry\` outside the allowed files (sorry check)"
+run_case native Native.lean tests/AsmExternTests/AuditFixture.lean tests sources \
+  "tests/AsmExternTests/AuditFixture.lean:9: \`native_""decide\` is not allowed anywhere (native check)"
+run_case extern-source Extern.lean AsmExtern/AuditFixture.lean . sources \
+  "AsmExtern/AuditFixture.lean:10: \`extern\` in the library (override check)"
+run_case implemented-by-source ImplementedBy.lean AsmExtern/AuditFixture.lean . sources \
+  "AsmExtern/AuditFixture.lean:12: \`implemented_by\` in the library (override check)"
 
 # A stale allow list: the rejection fixture no longer contains `sorry`.
 n=$((n + 1))
 copy_tree stale
-sed -i 's/:= sorry$/:= proof_elided/' "$work/stale/tests/AsmExternalTests/Errors.lean"
+sed -i 's/:= sorry$/:= proof_elided/' "$work/stale/tests/AsmExternTests/Errors.lean"
 if "$repo/scripts/audit.sh" --root "$work/stale" --only sources > "$work/stale.log" 2>&1 \
-    || ! grep -qF "tests/AsmExternalTests/Errors.lean: allowed to contain \`sorry\` but has none" \
+    || ! grep -qF "tests/AsmExternTests/Errors.lean: allowed to contain \`sorry\` but has none" \
       "$work/stale.log"; then
   cat "$work/stale.log"
   echo "::error::audit fixture stale: a stale sorry allow list was not rejected"
@@ -91,13 +91,13 @@ fi
 echo "ok: stale (rejected: an allowed file without sorry)"
 
 # Lean checks.
-run_case extern Extern.lean AsmExternal/AuditFixture.lean . lean \
-  "the library declaration \`AsmExternal.AuditFixture.fixtureAdd\` (module \`AsmExternal.AuditFixture\`) has \`@[extern]\`"
-run_case implemented-by ImplementedBy.lean AsmExternal/AuditFixture.lean . lean \
-  "the library declaration \`AsmExternal.AuditFixture.fixtureSucc\` (module \`AsmExternal.AuditFixture\`) has \`@[implemented_by AsmExternal.AuditFixture.fixtureOther]\`"
-run_case certificate Certificate.lean tests/AsmExternalTests/AuditFixture.lean tests lean \
-  "the certificate \`AsmExternalTests.AuditFixture.fixtureRoutine._asm_verified\` depends on the axiom(s) [AsmExternalTests.AuditFixture.fixtureCheat]"
-run_case theorem Theorem.lean AsmExternal/AuditFixture.lean . lean \
-  "the theorem \`AsmExternal.AuditFixture.fixtureLemma\` depends on the axiom(s) [AsmExternal.AuditFixture.fixtureCheat]"
+run_case extern Extern.lean AsmExtern/AuditFixture.lean . lean \
+  "the library declaration \`AsmExtern.AuditFixture.fixtureAdd\` (module \`AsmExtern.AuditFixture\`) has \`@[extern]\`"
+run_case implemented-by ImplementedBy.lean AsmExtern/AuditFixture.lean . lean \
+  "the library declaration \`AsmExtern.AuditFixture.fixtureSucc\` (module \`AsmExtern.AuditFixture\`) has \`@[implemented_by AsmExtern.AuditFixture.fixtureOther]\`"
+run_case certificate Certificate.lean tests/AsmExternTests/AuditFixture.lean tests lean \
+  "the certificate \`AsmExternTests.AuditFixture.fixtureRoutine._asm_verified\` depends on the axiom(s) [AsmExternTests.AuditFixture.fixtureCheat]"
+run_case theorem Theorem.lean AsmExtern/AuditFixture.lean . lean \
+  "the theorem \`AsmExtern.AuditFixture.fixtureLemma\` depends on the axiom(s) [AsmExtern.AuditFixture.fixtureCheat]"
 
 echo "audit fixtures: $n case(s) passed"
