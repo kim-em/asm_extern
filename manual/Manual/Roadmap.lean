@@ -44,7 +44,9 @@ acceptance criteria for each milestone, in
    as `x + y` can be proved; a spec without it must also be true for 32-bit {name}`USize`.
  * *Only checked images carry the guarantee.* Lake's own link (`lake build`, `lake exe`) is
    object-checked only. Calls across shared libraries, indirect entry under CET's indirect-branch
-   tracking, the interpreter and the LLVM backend are outside the guarantee.
+   tracking, the interpreter and the LLVM backend are outside the guarantee, and an image that
+   links a C library or other objects cannot be image-checked
+   ({ref "link-inputs"}[What a checked link may contain]).
  * *`#eval` runs the Lean prototype, not the assembly*, with a warning that says so (`#reduce`
    warns likewise); only compiled executables run the assembly. `#eval` of a term that calls an `@[asm_extern]`
    declaration through another definition of the same module is refused, since the interpreter

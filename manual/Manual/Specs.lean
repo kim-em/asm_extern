@@ -65,7 +65,7 @@ A few details make the statement precise:
    signal handlers leave alone. A routine never moves `rsp` (except by its final `ret`), and a
    budget above 128 makes the theorem unprovable, so no choice of budget makes the statement
    vacuous. A float-profile routine may store into this reservation and load from it, at
-   `disp(%rsp)` (`docs/stack.md` in the repository).
+   `disp(%rsp)`.
  * *Nothing else is touched.* Since the caller's memory is an arbitrary frame that must come back
    unchanged, a routine can only read and write its own return slot and stack budget (and, in
    the float profile, read its stack arguments).
@@ -183,7 +183,8 @@ eta-expansion), with each argument and the result of one of these types:
 *
   * {name}`Float32`, {name}`Float` (needs {name}`ImplementsFloat`)
   * `xmm`, low 32 or 64 bits
-  * an encoding of the value; a NaN may have any sign and payload
+  * an encoding of the value; a NaN may have any sign and payload. A result must be exactly
+    `toBits` of its value ({ref "canonical-nan"}[the canonical NaN])
 *
   * an enumeration, or a structure with one relevant field such as {name}`Subtype` (needs a {name}`SysVScalar`
     instance)
@@ -349,8 +350,8 @@ the header, at 0, is never read):
 
 A loop over a {name}`String`'s bytes runs to `m_size - 1`, not to `m_length`, which is smaller as soon
 as a character takes more than one byte.
-[`docs/objects.md`](https://github.com/kim-em/asm_extern/blob/main/docs/objects.md) has the
-details.
+{ref "borrowed-objects"}[Why the borrowed-object assumptions hold] explains why the routine may
+rely on these bytes during the call.
 
 ```lean -show
 end Manual.Specs
