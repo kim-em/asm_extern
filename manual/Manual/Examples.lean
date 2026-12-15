@@ -61,7 +61,8 @@ In the repository the assembly lives in a file,
 
 After `cmpq`, the carry flag records whether `a - b` borrowed, that is whether `a < b` as
 unsigned numbers, and `cmovb` moves `b` exactly then. `asm_vcgen` runs the program
-symbolically, proves the calling convention, and rewrites Kraken's carry flag to that comparison, so the functional goal is
+symbolically, proves the calling convention, and rewrites Kraken's carry flag to that comparison,
+so the functional goal is
 `(if a.toBitVec < b.toBitVec then b.toBitVec else a.toBitVec) = (umax.prototype a b).toBitVec`,
 and `asm_vcgen` closes it with `simp`.
 
@@ -436,9 +437,10 @@ theorem hashTake_succ (bs : List UInt8) (i : Nat) (h : i < bs.length) :
 
 The loop body, from `loop:` to `loop:` or to `done:`, is a lemma, `loop_body`, proved by running
 its instructions with `kstep`, Kraken's symbolic execution ({ref "specs"}[Writing specs and
-proofs] walks through it on a small example); the bounds goal of the byte load follows from the loop condition
-`rdx < rcx`. The routine's proof reads the object from the call precondition, runs the prologue,
-applies `tailrec_loop` with the invariant and the measure `bs.length - i`, and returns:
+proofs] walks through it on a small example); the bounds goal of the byte load follows from the
+loop condition `rdx < rcx`. The routine's proof reads the object from the call precondition, runs
+the prologue, applies `tailrec_loop` with the invariant and the measure `bs.length - i`, and
+returns:
 
 ```lean -show
 -- `kstep` logs every step it takes; the log is dropped.
