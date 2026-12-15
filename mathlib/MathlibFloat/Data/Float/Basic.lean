@@ -18,6 +18,7 @@ its value off the bits. It is the binary64 counterpart of `MathlibFloat.Data.Flo
 
 * `Float.toReal`: the real value of a finite `Float` (`0` for the infinities and NaN).
 * `Float.IsFinite`, `Float.IsPositiveNormal`: classification by the bit fields.
+* `Float.emax`: the largest exponent of a finite `Float`, `1023` (`Float.emax_eq`).
 
 ## Main statements
 
@@ -25,12 +26,19 @@ its value off the bits. It is the binary64 counterpart of `MathlibFloat.Data.Flo
 * `Float.ofBits_toBits`, `Float.toBits_ofBits`: `Float.ofBits` is a left inverse of
   `Float.toBits`, and a right inverse on the bit patterns that are not NaNs.
 * `Float.isPositiveNormal_iff`: `x` is a positive normal number iff it is finite and its value
-  is at least `2 ^ (-1022)`.
+  is at least `2 ^ (1 - emax)`, that is `2 ^ (-1022)`.
 
 ## Implementation notes
 
 Everything is read off `Float.toBits`, so it means the same whatever `Float`'s arithmetic
 operations do. Both zeros have value `0`; `toReal` is only meaningful together with `IsFinite`.
+
+The powers of two at the ends of `Float`'s range are written with `Float.emax` in the exponent,
+as `2 ^ (1 - emax : ℤ)` or `2 ^ (emax + 1)`. Their literal forms, such as `2 ^ 1024`, have
+exponents above `exponentiation.threshold`, and reducing a comparison `r < 2 ^ n` of real numbers
+to weak head normal form (as elaborating `h` against the type of `h` can) evaluates the power,
+which exceeds `maxRecDepth` already for `n = 100`. `Float.emax` is irreducible, so that the power
+stays unevaluated; `Float.emax_eq` evaluates it where that is wanted.
 -/
 
 @[expose] public section
@@ -52,6 +60,16 @@ def IsFinite (x : Float) : Prop :=
 neither all zeros nor all ones. -/
 def IsPositiveNormal (x : Float) : Prop :=
   Format.binary64.sign x.toBits.toNat = 0 ∧ Format.binary64.IsNormal x.toBits.toNat
+
+/-- The largest exponent of a finite `Float`, IEEE 754's `emax` for `binary64`: the exponent
+bias. The largest finite value is below `2 ^ (emax + 1)`, and the smallest positive normal value
+is `2 ^ (1 - emax)`. It is irreducible, so that these powers are not evaluated (see the
+implementation notes). -/
+@[irreducible] def emax : ℕ := Format.binary64.exponentBias
+
+theorem emax_def : emax = Format.binary64.exponentBias := by unfold emax; rfl
+
+theorem emax_eq : emax = 1023 := by unfold emax; rfl
 
 instance (x : Float) : Decidable x.IsFinite := inferInstanceAs (Decidable (_ ≠ _))
 instance (x : Float) : Decidable x.IsPositiveNormal := inferInstanceAs (Decidable (_ ∧ _))
@@ -213,15 +231,15 @@ theorem IsPositiveNormal.toReal_pos {x : Float} (h : x.IsPositiveNormal) : 0 < x
   rw [toReal_of_isPositiveNormal h]
   exact (zpow_pos (by norm_num) _).trans_le (Format.two_zpow_le_absValue h.2.1)
 
-/-- `x` is a positive normal number iff it is finite with value at least `2 ^ (-1022)`, the
-smallest positive normal value. -/
+/-- `x` is a positive normal number iff it is finite with value at least `2 ^ (1 - emax)`
+(`2 ^ (-1022)`), the smallest positive normal value. -/
 theorem isPositiveNormal_iff (x : Float) :
-    x.IsPositiveNormal ↔ x.IsFinite ∧ (2 : ℝ) ^ (-1022 : ℤ) ≤ x.toReal := by
-  have hb : (1 - Format.binary64.exponentBias : ℤ) = -1022 := rfl
+    x.IsPositiveNormal ↔ x.IsFinite ∧ (2 : ℝ) ^ (1 - emax : ℤ) ≤ x.toReal := by
+  have hb : (1 - Format.binary64.exponentBias : ℤ) = 1 - emax := by rw [emax_def]
   refine ⟨fun h => ⟨h.isFinite, ?_⟩, fun ⟨hf, hle⟩ => ?_⟩
   · rw [toReal_of_isPositiveNormal h, ← hb]
     exact Format.two_zpow_le_absValue h.2.1
-  · have hpos : (0 : ℝ) < 2 ^ (-1022 : ℤ) := zpow_pos (by norm_num) _
+  · have hpos : (0 : ℝ) < 2 ^ (1 - emax : ℤ) := zpow_pos (by norm_num) _
     have hs : Format.binary64.sign x.toBits.toNat = 0 := by
       rcases Nat.le_one_iff_eq_zero_or_eq_one.1 (Format.sign_le_one (F := Format.binary64)
         x.toBits.toNat) with h | h

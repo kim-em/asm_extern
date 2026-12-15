@@ -716,12 +716,18 @@ them for Lean's types (through the bridge of the table above) and for `X86Float.
 `x y : Float32` finite (`hx : x.IsFinite`, `hy : y.IsFinite`) and `r ↦ r.toNearestFloat32`
 written `rnd`. Each Lean statement `x + y = rnd (x.toReal + y.toReal)` is an equality of
 `Float32`s, so the result is `±∞` exactly when the exact value overflows, which
-`Real.toNearestFloat32_isFinite_iff` puts at `|r| < 2 ^ 128 - 2 ^ 103`. The hardware statements
+`Real.toNearestFloat32_isFinite_iff` puts at `|r| < 2 ^ 128 - 2 ^ 103`
+(`Real.toNearestFloat32_isFinite_iff_emax`: `2 ^ (Float32.emax + 1) - 2 ^ (Float32.emax - 24)`). The hardware statements
 (namespace `F32`) take bit patterns `a b : BitVec 32` with `Format.binary32.IsFinite a.toNat`
 and give the result's bits, `F32.add a b = (rnd (toReal a + toReal b)).toBits.toBitVec`, where
 `toReal a` is `Format.binary32.toReal a.toNat`. The binary64 statements are the same with
 `Float`, `Real.toNearestFloat`, `F64`, the `sd` instructions, the threshold `2 ^ 1024 - 2 ^ 970`
-and the sign bit `0x8000000000000000`.
+and the sign bit `0x8000000000000000`. The `isFinite_*_iff` statements write the threshold with
+the irreducible exponents of `MathlibFloat`, `2 ^ (Float32.emax + 1) - 2 ^ (Float32.emax - 24)`
+and `2 ^ (Float.emax + 1) - 2 ^ (Float.emax - 53)`, so that unifying them with a goal does not
+evaluate the powers (a comparison of reals with a literal `2 ^ 1024`, or even `2 ^ 100`, exceeds
+`maxRecDepth` when it is reduced); `Float32.emax_eq` and `Float.emax_eq` give the values `127`
+and `1023`.
 
 | Instruction | Lean | Theorems (`Float32.*`, `F32.*`) | What is proved, for finite operands |
 |---|---|---|---|

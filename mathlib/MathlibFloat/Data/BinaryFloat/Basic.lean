@@ -411,4 +411,63 @@ theorem absValue_infEnc :
   congr 1
   ring
 
+/-- The value of the encoding of `+∞`, read as if it were finite, is `2 ^ (emax + 1)`, with the
+exponent bias as `emax`. -/
+theorem absValue_infEnc_eq_two_zpow :
+    F.absValue F.infEnc = 2 ^ ((F.exponentBias : ℤ) + 1) := by
+  rw [absValue_infEnc]
+  congr 1
+  have h := Nat.pow_pos (n := F.exponentBits - 1) (by norm_num : 0 < 2)
+  have hw : 2 ^ F.exponentBits = 2 * 2 ^ (F.exponentBits - 1) := by
+    rw [← pow_succ']; congr 1; have := F.he; omega
+  simp only [exponentBias]
+  omega
+
+/-- The value of the largest finite encoding, `2 ^ (emax + 1) - 2 ^ (emax - t)`, with the
+exponent bias as `emax` and `t` the width of the trailing significand field. -/
+theorem absValue_infEnc_sub_one :
+    F.absValue (F.infEnc - 1) = 2 ^ ((F.exponentBias : ℤ) + 1) -
+      2 ^ ((F.exponentBias : ℤ) - F.mantissaBitsWithoutImplicit) := by
+  have hT := Nat.two_pow_pos F.mantissaBitsWithoutImplicit
+  have hh := Nat.pow_pos (n := F.exponentBits - 1) (by norm_num : 0 < 2)
+  have hw : 2 ^ F.exponentBits = 2 * 2 ^ (F.exponentBits - 1) := by
+    rw [← pow_succ']; congr 1; have := F.he; omega
+  have hw1 : 2 ≤ 2 ^ (F.exponentBits - 1) :=
+    Nat.le_self_pow (by have := F.he; omega) 2
+  have he : 2 ^ F.exponentBits - 1 - 1 < 2 ^ F.exponentBits := by omega
+  have hm : 2 ^ F.mantissaBitsWithoutImplicit - 1 < 2 ^ F.mantissaBitsWithoutImplicit := by omega
+  have hdecomp : F.infEnc - 1 = (2 ^ F.exponentBits - 1 - 1) * 2 ^ F.mantissaBitsWithoutImplicit +
+      (2 ^ F.mantissaBitsWithoutImplicit - 1) := by
+    unfold infEnc
+    have : (2 ^ F.exponentBits - 1 - 1) * 2 ^ F.mantissaBitsWithoutImplicit +
+        2 ^ F.mantissaBitsWithoutImplicit =
+          (2 ^ F.exponentBits - 1) * 2 ^ F.mantissaBitsWithoutImplicit := by
+      rw [← Nat.succ_mul]; congr 1; omega
+    omega
+  have hb : 2 ^ F.exponentBits - 1 - 1 = 2 * F.exponentBias := by
+    simp only [exponentBias]; omega
+  rw [hdecomp, absValue, biasedExp_mul_add he hm, trailingSig_mul_add _ hm,
+    ite_eq_right (by omega), hb, Nat.cast_sub (by omega : 1 ≤ 2 ^ F.mantissaBitsWithoutImplicit)]
+  have e : (2 : ℝ) ^ ((F.exponentBias : ℤ) + 1) =
+      2 ^ (F.mantissaBitsWithoutImplicit + 1) *
+        2 ^ ((F.exponentBias : ℤ) - F.mantissaBitsWithoutImplicit) := by
+    rw [← zpow_natCast, ← zpow_add₀ (by norm_num)]; congr 1; push_cast; ring
+  rw [e]
+  push_cast
+  rw [show 2 * (F.exponentBias : ℤ) - F.exponentBias - F.mantissaBitsWithoutImplicit =
+    (F.exponentBias : ℤ) - F.mantissaBitsWithoutImplicit by ring]
+  ring
+
+/-- The overflow threshold of `Real.toNearestAbs` (`Real.toNearestAbs_lt_infEnc_iff`), with the
+exponent bias as `emax`: `2 ^ (emax + 1) - 2 ^ (emax - t - 1)`. -/
+theorem absValue_infEnc_sub_one_add_absValue_infEnc_div_two :
+    (F.absValue (F.infEnc - 1) + F.absValue F.infEnc) / 2 = 2 ^ ((F.exponentBias : ℤ) + 1) -
+      2 ^ ((F.exponentBias : ℤ) - F.mantissaBitsWithoutImplicit - 1) := by
+  rw [absValue_infEnc_sub_one, absValue_infEnc_eq_two_zpow]
+  have e : (2 : ℝ) ^ ((F.exponentBias : ℤ) - F.mantissaBitsWithoutImplicit) =
+      2 * 2 ^ ((F.exponentBias : ℤ) - F.mantissaBitsWithoutImplicit - 1) := by
+    rw [← zpow_one_add₀ (by norm_num)]; ring_nf
+  rw [e]
+  ring
+
 end Float.Model.Format

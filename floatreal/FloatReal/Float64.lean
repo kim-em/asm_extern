@@ -213,12 +213,13 @@ theorem toReal_add (hx : x.IsFinite) (hy : y.IsFinite) :
 
 /-- `x + y` is finite exactly when the exact sum does not overflow. -/
 theorem isFinite_add_iff (hx : x.IsFinite) (hy : y.IsFinite) :
-    (x + y).IsFinite ↔ |x.toReal + y.toReal| < 2 ^ 1024 - 2 ^ 970 := by
+    (x + y).IsFinite ↔
+      |x.toReal + y.toReal| < 2 ^ (Float.emax + 1) - 2 ^ (Float.emax - 53) := by
   by_cases h : x.toReal + y.toReal = 0
   · rw [h, abs_zero]
     exact iff_of_true (isFinite_of_toBits64 (toBits_add_of_eq_zero hx hy h)
       (by split_ifs <;> simp))
-      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by norm_num)))
+      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by omega)))
   · rw [add_eq_toNearestFloat hx hy h, Real.toNearestFloat_isFinite_iff]
 
 /-- For finite `x` and `y` whose difference is not zero, `x - y` is the difference rounded to
@@ -248,12 +249,13 @@ theorem toReal_sub (hx : x.IsFinite) (hy : y.IsFinite) :
   · rw [sub_eq_toNearestFloat hx hy h]
 
 theorem isFinite_sub_iff (hx : x.IsFinite) (hy : y.IsFinite) :
-    (x - y).IsFinite ↔ |x.toReal - y.toReal| < 2 ^ 1024 - 2 ^ 970 := by
+    (x - y).IsFinite ↔
+      |x.toReal - y.toReal| < 2 ^ (Float.emax + 1) - 2 ^ (Float.emax - 53) := by
   by_cases h : x.toReal - y.toReal = 0
   · rw [h, abs_zero]
     exact iff_of_true (isFinite_of_toBits64 (toBits_sub_of_eq_zero hx hy h)
       (by split_ifs <;> simp))
-      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by norm_num)))
+      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by omega)))
   · rw [sub_eq_toNearestFloat hx hy h, Real.toNearestFloat_isFinite_iff]
 
 /-- For finite `x` and `y` whose product is not zero, `x * y` is the product rounded to nearest,
@@ -283,12 +285,13 @@ theorem toReal_mul (hx : x.IsFinite) (hy : y.IsFinite) :
   · rw [mul_eq_toNearestFloat hx hy h]
 
 theorem isFinite_mul_iff (hx : x.IsFinite) (hy : y.IsFinite) :
-    (x * y).IsFinite ↔ |x.toReal * y.toReal| < 2 ^ 1024 - 2 ^ 970 := by
+    (x * y).IsFinite ↔
+      |x.toReal * y.toReal| < 2 ^ (Float.emax + 1) - 2 ^ (Float.emax - 53) := by
   by_cases h : x.toReal * y.toReal = 0
   · rw [h, abs_zero]
     exact iff_of_true (isFinite_of_toBits64 (toBits_mul_of_eq_zero hx hy h)
       (by split_ifs <;> simp))
-      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by norm_num)))
+      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by omega)))
   · rw [mul_eq_toNearestFloat hx hy h, Real.toNearestFloat_isFinite_iff]
 
 /-- For finite `x` and `y` with `y` and `x` not zero, `x / y` is the quotient rounded to nearest,
@@ -320,12 +323,13 @@ theorem toReal_div (hx : x.IsFinite) (hy : y.IsFinite) (hy0 : y.toReal ≠ 0) :
   · rw [div_eq_toNearestFloat hx hy hy0 h]
 
 theorem isFinite_div_iff (hx : x.IsFinite) (hy : y.IsFinite) (hy0 : y.toReal ≠ 0) :
-    (x / y).IsFinite ↔ |x.toReal / y.toReal| < 2 ^ 1024 - 2 ^ 970 := by
+    (x / y).IsFinite ↔
+      |x.toReal / y.toReal| < 2 ^ (Float.emax + 1) - 2 ^ (Float.emax - 53) := by
   by_cases h : x.toReal = 0
   · rw [h, zero_div, abs_zero]
     exact iff_of_true (isFinite_of_toBits64 (toBits_div_of_eq_zero hx hy hy0 h)
       (by split_ifs <;> simp))
-      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by norm_num)))
+      (sub_pos.2 (pow_lt_pow_right₀ (by norm_num) (by omega)))
   · rw [div_eq_toNearestFloat hx hy hy0 h, Real.toNearestFloat_isFinite_iff]
 
 /-- A finite nonzero number divided by zero is the infinity whose sign is the exclusive or of the

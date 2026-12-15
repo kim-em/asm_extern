@@ -25,3 +25,7 @@ require mathlib from git "https://github.com/leanprover-community/mathlib4" @ "v
 /-- Mathlib's own style linters run on this library, as they would in Mathlib. -/
 @[default_target] lean_lib MathlibFloat where
   leanOptions := #[⟨`weak.linter.mathlibStandardSet, true⟩]
+
+/-- Tests of `MathlibFloat`, as Mathlib's `MathlibTest`. -/
+@[default_target] lean_lib MathlibFloatTest where
+  globs := #[.submodules `MathlibFloatTest]

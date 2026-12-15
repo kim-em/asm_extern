@@ -24,7 +24,8 @@ public import MathlibFloat.Data.Float32.Basic
   value.
 * `Real.toReal_toNearestFloat32_le`: rounding is monotone where the results are finite.
 * `Real.toNearestFloat32_isFinite_iff`: `r.toNearestFloat32` is finite iff
-  `|r| < 2 ^ 128 - 2 ^ 103`.
+  `|r| < 2 ^ 128 - 2 ^ 103`; `Real.toNearestFloat32_isFinite_iff_emax` states it with
+  `Float32.emax` in the exponents.
 * `Real.toNearestFloat32_zero`, `Real.toNearestFloat32_one`: two values.
 
 ## Implementation notes
@@ -71,6 +72,20 @@ theorem toReal_toNearestFloat32 (r : ℝ) :
 theorem isFinite_toNearestFloat32_iff' (r : ℝ) :
     (toNearestFloat32 r).IsFinite ↔ Format.binary32.IsFinite (Real.toNearest Format.binary32 r) :=
   by rw [Float32.IsFinite, toBits_toNearestFloat32]
+
+/-- `toNearestFloat32 r` is finite iff `|r| < 2 ^ (emax + 1) - 2 ^ (emax - 24)`, that is
+`2 ^ 128 - 2 ^ 103` (`toNearestFloat32_isFinite_iff`). Unlike the literal form, its powers are not
+evaluated when it is unified with a goal. -/
+theorem toNearestFloat32_isFinite_iff_emax (r : ℝ) :
+    (toNearestFloat32 r).IsFinite ↔ |r| < 2 ^ (Float32.emax + 1) - 2 ^ (Float32.emax - 24) := by
+  rw [isFinite_toNearestFloat32_iff', Format.isFinite_toNearest_iff,
+    Real.toNearestAbs_lt_infEnc_iff, Format.absValue_infEnc_sub_one_add_absValue_infEnc_div_two]
+  have h₁ : (2 : ℝ) ^ ((Format.binary32.exponentBias : ℤ) + 1) = 2 ^ (Float32.emax + 1) := by
+    rw [← zpow_natCast, Float32.emax_def]; rfl
+  have h₂ : (2 : ℝ) ^ ((Format.binary32.exponentBias : ℤ) -
+      Format.binary32.mantissaBitsWithoutImplicit - 1) = 2 ^ (Float32.emax - 24) := by
+    rw [← zpow_natCast, Nat.cast_sub (by rw [Float32.emax_eq]; norm_num), Float32.emax_def]; rfl
+  rw [h₁, h₂]
 
 /-- `toNearestFloat32 r` is finite iff `|r| < 2 ^ 128 - 2 ^ 103`, the midpoint between the
 largest finite `Float32` value `2 ^ 128 - 2 ^ 104` and `2 ^ 128`. -/
