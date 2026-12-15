@@ -448,6 +448,25 @@ theorem stepOKA_pmovmskb {n d s} (hd : Profile.wr d = true) :
   simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
   exact hn _ (Profile.setReg_rsp _ _ hd _) rfl hall
 
+/-- The SSE bitwise rows (`andps`, `andnps`, `orps`, `xorps` and the `pd` forms) between xmm
+registers: no memory, so no alignment check. -/
+theorem stepOKA_bitwise {o : AvxOperation .W128} {d s}
+    (ho : o = .andps d s ∨ o = .andpd d s ∨ o = .andnps d s ∨ o = .andnpd d s ∨ o = .orps d s ∨
+      o = .orpd d s ∨ o = .xorps d s ∨ o = .xorpd d s)
+    (hd : xdst d = true) (hs : xdst s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 o) := by
+  intro _ _ s0 p next jmp P Q _ hn hall
+  cases d with
+  | mem a => simp [xdst] at hd
+  | avx d =>
+    cases s with
+    | mem a => simp [xdst] at hs
+    | avx r =>
+      rcases ho with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      · simp only [Instr.interp, AvxOperation.interp, AvxRegOrMem.interp, MachineData.setAvxLegacy,
+          safeR_exec, Kraken.Effects.All] at hall ⊢
+        exact hn _ rfl rfl hall
+
 theorem stepOKA_movq {d s} : StepOKA t base G r S K f (.avx .W64 .W128 (.movq d s)) := by
   intro _ _ s0 p next jmp P Q _ hn hall
   simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
@@ -583,6 +602,14 @@ theorem sseOp_stepOKA {o : AvxOperation .W128} (h : sseOp t S K f o = true) :
   | movdqu d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movdqu h.1 h.2)
   | pmovmskb n d s =>
     simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_pmovmskb h.1.2)
+  | andps d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_bitwise (by simp) h.1 h.2)
+  | andpd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_bitwise (by simp) h.1 h.2)
+  | andnps d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_bitwise (by simp) h.1 h.2)
+  | andnpd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_bitwise (by simp) h.1 h.2)
+  | orps d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_bitwise (by simp) h.1 h.2)
+  | orpd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_bitwise (by simp) h.1 h.2)
+  | xorps d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_bitwise (by simp) h.1 h.2)
+  | xorpd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_bitwise (by simp) h.1 h.2)
   | movq d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movq)
   | movIn n d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movIn h.2)
   | movOut n d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movOut h.1.2)

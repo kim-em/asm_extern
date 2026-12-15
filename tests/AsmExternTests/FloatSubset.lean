@@ -74,6 +74,25 @@ theorem packedOkF.spec : Implements packedOkF.prog "f" id.prototype := by idf_pr
 
 @[asm_extern packedOkF.spec] def packedOkF := id.prototype
 
+/-- The SSE bitwise rows between xmm registers, unreached. -/
+def bitwiseF.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  andps %xmm1, %xmm0
+  andpd %xmm9, %xmm0
+  andnps %xmm1, %xmm10
+  andnpd %xmm1, %xmm0
+  orps %xmm15, %xmm8
+  orpd %xmm1, %xmm0
+  xorps %xmm0, %xmm0
+  xorpd %xmm1, %xmm0
+  ret⸩
+
+theorem bitwiseF.spec : Implements bitwiseF.prog "f" id.prototype := by idf_proof
+
+@[asm_extern bitwiseF.spec] def bitwiseF := id.prototype
+
 /-! ## Rejected -/
 
 def storeProg : Program := ⸨prog|
@@ -281,10 +300,43 @@ f:
 theorem packedF.spec : Implements packedF.prog "f" id.prototype := by idf_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `addps` is outside the profile (only the SSE/SSE2 scalar rows and `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` are admitted)
+error: asm_extern: the program is outside the profile: directive 3: `addps` is outside the profile (only the SSE/SSE2 scalar and bitwise rows, `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` are admitted)
 -/
 #guard_msgs in
 @[asm_extern packedF.spec] def packedF := id.prototype
+
+/-- The memory form of a bitwise row (it checks 16-byte alignment). -/
+def bitwiseMemF.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  andps .LC(%rip), %xmm0
+  ret
+.LC:⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]⟩] : Program)
+
+theorem bitwiseMemF.spec : Implements bitwiseMemF.prog "f" id.prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the profile: directive 3: `andps` from memory is not admitted yet
+-/
+#guard_msgs in
+@[asm_extern bitwiseMemF.spec] def bitwiseMemF := id.prototype
+
+/-- The SSE2 integer bitwise rows are not admitted. -/
+def pxorF.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  pxor %xmm1, %xmm0
+  ret⸩
+
+theorem pxorF.spec : Implements pxorF.prog "f" id.prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the profile: directive 3: `pxor` is outside the profile (only the SSE/SSE2 scalar and bitwise rows, `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` are admitted)
+-/
+#guard_msgs in
+@[asm_extern pxorF.spec] def pxorF := id.prototype
 
 def vexF.prog : Program := ⸨prog|
 f:
@@ -296,7 +348,7 @@ f:
 theorem vexF.spec : Implements vexF.prog "f" id.prototype := by idf_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `vmovdqu` is outside the profile (only the SSE/SSE2 scalar rows and `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` are admitted)
+error: asm_extern: the program is outside the profile: directive 3: `vmovdqu` is outside the profile (only the SSE/SSE2 scalar and bitwise rows, `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` are admitted)
 -/
 #guard_msgs in
 @[asm_extern vexF.spec] def vexF := id.prototype

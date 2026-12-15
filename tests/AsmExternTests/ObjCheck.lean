@@ -95,6 +95,14 @@ f:
   movsd C8(%rip), %xmm0
   movaps %xmm1, %xmm10
   movapd %xmm1, %xmm0
+  andps %xmm1, %xmm0
+  andpd %xmm9, %xmm0
+  andnps %xmm1, %xmm10
+  andnpd %xmm1, %xmm0
+  orps %xmm15, %xmm8
+  orpd %xmm1, %xmm0
+  xorps %xmm0, %xmm0
+  xorpd %xmm12, %xmm1
   movq %xmm1, %xmm0
   movq %xmm12, %xmm8
   movd %eax, %xmm0
@@ -711,6 +719,16 @@ def floatCases (c : Ctx) : IO Unit := do
   -- `66 0f d6`, the other `movq xmm, xmm` encoding, is not the one the emitter produces.
   caseSource c "float_movq_66d6" "\t.byte\t0x66, 0x0f, 0xd6, 0xc8\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
     (⸨prog| f: movq %xmm1, %xmm0; ret⸩ ++ nanConst) (.reject "instruction 1")
+  -- `andps` and `andpd` differ only in the `66` prefix, so each decodes as the other's form.
+  caseSource c "float_andpd_no66" "\t.byte\t0x0f, 0x54, 0xc1\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
+    (⸨prog| f: andpd %xmm1, %xmm0; ret⸩ ++ nanConst) (.reject "instruction 1")
+  caseSource c "float_andps_66" "\t.byte\t0x66, 0x0f, 0x54, 0xc1\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
+    (⸨prog| f: andps %xmm1, %xmm0; ret⸩ ++ nanConst) (.reject "instruction 1")
+  caseSource c "float_rexw_xorps" "\t.byte\t0x48, 0x0f, 0x57, 0xc1\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
+    (⸨prog| f: xorps %xmm1, %xmm0; ret⸩ ++ nanConst) (.reject "the REX.W bit does not match")
+  -- `orps` and `xorps` differ in the opcode byte only.
+  caseEmit c "float_orps_xorps" (⸨prog| f: orps %xmm1, %xmm0; ret⸩) (.reject "instruction 1")
+    (lit := ⸨prog| f: xorps %xmm1, %xmm0; ret⸩)
   -- The emitter (and the literal check) reject what the profile does not admit.
   caseEmitRejects c "float_store" (⸨prog| f: movss %xmm0, LC(%rip); ret⸩ ++ nanConst)
     "stores are not allowed"
@@ -840,6 +858,13 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "aligned_indexed"
     (⸨prog| f: leaq LC(%rip), %rax; movaps (%rax), %xmm0; ret⸩ ++ const16)
     "its source must be a constant `L(%rip)`"
+  caseEmitRejects c "float_andps_mem" (⸨prog| f: andps LC(%rip), %xmm0; ret⸩ ++ nanConst)
+    "`andps` from memory is not admitted yet"
+  caseEmitRejects c "float_xorpd_mem_dst"
+    [.label "f", .instr (.avx .W64 .W128 (.xorpd (.mem ⟨some (.reg .rdi), none, .int64 0⟩)
+      (.avx (.xmm .mm0)))), retI] "stores are not allowed"
+  caseEmitRejects c "float_pand" (⸨prog| f: pand %xmm1, %xmm0; ret⸩)
+    "`pand` is outside the profile"
   caseEmitRejects c "float_word" ([.label "f", retI, .word 4 (.int64 0)]) "`word` directives"
   -- Indexed loads and `lea` of a data label.
   caseEmit c "idx_forms" indexedForms .accept
@@ -888,7 +913,10 @@ def floatCases (c : Ctx) : IO Unit := do
       ([.label "C16", .byteArray ⟨#[0, 1, 2, 3, 4, 5, 6, 7]⟩] : Program),
     ⸨prog| f: movss %xmm0, LC(%rip); movd %xmm0, (%rdi); movss (%rdi), %xmm0; movss f(%rip), %xmm0;
       addps %xmm1, %xmm0; movaps LC(%rip), %xmm0; jmp LC; movd %xmm0, %esp; cvttss2si %xmm0, %rsp;
-      cvtsi2ssl LC(%rip), %xmm0; ret⸩ ++ nanConst, allForms, branches, indexedForms, intTable,
+      cvtsi2ssl LC(%rip), %xmm0; andps LC(%rip), %xmm0; xorpd (%rdi), %xmm1; pxor %xmm1, %xmm0;
+      ret⸩ ++ nanConst,
+    [.label "f", .instr (.avx .W64 .W128 (.xorpd (.mem ⟨some (.reg .rdi), none, .int64 0⟩)
+      (.avx (.xmm .mm0)))), retI], allForms, branches, indexedForms, intTable,
     ⸨prog| f: movl %eax, (%r10); movss (%rsp), %xmm0; movss (,%rcx,8), %xmm0;
       movss T(%rax), %xmm0; leaq f(%rip), %rax; leal T(%rip), %eax; movw (%rax), %ax;
       movq (%rax), %rsp; movq 8(%rax,%rsp), %rax; addq (%rdi), %rax; leaq 4(%rax,%rcx,2), %rax;

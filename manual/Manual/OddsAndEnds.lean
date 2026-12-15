@@ -32,9 +32,10 @@ tag := "profile-admits"
 %%%
 
 The profile is a leaf routine in x86-64-v1, with the integer instructions on registers and
-immediates, and the SSE and SSE2 scalar instructions and packed SSE2 byte instructions `movdqu`,
-`movdqa`, `pcmpeqb` and `pmovmskb` on `xmm0`–`xmm15` ({ref "specs"}[Writing specs and proofs]).
-Some exclusions are not implied by that summary:
+immediates, the SSE and SSE2 scalar instructions and packed SSE2 byte instructions `movdqu`,
+`movdqa`, `pcmpeqb` and `pmovmskb` on `xmm0`–`xmm15`, and the bitwise instructions `andps`,
+`andnps`, `orps`, `xorps` and their `pd` forms between those registers ({ref "specs"}[Writing specs
+and proofs]). Some exclusions are not implied by that summary:
 
 :::table +header
 *
@@ -70,18 +71,18 @@ Some exclusions are not implied by that summary:
   * Such an instruction leaves the flags alone and changes nothing but, at 32 bits, the upper
     half of the register. A count in `%cl` is admitted at every width.
 *
-  * packed SSE other than `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb`, the VEX and EVEX forms,
-    `xmm16`–`xmm31`
-  * The profile is scalar SSE and SSE2, and the packed byte instructions of a byte scan; the VEX
-    and EVEX encodings, which the upper registers need, are outside x86-64-v1.
+  * packed SSE other than `movdqu`, `movdqa`, `pcmpeqb`, `pmovmskb` and the bitwise instructions,
+    the VEX and EVEX forms, `xmm16`–`xmm31`
+  * The profile is scalar SSE and SSE2, the packed byte instructions of a byte scan, and the
+    bitwise instructions; the VEX and EVEX encodings, which the upper registers need, are outside
+    x86-64-v1.
 *
   * `ldmxcsr`, `stmxcsr`, x87 and MMX instructions
   * The pinned Kraken has no semantics for them, so no admitted instruction changes the control
     bits of MXCSR or the x87 state ({ref "call-profile"}[B8]).
 *
-  * `andps`, `xorps` and the other SSE bitwise instructions, `roundss` and `roundsd`
-  * The pinned Kraken has no semantics for them. Clear a sign bit with an integer `and` on the
-    bits instead (`movd`, `andl`, `movd`).
+  * `roundss` and `roundsd`
+  * The pinned Kraken has no semantics for them.
 *
   * the memory forms of `movaps`, `movapd`, `movdqa` and `pcmpeqb`, except from a constant
     `L(%rip)`
@@ -90,6 +91,13 @@ Some exclusions are not implied by that summary:
   * `pmovmskb` into a 64-bit register
   * GNU `as` encodes `pmovmskb %xmm1, %rdx` as `pmovmskb %xmm1, %edx`, so the object check's exact
     comparison would fail. The 32-bit form clears the upper half, so it has the same effect.
+*
+  * `pand`, `pandn`, `por` and `pxor`
+  * They are not admitted yet; `andps`, `andnps`, `orps` and `xorps` compute the same bits.
+*
+  * the memory forms of the bitwise instructions (`andps`, `andnps`, `orps`, `xorps` and the `pd`
+    forms)
+  * They are not admitted yet.
 :::
 
 Memory operands are restricted too. An integer ALU instruction (`add`, `and`, `cmp`, …) takes no

@@ -360,6 +360,10 @@ theorem sub_avxop [Labels] {X : Mem 64} {t : Program} {S K : Nat} {f : Profile.F
     exact sub_avxRegOrMem (X := X) src s p false
       (Ks := fun v s' => s'.setAvxLegacy d v p ns) (Kb := fun v s' => s'.setAvxLegacy d v p nb)
       fun v s' => sub_setAvxLegacy d v s' _ p false rfl hn
+  case andps d src | andpd d src | andnps d src | andnpd d src | orps d src | orpd d src
+    | xorps d src | xorpd d src =>
+    cases d <;> cases src <;> simp [Profile.xdst] at ho
+    exact hn _
   all_goals simp only [AvxOperation.interp, MachineData.movScalar, AvxRegOrMem.interpScalar,
     MachineData.sseScalar]
   all_goals first

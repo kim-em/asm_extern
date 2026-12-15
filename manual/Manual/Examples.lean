@@ -23,16 +23,16 @@ open Kraken.X64 Kraken.X64.Stack AsmExtern
 ```
 
 These examples go beyond the exclusive or of {ref "quickstart"}[Quick start]: a branch-free
-comparison, narrow argument and result types, 86 instructions of compiler output, and a loop over
-a Lean object. Each is elaborated, proved and accepted by `@[asm_extern]` when this manual is
-built. The short ones are written with {ref "asm-extern-def"}[the command form], `asm_extern def`;
+comparison, narrow argument and result types, 86 instructions of compiler output, a loop over
+a Lean object, and the sign bit of a {name}`Float`. Each is elaborated, proved and accepted by
+`@[asm_extern]` when this manual is built. The short ones are written with {ref "asm-extern-def"}[the command form], `asm_extern def`;
 SipHash-1-3 and FNV-1a are written out as separate declarations, each explained in turn.
 {ref "specs"}[Writing specs and proofs] explains the spec and the proof tactic {tactic}`asm_exec`
 in detail.
 The first two are also among the repository's tests
 ([`tests/AsmExternTests`](https://github.com/kim-em/asm_extern/tree/main/tests/AsmExternTests)),
 where the test executable calls the linked assembly and checks its results; SipHash-1-3 and
-FNV-1a have their own demo executables.
+FNV-1a have their own demo executables, and the last example's routines are in the tests too.
 
 # `umax`: a branch-free maximum
 
@@ -628,4 +628,113 @@ lake build FNV1a fnv1a_demo                    # proof, subset check, object che
 lake exe fnv1a_demo                            # test vectors, comparisons, timing
 lake run asm_extern_imagecheck fnv1a_demo      # image check of the linked executable
 lake run asm_extern_replay --image fnv1a_demo  # kernel replay, bound to the checked image
+```
+
+# `fneg` and `copysign`: the sign bit of a `Float`
+%%%
+tag := "sign-bits"
+%%%
+
+```lean -show
+namespace Manual.Examples.SignBits
+```
+
+C compilers negate a `double`, take its absolute value and copy a sign with the SSE bitwise
+instructions, on masks in the constants. For `double f_neg(double x) { return -x; }`,
+`clang -O2` prints (with its directives left out):
+
+```
+f_neg:
+        xorps   .LCPI1_0(%rip), %xmm0
+        retq
+.LCPI1_0:
+        .quad   0x8000000000000000
+        .quad   0x8000000000000000
+```
+
+`fabs` is the same with `andps` and the mask `0x7fffffffffffffff`. As a routine for Lean's
+negation, this needs two changes. The profile admits the bitwise instructions between registers
+only, so the mask is loaded with `movsd` first. And a NaN result must be the canonical NaN
+({ref "canonical-nan"}[Float results and the canonical NaN]), so the routine compares the result
+with itself with `ucomisd`, which sets the parity flag exactly when it is a NaN, and replaces it:
+
+```lean -keep
+def fnegProg : Program := ⸨prog|
+fneg:
+  movsd .LCsign(%rip), %xmm1
+  xorps %xmm1, %xmm0
+  ucomisd %xmm0, %xmm0
+  jnp .Ldone
+  movabsq $0x7ff8000000000000, %rax
+  movq %rax, %xmm0
+.Ldone:
+  ret
+.LCsign:
+⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0x80]⟩] : Program)
+
+theorem fneg.spec : Implements fnegProg "fneg" (fun x : Float => -x) := by
+  asm_exec
+  all_goals
+    asm_clean at hb₁
+    have hk : BitVec.ofInt 64 (Int.ofBytes (List.take 8 (List.drop 0
+        [0, 0, 0, 0, 0, 0, 0, 128]))) = 0x8000000000000000#64 := by decide
+    simp (disch := decide) only [hk, BitVec.setWidth_xor, BitVec.setWidth_setWidth_of_le,
+      BitVec.setWidth_eq, F64.pf_cmpRflags, Bool.or_self, Bool.not_eq_true', Bool.not_eq_false]
+      at hb₁ ⊢
+    subst hx
+    simp (disch := decide) only [BitVec.setWidth_setWidth_of_le]
+    generalize BitVec.setWidth 64 (t.zmms.get512 RegMm.mm0) = b at hb₁ ⊢
+  · exact F64.eq_toBits_of_canon (F64.canon_of_isNaNBits_eq_false hb₁) (F64.ofBits_xor_neg b)
+  · exact F64.eq_toBits_of_eq_canon (by rw [F64.canon_of_isNaNBits hb₁]; decide)
+      (F64.ofBits_xor_neg b)
+```
+
+{tactic}`asm_exec` reads the mask from the constants and leaves one goal per branch, with the
+branch condition `hb₁` in terms of the flags of `ucomisd`. The first lines put the bits in terms
+of the argument's bits `b`: the low 64 bits of the `xorps` are `b ^^^ 0x8000000000000000#64`, and
+{name}`F64.pf_cmpRflags` says that the parity flag is {name}`F64.isNaNBits` of the compared
+patterns. {name}`F64.ofBits_xor_neg` says that flipping the sign bit negates the value, for every
+pattern, NaNs included. On the branch without a NaN the result is its own canonical form, and on
+the other the routine returns the canonical NaN, which is `canon` of the result, as in
+{ref "canonical-nan"}[Float results and the canonical NaN].
+
+`copysign(x, y)` compiles to an `andps` of `y` with the sign mask, an `andps` of `x` with the
+magnitude mask and an `orps`. Lean has no `copysign`; the repository's version has the prototype
+`if y.toBits.toBitVec.msb then -x.abs else x.abs`. A NaN `y` denotes Lean's NaN, whose sign bit is
+clear, while the routine receives whatever sign bit the caller's NaN has, so the routine first
+clears `y` if it is a NaN. With `andnps`, which computes `(NOT dst) AND src`, the sign mask alone
+also gives the magnitude of `x`:
+
+```lean -keep
+def copysignProg : Program := ⸨prog|
+copysign:
+  ucomisd %xmm1, %xmm1
+  jnp .Lsign
+  xorps %xmm1, %xmm1
+.Lsign:
+  movsd .LCsign(%rip), %xmm2
+  andps %xmm2, %xmm1
+  andnps %xmm0, %xmm2
+  orps %xmm1, %xmm2
+  ucomisd %xmm2, %xmm2
+  jnp .Ldone
+  movabsq $0x7ff8000000000000, %rax
+  movq %rax, %xmm2
+.Ldone:
+  movaps %xmm2, %xmm0
+  ret
+.LCsign:
+⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0x80]⟩] : Program)
+
+theorem copysign_admits : Profile.admits copysignProg "copysign" = true := by decide +kernel
+```
+
+Its proof, and that of `fabs`, are in
+[`tests/AsmExternTests/SignBits.lean`](https://github.com/kim-em/asm_extern/blob/main/tests/AsmExternTests/SignBits.lean),
+where the test executable compares the three routines with their prototypes, and
+`tests/floats/run.sh` calls them from C with NaN arguments of either sign and any payload. Once
+the memory forms are admitted, the masks can be read in place, as clang does.
+
+```lean -show
+end Manual.Examples.SignBits
 ```

@@ -468,6 +468,12 @@ def admitSse (t : Program) (stack args : Nat) (f : Profile.Frame) (o : AvxOperat
   | .pmovmskb n d s => do
       need (n == .W32) "`pmovmskb` is admitted with a 32-bit destination only (`as` encodes the 64-bit form as the 32-bit one)"
       wr d; xr s
+  | .andps d s | .andpd d s | .andnps d s | .andnpd d s | .orps d s | .orpd d s | .xorps d s
+  | .xorpd d s => do
+      xd d
+      match s with
+      | .avx r => xr r
+      | .mem _ => throw s!"`{avxName o}` from memory is not admitted yet"
   | .movq d s => do xr d; xr s
   | .movIn n d s => do w3264 n; xr d; gsC t stack args f s
   | .movOut n d s => do w3264 n; gd d; xr s
@@ -476,7 +482,7 @@ def admitSse (t : Program) (stack args : Nat) (f : Profile.Frame) (o : AvxOperat
       xr d; xs t stack args f fw.toWidth.bytes s
   | .cvtsi2s _ n d s => do w3264 n; xr d; gs s
   | .cvtts2si fw n d s => do w3264 n; wr d; xs t stack args f fw.toWidth.bytes s
-  | o => throw s!"`{avxName o}` is outside the profile (only the SSE/SSE2 scalar rows and `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` are admitted)"
+  | o => throw s!"`{avxName o}` is outside the profile (only the SSE/SSE2 scalar and bitwise rows, `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` are admitted)"
 
 /-- A change `c` of the frame depth in frame `f`: `Profile.adjust`, with a reason. -/
 def adjustFrame (stack : Nat) (f : Profile.Frame) (c : Int) : Except String Profile.Frame := do
@@ -691,6 +697,14 @@ def sseText (lbl : Label → String) (o : AvxOperation .W128) : Except String St
   | .movdqa d s => pure s!"movdqa\t{← xmText lbl s}, {← xmText lbl d}"
   | .pcmpeqb d s => pure s!"pcmpeqb\t{← xmText lbl s}, {← xmText lbl d}"
   | .pmovmskb _ d s => pure s!"pmovmskb\t{xText s}, {regText d}"
+  | .andps d s => pure s!"andps\t{← xmText lbl s}, {← xmText lbl d}"
+  | .andpd d s => pure s!"andpd\t{← xmText lbl s}, {← xmText lbl d}"
+  | .andnps d s => pure s!"andnps\t{← xmText lbl s}, {← xmText lbl d}"
+  | .andnpd d s => pure s!"andnpd\t{← xmText lbl s}, {← xmText lbl d}"
+  | .orps d s => pure s!"orps\t{← xmText lbl s}, {← xmText lbl d}"
+  | .orpd d s => pure s!"orpd\t{← xmText lbl s}, {← xmText lbl d}"
+  | .xorps d s => pure s!"xorps\t{← xmText lbl s}, {← xmText lbl d}"
+  | .xorpd d s => pure s!"xorpd\t{← xmText lbl s}, {← xmText lbl d}"
   | .movq d s => pure s!"movq\t{xText s}, {xText d}"
   | .movIn n d s => pure s!"{mv n}\t{← gmText lbl s}, {xText d}"
   | .movOut n d s => pure s!"{mv n}\t{xText s}, {← gmText lbl d}"
