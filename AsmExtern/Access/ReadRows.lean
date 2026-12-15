@@ -20,6 +20,106 @@ constant `L(%rip)` reads constant bytes, `load_const_eq`; an indexed address rea
 memory, `load_inMem`), keeps `rsp` and data memory, and continues at `next`. None of these rows
 transfers control, so `StepOKA` has no `jmp` premise: in particular, the label of a constant operand
 or of a `lea` is never a successor.
+
+## Citations (verified)
+
+The integer rows that read data (`mov` and `lea`) are cited in `AsmExtern.Access.Rows`. The table
+below covers the SSE/SSE2 rows of `sseOp`, and was checked, row by row, against these editions:
+
+- **SDM**: the edition of `AsmExtern.Access.Rows` (325462-093US, September 2026), with the printed
+  page numbers ("2B 4-24" is Volume 2B, page 4-24; "Vol. 1 4-17" is Volume 1, page 4-17).
+- **APM 4**: AMD64 Architecture Programmer's Manual, Volume 4: 128-Bit, 256-Bit, and 512-Bit Media
+  Instructions, publication 26568, revision 3.27, July 2026. Page numbers are the printed ones.
+- **APM 1**: the edition of `AsmExtern.Access.Rows` (24592, revision 3.25, May 2026).
+
+As for the integer table, the proofs in this file do not depend on it: it documents the
+trusted-base row "the ISA documentation agrees with Kraken for the admitted rows". Kraken's model
+of each row is `AvxOperation.interp` in `Kraken/X64/Semantics.lean` (at the pinned commit), with
+the helpers it calls (`MachineData.movScalar`, `MachineData.sseScalar` and the `FloatWidth`
+operations), and the "Kraken" column gives their lines. The values are hardwarefloat's (the package
+`hardwarefloat` that Kraken requires): Kraken calls `X86Float.F32` and `X86Float.F64`
+(`X86Float/API.lean`), which are defined as the specification in `X86Float/Spec/Ops.lean`. There
+`add`, `sub`, `mul`, `div`, `sqrt`, `convert`, `ofInt` and `cvtt` are IEEEFloat's generic
+operations at `x86Policy`, each proved equal by `rfl` to its case split in `X86Float/Legacy.lean`
+(`Spec.add_eq_legacy` and the rest); `min`, `max` and `Cmp.rflags` are defined in
+`X86Float/Spec/Ops.lean` itself, and `cmp`, `finite` and `toInt?` in `IEEEFloat/Spec/Basic.lean`.
+The "hardwarefloat" column gives lines of `X86Float/Legacy.lean` (L), `X86Float/Spec/Ops.lean`
+(O) and `IEEEFloat/Spec/Basic.lean` (B).
+
+What holds for every row:
+- *Environment.* Kraken computes in the default environment: round to nearest even, all
+  exceptions masked, no FTZ, no DAZ. That is assumption B14 of the call profile, and the results
+  below are the manuals' results in that environment (masked responses: SDM Vol. 1 Table 11-1,
+  11-14 to 11-15; APM 1 Table 4-15, pp. 226-227). Rounding to nearest even (SDM Vol. 1 §4.8.4,
+  4-18 to 4-19; APM 1 Table 4-8, p. 130), division of a nonzero finite value by zero giving the
+  signed infinity (SDM Vol. 1 §4.9.1.3, 4-22; APM 1 Table 4-15, p. 227) and overflow giving the
+  signed infinity (SDM Vol. 1 §4.9.1.4, 4-22; APM 1 Table 4-15, p. 227) are hardwarefloat's
+  `roundBits` and the infinity cases of each operation. The status flags of MXCSR are not modelled,
+  and the guarantee says nothing about them.
+- *Upper bits.* A legacy SSE instruction leaves bits 128 and up of the destination's ZMM register
+  alone (SDM Vol. 1 §14.1.1, 14-1, and each entry's "128-bit Legacy SSE version" paragraph and
+  pseudocode, `DEST[MAXVL-1:…] (Unmodified)`; APM 1 §4.2.1, "Handling of Upper Octword", p. 115,
+  and each APM 4 entry's legacy paragraph). Kraken writes an xmm register with
+  `MachineData.setAvxLegacyReg` (325-326), that is `RegZmms.setLegacy` (186-189), which replaces
+  the low 128 bits of the 512-bit register (`BitVec.replaceLow`, 36-37). The last column says which
+  of the low 128 bits each row writes.
+- *RFLAGS.* Of these rows only `ucomis*` and `comis*` write RFLAGS (SDM Vol. 1 Table A-2, A-2,
+  lists no other of them, and the MOVD/MOVQ and MOVQ entries say "Flags Affected: None"; APM 1
+  §4.2.4, p. 118, and the APM 4 entries). Kraken changes `status` only in those rows, and never
+  `df`.
+- *NaNs.* For `add`, `sub`, `mul`, `div` and `sqrt` with a NaN operand, the result is the first NaN
+  operand, in the order destination then source, quieted by setting the most significant fraction
+  bit; an invalid operation without a NaN operand gives the default NaN (sign 1, quiet bit, zero
+  payload: `0xffc00000`, `0xfff8000000000000`) (SDM Vol. 1 §4.8.3.5 and Table 4-8, 4-17, §4.8.3.7
+  and Table 4-3, 4-5, and Table 11-1; APM 1 Table 4-5, p. 128, "Value of operand 1" for two NaNs,
+  and Table 4-7, p. 130). hardwarefloat: `NaN.propagate` and `NaN.invalid`
+  (`X86Float/Spec/NaN.lean`, 58-64), applied first by each operation.
+- *Memory operands.* A memory source of an `ss` row is 4 bytes and of an `sd` row 8 bytes, as
+  Kraken reads it (`AvxRegOrMem.interpScalar`, 858-862; `MachineData.movScalar`, 843-853); `movd`
+  and `movq` from memory read 4 and 8 bytes. These scalar forms are in the SDM's exception classes 3
+  and 5 (2A Table 2-15, 2-23; Tables 2-20 and 2-22, 2-28 and 2-30), which impose no alignment: an
+  unaligned access raises `#AC` only with alignment checking on, which B15 rules out; the APM 4
+  exception tables say the same. `#GP`, `#SS` and `#PF` are out of scope as in the integer table:
+  the access rule shows that each read lies in the constants or the stack, which B6 and B16 make
+  readable.
+
+| Row | SDM | APM 4 | Kraken | hardwarefloat | What the entries fix, for the admitted forms |
+|---|---|---|---|---|---|
+| `movss`, `movsd` | MOVSS 2B 4-117 to 4-119; MOVSD 2B 4-104 to 4-106 | MOVSS pp. 342-344; MOVSD pp. 332-335 | 843-853, 1016 | — | register to register: bits 31:0 (63:0) replaced, bits 127:32 (127:64) kept. From memory: the 4 (8) bytes zero-extended to 128 bits. To memory (a stack slot): bits 31:0 (63:0) stored, 4 (8) bytes |
+| `movaps`, `movapd` | MOVAPS 2B 4-41 to 4-44; MOVAPD 2B 4-37 to 4-40 | MOVAPS pp. 284-286; MOVAPD pp. 281-283 | 257-266, 316, 932-934 | — | into a register, from a register or a 16-byte constant: bits 127:0 copied. A memory operand must be 16-byte aligned or the instruction raises `#GP` (SDM 2B 4-37 and 4-41; class 1, 2A Table 2-18, 2-26; APM 4 pp. 283 and 286; APM 1 §4.3.2, pp. 120-121, which also says MOVAPS and MOVAPD fault whatever MXCSR.MM is). Kraken checks the alignment (`MachineData.loadAvx` with `checkAlign`), and the profile admits only a constant at an offset that is a multiple of 16 (`alignedConstOk`), which is aligned in every layout the statement quantifies over (`ConstsAligned`) |
+| `movq` (xmm to xmm) | MOVQ 2B 4-99 to 4-101 | MOVQ pp. 330-331 | 1015 | — | bits 63:0 copied, bits 127:64 cleared (SDM description and pseudocode, 2B 4-99 to 4-100; APM 4 p. 330, "zero-extended to 128 bits") |
+| `movd`, `movq` (into xmm) | MOVD/MOVQ 2B 4-54 to 4-57 | MOVD pp. 287-289; MOVQ pp. 330-331 | 1013 | — | the 32 or 64 bits, from a register or memory, zero-extended to 128 bits (2B 4-55 to 4-56) |
+| `movd`, `movq` (out of xmm) | MOVD/MOVQ 2B 4-54 to 4-57 | MOVD pp. 287-289; MOVQ pp. 330-331 | 1014 | — | bits 31:0 or 63:0 into the register; a 32-bit destination is zero-extended to 64 bits, as in the integer table |
+| `addss`, `subss`, `mulss`, `divss`, and the `sd` forms | ADDSS 2A 3-24 to 3-25; ADDSD 2A 3-22 to 3-23; SUBSS 2B 4-695 to 4-696; SUBSD 2B 4-693 to 4-694; MULSS 2B 4-150 to 4-151; MULSD 2B 4-148 to 4-149; DIVSS 2A 3-275 to 3-276; DIVSD 2A 3-273 to 3-274 | ADDSS pp. 35-38; ADDSD pp. 31-34; SUBSS pp. 789-790; SUBSD pp. 787-788; MULSS pp. 365-367; MULSD pp. 362-364; DIVSS pp. 161-163; DIVSD pp. 158-160 | 867-872, 881-888, 1018-1021 | L 65-120 | `DEST := DEST op SRC` in bits 31:0 (63:0), the destination being the first operand; bits 127:32 (127:64) kept. Default NaN for `∞ - ∞` (`add` of opposite infinities, `sub` of like ones), `0 × ∞`, `0 / 0` and `∞ / ∞` (SDM Vol. 1 Table 11-1; APM 1 Table 4-12, p. 221) |
+| `sqrtss`, `sqrtsd` | SQRTSS 2B 4-669 to 4-670; SQRTSD 2B 4-667 to 4-668 | SQRTSS pp. 776-778; SQRTSD pp. 773-775 | 889-890, 1022 | L 121-132 | the square root of the source in bits 31:0 (63:0) (the destination's old low bits are not read), bits 127:32 (127:64) kept. `√±0 = ±0`, `√+∞ = +∞`; a nonzero negative source or `-∞` gives the default NaN (SDM Vol. 1 Table 11-1; APM 1 Table 4-12, p. 221; APM 4 p. 776); a NaN source is returned quieted |
+| `minss`, `maxss`, `minsd`, `maxsd` | MINSS 2B 4-24 to 4-25; MAXSS 2B 4-13 to 4-14; MINSD 2B 4-22 to 4-23; MAXSD 2B 4-11 to 4-12 | MINSS pp. 278-280; MAXSS pp. 264-266; MINSD pp. 275-277; MAXSD pp. 261-263 | 891-894, 1023-1024 | B 110-122; O 224-234 | `MIN(SRC1, SRC2)` is `SRC1` if `SRC1 < SRC2` and `SRC2` otherwise (`>` for `MAX`), with `SRC1` the destination: so when both are zeros of either sign, or either is a NaN, the source operand is returned, unchanged, a signalling NaN included (SDM description and pseudocode, 2B 4-24 to 4-25 and so on; APM 4 p. 278 and so on, "the second source operand is written to the destination"; SDM Vol. 1 Table 11-1, APM 1 Table 4-15, p. 226). Bits 127:32 (127:64) kept |
+| `cvtss2sd` | CVTSS2SD 2A 3-240 to 3-241 | CVTSS2SD pp. 134-136 | 895-897, 1025 | L 171-180 | exact. A NaN keeps its sign, its fraction gets 29 zero bits appended, and its quiet bit is set (SDM Vol. 1 Table D-11, D-8; see the note below for the APM). Bits 127:64 kept |
+| `cvtsd2ss` | CVTSD2SS 2A 3-234 to 3-235 | CVTSD2SS pp. 124-126 | 895-897, 1025 | L 171-180 | rounded to nearest even, overflowing to the signed infinity. A NaN keeps its sign, loses the 29 low fraction bits, and has its quiet bit set (SDM Vol. 1 Table D-12, D-8; see the note below for the APM). Bits 127:32 kept |
+| `ucomiss`, `comiss`, `ucomisd`, `comisd` | UCOMISS 2B 4-735 to 4-736; COMISS 2A 3-201 to 3-202; UCOMISD 2B 4-733 to 4-734; COMISD 2A 3-199 to 3-200 | UCOMISS pp. 793-794; COMISS pp. 100-102; UCOMISD pp. 791-792; COMISD pp. 97-99 | 874-876, 898-900, 1026-1028 | B 110-122; O 120-126 | ZF, PF, CF := 111 if unordered (either operand a NaN), 000 if the first operand is greater, 001 if less, 100 if equal (`-0 = +0`); OF, SF, AF := 0; no register written. The `u` and plain forms differ only in which NaNs raise invalid, an MXCSR status flag |
+| `cvtsi2ss`, `cvtsi2sd` | CVTSI2SS 2A 3-238 to 3-239; CVTSI2SD 2A 3-236 to 3-237 | CVTSI2SS pp. 131-133; CVTSI2SD pp. 127-130 | 901-904, 910-915, 1029-1030 | B 38-40; L 182-184 | the signed 32-bit register, or with REX.W the 64-bit one, converted, rounded to nearest even (exact for `cvtsi2sd` from 32 bits). Bits 31:0 (63:0) written, bits 127:32 (127:64) kept |
+| `cvttss2si`, `cvttsd2si` | CVTTSS2SI 2A 3-255 to 3-256; CVTTSD2SI 2A 3-253 to 3-254 | CVTTSS2SI pp. 149-151; CVTTSD2SI pp. 146-148 | 905-908, 917-922, 1031-1032 | B 124-133; L 186-192 | truncation toward zero into the 32-bit register, or with REX.W the 64-bit one; a NaN, an infinity, or a truncated value outside the signed range of the destination gives the integer indefinite `0x80000000` or `0x8000000000000000` (SDM entries; SDM Vol. 1 Table 11-1, 11-15, for the NaN and infinity cases; APM 4 pp. 146 and 149; APM 1 Table 4-15, p. 227). `cvttss2si` reads 4 bytes at both widths. A 32-bit destination is zero-extended to 64 bits |
+
+**Note: the NaN encodings of `cvtss2sd` and `cvtsd2ss`.** The SDM fixes them bit for bit (Vol. 1
+Tables D-11 and D-12, D-8), and Kraken follows it. The APM says only that a QNaN source gives "the
+value of the QNaN" and an SNaN source that value converted to a QNaN by setting the most
+significant fraction bit (APM 1 Table 4-5, p. 128; Table 4-15, p. 226; §4.7.2.1, p. 190; APM 4
+pp. 124 and 134), and does not say how the fraction is carried between the two formats. This is
+read as the same sign and fraction, aligned at the most significant bit, which is the SDM's
+encoding, so the row is kept.
+
+**Errata in the manuals that affect no row.**
+- The SDM's MINSS entry sends its legacy form to the Type 2 exception class (2B 4-25), whose
+  `#GP` row requires 16-byte alignment of a legacy SSE memory operand (2A Table 2-19, 2-27), while
+  Table 2-15 (2A 2-23) lists MINSS in class 3, with MINSD, MAXSS and MAXSD, whose entries say so.
+  The APM's MINSS entry has no alignment `#GP` (p. 279). Kraken, with no alignment check, agrees
+  with Table 2-15 and the APM.
+- The APM's CVTTSS2SI encoding table gives the REX.W form as `CVTTSS2SI reg64, xmm1/mem64`
+  (p. 150), while its description (p. 149), its EVEX rows and the SDM (2A 3-255) read a 32-bit
+  memory operand. Kraken reads 4 bytes.
+- The APM's SUBSD description says the first operand is subtracted from the second (p. 787); its
+  encoding table, and the SDM (2B 4-693), say `xmm1 - xmm2/mem64`, which is Kraken's order. The
+  APM's legacy ADDSS, ADDSD, MULSS, MULSD and SUBSD paragraphs call the memory operand 128-bit;
+  their encoding tables say `mem32` or `mem64`.
 -/
 
 open Kraken (Labels label!)
