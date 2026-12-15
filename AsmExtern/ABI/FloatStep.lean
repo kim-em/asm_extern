@@ -20,8 +20,8 @@ The lemmas a proof uses where `kstep` (Kraken's symbolic execution) leaves an SS
   not unfolded by `kstep`, so that the load stays in this form).
 * `load_consts`: a load at any address `addr` whose offset from the start of the constants leaves
   room for the access reads the constants at that offset. Its one side condition,
-  `(addr - base).toNat + n ≤ length`, is the bounds obligation of an indexed load
-  (`docs/floats.md` §6.2): arithmetic on the registers that form the address.
+  `(addr - base).toNat + n ≤ length`, is the bounds obligation of an indexed load:
+  arithmetic on the registers that form the address.
 * `consts_eq`: the routine's constants as one `List.At`, for a separation-logic premise.
 * `get512_set512_self`, `get512_set512_ne`, `low_replaceLow`: the low 32 bits of an xmm
   register after a scalar write.

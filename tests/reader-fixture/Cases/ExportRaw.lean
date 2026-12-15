@@ -10,7 +10,8 @@ import Lean
 `@[export]` checks that its name is an identifier, but the C emitter writes the stored name into
 the C file verbatim. An entry added to the attribute's state by hand, not through `@[export]`,
 can therefore carry raw C (here a comment that could hide the rest of a declaration). The reader
-requires every stored export name to be a single canonical C identifier (`docs/soundness.md` §8.3). -/
+requires every stored export name to be a single canonical C identifier
+(manual, "Extern and export names"). -/
 
 namespace Cases.ExportRaw
 

@@ -13,14 +13,13 @@ public import AsmExtern.ObjCheck.Json
 public import AsmExtern.ObjCheck.Objdump
 
 /-!
-# The object check (`docs/soundness.md` §9.2)
+# The object check
 
 `checkObject e obj` decides whether the relocatable object `obj` is exactly the routine `e.symbol`
 whose code is the literal program `e.program`. The literal must be an admitted program
-(`Profile.admits`, `docs/floats.md` §5–6, which includes every `Profile.admits` program,
-§6.1: entry label first, final `ret`, no reference to a trailing label, closed, unique labels,
-every instruction an integer row or an SSE row, constants only after the code); this is
-checked first. It runs `llvm-readobj` and `llvm-objdump` (LLVM 15,
+(`Profile.admits`: entry label first, final `ret`, no reference to a trailing label, closed,
+unique labels, every instruction an integer row or an SSE row, constants only after the code);
+this is checked first. It runs `llvm-readobj` and `llvm-objdump` (LLVM 15,
 the LLVM MC disassembler, independent of GNU `as`), and requires:
 
 1–4. the ELF conditions of `checkElf` (one section `.text.S`, one hidden function symbol `S`
@@ -33,7 +32,7 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
   `NInstr`, equals the literal's instruction with its labels resolved in that layout, and that its
   prefixes, read from the raw bytes, are exactly the ones its form needs (`checkEncoding`: no
   address-size override, so every `lea` has 64-bit addressing, and `nop` is the byte `90`).
-6. for a literal with constants (`docs/floats.md` §6.4): only the first `m` decoded
+6. for a literal with constants: only the first `m` decoded
   instructions are read (`m` the literal's instruction count; LLVM decodes the constants as
   instructions too), they must tile `[0, c)`, and the section's bytes `[c, size)`, from
   `llvm-readobj` and not from the decoder, must be exactly the literal's data bytes. A
@@ -66,7 +65,7 @@ in any layout). Sizes are at least 1. -/
   instrSize i := max 1 (sizes.getD i 1)
   instrSize_pos _ := Nat.lt_of_lt_of_le Nat.one_pos (Nat.le_max_left _ _)
 
-/-- Conditions of §4 for the physical layout: the two fields of `WellFormedLayout`. -/
+/-- The conditions for the physical layout: the two fields of `WellFormedLayout`. -/
 def wellFormed (p : Program) (L : Layout p) : Bool :=
   decide (Program.size p (layout := L) < 2 ^ 64) && decide (Program.labels p).Nodup
 
@@ -83,7 +82,7 @@ def fail {α} (sym msg : String) : Except String α :=
 `objdump` with the literal. -/
 def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String) : Except String Summary := do
   let sym := e.symbol
-  -- The literal must be an admitted program (§6.1, `docs/floats.md` §5–6).
+  -- The literal must be an admitted program.
   if let .error m := Emit.admitProgram e.program e.entry e.stack e.stackArgs then
     fail sym s!"the literal is not an admitted program: {m}"
   let data ← (checkElf sym file readobj).mapError (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
@@ -269,7 +268,7 @@ def checkAggregateBytes (members : Array (String × ByteArray)) (raw : ByteArray
     return (checkAggregate obj.toString readobj members).mapError
       (s!"asm_extern: aggregate check failed: " ++ ·)
 
-/-- Assemble `src` into `obj` with GNU `as` and the emitter's flags (§9.1). -/
+/-- Assemble `src` into `obj` with GNU `as` and the emitter's flags. -/
 def assemble (src obj : System.FilePath) : IO (Except String Unit) := do
   return (← runTool "as" (Emit.asFlags ++ #["-o", obj.toString, src.toString])).map fun _ => ()
 

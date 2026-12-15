@@ -23,7 +23,7 @@ Each theorem states, for bit patterns `a b : BitVec 32`, how Kraken's `X86Float.
 relates to Lean's `Float32` operation on `Float32.ofBits`. Since `Float32.ofBits` identifies all
 NaNs, the arithmetic statements are bit-exact up to the NaN encoding: Lean's result is the
 canonical NaN `0x7fc00000` whenever x86's result is any NaN. The conversions from integers are
-bit-exact. The list of statements is published in `docs/floats.md`.
+bit-exact. The list of statements is in the manual, "Float instructions in Lean's terms".
 -/
 
 open Float.Model UnpackedFloat

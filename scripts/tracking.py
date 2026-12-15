@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 # Authors: Kim Morrison
-"""The dependency-tracking job (PLAN.md, "Tracking branch dependencies").
+"""The dependency-tracking job.
 
     python3 -I scripts/tracking.py [--root DIR] [--repo OWNER/NAME] [--dry-run]
                                    [--fixture FILE]

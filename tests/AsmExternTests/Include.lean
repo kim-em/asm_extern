@@ -11,7 +11,7 @@ public import AsmExtern
 public import AsmExternTests.Subset
 import all AsmExternTests.Subset
 
-/-! # `include_asm`'s directive table (`docs/soundness.md` §11)
+/-! # `include_asm`'s directive table
 
 Each file runs `movq %rdi, %rax; ret` from its entry `f`. -/
 

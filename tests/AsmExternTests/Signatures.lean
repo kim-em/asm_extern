@@ -8,12 +8,12 @@ module
 import Kraken.X64.Parser
 public import AsmExtern
 
-/-! # More scalar signatures (`docs/soundness.md` §10)
+/-! # More scalar signatures
 
 One routine per kind of signature beyond the plain integers: enumerations
 (a user-defined one and `Ordering`), an erased `Prop` argument, single-field structures and
 `Subtype` (as argument and as result), the signed integer types and `ISize`, and `Char`; and one
-routine with arguments on the stack (`docs/stack.md`). Each is proved with
+routine with arguments on the stack. Each is proved with
 `asm_exec`. `Main` calls each one from compiled Lean code, and
 `tests/signatures/run.sh` calls them from C through the C prototypes. -/
 

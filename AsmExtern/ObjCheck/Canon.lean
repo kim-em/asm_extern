@@ -8,7 +8,7 @@ module
 public import AsmExtern.Emit
 
 /-!
-# The comparison representation (`docs/soundness.md` §9.2)
+# The comparison representation
 
 The object check compares each decoded instruction with the corresponding instruction of the
 certified literal, both translated to `NInstr`. `NInstr` is `Instr` restricted to the integer
@@ -23,7 +23,7 @@ profile, and differs from it exactly here:
 - **Widthless forms** (`ret`, `jcc`, `jmp`, `jrcxz`, `cld`, `nop`) carry no width: the profile fixes
   their width index to `W64`.
 - **Branch targets** are offsets in the section, under the physical layout.
-- **SSE rows** (`docs/floats.md` §5) are `NInstr.sse op d s`: the AT&T mnemonic (`movd`
+- **SSE rows** are `NInstr.sse op d s`: the AT&T mnemonic (`movd`
   or `movq` for `movIn`/`movOut` by width, and the `cvtsi2ss`/`cvtsi2sd` mnemonic without its
   suffix), the destination and the source in Kraken's order, each an xmm register, a
   general-purpose register at its width, or a constant `L(%rip)` given by its target: the offset
@@ -32,11 +32,11 @@ profile, and differs from it exactly here:
   64-bit register or constant) or `movOut .W64` (64-bit register, xmm), and likewise `movd` at 32
   bits.
 
-- **Indexed loads** (`docs/floats.md` §6.2): an indexed source `disp(%base,%index,scale)` of a
+- **Indexed loads**: an indexed source `disp(%base,%index,scale)` of a
   SSE row is `NX.mem` with its `NAddr` (base, index, scale in bytes, displacement), compared
   exactly. A 32- or 64-bit `mov` from memory into a register is `NInstr.load w d s`, with `s` a
   constant (`NX.rip`, by target) or an indexed address (`NX.mem`).
-- **Stack slots** (`docs/stack.md`): `disp(%rsp)` is `NX.mem` with base `rsp`, compared exactly.
+- **Stack slots**: `disp(%rsp)` is `NX.mem` with base `rsp`, compared exactly.
   A `mov` of any width from a stack slot into a register is `NInstr.load`, a `mov` from a register
   into a stack slot `NInstr.store w d s`, and `movss`/`movsd` from an xmm register into a stack
   slot `NInstr.sse` with the slot as destination.
@@ -121,7 +121,7 @@ inductive NInstr
   /-- A `mov` from memory into a register: the source is `.rip target` or `.mem a` (32 or 64
   bits), or a stack slot `.mem a` with base `rsp` (any width). -/
   | load (w : Width) (d : NReg) (s : NX)
-  /-- A `mov` from a register into a stack slot (`docs/stack.md`): the destination is `.mem a`
+  /-- A `mov` from a register into a stack slot: the destination is `.mem a`
   with base `rsp`. -/
   | store (w : Width) (d : NX) (s : NReg)
   /-- `leaq L(%rip), %reg`, by the target offset of `L` in the section. -/

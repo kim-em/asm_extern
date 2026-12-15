@@ -9,11 +9,11 @@ public import AsmExtern.ImageCheck.Elf
 public import Init.Data.String.Basic
 
 /-!
-# The linked-image check (`docs/soundness.md` §9.3–9.5)
+# The linked-image check
 
 `check` decides whether a linked ELF image (an executable or a shared library) carries exactly the
 checked routines. Its inputs are the image's bytes, the linker's map and diagnostic output of the
-link that produced it (`lake run asm_extern_imagecheck` performs that link, §3.4), the routines
+link that produced it (`lake run asm_extern_imagecheck` performs that link), the routines
 of every module linked into it (from the certificate reader, run on all of those modules), the
 facet aggregates that were linked (each with its member record and, per routine, the checked
 bytes from the object check's evidence), and the caller objects with their C files.
@@ -38,11 +38,11 @@ bytes in the image, and must then be neither defined nor referenced.
 - *binding*: no dynamic relocation names `S`.
 
 **For the image as a whole:** every `asm_extern_*` symbol of `.symtab` and `.dynsym` is a retained
-checked routine, and none is undefined (a reference from another component, §9.4); the linker's
+checked routine, and none is undefined (a reference from another component); the linker's
 symbol trace shows exactly one definition of each routine, from its aggregate, and references only
 from the checked caller objects; every caller C file declares each `asm_extern_*` symbol it uses
 exactly once, with the prototype the reader derived from the routine's final signature; and the
-image is not IBT-marked (§9.5). Whether it is SHSTK-marked is reported.
+image is not IBT-marked. Whether it is SHSTK-marked is reported.
 -/
 
 public section
@@ -255,14 +255,14 @@ def check (inp : Input) : Except String Report := do
   let some symtab := secs.find? (·.type == SHT_SYMTAB)
     | fail s!"`{name}` has no symbol table and cannot be image-checked"
   let dynsym? := secs.find? (·.type == SHT_DYNSYM)
-  -- CET (§9.5).
+  -- CET.
   let feats ← e (x86Features b ps)
   let ibt := feats.any (· &&& 1 != 0)
   let shstk := !feats.isEmpty && feats.all (· &&& 2 != 0)
   if ibt then
     fail s!"IBT-marked image `{name}`: asm_extern routines have no `endbr64`; indirect entry \
       under IBT is not supported"
-  -- The dynamic section and its relocation tables (§9.3, loader writes).
+  -- The dynamic section and its relocation tables (loader writes).
   let dyn ← e (dynamic b ps)
   let tag (t : Nat) := (dyn.find? (·.1 == t)).map (·.2)
   if (tag 17).isSome || (tag 18).isSome then fail "DT_REL relocations are not supported"
@@ -383,8 +383,8 @@ def check (inp : Input) : Except String Report := do
     let #[seg] := covering
       | fail s!"`{sym}` is not inside the file-backed part of exactly one PT_LOAD segment"
     unless overlapping.size == 1 do fail s!"`{sym}` is mapped by more than one segment"
-    -- Readable too: a float-profile routine reads its constants from its own bytes
-    -- (`docs/floats.md` §6.4); required of every routine, since this check has no program.
+    -- Readable too: a routine reads its constants from its own bytes; required of every
+    -- routine, since this check has no program.
     unless seg.flags &&& PF_X != 0 && seg.flags &&& PF_R != 0 && seg.flags &&& PF_W == 0 do
       fail s!"`{sym}` is in a segment that is not readable and executable, or is writable"
     let off := seg.offset + (lo - seg.vaddr)
@@ -422,7 +422,7 @@ def check (inp : Input) : Except String Report := do
     let n := trace.filter fun (_, k, s) => s == sym && k != "reference"
     unless n.size == 1 do
       fail s!"the linker's symbol trace has {n.size} definitions of `{sym}`, not one"
-  -- The prototypes in the callers' C files (`docs/soundness.md` §15: every reference).
+  -- The prototypes in the callers' C files: every reference.
   for c in inp.callers do
     let lines := c.cText.splitOn "\n"
     for sym in cSymbols c.cText do

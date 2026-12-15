@@ -114,12 +114,12 @@ theorem instr_stepOK [Labels] {i : Instr} (h : intInstr i = true) : i = retI ∨
     · exact .inr h
   · simp [intInstr] at h
 
-/-- The closed form of §7 for every admitted instruction other than `ret`. -/
+/-- The closed form of the access rule for every admitted instruction other than `ret`. -/
 theorem quiet_of_instr [Labels] {i : Instr} (h : intInstr i = true) (hi : i ≠ retI)
     (s : MachineData) (p : Std.Rco Int64) : Quiet s (tree i s p) :=
   ((instr_stepOK h).resolve_left hi).quiet s p
 
-/-- The continuation form of §7 for every admitted instruction other than `ret`. -/
+/-- The continuation form of the access rule for every admitted instruction other than `ret`. -/
 theorem quietK_of_instr [Labels] {i : Instr} (h : intInstr i = true) (hi : i ≠ retI) : QuietK i :=
   ((instr_stepOK h).resolve_left hi).quietK
 

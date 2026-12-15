@@ -2,13 +2,13 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
-# Fixtures of docs/soundness.md §13 for the image check (§9.3), binding (§9.4) and the SHSTK note
-# (§9.5). `lake run asm_extern_imagecheck` checks `app` and the shared library `Routines:shared`;
-# the other cases relink `app` from the checked link's response file with one change, or change a
-# copy of the checked image, or are C components linked against the shared library, and run the
-# checker `asm_extern_imagecheck` on a request naming them. Each must be accepted, or rejected
-# with the expected message. Run from this directory; the checker and the replay executable are
-# built by the `lake run asm_extern_imagecheck` and `lake run asm_extern_replay` steps below.
+# Fixtures for the image check, binding and the SHSTK note. `lake run asm_extern_imagecheck` checks
+# `app` and the shared library `Routines:shared`; the other cases relink `app` from the checked
+# link's response file with one change, or change a copy of the checked image, or are C components
+# linked against the shared library, and run the checker `asm_extern_imagecheck` on a request naming
+# them. Each must be accepted, or rejected with the expected message. Run from this directory; the
+# checker and the replay executable are built by the `lake run asm_extern_imagecheck` and
+# `lake run asm_extern_replay` steps below.
 set -euo pipefail
 cd "$(dirname "$0")"
 work=$(mktemp -d)
@@ -98,14 +98,14 @@ sym=asm_extern_Routines_inc
 cflags="-O2 -fcf-protection=none"
 
 # The checked request, unchanged, and the default image: not SHSTK-marked, since the caller
-# objects are not (§9.5).
+# objects are not.
 cp "$app/request.json" "$work/checked.json"
 python3 -I -c "import json,sys; r=json.load(open(sys.argv[1])); r['report']=sys.argv[2]; \
 json.dump(r, open(sys.argv[1], 'w'))" "$work/checked.json" "$work/checked.report"
 accept checked "SHSTK-marked: no"
 grep -q '"status": "image-checked"' "$app/image.json" || { echo "FAIL: app's record"; fail=1; }
 
-# §9.3, constructed images: copies of the checked image with one change, checked with the map
+# Constructed images: copies of the checked image with one change, checked with the map
 # and linker output of the checked link.
 python3 -I elfpatch.py flip "$app/elf/app" "$work/flip" "$sym"
 request flip "$work/flip"
@@ -163,7 +163,7 @@ python3 -I elfpatch.py sym-dup "$app/elf/app" "$work/sym-dup" "$sym"
 request sym-dup "$work/sym-dup"
 reject sym-dup "\`.symtab\` of \`sym-dup\` has 2 definitions of \`$sym\`, not one"
 
-# §9.3 inputs: the records the check reads must be the ones of the checked link.
+# Inputs: the records the check reads must be the ones of the checked link.
 # `edit_request NAME PYTHON-STATEMENT`: the checked request of `app`, changed by the statement (on
 # `r`, the request; `work` is the work directory).
 edit_request() {
@@ -182,7 +182,7 @@ cp -r "$app/scan" "$work/scan"
 printf ' ' >> "$work/scan/modules/Routines.Inc.json"
 edit_request scan-record "r['scan'] = work + '/scan'"
 reject scan-record "the reader's records of \`Routines.Inc\` do not have the digest its inventory lists"
-# The aggregate's binding (§9.3): the reader record, library inventory, member record and evidence
+# The aggregate's binding: the reader record, library inventory, member record and evidence
 # it was checked against. `edit_json FILE PYTHON-STATEMENT` changes FILE in place (on `r`); `sha
 # FILE` is its digest.
 edit_json() {
@@ -288,7 +288,7 @@ grep -v "definition of $sym\$" "$app/link.out" > "$work/nodef.out"
 request nodef "$app/elf/app" "linkerOutput=\"$work/nodef.out\""
 reject nodef "the linker's symbol trace has 0 definitions of \`$sym\`, not one"
 
-# §9.3, relinked images.
+# Relinked images.
 relink relr "" -Wl,-z,pack-relative-relocs
 reject relr "DT_RELR"
 relink stripped "" -Wl,-s
@@ -297,7 +297,7 @@ relink nopie "" -no-pie
 accept nopie "ET_EXEC"
 "$work/nopie/app" > /dev/null
 
-# §9.3 provenance: another definition, or a reference from an object that is not a checked caller.
+# Provenance: another definition, or a reference from an object that is not a checked caller.
 cc $cflags -c -o "$work/strong.o" consumers/other.c
 cc $cflags -c -DWEAK -o "$work/weak.o" consumers/other.c
 cc $cflags -c -fPIC -o "$work/plt.o" consumers/plt.c
@@ -313,7 +313,7 @@ reject weak "\`$sym\` comes from \`$work/weak.o\` (definition), not from the che
 relink unchecked-caller "\"$work/plt.o\""
 reject unchecked-caller "references \`$sym\`, but it is not a checked caller object"
 
-# §9.3 link inputs, by their symbol tables: a C object with a weak definition of the routine and a
+# Link inputs, by their symbol tables: a C object with a weak definition of the routine and a
 # call to it, linked after the facet object, directly or as an archive member; and a caller object
 # whose C file reaches the routine through a `weakref` alias spelled in two string literals.
 cc $cflags -c -fPIC -o "$work/weakstub.o" consumers/weakstub.c
@@ -342,7 +342,7 @@ grep -v "^$work/App-weakref.o: reference to $sym\$" "$work/weakref/link.out" > "
 edit_request weakref-symtab "r.update(name='weakref', image=work + '/weakref/app', map=work + '/weakref/link.map', linkerOutput=work + '/weakref/notrace.out'); [c.update(object=work + '/App-weakref.o', c=work + '/App-weakref.c') for c in r['callers'] if c['module'] == ['App']]"
 reject weakref-symtab "the caller object $work/App-weakref.o has the symbol \`$sym\` (undefined, weak): a caller may only reference a routine, by a global undefined symbol"
 
-# §9.3 caller prototypes: a C file whose prototype is not the reader's.
+# Caller prototypes: a C file whose prototype is not the reader's.
 sed 's/^uint64_t asm_extern_Routines_inc(uint64_t);/uint32_t asm_extern_Routines_inc(uint32_t);/' \
   .lake/build/ir/Caller/Use.c > "$work/Use.c"
 python3 -I -c "
@@ -355,13 +355,13 @@ json.dump(r, open(sys.argv[4], 'w'))" "$app/request.json" "$work/Use.c" \
   "$work/prototype.report" "$work/prototype.json"
 reject prototype "declares \`uint32_t asm_extern_Routines_inc(uint32_t);\`, but the"
 
-# §9.5: a link forced to SHSTK is accepted and marked; one forced to IBT is rejected.
+# CET: a link forced to SHSTK is accepted and marked; one forced to IBT is rejected.
 relink shstk "" -Wl,-z,shstk
 accept shstk "SHSTK-marked: yes"
 relink ibt "" -Wl,-z,force-ibt
 reject ibt "IBT-marked image"
 
-# §9.4 binding. The shared library's routine is hidden: a consumer executable with its own
+# Binding. The shared library's routine is hidden: a consumer executable with its own
 # definition of the symbol does not interpose on the library's internal call.
 so=$img/shared/asm_extern_image_fixture/Routines
 cc $cflags -o "$work/consumer" consumers/consumer.c -L "$so/elf" -lasm__extern__image__fixture_Routines \
@@ -380,7 +380,7 @@ done
 reject plt "references \`$sym\` from another component (a R_X86_64_JUMP_SLOT"
 reject got "references \`$sym\` from another component (a R_X86_64_GLOB_DAT"
 
-# §5.5 replay binding: the replay of `app` is bound to its image record, its inventory and the
+# Replay binding: the replay of `app` is bound to its image record, its inventory and the
 # `.olean` files its reader run read.
 lake run asm_extern_replay --image app > /dev/null
 grep -qF '"status": "replay-checked"' "$app/replay.json" && echo "ok: replay --image app" ||
@@ -485,7 +485,7 @@ then
   else echo "ok: replay-staged"; fi
 else echo "FAIL: replay-staged: a failed replay changed a record"; fail=1; fi
 
-# §5.5, §9.3 target identity: the shared library `Routines:shared` and the executable
+# Target identity: the shared library `Routines:shared` and the executable
 # `Routines_shared` have separate records, each naming its target, and a replay refuses the
 # record of another target.
 shared=$img/shared/asm_extern_image_fixture/Routines
@@ -510,7 +510,7 @@ replay_rejects replay-other-target "it is the record of another target" \
   lake run asm_extern_replay --image Routines:shared
 restore
 
-# §9.3 image directory: executables named `image.json` and `replay.json` (their `exeName`). The
+# Image directory: executables named `image.json` and `replay.json` (their `exeName`). The
 # image is in `elf/`, so neither the image record nor the replay record overwrites it.
 lake build recname replayname > /dev/null
 lake run asm_extern_imagecheck recname replayname > /dev/null
@@ -529,18 +529,18 @@ for target, file in (("recname", "image.json"), ("replayname", "replay.json")):
 PY
 then echo "ok: exeName image.json, replay.json"; else echo "FAIL: exeName image.json, replay.json"; fail=1; fi
 
-# §9.3 link inputs of a shared library: `moreLinkLibs` is rejected, as for an executable.
+# Link inputs of a shared library: `moreLinkLibs` is rejected, as for an executable.
 replay_rejects linked-shared "\`Linked:shared\` links \`moreLinkLibs\` or extern libraries, which are not supported" \
   lake run asm_extern_imagecheck Linked:shared
 
-# §5.5: the replay requires the image check's toolchain.
+# The replay requires the image check's toolchain.
 save "$app/image.json"
 edit_json "$app/image.json" "r['toolchain']['githash'] = '0' * 40"
 replay_rejects replay-toolchain "it was checked with another toolchain" \
   lake run asm_extern_replay --image app
 restore
 
-# §9.3 link inputs: an aggregate left in `.lake` by an earlier build, linked through
+# Link inputs: an aggregate left in `.lake` by an earlier build, linked through
 # `moreLinkObjs` instead of built by the current facet job, is rejected; so is a configuration
 # option of a library that shares its name with a library of another package.
 replay_rejects leftover "is not a native object of a module linked into \`staleapp\`" \
@@ -552,8 +552,8 @@ lake -R build staleapp > /dev/null
 replay_rejects samelib "\`-DSAMELIB_OPTION=1\` is not allowed" \
   lake run asm_extern_imagecheck samelibapp
 
-# §13 fixture 4e: with the override check disabled, a prototype whose compiled code differs from
-# its definition builds, and the difftest reports the mismatch (§12, check 6).
+# Fixture 4e: with the override check disabled, a prototype whose compiled code differs from
+# its definition builds, and the difftest reports the mismatch.
 lake build difftest > /dev/null
 if out=$(.lake/build/bin/difftest); then
   echo "FAIL: 4e: the difftest found no mismatch"; fail=1
@@ -564,8 +564,9 @@ else
   echo "FAIL: 4e:"; echo "$out"; fail=1
 fi
 
-# §13 incompatible→clean: a caller object built under an untraced option (left in `.lake` by an
-# earlier build, which §1.1 includes) is detected; removing it and building again checks.
+# Incompatible→clean: a caller object built under an untraced option (left in `.lake` by an
+# earlier build, which the threat model includes) is detected; removing it and building again
+# checks.
 touch "$work/incompatible"
 rm -f "$use"
 lake build -R -K weak=1 +Caller.Use:o > /dev/null

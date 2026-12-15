@@ -10,7 +10,7 @@ import Kraken.X64.Sep
 import Kraken.X64.Parser
 public import AsmExtern
 
-/-! # Indexed loads from read-only data (`docs/floats.md` §6.2)
+/-! # Indexed loads from read-only data
 
 Lookup tables in the routine's constants, read at `disp(%base,%index,scale)` with the base from
 `lea T(%rip), %reg`: `pick` selects one of four `Float32` values by the low two bits of its

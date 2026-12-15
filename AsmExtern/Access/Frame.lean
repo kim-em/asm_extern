@@ -16,7 +16,7 @@ open Kraken.X64
 /-!
 # Locality of admitted float routines
 
-`docs/objects.md` §4. The first-return theorem (`Profile.firstReturn`) is stated for an entry
+The first-return theorem (`Profile.firstReturn`) is stated for an entry
 memory that satisfies the call's precondition. With an object argument, that precondition names
 only the bytes the routine may read (the object's footprint), while the real memory also holds
 the rest of the object (its header, whose reference count other threads may change) and the rest

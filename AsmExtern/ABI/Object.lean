@@ -13,7 +13,7 @@ import all Kraken.X64.Semantics
 import all Kraken.X64.BitVec
 
 /-!
-# Borrowed Lean objects (`docs/objects.md`)
+# Borrowed Lean objects
 
 An `@&` argument of a type that Lean passes as an object (`ByteArray`, `FloatArray`, `String`, `Array UInt64`, …)
 is a pointer `p : lean_object*`, in the next INTEGER register (or stack word). The callee may only
@@ -29,9 +29,10 @@ read the object, so the model is a read-only permission, not owned memory:
   around the address space.
 * `leanFloatArray p xs m`: a `FloatArray` with elements `xs` at `p` (`lean_sarray_object` with
   eight-byte elements): `m_size` at `p + 8` is `xs.length`, and at `p + 24` are words `ws`, eight
-  little-endian bytes each, with `ws.map Float.ofBits = xs`. As for a `Float` argument
-  (`docs/floats.md` §3.1), any binary64 encoding of an element may be stored, in particular a NaN
-  with any sign and payload, so a routine must give the same result for all of them.
+  little-endian bytes each, with `ws.map Float.ofBits = xs`. As for a `Float` argument (manual,
+  "Float results and the canonical NaN"), any binary64 encoding of an element may be stored, in
+  particular a NaN with any sign and payload, so a routine must give the same result for all of
+  them.
 * `leanString p s m`: a `String` with value `s` at `p` (`lean_string_object`): `m_size` at `p + 8`
   is the number of bytes plus one (the terminating NUL), `m_length` at `p + 24` is `s.length`,
   the number of characters, and the UTF-8 bytes `s.toByteArray` are at `p + 32`. The NUL itself
@@ -83,7 +84,7 @@ def wordBytes (ws : List UInt64) : List UInt8 :=
 
 /-- The memory holds a Lean `FloatArray` at `p` whose elements are `xs` (`lean_sarray_object` with
 element size 8): `m_size = xs.length` at `p + 8` and, at `p + 24`, one binary64 encoding of each
-element (`docs/floats.md` §3.1, as for a `Float` argument): words `ws` with
+element (as for a `Float` argument): words `ws` with
 `Float.ofBits ws[i] = xs[i]`. A NaN element may be stored with any sign and payload. -/
 def leanFloatArray (p : BitVec 64) (xs : List Float) (m : Mem 64) : Prop :=
   ObjAddr p (24 + 8 * xs.length) ∧ Readable (Int.toBytes 8 xs.length) (p + 8) m ∧
@@ -124,7 +125,7 @@ instance instSysVBoxedUInt32 : SysVBoxed UInt32 := ⟨fun w x _ => boxedScalar w
 instance instSysVBoxedUInt64 : SysVBoxed UInt64 := ⟨fun w x m => boxedWord w x m⟩
 
 /-- A `Float` element is a pointer to a box holding one of its binary64 encodings: as for a
-`Float` argument (`docs/floats.md` §3.1), a NaN may be stored with any sign and payload. -/
+`Float` argument, a NaN may be stored with any sign and payload. -/
 instance instSysVBoxedFloat : SysVBoxed Float :=
   ⟨fun w x m => ∃ v : UInt64, Float.ofBits v = x ∧ boxedWord w v m⟩
 

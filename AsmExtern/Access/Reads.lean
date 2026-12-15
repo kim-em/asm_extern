@@ -13,7 +13,7 @@ import all Kraken.Mem
 /-!
 # The float access rule: reads of the constants
 
-`docs/floats.md` §6.3. `SafeR ok P e` is `Profile.Safe P e` with reads allowed in spans that
+`SafeR ok P e` is `Profile.Safe P e` with reads allowed in spans that
 satisfy `ok`; writes and `nonmem_*` effects are still forbidden. In the profile, `ok` is
 `InConsts base n`: every address of the span is one of the `n` constant bytes at `base` (addresses
 modulo 2^64, so a span that `require_access` splits at 2^64 is covered piece by piece).
@@ -27,7 +27,7 @@ lemma (`load_inMem`) takes the step's `Effects.All` premise, which rules out `no
 every byte it reads is a key of data memory (`InMem`). `ReadOK` is the combined rule: a constant
 byte, or, in a program with an indexed load, a byte of the entry memory. With the empty frame
 (`R = emp` in `Implements`), the entry memory is exactly the call's footprint, so the indexed
-reads are inside it (`docs/floats.md` §6.3).
+reads are inside it.
 -/
 
 open Kraken (Labels label!)
@@ -122,7 +122,7 @@ def InMem (m : Mem 64) (sp : Std.Rco Kraken.AddressBound) : Prop :=
 def InConsts (base : BitVec 64) (n : Nat) (sp : Std.Rco Kraken.AddressBound) : Prop :=
   ∀ a : Nat, sp.lower.val ≤ a → a < sp.upper.val → ∃ i < n, (base.toNat + i) % 2 ^ 64 = a
 
-/-- The reads the profile allows (`docs/floats.md` §6.3): a constant byte, or, when `G` holds (the
+/-- The reads the profile allows: a constant byte, or, when `G` holds (the
 program reads through an indexed address), a byte of the memory `m`. -/
 def ReadOK (base : BitVec 64) (n : Nat) (G : Prop) (m : Mem 64)
     (sp : Std.Rco Kraken.AddressBound) : Prop :=

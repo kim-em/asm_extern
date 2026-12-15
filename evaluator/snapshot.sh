@@ -17,9 +17,6 @@
 set -euo pipefail
 
 EXCLUDE=(
-  PLAN.md
-  STATUS.md
-  docs
   evaluator
   # The manual chapter of example 3, with its solutions and transcripts.
   manual/Manual/Agent.lean

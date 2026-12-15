@@ -8,7 +8,7 @@ open Lake DSL
 
 /-! # `asm_extern_floatreal`: the float bridge over the reals
 
-The statements of `docs/floats.md` §13 over `ℝ`: Lean's `Float32` and `Float` operations, and
+The statements of `AsmExtern.FloatBridge` over `ℝ`: Lean's `Float32` and `Float` operations, and
 hardwarefloat's `X86Float.F32` and `X86Float.F64` operations, as the rounding to nearest
 (`Real.toNearestFloat32`, `Real.toNearestFloat`) of the exact real result. It needs both the
 bridge `AsmExtern.FloatBridge` with hardwarefloat (`..`), and `MathlibFloat` with Mathlib

@@ -144,7 +144,7 @@ meta register_option asm_extern.testing.dropCertificate : Bool := {
 
 meta register_option asm_extern.testing.skipLoweringCheck : Bool := {
   defValue := false
-  descr := "(testing) skip the early lowering check (`docs/soundness.md` §10, part 1)"
+  descr := "(testing) skip the early lowering check (`checkLowering`)"
 }
 
 meta register_option asm_extern.testing.manifestFault : String := {
@@ -156,20 +156,19 @@ meta register_option asm_extern.testing.manifestFault : String := {
 
 meta register_option asm_extern.testing.skipPrototypeOverrideCheck : Bool := {
   defValue := false
-  descr := "(testing) skip the check for compiler overrides on the declaration and its prototype \
-    (`docs/soundness.md` §12, check 6)"
+  descr := "(testing) skip the check for compiler overrides on the declaration and its prototype"
 }
 
 meta register_option asm_extern.testing.assume32Bit : Bool := {
   defValue := false
   descr := "(testing) treat the elaborating platform as 32-bit, so that a `USize` signature is \
-    refused (`docs/soundness.md` §2.4). It can only make the attribute stricter"
+    refused. It can only make the attribute stricter"
 }
 
 meta register_option asm_extern.testing.dropPremise : Bool := {
   defValue := false
   descr := "(testing) state the certificate of a `USize` or `ISize` signature without its premise \
-    `System.Platform.numBits = 64`, which the reader must reject (`docs/soundness.md` §2.4)"
+    `System.Platform.numBits = 64`, which the reader must reject"
 }
 
 meta register_option asm_extern.testing.recordPrototype : String := {
@@ -185,7 +184,7 @@ meta def platformBits : MetaM Nat := do
   if asm_extern.testing.assume32Bit.get (← getOptions) then return 32
   return System.Platform.numBits
 
-/-- `USize` and `ISize` are accepted only on a 64-bit platform (`docs/soundness.md` §2.4): their
+/-- `USize` and `ISize` are accepted only on a 64-bit platform: their
 canonical encoding is the extension to 64 bits, which covers every register value only when
 `System.Platform.numBits = 64` (`usize_toUInt64_surj`). -/
 meta def checkUSizePlatform (decl : Name) (sig : Manifest.Signature) : MetaM Unit := do
@@ -227,8 +226,7 @@ meta def stackArgCount (spec : Name) (e : Expr) : MetaM Nat := do
 /-- The C symbol for the assembly implementation of `decl`. -/
 meta def symbolFor (decl : Name) : String := decl.mangle "asm_extern_"
 
-/-- The prototype of `decl`: its value, which must be a constant after eta-reduction (§12,
-check 5). -/
+/-- The prototype of `decl`: its value, which must be a constant after eta-reduction. -/
 meta def prototypeOf (decl : Name) (value : Expr) : MetaM Name := do
   match value.eta with
   | .const p [] =>
@@ -239,7 +237,7 @@ meta def prototypeOf (decl : Name) (value : Expr) : MetaM Name := do
     throwError "asm_extern: `{decl}` must be defined as its executable prototype, \
       `def {decl.getString!} := P` for a constant `P`, but its value is{indentExpr value}"
 
-/-- A compiler override of `n` visible in `env` (§12, check 6): the attribute or lemma, and what
+/-- A compiler override of `n` visible in `env`: the attribute or lemma, and what
 compiled calls to `n` run instead. -/
 meta def overrideOf (env : Environment) (n : Name) : Option (MessageData × MessageData) :=
   if let some q := Compiler.getImplementedBy? env n then
@@ -253,7 +251,7 @@ meta def overrideOf (env : Environment) (n : Name) : Option (MessageData × Mess
     some (m!"`@[export {x}]`", m!"whatever defines the C symbol `{x}`")
   else none
 
-/-- Part 1 of the signature checks (`docs/soundness.md` §10): lower `decl`, with the extern
+/-- The lowering check: lower `decl`, with the extern
 registration it is about to get, as the compiler will, and compare its parameters with the
 expected pure types and borrow flags. -/
 meta def checkLowering (decl : Name) (sym : String) (sig : Manifest.Signature)
@@ -353,7 +351,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     unless getOriginalConstKind? env spec matches some .thm do
       throwError "asm_extern: `{spec}` is an axiom"
   auditAxioms spec
-  -- Check 5: the prototype and the type.
+  -- The prototype and the type.
   let proto ← prototypeOf decl info.value
   let cls ← Classify.classify info.type
   let (sig, names) := (cls.sig, cls.names)
@@ -389,7 +387,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     throwError "asm_extern: `{spec}` is about{indentExpr f}\n\
       which is not definitionally equal to `{decl}`"
   let opts ← getOptions
-  -- Check 6 (hygiene): no compiler override on `foo` or `P`.
+  -- Hygiene: no compiler override on `foo` or `P`.
   unless asm_extern.testing.skipPrototypeOverrideCheck.get opts do
     for (n, what) in [(proto, m!"the prototype `{proto}`"), (decl, m!"`{decl}`")] do
       if let some (attr, runs) := overrideOf env n then

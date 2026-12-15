@@ -6,7 +6,7 @@ Authors: Kim Morrison
 import Lake
 open Lake DSL System
 
-/-! Build fixtures for the image check (`docs/soundness.md` §9.3–9.5, §13): a library with a
+/-! Build fixtures for the image check: a library with a
 routine, built into an executable and into a shared library (the provider of the binding
 fixtures), a library of callers, and fixture 4e. `run.sh` drives them. -/
 

@@ -8,10 +8,10 @@ module
 public import AsmExternTests.Inc
 import all AsmExternTests.Inc
 
-/-! # Fixture 4e (`docs/soundness.md` §13): a prototype with a compiler override
+/-! # Fixture 4e: a prototype with a compiler override
 
 The prototype `incImpl` is defined as `x + 1`, which the routine implements, but compiled calls to
-it run `incOther`, which computes `x + 2`. The attribute's override check (§12, check 6) would
+it run `incOther`, which computes `x + 2`. The attribute's override check would
 reject it; it is disabled here, and `Difftest.lean`, which calls the routine and the compiled
 prototype, must report the mismatch. -/
 

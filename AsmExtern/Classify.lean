@@ -14,7 +14,7 @@ public import Lean.Compiler.LCNF.ToImpureType
 public import AsmExtern.Manifest
 
 /-!
-# Classifying a declaration's type (`docs/soundness.md` §10)
+# Classifying a declaration's type
 
 `classify ty` walks the type of an `@[asm_extern]` declaration and decides, for each parameter
 and for the result, how Lean's C backend passes it:
@@ -31,8 +31,8 @@ and for the result, how Lean's C backend passes it:
   structure `S α` with one relevant field of a scalar type, say);
 * a borrowed (`@&`) argument of an object type of `Manifest.objectTypes` (`ByteArray`,
   `FloatArray`, `String`, and `Array T` for `T` one of `UInt8`, `UInt32`, `UInt64` and `Float`),
-  passed as a `lean_object*` (`docs/objects.md`). An owned one is refused, and so is an object
-  result: both need the runtime (`lean_dec`, an allocator).
+  passed as a `lean_object*` (manual, "Object layouts"). An owned one is refused, and so is an
+  object result: both need the runtime (`lean_dec`, an allocator).
 
 It builds the canonical type and instance of each (`Manifest.Canon`): the scalar's constant and
 instance; `SysVScalar.enum E w E.ctorIdx`; `SysVScalar.ofField proj` with the field's canonical
@@ -44,7 +44,7 @@ Everything else is refused, with the reason: `Unit` and other one-constructor ty
 `lean_object*` carrying no information), monadic types, functions (closures), `Thunk` and `Task`,
 type arguments other than `(α : Type)` (`Type 1`, `Type → Type`, a universe variable), and any type Lean passes as an object (`Nat`, `Option`, a structure with two
 relevant fields, …). The classification is not trusted: the reader compares the compiler's final
-signature with it (§10, part 2).
+signature with it (`asm_extern_read`).
 -/
 
 open Lean Meta
@@ -203,8 +203,7 @@ partial def classifyValue (ty : Expr) (what : MessageData) : MetaM (Param × Exp
   let inst := mkAppN (mkConst ``SysVScalar.ofField) #[ty', fcanon, finst, proj]
   return ({ ty := fp.ty, borrow := false, kind := .struct, type := n }, ty', inst)
 
-/-- Classify the type of a declaration: every binder, then the result (`docs/soundness.md`
-§10). -/
+/-- Classify the type of a declaration: every binder, then the result. -/
 partial def classify (ty : Expr) : MetaM Classified := do
   let rec go (ty : Expr) (xs : Array Expr) (ps : Array (Param × Expr × Expr))
       (names : Array Name) : MetaM Classified := do

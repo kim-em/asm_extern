@@ -7,7 +7,8 @@ Authors: Kim Morrison
 /-! # Correspondence: an inline extern pattern with unbalanced parentheses
 
 Lean pastes an inline pattern into the caller's C, replacing each `#N` by an argument. The reader
-requires a pattern outside the toolchain to stay a single C expression (`docs/soundness.md` §8.3). -/
+requires a pattern outside the toolchain to stay a single C expression
+(manual, "Extern and export names"). -/
 
 namespace Cases.InlineParen
 

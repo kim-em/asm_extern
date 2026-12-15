@@ -9,7 +9,7 @@ public import Init.Data.ByteArray
 public import Init.Data.Array.Basic
 
 /-!
-# A reader for linked ELF64 images (`docs/soundness.md` §9.3)
+# A reader for linked ELF64 images
 
 The image check reads the final executable or shared library from its raw bytes, without LLVM or
 binutils: the ELF header, the program headers, the section headers, the static (`.symtab`) and

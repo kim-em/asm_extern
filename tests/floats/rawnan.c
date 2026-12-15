@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 
-The raw-NaN harness of `docs/floats.md` §9. It calls the `Float32` fixtures of
+The raw-NaN harness. It calls the `Float32` fixtures of
 `tests/AsmExternTests/Float.lean`, the `Float` one of `Float64.lean`, and `fadd` and `fmul64` of
 `FloatCanon.lean`, through their C
 symbols, linked from the modules' object-checked aggregates, with argument bit patterns that Lean's

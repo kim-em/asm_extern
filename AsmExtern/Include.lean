@@ -15,7 +15,7 @@ public meta import AsmExtern.Manifest
 
 Like Kraken's `include_x64`, but resolves the path relative to the Lean source file (rather than
 the working directory), so it also works when the package is built as a dependency, and it reads
-assembler directives through an explicit table (`docs/soundness.md` §11) instead of dropping every
+assembler directives through an explicit table instead of dropping every
 line that starts with `.`:
 - **dropped, before the entry label only** (the entry label is the first label of the file):
   `.text` (without a subsection), `.globl S`/`.global S` and `.type S,@function` for the entry

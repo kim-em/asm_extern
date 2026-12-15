@@ -8,7 +8,7 @@ module
 public import Lean.Data.Json
 
 /-!
-# The ELF checks of the object check (`docs/soundness.md` §9.2, conditions 1–4)
+# The ELF checks of the object check
 
 `checkElf` reads the output of
 `llvm-readobj --elf-output-style=JSON --file-headers --sections --section-data --symbols` (LLVM 15)
@@ -20,7 +20,7 @@ for the object of routine `S`, and checks:
    `SHF_ALLOC | SHF_EXECINSTR`, alignment 16); empty `.text` (`SHT_PROGBITS`, `AX`), `.data`
    (`SHT_PROGBITS`, `WA`) and `.bss` (`SHT_NOBITS`, `WA`), which `as` always creates;
    `.note.GNU-stack` (empty, no flags); `.note.gnu.property` (`SHT_NOTE`, `SHF_ALLOC`, alignment 8),
-   whose 32 bytes are exactly the SHSTK property note of §9.5 (`shstkNoteBytes`); `.symtab` (`SHT_SYMTAB`, no flags, linked to `.strtab`, two
+   whose 32 bytes are exactly the SHSTK property note (`shstkNoteBytes`); `.symtab` (`SHT_SYMTAB`, no flags, linked to `.strtab`, two
    24-byte entries, one local); `.strtab` and `.shstrtab` (`SHT_STRTAB`, no flags), with
    `.shstrtab` the header's section-name table. The header's section count matches, and there are
    no program headers. In particular there is no relocation section, no `.eh_frame`, and no
@@ -185,7 +185,7 @@ def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := d
   role (← get ".data") 1 3 0 0 0
   role (← get ".bss") 8 3 0 0 0
   role (← get ".note.GNU-stack") 1 0 0 0 0
-  -- The SHSTK note (§9.5): `SHT_NOTE = 7`, `SHF_ALLOC = 2`.
+  -- The SHSTK note: `SHT_NOTE = 7`, `SHF_ALLOC = 2`.
   let note ← get ".note.gnu.property"
   role note 7 2 0 0 0
   need (note.align == 8 && note.size == shstkNoteBytes.size && note.data == shstkNoteBytes.data)
@@ -231,7 +231,7 @@ def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := d
 /-- The checks on the `ld -r` aggregate of a module's routine objects, `members` (each routine's
 symbol and the bytes of its `.text.S`, from its evidence): ELF64 x86-64 `ET_REL`; the sections
 are the null section, empty `.text`, `.data`, `.bss` and `.note.GNU-stack`, the SHSTK property
-note `.note.gnu.property` (§9.5), `.symtab`, `.strtab`, `.shstrtab`, and one `.text.S` per routine (`SHT_PROGBITS`, `AX`, alignment 16) whose contents are
+note `.note.gnu.property`, `.symtab`, `.strtab`, `.shstrtab`, and one `.text.S` per routine (`SHT_PROGBITS`, `AX`, alignment 16) whose contents are
 exactly the routine's checked bytes, and nothing else (in particular no relocation section); the
 symbols are the null symbol, local section symbols, and for each routine `S`: `STB_GLOBAL`,
 `STT_FUNC`, `STV_HIDDEN`, at offset 0 of `.text.S`, covering it. -/
@@ -272,7 +272,7 @@ def checkAggregate (path : String) (readobj : Json) (members : Array (String × 
   role (← get ".note.GNU-stack") 1 0
   for n in [".text", ".data", ".bss", ".note.GNU-stack"] do
     need ((← get n).size == 0) s!"section `{n}` of the aggregate must be empty"
-  -- The SHSTK note (§9.5), which `ld -r` keeps when every member has it.
+  -- The SHSTK note, which `ld -r` keeps when every member has it.
   let note ← get ".note.gnu.property"
   need (note.type == 7 && note.flags == 2 && note.link == 0 && note.info == 0 &&
       note.align == 8 && note.data == shstkNoteBytes.data)

@@ -82,7 +82,7 @@ ld -r -o "$work/agg_extra.o" "$work/double.o" "$work/extra.o"
 expect_agg_fail "extra section" 'unexpected section `.text.extra`' \
   "$work/agg_extra.o" "$work/double.evidence.json"
 
-# The SHSTK property note (docs/soundness.md §9.5). `ld -r` keeps it only if every member has it:
+# The SHSTK property note. `ld -r` keeps it only if every member has it:
 # an aggregate with an unmarked member loses it, and is rejected.
 printf '.section .note.GNU-stack,"",@progbits\n' > "$work/unmarked.s"
 as --64 -mx86-used-note=no --fatal-warnings -o "$work/unmarked.o" "$work/unmarked.s"

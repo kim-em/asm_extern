@@ -3,7 +3,7 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
 # The runtime-to-model fixture for borrowed `ByteArray`s, `FloatArray`s, `String`s and arrays of
-# scalars (`docs/objects.md` §7), after `lake build`: `objects.c`, compiled against the
+# scalars, after `lake build`: `objects.c`, compiled against the
 # toolchain's `lean.h` (with the system C compiler: it needs the C library's headers, which the
 # toolchain's does not ship), linked by the toolchain's `leanc` with the object-checked aggregates
 # of `FNV1a`, `AsmExternTests.Objects` and `AsmExternTests.Arrays` and with Lean's runtime,

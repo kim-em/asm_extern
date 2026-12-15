@@ -8,7 +8,7 @@ module
 public import AsmExtern.ObjCheck.Canon
 
 /-!
-# Reading `llvm-objdump` output (`docs/soundness.md` §9.2, `parse`)
+# Reading `llvm-objdump` output
 
 `parseListing` reads the output of `llvm-objdump -d -z --no-print-imm-hex -j .text.S` (LLVM 15)
 into offsets, raw bytes and instruction text. `parseInsn` reads one instruction's AT&T text, in

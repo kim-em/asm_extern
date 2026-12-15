@@ -16,7 +16,7 @@ import Lean.Compiler.LCNF.PhaseExt
 import Lean.Util.Path
 
 /-!
-# `asm_extern_read`: the certificate reader (`docs/soundness.md` §8.2–8.3)
+# `asm_extern_read`: the certificate reader
 
 ```
 asm_extern_read <request.json> <out-dir>
@@ -58,8 +58,8 @@ for a `module`). The request carries no digests. The reader:
    - requires `X` to be a definition whose value is, up to eta, the manifest's `prototype`, with
      exactly one extern entry, `standard all S`, and the manifest's borrow bits to be those of
      `X`'s binders (`@&`);
-   - compares the compiler's final signature (`getImpureSignature?`) with the manifest's (§10,
-     part 2), and derives the C prototype from it and the symbol, which must equal the manifest's;
+   - compares the compiler's final signature (`getImpureSignature?`) with the manifest's, and
+     derives the C prototype from it and the symbol, which must equal the manifest's;
 4. requires symbols to be unique across the library;
 5. writes, per module, the routine records for the facet: the **expected-object record** (the
    symbol, the entry and the **certified literal**, decoded with `unreifyProgram` from the
@@ -195,9 +195,9 @@ def isCIdent (s : String) : Bool :=
 def containsPrefix (s : String) : Bool := (s.splitOn prefix_).length > 1
 
 /-- The substrings that an inline extern pattern outside the toolchain may not contain
-(`docs/soundness.md` §8.3). Lean pastes the pattern into the caller's C with each `#N` replaced
-by an argument, so a pattern could otherwise reach the preprocessor (digraphs, trigraphs, line
-splices, `_Pragma`), inline assembly, or the reserved names. (`asm` also covers `__asm`,
+(manual, "Extern and export names"). Lean pastes the pattern into the caller's C with each `#N`
+replaced by an argument, so a pattern could otherwise reach the preprocessor (digraphs, trigraphs,
+line splices, `_Pragma`), inline assembly, or the reserved names. (`asm` also covers `__asm`,
 `__asm__` and the reserved prefix in any spelling that the preprocessor cannot assemble.) The
 rest keep the pattern a single C expression: no braces or `;` (which could close the caller's
 function and open file-scope C), no string or character literals (which could spell the
@@ -392,7 +392,7 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
       (bs.toList.map fun b => if b then "borrowed" else "owned")
     fail s!"the manifest of `{x}` records the parameters as ({how (m.signature.params.map (·.borrow))}), \
       but the binders of `{x}` declare ({how declared})"
-  -- The final signature (§10, part 2).
+  -- The final signature.
   let some fs ← impureSignature env x
     | fail s!"`{x}` has no final signature (it was not compiled)"
   let impure (p : Manifest.Param) : Expr := mkConst p.impureName

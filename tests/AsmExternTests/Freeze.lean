@@ -13,7 +13,7 @@ meta import AsmExternTests.FreezeHelper
 /-! # Unit tests of the freeze
 
 `#asm_extern_freeze p` evaluates `p`, reifies the value and has the kernel check
-`p._asm_frozen : p = <literal>`. These are the cases of `docs/soundness.md`, §5.6. -/
+`p._asm_frozen : p = <literal>`. -/
 
 open Kraken.X64 AsmExtern
 

@@ -8,7 +8,7 @@ module
 import Kraken.X64.Parser
 public import AsmExtern
 
-/-! # `USize` arguments and results (`docs/soundness.md` §2.4, §10)
+/-! # `USize` arguments and results
 
 `USize` is encoded through its zero extension to 64 bits (`instSysVScalarUSize`), so the
 encoding's width is the literal `64` whatever `System.Platform.numBits` is, and a proof about a
@@ -17,7 +17,7 @@ are ones whose meaning does not depend on the width: an exclusive or (`USize` ar
 result), the zero extension itself (arguments only) and a constant (result only). Addition and
 multiplication wrap at the platform width, and their specs are under
 `System.Platform.numBits = 64`. `Main` calls them with bit 63 set in the arguments
-and in the result (§13), on the image-checked executable in CI. -/
+and in the result, on the image-checked executable in CI. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExtern
 
@@ -72,7 +72,7 @@ theorem usizeZero.spec : Implements usizeZero.prog "usize_zero" usizeZero.protot
 /-! Width-dependent arithmetic, under the premise `System.Platform.numBits = 64`. Without it, the
 spec would have to hold at 32 bits too, where `USize` addition wraps at `2^32` and `addq` does
 not. The certificate of every `USize` routine has the premise, and the configuration check
-discharges it for the image (§2.4, §3.4). -/
+discharges it for the image. -/
 
 def usizeAdd.prototype (x y : USize) : USize := x + y
 

@@ -13,7 +13,7 @@ import Kraken.Tactics
 # FNV-1a over a borrowed `ByteArray`
 
 `ByteArray.fnv1a` below is compiled to a nine-instruction loop that reads the bytes of its
-argument, a Lean `ByteArray` passed as a borrowed `lean_object*` (`docs/objects.md`). The file has
+argument, a Lean `ByteArray` passed as a borrowed `lean_object*`. The file has
 four parts:
 
 1. `fnv1a.prototype`, the 64-bit FNV-1a hash, in plain Lean;

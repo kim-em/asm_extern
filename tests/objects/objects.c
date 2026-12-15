@@ -6,7 +6,7 @@ Authors: Kim Morrison
 
 /*
 The runtime-to-model fixture for borrowed `ByteArray`s, `FloatArray`s, `String`s and arrays of
-scalars (`docs/objects.md` §7), linked by `run.sh` with the object-checked aggregates of `FNV1a`,
+scalars, linked by `run.sh` with the object-checked aggregates of `FNV1a`,
 `AsmExternTests.Objects` and `AsmExternTests.Arrays` and with Lean's runtime.
 
 1. For objects allocated by the runtime (`lean_alloc_sarray`) with sizes on both sides of
@@ -113,7 +113,7 @@ static uint64_t float_word(uint64_t x, size_t i) {
 }
 
 /* `xorBits.prototype`: Lean's `Float.toBits` is the canonical NaN `0x7ff8000000000000` for every
-   NaN encoding (`docs/floats.md` §3). */
+   NaN encoding. */
 static uint64_t xor_ref(const uint64_t *bits, size_t n) {
   uint64_t h = 0;
   for (size_t i = 0; i < n; i++)

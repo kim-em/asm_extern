@@ -17,7 +17,7 @@ evaluates the program once, reifies the value, has the kernel check `prog = reif
 emits code from `unreifyProgram (reifyProgram v)`: from the literal the kernel checked, read back
 syntactically, rather than from the evaluated value.
 
-The grammar (`docs/soundness.md`, §5.2) is:
+The grammar is:
 - every constructor is applied to *all* of its arguments, including the parameters and indices of
   the inductive families (`@Operation.mov W d s`, `@RegOrMem.reg W r`,
   `@Kraken.Directive.label Instr ConstExpr s`), with universe level `0` on `List`, `Option` and

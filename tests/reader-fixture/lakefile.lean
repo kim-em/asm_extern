@@ -6,10 +6,9 @@ Authors: Kim Morrison
 import Lake
 open Lake DSL System
 
-/-! Build fixtures for the reader, the facet and the configuration checks
-(`docs/soundness.md` §13). Each case is its own library, so that its failure is isolated: the
-reader runs once per library. `run.sh` builds each case's `asm_extern.o` facet and checks the
-outcome. No library here is a default target. -/
+/-! Build fixtures for the reader, the facet and the configuration checks. Each case is its own
+library, so that its failure is isolated: the reader runs once per library. `run.sh` builds each
+case's `asm_extern.o` facet and checks the outcome. No library here is a default target. -/
 
 package asm_extern_reader_fixture where
   -- Share the parent package's dependency checkouts, so that Kraken is built only once.
@@ -199,7 +198,7 @@ lean_lib DropInputs where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
-/-! ## The supported configuration (§3.4)
+/-! ## The supported configuration
 
 The facet checks the options of every library of the package, so a library with an unsupported
 option would fail every case. Each such option is therefore set only under

@@ -51,25 +51,25 @@ namespace AsmExtern.Emit
 /-- Recorded in the manifest and the build trace. Bump it whenever the output changes. -/
 def emitterVersion : Nat := 1
 
-/-- The GNU property note that marks the routine's object as shadow-stack compatible
-(`docs/soundness.md` §9.5): one `NT_GNU_PROPERTY_TYPE_0` note, owner `GNU`, with the single
-property `GNU_PROPERTY_X86_FEATURE_1_AND` (`0xc0000002`) = `GNU_PROPERTY_X86_FEATURE_1_SHSTK` (2),
-padded to 8 bytes. A routine returns with one `ret` to the address in its return slot,
-which is what a shadow stack checks (the first-return theorem, `AsmExtern.Access`, and B13).
-IBT is not claimed: the routines have no `endbr64`. The object check requires exactly these 32
-bytes (`AsmExtern.ObjCheck.shstkNoteBytes`). -/
+/-- The GNU property note that marks the routine's object as shadow-stack compatible:
+one `NT_GNU_PROPERTY_TYPE_0` note, owner `GNU`, with the single property
+`GNU_PROPERTY_X86_FEATURE_1_AND` (`0xc0000002`) = `GNU_PROPERTY_X86_FEATURE_1_SHSTK` (2), padded
+to 8 bytes. A routine returns with one `ret` to the address in its return slot,
+which is what a shadow stack checks (the first-return theorem, `AsmExtern.Access`, and B13 of the
+call profile). IBT is not claimed: the routines have no `endbr64`. The object check requires exactly
+these 32 bytes (`AsmExtern.ObjCheck.shstkNoteBytes`). -/
 def shstkNote : String :=
   "\t.section\t.note.gnu.property,\"a\",@note\n\t.p2align\t3\n\
    \t.long\t4\n\t.long\t16\n\t.long\t5\n\t.asciz\t\"GNU\"\n\
    \t.long\t0xc0000002\n\t.long\t4\n\t.long\t2\n\t.p2align\t3\n"
 
 /-- The source of a module's object when it has no routines: only the stack note and the SHSTK
-note (an unmarked input would clear the SHSTK property of a default link, §9.5). The
+note (an unmarked input would clear the SHSTK property of a default link). The
 `asm_extern.o` facet writes the same text. -/
 def emptySource : String :=
   "\t.section\t.note.GNU-stack,\"\",@progbits\n" ++ shstkNote
 
-/-- The flags the object is assembled with (§9.1). -/
+/-- The flags the object is assembled with. -/
 def asFlags : Array String := #["--64", "-mx86-used-note=no", "--fatal-warnings"]
 
 /-! ## Names -/
@@ -105,8 +105,9 @@ def condName : CondCode → String
 
 /-! ## The admitted forms
 
-These mirror the operand rules of §6.1. They decide which instructions the emitter prints, and the
-object check accepts a literal instruction only if the emitter could have printed it. -/
+These mirror the operand rules of the profile (`Profile.intInstr`). They decide which instructions
+the emitter prints, and the object check accepts a literal instruction only if the emitter could
+have printed it. -/
 
 /-- A register operand that may be read: any low register (high-byte registers are rejected). -/
 def rd {w} : Reg w → Except String Unit
@@ -119,7 +120,7 @@ def wr {w} : Reg w → Except String Unit
   | .low _ _ => pure ()
   | _ => throw "`%ah`, `%bh`, `%ch` and `%dh` are not supported"
 
-/-- The immediates of an operation of width `w` (§6.1): any 8-, 16- or 32-bit value, read as
+/-- The immediates of an operation of width `w`: any 8-, 16- or 32-bit value, read as
 signed or unsigned, and a sign-extended 32-bit value at 64 bits.
 
 Measured against GNU `as` 2.41 with `--fatal-warnings` (Q13, pinned in
@@ -256,7 +257,7 @@ def admitOp {w} (o : Operation w) : Except String Unit :=
 
 These mirror `Profile.sseOp` and `Profile.regularOp`, with `t` the program's tail (its
 constants). A memory source is a constant `L(%rip)` or an indexed address
-`disp(%base,%index,scale)` (indexed loads from read-only data, `docs/floats.md` §6.2), printed as
+`disp(%base,%index,scale)` (indexed loads from read-only data), printed as
 written; `leaq L(%rip), %reg` takes the address of a tail label. -/
 
 /-- The `n`-byte constant `L(%rip)`: `Profile.constOk`, with a reason. -/

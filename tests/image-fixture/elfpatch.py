@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
-"""Constructed-ELF fixtures for the image check (docs/soundness.md §9.3, §13): each command
+"""Constructed-ELF fixtures for the image check: each command
 copies a linked image with one change that the check must reject.
 
   elfpatch.py flip     IN OUT SYM      flip one byte of SYM's code
