@@ -858,7 +858,8 @@ theorem readNul_not (f : String → UInt8) : ¬ ImplementsFloat readNul "readNul
 /-! ## Loads with an index, and an SSE load
 
 `asm_vcgen` reads the byte at `24 + i` from the bytes of the array. The bounds goal of the load
-follows from the branch, and is closed; the functional goals are left. -/
+follows from the branch, and is closed. The two paths join at `done`, where the result is an
+`if` on the comparison: one functional goal is left. -/
 
 def byteAt_prototype (a : @& ByteArray) (i : UInt64) : UInt8 :=
   if h : i.toNat < a.size then a[i.toNat] else 0
@@ -878,11 +879,14 @@ theorem byteAt_admits : FloatProfile.admits byteAtProg "byteAt" = true := by dec
 
 theorem byteAt_spec : ImplementsFloat byteAtProg "byteAt" byteAt_prototype := by
   asm_vcgen
-  · have h0 : ¬ i.toNat < a.size := by have := UInt64.toNat_toBitVec i; bv_omega
-    simp [byteAt_prototype, h0]
-  · have h0 : i.toNat < a.size := by have := UInt64.toNat_toBitVec i; bv_omega
-    simp [byteAt_prototype, h0]
+  by_cases h0 : i.toNat < a.size
+  · have h1 : i.toBitVec < BitVec.ofNat 64 a.size := by
+      have := UInt64.toNat_toBitVec i; bv_omega
+    simp [byteAt_prototype, h0, h1]
     rfl
+  · have h1 : ¬ i.toBitVec < BitVec.ofNat 64 a.size := by
+      have := UInt64.toNat_toBitVec i; bv_omega
+    simp [byteAt_prototype, h0, h1]
 
 def sizeXmm_prototype (a : @& ByteArray) : UInt64 := a.size.toUInt64
 

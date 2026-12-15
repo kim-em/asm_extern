@@ -171,7 +171,6 @@ theorem safe_next_status {P : MachineState → Prop} {s : MachineData}
 
 /-! ### Data movement -/
 
-set_option maxHeartbeats 1000000 in
 /-- `mov`, register destination, register or immediate source. This includes the full-width
 64-bit immediate (`movabsq`), which `admits` accepts through its first `mov` clause. -/
 theorem stepOK_mov [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = true)
@@ -217,7 +216,6 @@ theorem stepOK_lea [Labels] {w} (d : Reg w) (a : AddrExpr) (hd : wr d = true) :
   intro s p next jmp P hn _
   simp [Instr.interp, Operation.interp, MachineData.setReg, hn, rsp_set d hd]
 
-set_option maxHeartbeats 1000000 in
 theorem stepOK_add [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = true)
     (ho : src o = true) : StepOK (.regular .W64 w (.add d o)) := by
   intro s p next jmp P hn _
@@ -226,7 +224,6 @@ theorem stepOK_add [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = 
   simp [Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp, MachineData.set,
     MachineData.setReg, hn, rsp_set r hr]
 
-set_option maxHeartbeats 1000000 in
 theorem stepOK_adc [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = true)
     (ho : src o = true) : StepOK (.regular .W64 w (.adc d o)) := by
   intro s p next jmp P hn _
@@ -235,7 +232,6 @@ theorem stepOK_adc [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = 
   simp [Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp, MachineData.set,
     MachineData.setReg, hn, rsp_set r hr]
 
-set_option maxHeartbeats 1000000 in
 theorem stepOK_sub [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = true)
     (ho : src o = true) : StepOK (.regular .W64 w (.sub d o)) := by
   intro s p next jmp P hn _
@@ -244,7 +240,6 @@ theorem stepOK_sub [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = 
   simp [Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp, MachineData.set,
     MachineData.setReg, hn, rsp_set r hr]
 
-set_option maxHeartbeats 1000000 in
 theorem stepOK_sbb [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = true)
     (ho : src o = true) : StepOK (.regular .W64 w (.sbb d o)) := by
   intro s p next jmp P hn _
@@ -253,7 +248,6 @@ theorem stepOK_sbb [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = 
   simp [Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp, MachineData.set,
     MachineData.setReg, hn, rsp_set r hr]
 
-set_option maxHeartbeats 1000000 in
 theorem stepOK_cmp [Labels] {w} (a : RegOrMem w) (o : Operand w) (ha : rmRd a = true)
     (ho : src o = true) : StepOK (.regular .W64 w (.cmp a o)) := by
   intro s p next jmp P hn _
@@ -261,7 +255,6 @@ theorem stepOK_cmp [Labels] {w} (a : RegOrMem w) (o : Operand w) (ha : rmRd a = 
   rcases of_src ho with ⟨r', rfl⟩ | ⟨c, rfl⟩ <;>
   simp [Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp, hn]
 
-set_option maxHeartbeats 1000000 in
 theorem stepOK_test [Labels] {w} (a : RegOrMem w) (o : Operand w) (ha : rmRd a = true)
     (ho : src o = true) : StepOK (.regular .W64 w (.test a o)) := by
   intro s p next jmp P hn _
@@ -361,7 +354,6 @@ theorem stepOK_idiv [Labels] {w} (m : RegOrMem w) (hm : rmRd m = true) :
 
 /-! ### Bitwise -/
 
-set_option maxHeartbeats 1000000 in
 theorem stepOK_and [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = true)
     (ho : src o = true) : StepOK (.regular .W64 w (.and d o)) := by
   intro s p next jmp P hn _
@@ -370,7 +362,6 @@ theorem stepOK_and [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = 
   simp [Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp, MachineData.set,
     MachineData.setReg, hn, rsp_set r hr]
 
-set_option maxHeartbeats 1000000 in
 theorem stepOK_or [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = true)
     (ho : src o = true) : StepOK (.regular .W64 w (.or d o)) := by
   intro s p next jmp P hn _
@@ -379,7 +370,6 @@ theorem stepOK_or [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = t
   simp [Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp, MachineData.set,
     MachineData.setReg, hn, rsp_set r hr]
 
-set_option maxHeartbeats 1000000 in
 theorem stepOK_xor [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = true)
     (ho : src o = true) : StepOK (.regular .W64 w (.xor d o)) := by
   intro s p next jmp P hn _

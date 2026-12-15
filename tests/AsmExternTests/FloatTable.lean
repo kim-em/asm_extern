@@ -148,7 +148,6 @@ h_consts :
           ((Kraken.Layout.apply prog x.toLayout).addrOf 4).toBitVec) ⋆
       (Eq ((Int.toBytes 8 ra.toBitVec.toInt).At t.regs.rsp.toBitVec) ⋆ (Owned 0 (t.regs.rsp.toBitVec - 0#64) ⋆ R)))
     t.dmem
-rsp✝ : BitVec 64 := t.regs.rsp.toBitVec
 i : UInt32
 hi : BitVec.setWidth 32 t.regs.rdi.toBitVec = i.toBitVec
 ⊢ BitVec.ofInt 32

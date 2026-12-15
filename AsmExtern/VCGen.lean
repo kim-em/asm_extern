@@ -23,14 +23,23 @@ makes no memory access other than its `ret`, and leaves only the functional goal
 The steps are those of a proof by hand (`tests/AsmExternTests/Double.lean` keeps one):
 
 1. `Implements.intro` with the budget of the goal, then `CallSpec` and the entry state `t`;
-2. Kraken's `kstep` from the entry to the `ret`. At a conditional jump `kstep` stops at an `if`;
-   `asm_vcgen` splits it, records the condition as a hypothesis `hb₁`, `hb₂`, …, and steps each
-   side;
+2. Kraken's `kstep` from the entry to the `ret`, one instruction at a time. At a conditional jump
+   or a `cmov` `kstep` stops at an `if`; `asm_vcgen` splits it, records the condition as a
+   hypothesis `hb₁`, `hb₂`, …, and steps each side. The two sides of a branch are joined again
+   at its immediate post-dominator (the first instruction that every path from the branch
+   reaches), so that the paths do not multiply: a register that the two sides leave with
+   different values `a` and `b` becomes a variable `x` with `hx : x = if c then a else b` (or
+   `c → x = a` and `¬c → x = b` when the values mention what one side alone introduced). The
+   value that an instruction writes to a register is named after it, `rax₁`, `rax₂`, …;
 3. on every path, the return address, `rsp`, the direction flag, the callee-saved registers and the
    caller's memory;
 4. the functional goal `SysVFn.Spec f (argRegs t) rax`: each argument is introduced under the name
    of the prototype's binder, its register is replaced by it, and the goal becomes an equation in
-   `BitVec`. The machine state is cleared where the goal no longer mentions it.
+   `BitVec`. The named values stay variables, each with its definition as a hypothesis
+   (`hrax₁ : rax₁ = …`, put in the form of `kclean`), so that the goal and each definition are
+   small; a value used once, or only in the conditions of `if`s (the difference a `cmp`
+   computes), is substituted into its use. The machine state is cleared where the goal no longer
+   mentions it.
 
 For a goal `ImplementsFloat prog entry f` (`docs/floats.md`), the steps are the same, with the
 routine's constants in the frame (`h_consts`), and with loads from memory. At an SSE load
@@ -40,7 +49,7 @@ constants. At an integer `mov` from memory, `kstep` applies its own load lemma a
 premise, the bytes at the address, which `asm_vcgen` proves with `FloatStep.consts_slice`. In
 both cases the side condition, that the access lies inside the constants, is the bounds goal of
 the load: `asm_vcgen` normalizes it to arithmetic on the registers that form the
-address, tries `omega` and `bv_omega`, and leaves it, tagged `bound`, if they do not close it. The
+address, tries `omega` and `asm_omega`, and leaves it, tagged `bound`, if they do not close it. The
 functional goal of a `Float32` result is an equation on the low 32 bits of `xmm0`.
 
 With borrowed object arguments (`docs/objects.md`), the statement is started with
@@ -90,6 +99,21 @@ theorem all_ite {Data : Type} {P : Kraken.MachineState Data → Prop} {c : Prop}
   · exact ha ‹_›
   · exact hb ‹_›
 
+/-- `G f`, from `G x` for every `x` equal to `f` (`generalizeProto`). -/
+theorem gen_at.{u} {α : Sort u} (f : α) (G : α → Prop) (h : ∀ x, f = x → G x) : G f := h f rfl
+
+theorem all_ite_pos {Data : Type} {P : Kraken.MachineState Data → Prop} {c : Prop} [Decidable c]
+    {a b : Kraken.Effects Data} (h : c) (ha : a.All P) : (if c then a else b).All P := by
+  split
+  · exact ha
+  · exact absurd h ‹_›
+
+theorem all_ite_neg {Data : Type} {P : Kraken.MachineState Data → Prop} {c : Prop} [Decidable c]
+    {a b : Kraken.Effects Data} (h : ¬c) (hb : b.All P) : (if c then a else b).All P := by
+  split
+  · exact absurd ‹_› h
+  · exact hb
+
 theorem all_ite_true {Data : Type} {P : Kraken.MachineState Data → Prop}
     {a b : Kraken.Effects Data} (ha : a.All P) : (if True then a else b).All P := ha
 
@@ -104,6 +128,11 @@ theorem setWidth_replaceLow {w n : Nat} (r : BitVec w) (b : BitVec n) (h : n ≤
   rw [show (r.drop n).append b = r.drop n ++ b from rfl, BitVec.getLsbD_append]
   simp [hi]
   omega
+
+/-- The low bits of a value joined from two paths: the low bits of each. -/
+theorem setWidth_ite {w : Nat} (n : Nat) (c : Prop) [Decidable c] (a b : BitVec w) :
+    (if c then a else b).setWidth n = if c then a.setWidth n else b.setWidth n := by
+  split <;> rfl
 
 theorem setWidth_replaceLow_8 (r : BitVec 64) (b : BitVec 8) : (r.replaceLow b).setWidth 8 = b :=
   setWidth_replaceLow r b (by decide)
@@ -139,6 +168,101 @@ theorem borrow_eq {w : Nat} (x y : BitVec w) :
   · rw [show 2 ^ w - y.toNat + x.toNat = (x.toNat - y.toNat) + 2 ^ w by omega,
       Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
     simp only [h, decide_false, bne_eq_false_iff_eq]; omega
+
+/-- The test of an instruction's width (`w == .W8` in `mul`), decided. -/
+theorem width_beq (a b : Width) : (a == b) = decide (a = b) := by
+  cases a <;> cases b <;> rfl
+
+/-! The width tests of Kraken's semantics (`w == .W8` in `mul`), for `kstep`: each pair of
+widths, decided. -/
+
+theorem width_beq_W8_W8 : ((Width.W8 == Width.W8) = true) = True := by decide
+theorem width_beq_W8_W16 : ((Width.W8 == Width.W16) = true) = False := by decide
+theorem width_beq_W8_W32 : ((Width.W8 == Width.W32) = true) = False := by decide
+theorem width_beq_W8_W64 : ((Width.W8 == Width.W64) = true) = False := by decide
+theorem width_beq_W16_W8 : ((Width.W16 == Width.W8) = true) = False := by decide
+theorem width_beq_W16_W16 : ((Width.W16 == Width.W16) = true) = True := by decide
+theorem width_beq_W16_W32 : ((Width.W16 == Width.W32) = true) = False := by decide
+theorem width_beq_W16_W64 : ((Width.W16 == Width.W64) = true) = False := by decide
+theorem width_beq_W32_W8 : ((Width.W32 == Width.W8) = true) = False := by decide
+theorem width_beq_W32_W16 : ((Width.W32 == Width.W16) = true) = False := by decide
+theorem width_beq_W32_W32 : ((Width.W32 == Width.W32) = true) = True := by decide
+theorem width_beq_W32_W64 : ((Width.W32 == Width.W64) = true) = False := by decide
+theorem width_beq_W64_W8 : ((Width.W64 == Width.W8) = true) = False := by decide
+theorem width_beq_W64_W16 : ((Width.W64 == Width.W16) = true) = False := by decide
+theorem width_beq_W64_W32 : ((Width.W64 == Width.W32) = true) = False := by decide
+theorem width_beq_W64_W64 : ((Width.W64 == Width.W64) = true) = True := by decide
+
+attribute [ksimp] width_beq_W8_W8 width_beq_W8_W16 width_beq_W8_W32 width_beq_W8_W64 width_beq_W16_W8 width_beq_W16_W16 width_beq_W16_W32 width_beq_W16_W64 width_beq_W32_W8 width_beq_W32_W16 width_beq_W32_W32 width_beq_W32_W64 width_beq_W64_W8 width_beq_W64_W16 width_beq_W64_W32 width_beq_W64_W64
+
+/-- A remainder of a number below twice the divisor. -/
+theorem mod_of_lt_two_mul {k N : Nat} (h : k < 2 * N) : k % N = if k < N then k else k - N := by
+  split
+  · exact Nat.mod_eq_of_lt ‹_›
+  · rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+
+/-- The carry flag of `sbb`, with carry in `c`: whether `x < y + c`. -/
+theorem sbb_borrow_eq {w : Nat} (x y : BitVec w) (c : Bool) :
+    (((x - y - BitVec.ofNat w c.toNat).toNat : Int) != (x.toNat : Int) - (y.toNat : Int) -
+      (c.toNat : Int)) = decide (x.toNat < y.toNat + c.toNat) := by
+  have hx := x.isLt; have hy := y.isLt
+  have hN : 0 < 2 ^ w := Nat.two_pow_pos w
+  have hc : c.toNat ≤ 1 := Bool.toNat_le c
+  rw [Bool.eq_iff_iff, bne_iff_ne, decide_eq_true_iff]
+  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
+  generalize 2 ^ w = N at *
+  generalize c.toNat = c at *
+  rw [mod_of_lt_two_mul (k := N - y.toNat + x.toNat) (by omega)]
+  rcases Nat.lt_or_ge c N with h1 | h1
+  · rw [Nat.mod_eq_of_lt h1]
+    split <;> rw [mod_of_lt_two_mul (by omega)] <;> split <;> omega
+  · have : N = 1 := by omega
+    subst this
+    simp only [Nat.mod_one]; omega
+
+/-- A two-word comparison (`cmp` of the low words, `sbb` of the high words): the high word
+of `a` is below that of `b` plus the borrow of the low words exactly when `a < b` as numbers of
+two words. -/
+theorem lt_add_borrow_iff {w : Nat} (a₀ a₁ b₀ b₁ : BitVec w) :
+    a₁.toNat < b₁.toNat + (decide (a₀ < b₀)).toNat ↔
+      a₁.toNat * 2 ^ w + a₀.toNat < b₁.toNat * 2 ^ w + b₀.toNat := by
+  have ha := a₀.isLt; have hb := b₀.isLt
+  generalize hN : 2 ^ w = N at *
+  by_cases h : a₀ < b₀
+  · rw [BitVec.lt_def] at h
+    simp only [BitVec.lt_def, h, decide_true, Bool.toNat_true]
+    constructor
+    · intro h1
+      have : a₁.toNat * N ≤ b₁.toNat * N := Nat.mul_le_mul_right _ (by omega)
+      omega
+    · intro h1
+      rcases Nat.lt_or_ge b₁.toNat a₁.toNat with h2 | h2
+      · have : (b₁.toNat + 1) * N ≤ a₁.toNat * N := Nat.mul_le_mul_right _ h2
+        rw [Nat.add_mul, Nat.one_mul] at this; omega
+      · omega
+  · rw [BitVec.lt_def] at h
+    simp only [BitVec.lt_def, h, decide_false, Bool.toNat_false, Nat.add_zero]
+    constructor
+    · intro h1
+      have : (a₁.toNat + 1) * N ≤ b₁.toNat * N := Nat.mul_le_mul_right _ h1
+      rw [Nat.add_mul, Nat.one_mul] at this; omega
+    · intro h1
+      rcases Nat.lt_or_ge a₁.toNat b₁.toNat with h2 | h2
+      · exact h2
+      · have : b₁.toNat * N ≤ a₁.toNat * N := Nat.mul_le_mul_right _ h2
+        omega
+
+/-- The high word of `mul` (`rdx`): the product divided by `2 ^ w`. -/
+theorem mul_hi_eq {w : Nat} (n : Nat) (a b : BitVec w) :
+    BitVec.ofInt n (((a.toNat : Int) * (b.toNat : Int)) >>> w) =
+      BitVec.ofNat n (a.toNat * b.toNat / 2 ^ w) := by
+  rw [← Int.natCast_mul, Int.shiftRight_eq_div_pow, ← Int.natCast_ediv,
+    BitVec.ofInt_natCast]
+
+/-- The product of `mulx` in its low word, from the integer product. -/
+theorem mul_lo_eq {w : Nat} (n : Nat) (a b : BitVec w) :
+    BitVec.ofInt n ((a.toNat : Int) * (b.toNat : Int)) = BitVec.ofNat n (a.toNat * b.toNat) := by
+  rw [← Int.natCast_mul, BitVec.ofInt_natCast]
 
 theorem beq_uint8 (x y : UInt8) : (x == y) = (x.toBitVec == y.toBitVec) := rfl
 theorem beq_uint16 (x y : UInt16) : (x == y) = (x.toBitVec == y.toBitVec) := rfl
@@ -219,20 +343,64 @@ end VCGen
 
 end AsmExtern
 
+/-- `kclean`: the cleanup of the terms that `kstep` leaves, for a proof that steps through
+instructions itself and in the goals of `asm_vcgen`.
+
+* Register reads: `BitVec.ofNat 64 ((BitVec.ofNat 64 (x.toNat >>> 0)).toNat >>> 0)` is `x`, and a
+  narrow read of a narrow write is the narrow read.
+* Widths: `w == .W8` for the width of an instruction is decided.
+* Flags: the carry of `sub`, `cmp` and `sbb` is the unsigned comparison, `decide (x < y)` for
+  `sub` and `cmp`, `decide (x.toNat < y.toNat + c.toNat)` for `sbb` with carry `c`.
+* Products: the high word of `mul` is `BitVec.ofNat w (a.toNat * b.toNat / 2 ^ w)`.
+* Vector registers: reads of `xmmOf`, `get512` of a `set512`, and the low bits of a
+  `replaceLow`.
+
+Then, as a second step, the value of a `UInt64` (and of the narrower types) as a number is put in
+the form `x.toNat` rather than `x.toBitVec.toNat`, so that it matches hypotheses about `x.toNat`.
+The second step comes last, after the rewrites of the first step that are stated over
+`BitVec.toNat`. A two-word comparison, from `cmp` and `sbb`, is turned into one over numbers by
+`AsmExtern.VCGen.lt_add_borrow_iff`, which is not part of `kclean`. For `bv_omega`, which relates
+`x.toBitVec.toNat` to the bit vectors, `asm_omega` puts the numbers back in that form first. -/
+syntax "kclean" (Lean.Parser.Tactic.location)? : tactic
+
+macro_rules
+  | `(tactic| kclean $[$loc]?) =>
+    `(tactic| ((simp (config := { failIfUnchanged := false }) (disch := decide) only
+        [Nat.shiftRight_zero, AsmExtern.VCGen.ofNat_toNat_uint64, BitVec.ofNat_toNat,
+         BitVec.setWidth_eq, BitVec.setWidth_setWidth_of_le, BitVec.unsigned, BitVec.signed,
+         BitVec.ofInt_toInt, Width.bits, AsmExtern.VCGen.width_beq, reduceCtorEq, AsmExtern.VCGen.borrow_eq,
+         AsmExtern.VCGen.sbb_borrow_eq, AsmExtern.VCGen.mul_hi_eq, AsmExtern.VCGen.mul_lo_eq,
+         AsmExtern.VCGen.ofNat_toNat_bool, decide_eq_true_eq, decide_true, decide_false,
+         Bool.false_eq_true, ite_true, ite_false,
+         AsmExtern.xmmOf, AvxReg.base, AsmExtern.FloatStep.get512_set512_self,
+         AsmExtern.FloatStep.get512_set512_ne, AsmExtern.FloatStep.low_replaceLow,
+         AsmExtern.FloatStep.low_replaceLow64, AsmExtern.FloatStep.setWidth_replaceLow_le,
+         AsmExtern.VCGen.setWidth_replaceLow_8, AsmExtern.VCGen.setWidth_replaceLow_16,
+         AsmExtern.VCGen.setWidth_replaceLow_32, AsmExtern.VCGen.setWidth_ite] $[$loc]?) <;>
+               (simp (config := { failIfUnchanged := false }) only [UInt64.toNat_toBitVec,
+                 UInt32.toNat_toBitVec, UInt16.toNat_toBitVec, UInt8.toNat_toBitVec] $[$loc]?)))
+
+/-- `bv_omega`, after putting the numbers `x.toNat` of `UInt64` values (and of the narrower types)
+back in terms of their bits, `x.toBitVec.toNat`, which `bv_omega` relates to the bit vectors.
+`kclean` leaves `x.toNat`, the form of hypotheses about the arguments. -/
+macro "asm_omega" : tactic =>
+  `(tactic| ((try simp only [← UInt64.toNat_toBitVec, ← UInt32.toNat_toBitVec,
+      ← UInt16.toNat_toBitVec, ← UInt8.toNat_toBitVec] at *) <;> bv_omega))
+
 /-- Rewrites that inline Kraken's address arithmetic and put register reads in the form
-`r.toBitVec` or `r.toBitVec.setWidth n`. -/
+`r.toBitVec` or `r.toBitVec.setWidth n`; then `kclean`. -/
 syntax "asm_vcgen_norm" (Lean.Parser.Tactic.location)? : tactic
 
 macro_rules
   | `(tactic| asm_vcgen_norm $[$loc]?) =>
-    `(tactic| simp (config := { zetaDelta := true, failIfUnchanged := false }) only
+    `(tactic| ((simp (config := { zetaDelta := true, failIfUnchanged := false }) only
         [Nat.shiftRight_zero, AsmExtern.VCGen.ofNat_toNat_uint64, BitVec.ofNat_toNat,
          BitVec.setWidth_eq, BitVec.ofInt_toInt, Int.mul_one, Int64.toInt_zero, BitVec.ofInt_ofNat,
          BitVec.ofNat_eq_ofNat, BitVec.add_zero, BitVec.unsigned, BitVec.zero_eq,
          Int.natCast_one, BitVec.and_self, BitVec.or_self, AsmExtern.VCGen.ofNat_toNat_bool,
          AsmExtern.VCGen.borrow_eq, decide_eq_true_eq, Bool.not_eq_true', Bool.not_eq_true,
          Bool.not_eq_false, beq_iff_eq, bne_iff_ne, beq_eq_false_iff_ne, ne_eq, Bool.not_not]
-        $[$loc]?)
+        $[$loc]?) <;> (kclean $[$loc]?)))
 
 namespace AsmExtern.VCGen
 
@@ -270,8 +438,11 @@ meta def argBinders (f : Expr) : MetaM (Array (Name × Expr × Bool × Bool)) :=
 
 /-- Run Kraken's `kstep` on `g` in `sym` mode, and return the goals it leaves.
 
-This is `sym => kstep` without the requirement that `sym` close the goal. -/
-meta def runKStep (g : MVarId) : TacticM (List MVarId) := g.withContext do
+This is `sym => kstep` without the requirement that `sym` close the goal. With `count`, at most
+that many instructions are entered (`kstep n`): `0` finishes the instruction under way and stops at
+the next address. -/
+meta def runKStep (g : MVarId) (count : Option Nat := none) : TacticM (List MVarId) :=
+  g.withContext do
   -- `kstep` logs the spec lemmas it applies and the separation goals it finds; drop them.
   let msgs := (← getThe Core.State).messages
   try runKStep' g finally modifyThe Core.State fun s => { s with messages := msgs }
@@ -281,7 +452,9 @@ where
     let (gs, _) ← Grind.GrindTacticM.runAtGoal g params (sym := true) do
       -- `grind` closes a goal with contradictory hypotheses (an infeasible branch) on entry.
       if (← get).goals.isEmpty then return []
-      Grind.evalGrindTactic (← `(grind| kstep))
+      match count with
+      | none => Grind.evalGrindTactic (← `(grind| kstep))
+      | some n => Grind.evalGrindTactic (← `(grind| kstep $(Syntax.mkNumLit (toString n)):num))
       Grind.pruneSolvedGoals
       return (← get).goals.map (·.mvarId)
     return gs
@@ -289,8 +462,15 @@ where
 /-- The name of the `n`th branch hypothesis, `hbₙ`. -/
 meta def branchHypName (n : Nat) : Name := Name.mkSimple s!"hb{n.toSubscriptString}"
 
-/-- The largest number of `if`s `asm_vcgen` splits; a routine with more is most likely a loop. -/
-meta def maxBranches : Nat := 64
+/-- Whether `n` is the name of a branch hypothesis `hbₙ`. -/
+meta def isBranchHypName (n : Name) : Bool :=
+  match n with
+  | .str .anonymous s => s.startsWith "hb" && s.length > 2 &&
+      (s.drop 2).all fun c => "₀₁₂₃₄₅₆₇₈₉".toList.contains c
+  | _ => false
+
+/-- The largest number of `if`s `asm_vcgen` splits. -/
+meta def maxBranches : Nat := 4096
 
 /-- The values read from objects, in terms of the objects: a word field as its value, a byte as
 the byte at its index. -/
@@ -306,8 +486,7 @@ meta def objNorm (loc : Option (TSyntax `Lean.Parser.Tactic.location) := none) :
 /-- The names of the branch hypotheses `hb₁`, `hb₂`, … in the context of `g`. -/
 meta def branchHyps (g : MVarId) : MetaM (Array Name) := g.withContext do
   return (← getLCtx).foldl (init := #[]) fun acc d =>
-    if (List.range (maxBranches + 1)).any (branchHypName · == d.userName) then acc.push d.userName
-    else acc
+    if isBranchHypName d.userName then acc.push d.userName else acc
 
 /-- The branch hypotheses `hb₁`, `hb₂`, … of the main goal, normalized as the functional goal is:
 register reads, and the values read from objects. -/
@@ -400,7 +579,7 @@ meta def normAddr : TacticM Unit := do
 
 /-- The bounds goal of a load, normalized: the offset of the address from the start of the
 constants, plus the access width, at most the number of data bytes. Tries `omega` and
-`bv_omega`; returns the goal if they do not close it. -/
+`asm_omega`; returns the goal if they do not close it. -/
 meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) := do
   setGoals [g]
   if objs then
@@ -428,7 +607,7 @@ meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) :
         g := g'
       return g
     unless (← closesWithin' g (← `(tactic| omega))) do
-      unless (← closesWithin' g (← `(tactic| bv_omega))) do
+      unless (← closesWithin' g (← `(tactic| asm_omega))) do
         g.setTag `bound
         out := out ++ [g]
   return out
@@ -1105,71 +1284,712 @@ meta def frameMem (g : MVarId) (st : StackState) (constsRw : TSyntax `tactic) : 
   setGoals [g]
   evalTactic (← `(tactic| ecancel))
 
-/-- Symbolically execute from `g` to every `ret`. `branches` numbers the branch hypotheses;
-`visited` holds the branch targets taken on the way to `g`, to detect loops. Bounds goals of
-loads are added to `bounds`. `stk` is the stack layout of the path, for a routine with a stack
-budget or stack arguments; each path ends with its own. -/
-meta partial def stepAll (g : MVarId) (branches : IO.Ref Nat) (bounds : IO.Ref (Array MVarId))
-    (objs : Array Name)
-    (stk : Option StackState := none) (visited : List Nat := []) :
-    TacticM (List (MVarId × Option StackState)) := do
+/-! ### Paths, joins and named values
+
+`asm_vcgen` runs the routine one instruction at a time. At a branch (a conditional jump, or an
+instruction whose effect branches) it runs both sides as far as the branch's immediate
+post-dominator in the control-flow graph, the first instruction that every path from the branch
+reaches, and joins them there: the state after the join holds a new variable for each value that
+the two sides leave different, with its definition `x = if c then a else b` as a hypothesis. A
+routine with `n` branches in sequence is then run along `O(n)` instructions, not `2 ^ n` paths.
+Paths that do not meet again (two `ret`s) stay separate goals, with their branch conditions
+`hb₁`, `hb₂`, … as hypotheses.
+
+The values computed along a path are named: Kraken's `kstep` introduces each intermediate value
+as a `let`, and `asm_vcgen` names the value written to a register after that register (`rax₁`,
+`rax₂`, …). At the end of a path, each named value becomes a variable with its definition as a
+hypothesis (`hrax₁ : rax₁ = …`); a value used at most once is substituted into its use, so a small
+routine's goal is one term, and a large routine's goal is a chain of short definitions. -/
+
+/-- What a directive does to control flow. -/
+meta inductive Ctl where
+  | label (l : String)
+  | next
+  | jcc (l : String)
+  | jmp (l : String)
+  | ret
+  | other
+  deriving Inhabited, BEq
+
+/-- The control-flow graph of a program, by directive index. -/
+meta structure ProgInfo where
+  ctl : Array Ctl
+  labels : Std.HashMap String Nat
+  /-- The immediate post-dominator of each directive; `ctl.size` stands for the exit. -/
+  ipdom : Array Nat
+  deriving Inhabited
+
+meta def strLit? (e : Expr) : MetaM (Option String) := do
+  match ← whnfD e with
+  | .lit (.strVal s) => return some s
+  | _ => return none
+
+meta def ctlOf (d : Expr) : MetaM Ctl := do
+  let d ← whnfD d
+  if d.isAppOfArity ``Kraken.Directive.label 3 then
+    return match ← strLit? (d.getArg! 2) with
+      | some l => .label l
+      | none => .other
+  unless d.isAppOfArity ``Kraken.Directive.instr 3 do return .other
+  let i ← whnfD (d.getArg! 2)
+  unless i.isAppOfArity ``Instr.regular 3 do return .next
+  let op ← whnfD (i.getArg! 2)
+  let target (t : Expr) (k : String → Ctl) : MetaM Ctl := do
+    match ← strLit? t with
+    | some l => return k l
+    | none => return .other
+  if op.isAppOfArity ``Operation.jcc 3 then target (op.getArg! 2) .jcc
+  else if op.isAppOfArity ``Operation.jrcxz 2 then target (op.getArg! 1) .jcc
+  else if op.isAppOfArity ``Operation.jmp 2 then
+    match (op.getArg! 1).find? (·.isAppOfArity ``ConstExpr.label 1) with
+    | some e => target e.appArg! .jmp
+    | none => return .other
+  else if op.isAppOfArity ``Operation.ret 1 then return .ret
+  else if op.isAppOfArity ``Operation.call 2 then return .other
+  else return .next
+
+/-- The elements of a list literal, up to `whnfD`. -/
+meta partial def listElems (e : Expr) (acc : Array Expr := #[]) : MetaM (Array Expr) := do
+  let e ← whnfD e
+  if e.isAppOfArity ``List.cons 3 then listElems (e.getArg! 2) (acc.push (e.getArg! 1))
+  else if e.isAppOfArity ``List.nil 1 then return acc
+  else throwError "asm_vcgen: could not read the program as a list of directives{indentExpr e}"
+
+/-- The successors of directive `i`; `n` is the exit. -/
+meta def Ctl.succs (c : Ctl) (labels : Std.HashMap String Nat) (i n : Nat) : List Nat :=
+  let lbl (l : String) := labels.getD l n
+  match c with
+  | .label _ | .next => [min (i + 1) n]
+  | .jcc l => [min (i + 1) n, lbl l]
+  | .jmp l => [lbl l]
+  | .ret | .other => [n]
+
+/-- The control-flow graph of `prog`, with immediate post-dominators (by the iterative
+data-flow computation of the post-dominator sets). -/
+meta def progInfo (prog : Expr) : MetaM ProgInfo := do
+  let ds ← listElems prog
+  let ctl ← ds.mapM ctlOf
+  let n := ctl.size
+  let mut labels : Std.HashMap String Nat := {}
+  for c in ctl, i in [0:n] do
+    if let .label l := c then
+      unless labels.contains l do labels := labels.insert l i
+  -- `pdom[i]` as a bit array over `0..n`.
+  let full := Array.replicate (n + 1) true
+  let mut pdom : Array (Array Bool) := Array.replicate n full
+  pdom := pdom.push ((Array.replicate (n + 1) false).set! n true)
+  let mut changed := true
+  while changed do
+    changed := false
+    for i' in [0:n] do
+      let i := n - 1 - i'
+      let ss := ctl[i]!.succs labels i n
+      let mut s := full
+      for j in ss do
+        s := (s.zip pdom[j]!).map fun (a, b) => a && b
+      s := s.set! i true
+      if s != pdom[i]! then
+        pdom := pdom.set! i s
+        changed := true
+  let size (i : Nat) : Nat := pdom[i]!.foldl (fun k b => if b then k + 1 else k) 0
+  let ipdom := (List.range n).toArray.map fun i => Id.run do
+    let mut best := n
+    let mut bestSize := 0
+    for d in [0:n+1] do
+      if d != i && pdom[i]![d]! then
+        let sz := size d
+        if sz > bestSize then
+          best := d
+          bestSize := sz
+    return best
+  return { ctl, labels, ipdom }
+
+/-- The directive index of the program counter of a goal `Eventually _ _ ⟨s, addrOf k⟩`. -/
+meta def pcIdx? (ty : Expr) : MetaM (Option Nat) := do
+  unless ty.isAppOfArity ``Eventually 4 do return none
+  let st := ty.getArg! 3
+  unless st.isAppOfArity ``Kraken.MachineState.mk 3 do return none
+  let pc := st.getArg! 2
+  unless pc.isAppOfArity ``Kraken.Executable.addrOf 4 do return none
+  let k := pc.getArg! 3
+  if let some n := k.nat? <|> k.rawNatLit? then return some n
+  Meta.evalNat k
+
+/-- Whether the directives in `[k, j)` are all labels. -/
+meta def ProgInfo.labelRun (info : ProgInfo) (k j : Nat) : Bool :=
+  k ≤ j && (List.range (j - k)).all fun d => match info.ctl[k + d]? with
+    | some (.label _) => true
+    | _ => false
+
+/-- The first instruction at or after `k` (past labels). -/
+meta def ProgInfo.instrAt (info : ProgInfo) (k : Nat) : Nat := Id.run do
+  let mut k := k
+  while (match info.ctl[k]? with | some (.label _) => true | _ => false) do k := k + 1
+  return k
+
+/-- A label directive takes no time: the state at it is the state after it. -/
+theorem step_label {p : Program} [Kraken.WellFormedLayout p] {k : Nat} {l : Kraken.Label}
+    (hd : p[k]? = some (.label l)) {post : MachineState → Prop} {s : MachineData}
+    (h : Eventually (step1 p.toExecutable) post ⟨s, p.toExecutable.addrOf (k + 1)⟩) :
+    Eventually (step1 p.toExecutable) post ⟨s, p.toExecutable.addrOf k⟩ :=
+  step_at hd (by simpa [Directive.interp, Kraken.Effects.All] using h)
+
+/-- Move the goal at directive `k` to directive `j`, past the labels in `[k, j)`. -/
+meta def advanceLabels (g : MVarId) (k j : Nat) : TacticM MVarId := do
+  let mut g := g
+  for i in [k:j] do
+    setGoals [g]
+    evalTactic (← `(tactic| refine AsmExtern.VCGen.step_label (k := $(Syntax.mkNumLit (toString i)))
+      rfl ?_))
+    g ← getMainGoal
+  return g
+
+/-- The general-purpose registers, in the order of `Reg64s.mk`. -/
+meta def regNames : Array String :=
+  #["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rsp", "rbp", "r8", "r9", "r10", "r11", "r12",
+    "r13", "r14", "r15"]
+
+/-- The flags, in the order of `StatusFlags.mk`. -/
+meta def flagNames : Array String := #["cf", "pf", "af", "zf", "sf", "of"]
+
+/-- `e` with the `let`s and `have`s at its head instantiated. -/
+meta partial def zetaHead (e : Expr) : Expr :=
+  match e with
+  | .letE _ _ v b _ => zetaHead (b.instantiate1 v)
+  | .mdata _ e => zetaHead e
+  | e => e
+
+/-- The arguments of `e` if it is (up to its head `let`s) an application of the constructor `c`
+with `n` arguments. -/
+meta def ctorArgs? (e : Expr) (c : Name) (n : Nat) : MetaM (Option (Array Expr)) := do
+  let e := zetaHead (← instantiateMVars e)
+  if e.isAppOfArity c n then return some e.getAppArgs
+  let e ← whnfR e
+  if e.isAppOfArity c n then return some e.getAppArgs
+  return none
+
+/-- The fields of a machine state: the 16 registers, the vector registers, the 6 flags, the
+direction flag and memory. -/
+meta def stateFields? (d : Expr) : MetaM (Option (Array Expr)) := do
+  let some md ← ctorArgs? d ``MachineData.mk 5 | return none
+  let some rs ← ctorArgs? md[0]! ``Reg64s.mk 16 | return none
+  let some fl ← ctorArgs? md[2]! ``StatusFlags.mk 6 | return none
+  return some (rs ++ #[md[1]!] ++ fl ++ #[md[3]!, md[4]!])
+
+/-- The machine state with the fields `fs` (as `stateFields?` returns them). -/
+meta def mkState (fs : Array Expr) : Expr :=
+  mkAppN (mkConst ``MachineData.mk) #[mkAppN (mkConst ``Reg64s.mk) (fs.extract 0 16), fs[16]!,
+    mkAppN (mkConst ``StatusFlags.mk) (fs.extract 17 23), fs[23]!, fs[24]!]
+
+/-- The name of each field of `stateFields?`. -/
+meta def fieldName (i : Nat) : String :=
+  if i < 16 then regNames[i]! else if i == 16 then "zmms" else if i < 23 then flagNames[i - 17]!
+  else if i == 23 then "df" else "mem"
+
+/-- The next name in the sequence `base₁`, `base₂`, …. -/
+meta def freshName (counters : IO.Ref (Std.HashMap String Nat)) (base : String) :
+    TacticM Name := do
+  let n := ((← counters.get).getD base 0) + 1
+  counters.modify (·.insert base n)
+  return Name.mkSimple s!"{base}{n.toSubscriptString}"
+
+/-- The state of a goal `Eventually _ _ ⟨s, pc⟩`. -/
+meta def evState? (ty : Expr) : Option Expr := do
+  guard (ty.isAppOfArity ``Eventually 4)
+  let st := ty.getArg! 3
+  guard (st.isAppOfArity ``Kraken.MachineState.mk 3)
+  return st.getArg! 1
+
+/-- The side of `v`, an `if` on a closed condition, that the condition selects, if it reduces
+to `true` or `false`. -/
+meta def decideIte? (v : Expr) : MetaM (Option Expr) := do
+  unless v.isAppOfArity ``ite 5 do return none
+  let c := v.getArg! 1
+  if c.hasFVar || c.hasMVar then return none
+  let b ← whnfD (mkApp2 (mkConst ``Decidable.decide) c (v.getArg! 2))
+  if b.isConstOf ``Bool.true then return some (v.getArg! 3)
+  if b.isConstOf ``Bool.false then return some (v.getArg! 4)
+  return none
+
+/-- The `let`s of `g` whose value is an `if` on a closed condition (`w == .W8` for the width of
+`mul`) get the side that the condition selects as their value. -/
+meta partial def decideLets (g : MVarId) : MetaM MVarId := g.withContext do
+  let mut found : Option (LocalDecl × Expr) := none
+  for d? in (← getLCtx).decls do
+    let some d := d? | continue
+    let some v := d.value? | continue
+    if let some v' ← decideIte? v then
+      found := some (d, v')
+      break
+  let some (d, v') := found | return g
+  let (fvs, g) ← g.revert #[d.fvarId] (preserveOrder := true)
+  let g ← g.withContext do
+    let .letE n t _ b nd := (← g.getType) | throwError "asm_vcgen: internal error: a `let`"
+    g.replaceTargetDefEq (.letE n t v' b nd)
+  let (_, g) ← g.introNP fvs.size
+  decideLets g
+
+/-- Name the values that the last step wrote to registers: a `let` that `kstep` introduced,
+held by a register, becomes `rax₁`, `rax₂`, …. -/
+meta def nameRegs (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) : TacticM MVarId := do
+  let ty ← instantiateMVars (← g.getType)
+  let some d := evState? ty | return g
+  let some fs ← g.withContext (stateFields? d) | return g
+  let mut g := g
+  for i in [0:16] do
+    let e := zetaHead fs[i]!
+    let e := if e.isAppOfArity ``UInt64.ofBitVec 1 then e.appArg! else e
+    if let .fvar v := e then
+      let some decl := (← g.getDecl).lctx.find? v | continue
+      if decl.isLet && decl.userName.hasMacroScopes then
+        g ← g.rename v (← freshName counters regNames[i]!)
+  return g
+
+/-- The free variables of `e` not in `lctx`. -/
+meta def hasLocalFVar (lctx : LocalContext) (e : Expr) : Bool :=
+  (e.find? fun x => x.isFVar && !lctx.contains x.fvarId!).isSome
+
+/-- `e` with the `let` variables that are not in `lctx` replaced by their values. -/
+meta def expandLocal (lctx : LocalContext) (e : Expr) : MetaM Expr := do
+  Meta.transform (← instantiateMVars e) (pre := fun x => do
+    if let .fvar fv := x then
+      unless lctx.contains fv do
+        if let some v := (← fv.getDecl).value? then return .visit v
+    return .continue)
+
+/-- How a joined field is defined. -/
+meta inductive JoinDef where
+  /-- `x = if c then a else b`. -/
+  | both (a b : Expr)
+  /-- `c → x = a`. -/
+  | left (a : Expr)
+  /-- `¬c → x = b`. -/
+  | right (b : Expr)
+  /-- No definition (both sides depend on values left undefined inside them). -/
+  | none
+
+/-- Join the two sides `gA` (with `hbA : c`) and `gB` (with `hbB : ¬c`) of a branch taken in the
+local context `lctx`, both at the same address: a goal in `lctx`, at the joined state, proves
+both. Returns `none` if the states cannot be joined. -/
+meta def join (gA gB : MVarId) (hbA hbB : Name) (c inst : Expr) (lctx : LocalContext)
+    (insts : LocalInstances) (counters : IO.Ref (Std.HashMap String Nat)) :
+    TacticM (Option MVarId) := do
+  let tyA ← instantiateMVars (← gA.getType)
+  let tyB ← instantiateMVars (← gB.getType)
+  let (some dA, some dB) := (evState? tyA, evState? tyB) | return none
+  unless tyA.getArg! 1 == tyB.getArg! 1 && tyA.getArg! 2 == tyB.getArg! 2 &&
+    (tyA.getArg! 3).getArg! 2 == (tyB.getArg! 3).getArg! 2 do return none
+  if hasLocalFVar lctx (tyA.getArg! 2) || hasLocalFVar lctx ((tyA.getArg! 3).getArg! 2) then
+    return none
+  let some fA ← gA.withContext (stateFields? dA) | return none
+  let some fB ← gB.withContext (stateFields? dB) | return none
+  -- For each field: the value to keep, or a new variable (its type, whether it is a register's
+  -- bits, its definition, and the two sides' values).
+  let mut fields : Array (Option (Expr × Bool × JoinDef × Expr × Expr)) := #[]
+  for i in [0:25] do
+    let a := zetaHead (← instantiateMVars fA[i]!)
+    let b := zetaHead (← instantiateMVars fB[i]!)
+    if a == b && !hasLocalFVar lctx a then
+      fields := fields.push none
+      continue
+    -- A register's bits, unwrapped.
+    let (a, b, bits) := if i < 16 && a.isAppOfArity ``UInt64.ofBitVec 1 &&
+        b.isAppOfArity ``UInt64.ofBitVec 1 then (a.appArg!, b.appArg!, true) else (a, b, false)
+    let ty ← gA.withContext (inferType a)
+    let a' ← gA.withContext (expandLocal lctx a)
+    let b' ← gB.withContext (expandLocal lctx b)
+    let def_ := match hasLocalFVar lctx a', hasLocalFVar lctx b' with
+      | false, false => JoinDef.both a' b'
+      | false, true => .left a'
+      | true, false => .right b'
+      | true, true => .none
+    fields := fields.push (some (ty, bits, def_, a, b))
+  -- The joined goal: `∀ x₁ h₁ x₂ h₂ …, Eventually T post ⟨joined, pc⟩`.
+  let names ← (List.range 25).toArray.mapM fun i => do
+    if fields[i]!.isSome then some <$> freshName counters (fieldName i) else pure none
+  let mkHypTy (x : Expr) (def_ : JoinDef) : MetaM (Option Expr) := do
+    match def_ with
+    | .both a b => some <$> mkEq x (mkApp5 (mkConst ``ite [← getLevel (← inferType a)])
+        (← inferType a) c inst a b)
+    | .left a => some <$> mkArrow c (← mkEq x a)
+    | .right b => some <$> mkArrow (mkNot c) (← mkEq x b)
+    | .none => pure none
+  let tyM ← withLCtx lctx insts do
+    let rec go (i : Nat) (vals : Array Expr) (bs : Array Expr) : MetaM Expr := do
+      if _h : i < 25 then
+        match fields[i]! with
+        | none => go (i + 1) (vals.push fA[i]!) bs
+        | some (ty, bits, def_, _, _) =>
+          withLocalDeclD names[i]!.get! ty fun x => do
+            let v := if bits then mkApp (mkConst ``UInt64.ofBitVec) x else x
+            match ← mkHypTy x def_ with
+            | some hty =>
+              withLocalDeclD (names[i]!.get!.appendBefore "h") hty fun h =>
+                go (i + 1) (vals.push v) (bs.push x |>.push h)
+            | none => go (i + 1) (vals.push v) (bs.push x)
+      else
+        let st := tyA.getArg! 3
+        let st' := mkAppN st.getAppFn #[st.getArg! 0, mkState vals, st.getArg! 2]
+        mkForallFVars bs (mkAppN tyA.getAppFn #[tyA.getArg! 0, tyA.getArg! 1, tyA.getArg! 2, st'])
+    go 0 #[] #[]
+  -- The values from the unchanged fields must be those of `lctx`.
+  if hasLocalFVar lctx tyM then return none
+  let m ← mkFreshExprMVarAt lctx insts tyM .syntheticOpaque
+  -- Each side proves its goal from the joined one.
+  let close (g : MVarId) (hb : Name) (left : Bool) : MetaM Bool := g.withContext do
+    let some hbD := (← getLCtx).findFromUserName? hb | return false
+    let hbE := hbD.toExpr
+    let mut args := #[]
+    for f in fields do
+      let some (ty, _, def_, a, b) := f | continue
+      let v := if left then a else b
+      args := args.push v
+      match def_ with
+      | .both a' b' =>
+        let pf ← if left then mkAppOptM ``ite_eq_left #[c, inst, hbE, ty, a', b']
+          else mkAppOptM ``ite_eq_right #[c, inst, hbE, ty, a', b']
+        args := args.push (← mkEqSymm pf)
+      | .left a' =>
+        let eq ← mkEq v a'
+        args := args.push (← withLocalDeclD `h c fun h => do
+          mkLambdaFVars #[h] (← if left then mkExpectedTypeHint (← mkEqRefl v) eq
+            else mkAppOptM ``absurd #[c, eq, h, hbE]))
+      | .right b' =>
+        let eq ← mkEq v b'
+        args := args.push (← withLocalDeclD `h (mkNot c) fun h => do
+          mkLambdaFVars #[h] (← if left then mkAppOptM ``absurd #[c, eq, hbE, h]
+            else mkExpectedTypeHint (← mkEqRefl v) eq))
+      | .none => pure ()
+    let val := mkAppN m args
+    unless ← isDefEq (← inferType val) (← g.getType) do return false
+    g.assign val
+    return true
   let s ← saveState
-  let gs ← runKStep g
+  unless (← close gA hbA true) && (← close gB hbB false) do
+    s.restore
+    return none
+  -- Introduce the new values under their names.
+  let ns := (List.range 25).foldl (init := #[]) fun acc i =>
+    match fields[i]!, names[i]! with
+    | some (_, _, def_, _, _), some n =>
+      match def_ with
+      | .none => acc.push n
+      | _ => acc.push n |>.push (n.appendBefore "h")
+    | _, _ => acc
+  let (_, g) ← m.mvarId!.introN ns.size ns.toList
+  return some g
+
+/-- What `run` needs along the way. -/
+meta structure RunCtx where
+  info : ProgInfo
+  branches : IO.Ref Nat
+  bounds : IO.Ref (Array MVarId)
+  objs : Array Name
+  counters : IO.Ref (Std.HashMap String Nat)
+  /-- Whether to join the sides of a branch (not with stack accesses, whose layout differs). -/
+  joins : Bool
+
+/-- The end of a path: it left the routine (or stopped, for `frame` to report), or reached one
+of the stopping points, at directive `k`. -/
+meta inductive PathEnd where
+  | done (g : MVarId) (stk : Option StackState)
+  | stop (k : Nat) (g : MVarId) (stk : Option StackState)
+  deriving Inhabited
+
+/-- Run the path from `g` until it leaves the routine or reaches a directive in `stops`
+(`first`: `g` itself is the start, and is not a stopping point). `cur` is the instruction being
+run, `visited` the instructions on the path, to detect loops. -/
+meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops : List Nat)
+    (first : Bool) (cur : Nat) (visited : Std.HashSet Nat) : TacticM (List PathEnd) := do
+  let ty ← instantiateMVars (← g.getType)
+  let ty ← if ty.isAppOfArity ``Eventually 4 || ty.isAppOfArity ``Kraken.Effects.All 3 then pure ty
+    else g.withContext (whnfR ty)
+  let (count, cur, visited') ← match ← pcIdx? ty with
+    | some k =>
+      if !first then
+        if let some j := stops.find? (c.info.labelRun k ·) then
+          return [.stop j (← advanceLabels g k j) stk]
+      let i := c.info.instrAt k
+      if visited.contains i then
+        throwError "asm_vcgen: the routine has a loop (a path reaches instruction {i} twice). \
+          asm_vcgen runs a loop given as a block spec with an invariant (`Block.loop`)"
+      pure (1, i, visited.insert i)
+    | none =>
+      -- After the `ret`, or a side condition that `kstep` left: for `frame` to check.
+      unless ty.isAppOfArity ``Kraken.Effects.All 3 do return [.done g stk]
+      pure (0, cur, visited)
+  let s ← saveState
+  let gs ← runKStep g (some count)
   if let some st := stk then
     match ← stackAccess gs st with
     | .openFirst o n =>
       s.restore
       let (g', st', _) ← openSlot g st o n
-      return ← stepAll g' branches bounds objs (some st') visited
-    | .done g' st' => return ← stepAll g' branches bounds objs (some st') visited
+      return ← run c g' (some st') stops first cur visited
+    | .done g' st' => return ← run c g' (some st') stops false cur visited'
     | .none => pure ()
-  if let some (g', bs) ← intLoad gs objs then
-    bounds.modify (· ++ bs.toArray)
-    return ← stepAll g' branches bounds objs stk visited
+  if let some (g', bs) ← intLoad gs c.objs then
+    c.bounds.modify (· ++ bs.toArray)
+    return ← run c g' stk stops false cur visited'
   let mut out := #[]
   for g in gs do
-    let ty ← instantiateMVars (← g.getType)
+    let ty' ← instantiateMVars (← g.getType)
     if let some st := stk then
       if let some (gs', st') ← sseStack g st then
         for g' in gs' do
-          out := out ++ (← stepAll g' branches bounds objs (some st') visited)
+          out := out ++ (← run c g' (some st') stops false cur visited')
         continue
-    if let some (g', bs) ← loadStep g objs then
-      bounds.modify (· ++ bs.toArray)
-      out := out ++ (← stepAll g' branches bounds objs stk visited)
+    if let some (g', bs) ← loadStep g c.objs then
+      c.bounds.modify (· ++ bs.toArray)
+      out := out ++ (← run c g' stk stops false cur visited')
       continue
-    if ty.isAppOfArity ``Kraken.Effects.All 3 && (ty.getArg! 2).isAppOfArity ``ite 5 then
-      let c := (ty.getArg! 2).getArg! 1
+    if ty'.isAppOfArity ``Kraken.Effects.All 3 && (ty'.getArg! 2).isAppOfArity ``ite 5 then
+      let ite := ty'.getArg! 2
+      let cond := ite.getArg! 1
       setGoals [g]
       -- A condition that `kstep` has already decided leaves one side only.
-      if c.isConstOf ``False then
+      if cond.isConstOf ``False then
         evalTactic (← `(tactic| refine AsmExtern.VCGen.all_ite_false ?_))
-        out := out ++ (← stepAll (← getMainGoal) branches bounds objs stk visited)
+        out := out ++ (← run c (← getMainGoal) stk stops false cur visited')
         continue
-      if c.isConstOf ``True then
+      if cond.isConstOf ``True then
         evalTactic (← `(tactic| refine AsmExtern.VCGen.all_ite_true ?_))
-        out := out ++ (← stepAll (← getMainGoal) branches bounds objs stk visited)
+        out := out ++ (← run c (← getMainGoal) stk stops false cur visited')
         continue
-      let n := (← branches.get) + 1
+      -- A closed condition (`w == .W8` for the width of an instruction) is decided.
+      if !cond.hasFVar && !cond.hasMVar then
+        let s ← saveState
+        let side ← try
+            evalTactic (← `(tactic| refine AsmExtern.VCGen.all_ite_pos (by decide) ?_))
+            pure true
+          catch _ =>
+            s.restore
+            try
+              evalTactic (← `(tactic| refine AsmExtern.VCGen.all_ite_neg (by decide) ?_))
+              pure true
+            catch _ => s.restore; pure false
+        if side then
+          out := out ++ (← run c (← getMainGoal) stk stops false cur visited')
+          continue
+      let n := (← c.branches.get) + 1
       if n > maxBranches then
-        throwError "asm_vcgen: more than {maxBranches} branches; asm_vcgen does not handle loops"
-      branches.set n
-      let h := mkIdent (branchHypName n)
+        throwError "asm_vcgen: more than {maxBranches} branches"
+      c.branches.set n
+      let hbN := branchHypName n
+      let h := mkIdent hbN
+      let lctx := (← g.getDecl).lctx
+      let insts := (← g.getDecl).localInstances
       evalTactic (← `(tactic| refine AsmExtern.VCGen.all_ite (fun $h:ident => ?_)
         (fun $h:ident => ?_)))
-      let ite := ty.getArg! 2
-      for g' in ← getGoals, side in [ite.getArg! 3, ite.getArg! 4] do
-        let visited ← match branchTarget? side with
-          | some i =>
-            if visited.contains i then
-              throwError "asm_vcgen: the routine has a loop (a path reaches instruction {i} \
-                twice). asm_vcgen handles routines without loops"
-            pure (i :: visited)
-          | none => pure visited
-        out := out ++ (← stepAll g' branches bounds objs stk visited)
+      let [gA, gB] ← getGoals | throwError "asm_vcgen: internal error: a branch"
+      -- The join point: the immediate post-dominator of the branch.
+      let j := c.info.ipdom[cur]?.getD c.info.ctl.size
+      let joinHere := c.joins && stk.isNone && j < c.info.ctl.size && !stops.contains j
+      let stops' := if joinHere then j :: stops else stops
+      let rA ← run c gA stk stops' false cur visited'
+      let rB ← run c gB stk stops' false cur visited'
+      unless joinHere do
+        out := out ++ rA ++ rB
+        continue
+      let atJ (r : PathEnd) : Bool := match r with
+        | .stop k _ _ => k == j
+        | _ => false
+      let (jA, oA) := rA.partition atJ
+      let (jB, oB) := rB.partition atJ
+      out := out ++ oA ++ oB
+      let mut joined : List MVarId := []
+      match jA, jB with
+      | [.stop _ a _], [.stop _ b _] =>
+        match ← join a b hbN hbN cond (ite.getArg! 2) lctx insts c.counters with
+        | some m => joined := [m]
+        | none => joined := [a, b]
+      | _, _ => joined := (jA ++ jB).filterMap fun
+          | .stop _ g _ => some g
+          | _ => none
+      for g' in joined do
+        out := out ++ (← run c g' stk stops false j visited')
     else
-      out := out.push (g, stk)
+      if count == 0 && ty' == ty then
+        out := out.push (.done g stk)
+        continue
+      let g ← decideLets g
+      let g ← nameRegs g c.counters
+      out := out ++ (← run c g stk stops false cur visited')
   return out.toList
+
+/-- The number of uses of `x` in `e`, up to 2, with the counts of the subterms seen so far in
+`cache`. Instance arguments are not counted (a condition repeated inside its own `Decidable`
+instance counts once). -/
+meta partial def occurrencesIn (x : FVarId) (cache : IO.Ref (Std.HashMap Expr Nat)) (e : Expr) :
+    MetaM Nat := do
+  if !e.containsFVar x then return 0
+  if let some n := (← cache.get)[e]? then return n
+  let n ← match e with
+    | .fvar y => pure (if y == x then 1 else 0)
+    | .app .. => do
+      let f := e.getAppFn
+      let args := e.getAppArgs
+      let mut n ← occurrencesIn x cache f
+      let info ← try some <$> getFunInfoNArgs f args.size catch _ => pure none
+      for a in args, i in [0:args.size] do
+        if n ≥ 2 then break
+        let isInst : Bool := match info with
+          | some info => (info.paramInfo[i]?.map (·.binderInfo.isInstImplicit)).getD false
+          | none => false
+        unless isInst do n := n + (← occurrencesIn x cache a)
+      pure n
+    | .lam _ t b _ | .forallE _ t b _ =>
+      return min 2 ((← occurrencesIn x cache t) + (← occurrencesIn x cache b))
+    | .letE _ t v b _ =>
+      return min 2 ((← occurrencesIn x cache t) + (← occurrencesIn x cache v) +
+        (← occurrencesIn x cache b))
+    | .mdata _ b | .proj _ _ b => occurrencesIn x cache b
+    | _ => pure 0
+  let n := min n 2
+  cache.modify (·.insert e n)
+  return n
+
+/-- The number of uses of `x` in `es`, up to 2 (see `occurrencesIn`). -/
+meta def occurrences (x : FVarId) (es : Array Expr) : MetaM Nat := do
+  let cache ← IO.mkRef {}
+  let mut n := 0
+  for e in es do
+    n := n + (← occurrencesIn x cache e)
+    if n ≥ 2 then return 2
+  return n
+
+/-- Whether `x` occurs in one of `es` other than in the condition of an `if`. A value used only
+in conditions, such as the difference that a `cmp` computes for its flags, is substituted into
+them, where `asm_vcgen_norm` puts the comparison in terms of its operands. -/
+meta def outsideConds (x : FVarId) (es : Array Expr) : Bool := Id.run do
+  let mut seen : Std.HashSet Expr := {}
+  let mut todo := es.filter (·.containsFVar x)
+  while !todo.isEmpty do
+    let e := todo.back!
+    todo := todo.pop
+    if seen.contains e || !e.containsFVar x then continue
+    seen := seen.insert e
+    if e.isAppOfArity ``ite 5 || e.isAppOfArity ``dite 5 then
+      let a := e.getAppArgs
+      todo := todo.push a[0]! |>.push a[3]! |>.push a[4]!
+      continue
+    match e with
+    | .fvar y => if y == x then return true
+    | .app f a => todo := todo.push f |>.push a
+    | .lam _ t b _ | .forallE _ t b _ => todo := todo.push t |>.push b
+    | .letE _ t v b _ => todo := todo.push t |>.push v |>.push b
+    | .mdata _ b | .proj _ _ b => todo := todo.push b
+    | _ => pure ()
+  return false
+
+/-- The `let` values of the context of `g` as variables with their definitions: each used `let`
+`x := v` becomes `x` with `hx : x = v` (an unnamed one is named `t₁`, `t₂`, …); unused ones are
+cleared. Returns the goal and the pairs `(x, hx)`, in order. -/
+meta def letsToNamed (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
+    TacticM (MVarId × Array (Name × Name)) := do
+  let lctx := (← g.getDecl).lctx
+  let lets := lctx.decls.toArray.filterMap fun d? => d?.bind fun d =>
+    if d.isLet && !d.isImplementationDetail then some d else none
+  if lets.isEmpty then return (g, #[])
+  -- The `let`s that the goal or a hypothesis uses, and those their values use.
+  let mut used : Std.HashSet FVarId := {}
+  let ty ← instantiateMVars (← g.getType)
+  let mut todo : Array Expr := #[ty]
+  for d? in lctx.decls do
+    if let some d := d? then
+      unless d.isLet || d.isImplementationDetail do todo := todo.push (← instantiateMVars d.type)
+  while !todo.isEmpty do
+    let e := todo.back!
+    todo := todo.pop
+    for fv in (Lean.collectFVars {} e).fvarIds do
+      if used.contains fv then continue
+      used := used.insert fv
+      if let some d := lctx.find? fv then
+        if let some v := d.value? then todo := todo.push (← instantiateMVars v)
+  let mut g := g
+  for d in lets.reverse do
+    unless used.contains d.fvarId do g ← g.tryClear d.fvarId
+  -- Name each used `let`, then state its definition, then forget its value (by name: clearing
+  -- a value may give the later variables new identities).
+  let mut out := #[]
+  for d in lets do
+    unless used.contains d.fvarId do continue
+    let some v := d.value? | continue
+    let name ← if d.userName.hasMacroScopes then freshName counters "t" else pure d.userName
+    if d.userName.hasMacroScopes then g ← g.rename d.fvarId name
+    let hname := name.appendBefore "h"
+    g ← g.withContext do
+      let x := mkFVar d.fvarId
+      let (_, g') ← (← g.assert hname (← mkEq x v) (← mkEqRefl x)).intro1P
+      return g'
+    out := out.push (name, hname)
+  let mut kept := #[]
+  for (name, hname) in out do
+    let r ← g.withContext do
+      let some d := (← getLCtx).findFromUserName? name | return none
+      try return some (← g.clearValue d.fvarId) catch _ => return none
+    match r with
+    | some g' => g := g'; kept := kept.push (name, hname)
+    | none =>
+      -- Something needs the value definitionally (an instance that `simp` did not rewrite):
+      -- substitute it everywhere instead.
+      g ← g.withContext do
+        let lctx ← getLCtx
+        let some d := lctx.findFromUserName? name | return g
+        let mut g := g
+        if let some h := lctx.findFromUserName? hname then g ← g.clear h.fvarId
+        g.withContext do
+          let mut g := g
+          g ← g.replaceTargetDefEq (← zetaDeltaFVars (← instantiateMVars (← g.getType)) #[d.fvarId])
+          for d'? in (← g.getDecl).lctx.decls do
+            let some d' := d'? | continue
+            if d'.index > d.index && !d'.isLet && d'.type.containsFVar d.fvarId then
+              g ← g.replaceLocalDeclDefEq d'.fvarId (← zetaDeltaFVars d'.type #[d.fvarId])
+          g.tryClear d.fvarId
+  return (g, kept)
+
+/-- Substitute each named value `x` (with `hx : x = v`) that is used at most once, or whose
+definition is a variable or a literal, into its use. Returns the goal and the named values left. -/
+meta def inlineNamed (g : MVarId) (named : Array (Name × Name)) :
+    MetaM (MVarId × Array (Name × Name)) := do
+  let mut g := g
+  let mut left := #[]
+  for (x, hx) in named.reverse do
+    let r ← g.withContext do
+      let lctx ← getLCtx
+      let (some xd, some hd) := (lctx.findFromUserName? x, lctx.findFromUserName? hx)
+        | return none
+      let ty ← instantiateMVars (← g.getType)
+      let some (_, _, v) := (← instantiateMVars hd.type).eq? | return none
+      let mut es := #[ty]
+      let mut data := #[ty]
+      for d? in lctx.decls do
+        if let some d := d? then
+          if d.fvarId != hd.fvarId && d.fvarId != xd.fvarId then
+            let t ← instantiateMVars d.type
+            es := es.push t
+            unless isBranchHypName d.userName do data := data.push t
+      let n ← occurrences xd.fvarId es
+      let atom := v.isFVar || v.isLit || v.nat?.isSome || v.int?.isSome ||
+        !outsideConds xd.fvarId data
+      if n == 0 then
+        -- Used only in its own definition: dropped.
+        try return some (← (← g.clear hd.fvarId).clear xd.fvarId) catch _ => return none
+      if n ≤ 1 || atom then
+        try return some (← Lean.Meta.subst g hd.fvarId)
+        catch _ => return none
+      return none
+    match r with
+    | some g' => g := g'
+    | none => left := left.push (x, hx)
+  return (g, left.reverse)
+
+/-- The named values `(x, hx)` still in the context of `g`. -/
+meta def presentNamed (g : MVarId) (named : Array (Name × Name)) : MetaM (Array (Name × Name)) :=
+  g.withContext do
+    let lctx ← getLCtx
+    return named.filter fun (x, hx) =>
+      (lctx.findFromUserName? x).isSome && (lctx.findFromUserName? hx).isSome
 
 /-- The register that the argument hypothesis `h` is about. -/
 meta def argReg? (h : FVarId) : MetaM (Option Expr) := do
@@ -1226,24 +2046,88 @@ meta def frame (g : MVarId) (stk : Option StackState := none)
   return fn
 
 
+/-- The variables introduced at joins with their definitions: `x` with a hypothesis `hx` about
+it. -/
+meta def joinNamed (g : MVarId) : MetaM (Array (Name × Name)) := g.withContext do
+  let lctx ← getLCtx
+  let mut out := #[]
+  for d? in lctx.decls do
+    let some d := d? | continue
+    if d.isLet || d.isImplementationDetail then continue
+    let some h := lctx.findFromUserName? (d.userName.appendBefore "h") | continue
+    if h.index > d.index && h.type.containsFVar d.fvarId then out := out.push (d.userName, h.userName)
+  return out
+
+/-- The named values of the path ending at `g`: the `let`s of the context as variables with
+their definitions, and the values introduced at joins, with those used at most once substituted
+into their use. -/
+meta def prepNamed (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
+    TacticM (MVarId × Array (Name × Name)) := do
+  let (g, lets) ← letsToNamed g counters
+  let joined ← joinNamed g
+  let named := joined ++ lets.filter fun n => !joined.contains n
+  inlineNamed g named
+
+/-- Run `tac` at the definition `hx` of each named value, while the goal is open. -/
+meta def atNamed (named : Array (Name × Name)) (tac : Ident → TacticM Unit) : TacticM Unit := do
+  for (_, hx) in named do
+    if (← getGoals).isEmpty then return
+    let present ← (← getMainGoal).withContext do
+      return ((← getLCtx).findFromUserName? hx).isSome
+    if present then tac (mkIdent hx)
+
+/-- The prototype `f` in the goal `g` as a variable `_proto`, with `_hproto : f = _proto`, by
+`gen_at`: its motive is an argument of a constant, which instantiating metavariables does not
+beta-reduce, so the kernel checks the steps that follow with `_proto` a variable. -/
+meta def generalizeProto (g : MVarId) (f : Expr) : MetaM (MVarId × Bool) := g.withContext do
+  let ty ← instantiateMVars (← g.getType)
+  unless (ty.find? (· == f)).isSome do return (g, false)
+  try
+    let α ← inferType f
+    let body ← kabstract ty f
+    let motive := Lean.mkLambda `_proto .default α body
+    let newTy := Lean.mkForall `_proto .default α
+      (Lean.mkForall `_hproto .default (← mkEq f (.bvar 0)) (body.liftLooseBVars 0 1))
+    let n ← mkFreshExprSyntheticOpaqueMVar newTy (← g.getTag)
+    let u ← getLevel α
+    g.assign (mkApp4 (mkConst ``AsmExtern.VCGen.gen_at [u]) α f motive n)
+    let (_, n') ← n.mvarId!.introNP 2
+    return (n', true)
+  catch _ => return (g, false)
+
+/-- Put the prototype back (`generalizeProto`). -/
+meta def substProto (g : MVarId) (generalized : Bool) : MetaM MVarId := do
+  unless generalized do return g
+  g.withContext do
+    let some h := (← getLCtx).findFromUserName? `_hproto | return g
+    try Lean.Meta.subst g h.fvarId catch _ => return g
+
 /-- The functional goal of one path, with its argument names and types. -/
-meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) :
-    TacticM (List MVarId) := do
+meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
+    (counters : IO.Ref (Std.HashMap String Nat)) : TacticM (List MVarId) := do
   setGoals [g]
   let branchHyps ← g.withContext do
     return (← getLCtx).foldl (init := #[]) fun acc d =>
-      if (List.range (maxBranches + 1)).any (branchHypName · == d.userName) then acc.push d.userName
-      else acc
+      if isBranchHypName d.userName then acc.push d.userName else acc
   evalTactic (← `(tactic|
-    simp (config := { zetaDelta := true }) only [argRegs, spec_arg, spec_pi, spec_prop, spec_type,
-      spec_ret]))
+    simp only [argRegs, spec_arg, spec_pi, spec_prop, spec_type, spec_ret]))
+  let (g, named) ← prepNamed (← getMainGoal) counters
+  setGoals [g]
   evalTactic (← `(tactic| asm_vcgen_norm))
   -- A narrow read of a narrow write: `(r.setWidth 32).setWidth 16` is `r.setWidth 16`.
   evalTactic (← `(tactic|
     simp (config := { failIfUnchanged := false }) (disch := decide) only
       [BitVec.setWidth_setWidth_of_le]))
+  -- The definitions of the named values, normalized as the goal is.
+  atNamed named fun h => do
+    evalTactic (← `(tactic| asm_vcgen_norm at $h:ident))
+    if (← getGoals).isEmpty then return
+    evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
+      [BitVec.setWidth_setWidth_of_le, BitVec.setWidth_eq, AsmExtern.VCGen.setWidth_replaceLow_8,
+       AsmExtern.VCGen.setWidth_replaceLow_16, AsmExtern.VCGen.setWidth_replaceLow_32] at $h:ident))
+  if (← getGoals).isEmpty then return []
   -- The premise of a `USize` spec, if any, is kept.
-  let mut keep : Array Name := #[`h_bits]
+  let mut keep : Array Name := #[`h_bits, `_proto, `_hproto]
   for (n, _, erased, _) in args do
     let x := mkIdent n
     if erased then
@@ -1264,12 +2148,18 @@ meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) :
       | rw [holds_isize] at $hx:ident
       | simp only [holds_iff_setWidth, SysVScalar.width, SysVScalar.encode] at $hx:ident))
     evalTactic (← `(tactic| try simp only [$hx:ident]))
+    atNamed named fun h => do evalTactic (← `(tactic| try simp only [$hx:ident] at $h:ident))
     keep := keep.push n
     let g ← getMainGoal
     let used ← g.withContext do
       let some reg ← argReg? (← getLocalDeclFromUserName hn).fvarId | return true
-      return ((← instantiateMVars (← g.getType)).find? (· == reg)).isSome
+      let mut tys := #[← instantiateMVars (← g.getType)]
+      for (_, h) in named do
+        if let some d := (← getLCtx).findFromUserName? h then tys := tys.push (← instantiateMVars d.type)
+      return tys.any fun t => (t.find? (· == reg)).isSome
     if used then keep := keep.push hn
+  if (← getGoals).isEmpty then return []
+  for (x, hx) in named do keep := keep.push x |>.push hx
   -- The branch conditions, in terms of the arguments. `simp` closes the goal if a condition
   -- becomes `False` (an infeasible path).
   for h in branchHyps do
@@ -1284,7 +2174,7 @@ meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) :
   evalTactic (← `(tactic|
     simp only [spec_ret, holds_subtype, holds_ofField, holds_iff_setWidth, SysVScalar.width,
       SysVScalar.encode, BitVec.setWidth_eq, AsmExtern.VCGen.toUInt8_toBitVec_inj,
-      AsmExtern.VCGen.setWidth_replaceLow_8, AsmExtern.VCGen.setWidth_replaceLow_16,
+      AsmExtern.VCGen.setWidth_ite, AsmExtern.VCGen.setWidth_replaceLow_8, AsmExtern.VCGen.setWidth_replaceLow_16,
       AsmExtern.VCGen.setWidth_replaceLow_32]))
   -- Clear the machine state where the goal no longer needs it.
   let g ← getMainGoal
@@ -1301,12 +2191,15 @@ meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool)) :
 arguments introduced under their names, register reads put in the form `asm_vcgen_norm` gives,
 and the result's low bits of `xmm0` (or `rax`) on the left. -/
 meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
-    (objs : Array Name := #[]) : TacticM (List MVarId) := do
+    (counters : IO.Ref (Std.HashMap String Nat)) (objs : Array Name := #[]) :
+    TacticM (List MVarId) := do
   setGoals [g]
   evalTactic (← `(tactic|
-    simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsOut,
+    simp only [SysVFnF.Spec, entryArgs, xmmOf, HoldsOut,
       SysVSSE.encode, SysVSSE.width, List.map, argRegs, holds_iff_setWidth, SysVScalar.width,
       SysVScalar.encode]))
+  let (g, named) ← prepNamed (← getMainGoal) counters
+  setGoals [g]
   let mut hyps : Array Ident := #[]
   for (n, α, erased, _) in args do
     let x := mkIdent n
@@ -1344,10 +2237,27 @@ meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
      AsmExtern.FloatStep.low_replaceLow64]))
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
     [Nat.shiftRight_zero, BitVec.ofNat_toNat, BitVec.setWidth_setWidth_of_le,
-     BitVec.setWidth_eq, AsmExtern.FloatStep.setWidth_replaceLow_le]))
+     BitVec.setWidth_eq, AsmExtern.FloatStep.setWidth_replaceLow_le,
+     AsmExtern.VCGen.setWidth_ite]))
   for hx in hyps do
     evalTactic (← `(tactic| try simp only [$hx:ident]))
   evalTactic (← `(tactic| asm_vcgen_norm))
+  -- The definitions of the named values, normalized as the goal is.
+  atNamed named fun h => do
+    evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
+      [AvxReg.base, AsmExtern.FloatStep.get512_set512_self, AsmExtern.FloatStep.get512_set512_ne,
+       AsmExtern.FloatStep.low_replaceLow, AsmExtern.FloatStep.setWidth_replaceLow_le,
+       AsmExtern.FloatStep.low_replaceLow64, Nat.shiftRight_zero, BitVec.ofNat_toNat,
+       BitVec.setWidth_setWidth_of_le, BitVec.setWidth_eq] at $h:ident))
+    for hx in hyps do
+      if (← getGoals).isEmpty then return
+      evalTactic (← `(tactic| try simp only [$hx:ident] at $h:ident))
+    if (← getGoals).isEmpty then return
+    evalTactic (← `(tactic| asm_vcgen_norm at $h:ident))
+    unless objs.isEmpty do
+      if (← getGoals).isEmpty then return
+      objNorm (← `(Lean.Parser.Tactic.location| at $h:ident))
+  if (← getGoals).isEmpty then return []
   -- The values read from objects, in the goal and in the branch conditions.
   unless objs.isEmpty do
     objNorm
@@ -1434,6 +2344,13 @@ meta def tryClose (g : MVarId) (f : Expr) (enums : Array Name) : TacticM (List M
          | (simp [$[$unfold:ident],*]; decide))))
   for tac in tacs do
     if ← closesWithin g tac then return []
+  -- The same, with the named values substituted into the goal.
+  if ← g.withContext do
+      let lctx ← getLCtx
+      return lctx.any fun d => !d.isImplementationDetail &&
+        (lctx.findFromUserName? (d.userName.appendBefore "h")).isSome then
+    for tac in tacs do
+      if ← closesWithin g (← `(tactic| (subst_vars; $tac))) then return []
   return [g]
 
 /-! ### Object arguments (`docs/objects.md`)
@@ -1601,7 +2518,10 @@ direction flag, the callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) and the
 It then introduces the prototype's arguments under the names of its binders, replaces each
 argument register by its argument, and states what remains as an equation in `BitVec`: the
 computed `rax` on the left, `f` applied to the arguments on the right. For a `UInt64` result the
-goal is `e = (f x).toBitVec`. A branch condition is a hypothesis `hb₁`, `hb₂`, ….
+goal is `e = (f x).toBitVec`. A branch condition is a hypothesis `hb₁`, `hb₂`, …. The paths of a
+branch are joined where they meet again, with the registers that differ as `if`s. The values the
+instructions compute are variables named after their register (`rax₁`, `r8₂`, …), each with its
+definition (`hrax₁ : rax₁ = …`); those used once are substituted.
 
 For `ImplementsFloat prog entry f`, the routine's constants are a hypothesis `h_consts` (their
 bytes at the address after the code), and each load from memory reads its bytes from there. Its
@@ -1752,18 +2672,29 @@ elab_rules : tactic
            $litRw:tactic)))
     -- 2. Symbolic execution, to every `ret`.
     let bounds ← IO.mkRef #[]
-    let paths ← tryCatchRuntimeEx (stepAll (← getMainGoal) (← IO.mkRef 0) bounds objFacts stk) fun e => do
+    let info ← (← getMainGoal).withContext <| progInfo (ty.getArg! 2)
+    let counters ← IO.mkRef {}
+    let branches ← IO.mkRef 0
+    let rc : RunCtx := RunCtx.mk info branches bounds objFacts counters (!stackMode)
+    let ends ← tryCatchRuntimeEx (run rc (← getMainGoal) stk [] true 0 {}) fun e => do
       if e.isRuntime then
         throwError "asm_vcgen: symbolic execution ran out of resources ({e.toMessageData}). \
-          asm_vcgen does not handle loops; a long straight-line routine may need a larger \
-          `maxHeartbeats`."
+          Split the routine into blocks (`Block`, `asm_vcgen using`), or raise `maxHeartbeats`."
       throw e
+    let paths := ends.map fun
+      | .done g st => (g, st)
+      | .stop _ g st => (g, st)
     -- 3. The frame, on every path.
     let fns ← paths.mapM fun (g, st) => frame g st constsRw
     -- 4. The functional goals.
     let mut out := #[]
     for g in fns do
-      for g' in ← (if float then functionalF g args objArgs else functional g args) do
+      -- The prototype as a variable while the goal is put in shape: unfolding the encoding of a
+      -- result (`SysVScalar.encode`) is definitional, and the kernel, checking it, would
+      -- otherwise evaluate the prototype's application.
+      let (g, hproto) ← generalizeProto g f
+      for g' in ← (if float then functionalF g args counters objArgs else functional g args counters) do
+        let g' ← substProto g' hproto
         out := out ++
           (← tryClose g' f (args.filterMap fun (n, _, _, e) => if e then some n else none))
     setGoals ((← bounds.get) ++ out).toList
