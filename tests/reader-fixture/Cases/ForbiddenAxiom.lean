@@ -27,7 +27,8 @@ elab "hand_written_triple" : command => liftTermElabM do
   let sig : Manifest.Signature :=
     { params := #[{ ty := .uint64, borrow := false }], result := .uint64 }
   let sym := decl.mangle "asm_extern_"
-  let certType := Manifest.certifiedType sig (reifyProgram prog) "inc" decl 0
+  let (α, inst) := (← Classify.classify (← getConstInfo decl).type).fn
+  let certType := Manifest.certifiedTypeOf α inst (reifyProgram prog) (mkStrLit "inc") decl 0
   let value := mkApp2 (mkConst ``False.elim [.zero]) certType (mkConst ``cheat)
   let cert : TheoremVal := {
     name := Name.str decl "_asm_verified"

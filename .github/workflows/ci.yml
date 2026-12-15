@@ -394,17 +394,19 @@ jobs:
         working-directory: Challenge
         run: lake exe check --fixture
 
+      # Before the checks of single tiers, which leave the other tier's setup file unsolved in
+      # .lake/check, where it does not build.
+      - name: "Example 3: the benchmark on the completed fixture"
+        working-directory: .lake/check
+        run: |
+          Challenge/bench/run.sh rsqrt --cpu 1
+          Challenge/bench/run.sh cbrt --cpu 1
+
       # One tier at a time: the other setup file is left unsolved and is not built.
       - name: "Example 3: the checker on each tier of the completed fixture"
         working-directory: Challenge
         run: |
           lake exe check --fixture --tier rsqrt
           lake exe check --fixture --tier cbrt
-
-      - name: "Example 3: the benchmark on the completed fixture"
-        working-directory: .lake/check
-        run: |
-          Challenge/bench/run.sh rsqrt --cpu 1
-          Challenge/bench/run.sh cbrt --cpu 1
       # ---- end of example 3 -------------------------------------------------------------------
   # ---- End of the Mathlib job. ----
