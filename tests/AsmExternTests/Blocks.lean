@@ -69,6 +69,33 @@ theorem maxadd_keeps [Kraken.WellFormedLayout maxAddProg] :
     Block maxAddProg "maxadd" [.ret] (fun _ => True) (fun _ s s' => Keeps s s') := by
   asm_vcgen using max_blk, add_blk
 
+/-! ## A postcondition that is not `Writes` -/
+
+def addProg : Program := ⸨prog|
+add3:
+  movq %rdi, %rax
+  movq %rsi, %r10
+  addq %r10, %rax
+.Lnext:
+  addq %rdx, %rax
+  ret⸩
+
+-- The block says what it does to `rax` and `rdx`, and that it keeps the frame; it leaves `r10`
+-- unspecified.
+#guard_msgs (drop info, check all) in
+theorem add2_blk [Kraken.WellFormedLayout addProg] :
+    Block addProg "add3" [".Lnext"] (fun _ => True)
+      (fun _ s s' => Keeps s s' ∧ s'.regs.rax = s.regs.rdi + s.regs.rsi ∧
+        s'.regs.rdx = s.regs.rdx) := by
+  asm_vcgen
+
+def add3_prototype (a b c : UInt64) : UInt64 := a + b + c
+
+-- After the block, the state is its fields, with the equations of the postcondition substituted.
+#guard_msgs (drop info, check all) in
+theorem add3_spec : Implements addProg "add3" add3_prototype := by
+  asm_vcgen using add2_blk
+
 /-! ## The goals it leaves -/
 
 -- A postcondition that `asm_vcgen` does not close is left over the named values, as an

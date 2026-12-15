@@ -77,8 +77,9 @@ values as an equation of bits, and closed where `kclose` or the closers above cl
 `Block p start' exits' P' Q'`). Where a path reaches the start of one, it applies the spec
 (`Block.apply_at`) instead of running the region: the spec's precondition is a goal (closed if it
 can be, otherwise left first, tagged `pre`), and the path continues from each of the spec's exits,
-in the state the postcondition gives (with `Writes`, that state; otherwise a variable `s₁` with
-the postcondition as `h_blk₁`). A spec at a loop's head, proved by `Block.loop`, lets
+in the state the postcondition gives: with `Writes`, that state; otherwise the state's fields as
+variables (`rax₃`, …), with the equations of the postcondition for them substituted (`Keeps`
+gives the frame) and its other facts as hypotheses `h_blk₁`, `h_blk₂`, …. A spec at a loop's head, proved by `Block.loop`, lets
 `asm_vcgen` prove a routine with a loop.
 -/
 
@@ -852,10 +853,8 @@ meta def intLoad (gs : List MVarId) (objs : Array Name := #[]) :
       if l.isAppOf ``List.length && l.hasExprMVar then len? := some g
     else if ty.isAppOfArity ``Kraken.Effects.All 3 then main? := some g
   let (some sep, some len, some main) := (sep?, len?, main?) | return none
-  unless (← main.withContext do return ((← getLCtx).findFromUserName? `h_consts).isSome) do
-    return none
-  let some hc ← main.withContext do return (← getLCtx).findFromUserName? `h_consts
-    | return none
+  let hc? ← main.withContext do return (← getLCtx).findFromUserName? `h_consts
+  if hc?.isNone && objs.isEmpty then return none
   -- A load from an object argument.
   let mut sep := sep
   unless objs.isEmpty do
@@ -866,6 +865,7 @@ meta def intLoad (gs : List MVarId) (objs : Array Name := #[]) :
     if let some addr := eqAtAddr? (sty.getArg! (sty.getAppNumArgs - 3)) then
       if let some (h, base, o) ← sep.withContext (pickObj objs addr sty.appArg!) then
         return some (← objLoad sep len main h base addr o)
+  let some hc := hc? | return none
   let (lem, xs, ok) ← sep.withContext do
     let lem ← mkConstWithFreshMVarLevels ``AsmExtern.FloatStep.consts_slice
     let (xs, _, concl) ← forallMetaTelescopeReducing (← inferType lem)
@@ -1831,6 +1831,26 @@ meta def unfoldToWrites (e : Expr) (conj : Bool := false) : MetaM Expr := do
       e' := a.headBeta
   return if isW e' then e' else e
 
+/-- Split the hypothesis `h` at its conjunctions, and substitute each conjunct `x = e` (or
+`e = x`) for a variable `x` named in `vars`. The other conjuncts stay, as `h_blk₁`, `h_blk₂`, …. -/
+meta partial def splitSubst (g : MVarId) (h : Name) (vars : Array Name)
+    (counters : IO.Ref (Std.HashMap String Nat)) : TacticM MVarId := g.withContext do
+  let some d := (← getLCtx).findFromUserName? h | return g
+  let ty ← whnfR (← instantiateMVars d.type)
+  if ty.isAppOfArity ``And 2 then
+    let (n₁, n₂) := (← freshName counters "_c", ← freshName counters "_c")
+    let #[sg] ← g.cases d.fvarId #[{ varNames := [n₁, n₂] }] | return g
+    let g ← splitSubst sg.mvarId n₁ vars counters
+    return ← splitSubst g n₂ vars counters
+  if ty.isConstOf ``True then return ← g.clear d.fvarId
+  if let some (_, a, b) := ty.eq? then
+    let isVar (e : Expr) : MetaM Bool := do
+      let .fvar x := e | return false
+      return vars.contains (← x.getUserName)
+    if ((← isVar a) && !b.containsFVar a.fvarId!) || ((← isVar b) && !a.containsFVar b.fvarId!) then
+      try return ← subst g d.fvarId catch _ => pure ()
+  g.rename d.fvarId (← freshName counters "h_blk")
+
 /-- At the start of the block spec `sp`: apply it (`Block.apply_at`), with its precondition a goal
 (left in `c.bounds`, tagged `pre`, unless it closes quickly), and return a goal at each of its
 exits, in a state that its postcondition describes (with `Writes`, the state it gives). -/
@@ -1901,6 +1921,30 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
         evalTactic (← `(tactic|
           (obtain ⟨_hw, $hqI:ident⟩ := $hqI:ident
            rw [AsmExtern.Writes.eq _hw]; clear _hw)))
+      else
+        -- Any other postcondition: the state as its fields, with the equations that the
+        -- postcondition gives for them substituted.
+        let names ← (regNames ++ #["zmms", "status", "df", "dmem"]).mapM (freshName c.counters ·)
+        let g ← getMainGoal
+        let g ← g.withContext do
+          let some d := (← getLCtx).findFromUserName? sN | return g
+          let rN ← freshName c.counters "_regs"
+          let #[sg] ← g.cases d.fvarId #[{ varNames := [rN] ++ (names.extract 16 20).toList }]
+            | return g
+          sg.mvarId.withContext do
+            let some r := (← getLCtx).findFromUserName? rN | return sg.mvarId
+            let #[sg'] ← sg.mvarId.cases r.fvarId #[{ varNames := (names.extract 0 16).toList }]
+              | return sg.mvarId
+            return sg'.mvarId
+        setGoals [g]
+        evalTactic (← `(tactic|
+          simp (config := { failIfUnchanged := false, decide := true }) only [AsmExtern.Keeps,
+            Kraken.X64.SysV.SavedRegs, AsmExtern.Exit.label.injEq, AsmExtern.Exit.idx.injEq,
+            reduceCtorEq, true_implies, false_implies, and_true, true_and, forall_const,
+            List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false, false_or, true_or,
+            or_true] at $hqI:ident))
+        let g ← getMainGoal
+        replaceMainGoal [← splitSubst g hqN names c.counters]
       out := out.push (← zetaState (← getMainGoal))
   return out.toList
 
