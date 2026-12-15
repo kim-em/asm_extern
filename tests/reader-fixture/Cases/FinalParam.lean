@@ -13,7 +13,7 @@ the reader's final-signature check is the one that rejects the routine. -/
 
 namespace Cases.FinalParam
 
-@[asm_extern AsmExternTests.Inc.inc_spec] def f := AsmExternTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc.spec] def f := AsmExternTests.Inc.inc.prototype
 
 open Lean Compiler LCNF in
 run_meta modifyEnv fun env =>

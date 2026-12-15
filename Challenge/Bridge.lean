@@ -41,7 +41,7 @@ theorem finiteValue_eq_absValue (n : ℕ) :
     ring
   · have : ((Format.binary32.biasedExp n : ℤ) - ((127 : ℕ) : ℤ) -
         ((Format.binary32.mantissaBitsWithoutImplicit : ℕ) : ℤ)) =
-        (Format.binary32.biasedExp n : ℤ) - ((150 : ℕ) : ℤ) := by push_cast; omega
+        (Format.binary32.biasedExp n : ℤ) - ((150 : ℕ) : ℤ) := by push_cast; lia
     rw [Rat.mkRat_eq_div, this, zpow_sub₀ two_ne_zero, zpow_natCast, zpow_natCast]
     push_cast
     ring
@@ -66,7 +66,7 @@ theorem signField_eq_true_iff (x : Float32) :
   have := x.toBits.toNat_lt
   simp only [signField, decide_eq_true_eq, Format.sign]
   norm_num
-  omega
+  lia
 
 theorem isFiniteBits_eq_true_iff (x : Float32) : x.isFiniteBits = true ↔ x.IsFinite := by
   simp [isFiniteBits, IsFinite, Format.IsFinite, expField_eq]
@@ -78,7 +78,7 @@ theorem isPositiveNormal_eq_true_iff (x : Float32) :
     IsPositiveNormal, Format.IsNormal, ← expField_eq]
   rw [← Bool.not_eq_true, signField_eq_true_iff]
   norm_num
-  omega
+  lia
 
 /-- The exact rational value of `x` is its real value. -/
 theorem toRat?_eq_some_iff (x : Float32) (v : ℚ) :
@@ -98,7 +98,7 @@ theorem toRat?_eq_some_iff (x : Float32) (v : ℚ) :
     · have : Format.binary32.sign x.toBits.toNat = 0 := by
         have := Format.sign_le_one (F := Format.binary32) x.toBits.toNat
         rw [signField_eq_true_iff] at hs
-        omega
+        lia
       rw [toReal, Format.toReal_of_sign_eq_zero hfin this, ite_eq_right hs,
         Challenge.finiteValue_eq_absValue]
   unfold toRat?
@@ -137,26 +137,26 @@ theorem lastNotAbove_spec {r : ℝ} (above : ℚ → Prop) [DecidablePred above]
       (encodingValue m : ℝ) ≤ encodingValue n := by
     intro m n hmn hn
     have : infEncoding < 2 ^ 31 := by decide
-    rw [encodingValue_eq_absValue (by omega), encodingValue_eq_absValue (by omega)]
-    exact (Format.absValue_le_absValue_iff (by simp; omega) (by simp; omega)).2 hmn
+    rw [encodingValue_eq_absValue (by lia), encodingValue_eq_absValue (by lia)]
+    exact (Format.absValue_le_absValue_iff (by simp; lia) (by simp; lia)).2 hmn
   induction fuel generalizing lo hi with
   | zero =>
     simp only [lastNotAbove]
-    refine ⟨hlo, hlohi, fun n hn hn' => hgt n (by simp at hfuel; omega) hn'⟩
+    refine ⟨hlo, hlohi, fun n hn hn' => hgt n (by simp at hfuel; lia) hn'⟩
   | succ fuel ih =>
     simp only [lastNotAbove]
     split_ifs with h₁ h₂
-    · exact ⟨hlo, hlohi, fun n hn hn' => hgt n (by omega) hn'⟩
+    · exact ⟨hlo, hlohi, fun n hn hn' => hgt n (by lia) hn'⟩
     · rw [ha] at h₂
-      obtain ⟨h₃, h₄, h₅⟩ := ih lo ((lo + hi) / 2) hlo (by omega) (by omega)
+      obtain ⟨h₃, h₄, h₅⟩ := ih lo ((lo + hi) / 2) hlo (by lia) (by lia)
         (fun n hn hn' => by
           rcases Nat.lt_or_ge n hi with h | h
           · exact h₂.trans_le (hmono _ _ hn hn')
           · exact hgt n h hn')
-        (by rw [pow_succ] at hfuel; omega)
-      exact ⟨h₃, by omega, h₅⟩
+        (by rw [pow_succ] at hfuel; lia)
+      exact ⟨h₃, by lia, h₅⟩
     · rw [ha, not_lt] at h₂
-      exact ih ((lo + hi) / 2) hi h₂ (by omega) hhi hgt (by rw [pow_succ] at hfuel; omega)
+      exact ih ((lo + hi) / 2) hi h₂ (by lia) hhi hgt (by rw [pow_succ] at hfuel; lia)
 
 theorem infEncoding_eq : infEncoding = Format.binary32.infEnc := rfl
 
@@ -166,18 +166,18 @@ theorem roundNonneg_eq {r : ℝ} (hr : 0 ≤ r) (below above : ℚ → Prop) [De
     roundNonneg below above = Real.toNearestAbs Format.binary32 r := by
   have h31 : infEncoding < 2 ^ 31 := by decide
   obtain ⟨h₁, h₂, h₃⟩ := lastNotAbove_spec above ha 32 0 infEncoding
-    (by simpa [encodingValue, finiteValue] using hr) (by decide) le_rfl (by omega) (by decide)
+    (by simpa [encodingValue, finiteValue] using hr) (by decide) le_rfl (by lia) (by decide)
   have hk : lastNotAbove above 32 0 infEncoding = Format.binary32.floorEnc r := by
     rw [Format.floorEnc, eq_comm, Nat.findGreatest_eq_iff]
-    refine ⟨by rw [← infEncoding_eq]; omega, fun _ => ?_, fun n hn hn' => ?_⟩
-    · rwa [← encodingValue_eq_absValue (by omega)]
+    refine ⟨by rw [← infEncoding_eq]; lia, fun _ => ?_, fun n hn hn' => ?_⟩
+    · rwa [← encodingValue_eq_absValue (by lia)]
     · rw [← infEncoding_eq] at hn'
-      rw [not_le, ← encodingValue_eq_absValue (by omega)]
-      exact h₃ n hn (by omega)
+      rw [not_le, ← encodingValue_eq_absValue (by lia)]
+      exact h₃ n hn (by lia)
   have hk' : Format.binary32.floorEnc r < infEncoding := Format.floorEnc_lt_infEnc r
   simp only [roundNonneg, hk, hb, ha, Real.toNearestAbs]
   push_cast
-  rw [encodingValue_eq_absValue (by omega), encodingValue_eq_absValue (by omega)]
+  rw [encodingValue_eq_absValue (by lia), encodingValue_eq_absValue (by lia)]
   simp only [Nat.even_iff]
 
 /-- `roundNearestEvenCut` of the cuts of a real `r` is `r.toNearestFloat32`. -/

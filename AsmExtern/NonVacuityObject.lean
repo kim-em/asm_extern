@@ -74,13 +74,13 @@ theorem entryState_lt (p : Program) (hl : layoutOk p = true) (d k : Nat)
     exact hl.1.2
   unfold maxStack at hd
   unfold maxStackArgs at hk
-  have hpad : argPad k ≤ 8 := by unfold argPad; omega
+  have hpad : argPad k ≤ 8 := by unfold argPad; lia
   simp only [entryState, union_eq, mem_union_iff, mem_At_iff] at ha
   rcases ha with ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩
   · have hsb : (stackBytes (List.replicate k (0 : UInt64))).length = 8 * k := by simp
     simp only [List.length_append, List.length_replicate, Int.toBytes_length, hsb] at hi
     generalize hx : 8 * k + argPad k = x at *
-    have : x ≤ 136 := by omega
+    have : x ≤ 136 := by lia
     bv_omega
   · bv_omega
 
@@ -91,7 +91,7 @@ theorem entryState_disjoint (p : Program) (hl : layoutOk p = true) (d k : Nat)
   rw [inter_eq, mem_inter_iff]; rintro ⟨h1, h2⟩
   have := entryState_lt p hl d k hd hk ra a h1
   have := hO a h2
-  omega
+  lia
 
 /-- A memory `m` satisfying `P`, with the disjoint memory `O` added, satisfies `P ⋆ Eq O`. -/
 theorem sep_union_of_disjoint {P : Mem 64 → Prop} {m O : Mem 64} (h : P m)

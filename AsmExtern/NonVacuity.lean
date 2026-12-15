@@ -54,9 +54,9 @@ theorem disjoint_At_gap (bs1 bs2 : List UInt8) (a : BitVec 64) (g : Nat)
   rw [BitVec.add_assoc, ← BitVec.ofNat_add] at h_eq2
   have h_cancel := congrArg (fun x => (x - a).toNat) h_eq2
   rw [BitVec.add_comm a, BitVec.add_sub_cancel, BitVec.add_comm a, BitVec.add_sub_cancel,
-    BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega),
-    Nat.mod_eq_of_lt (by omega)] at h_cancel
-  omega
+    BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by lia),
+    Nat.mod_eq_of_lt (by lia)] at h_cancel
+  lia
 
 /-- The precondition `SysV.Call d (Consts p ⋆ (StackArgs sa rsp ⋆ emp)) ra`, with `k` zero stack
 argument words `sa`, is satisfiable in the layout `mkLayout` for every budget `d ≤ 128` and
@@ -71,7 +71,7 @@ theorem call_satisfiable (p : Program) (hl : layoutOk p = true) (d k : Nat)
     exact hl.1.2
   unfold maxStack at hd
   unfold maxStackArgs at hk
-  have hpad : argPad k ≤ 8 ∧ (8 * k + argPad k) % 16 = 0 := by unfold argPad; omega
+  have hpad : argPad k ≤ 8 ∧ (8 * k + argPad k) % 16 = 0 := by unfold argPad; lia
   have hrsp : (entryState p d k ra).regs.rsp.toBitVec =
       (0xfffffff8 : BitVec 64) - .ofNat 64 (8 * k + argPad k) := by
     simp only [entryState, UInt64.toBitVec_sub, UInt64.toBitVec_ofNat]
@@ -79,18 +79,18 @@ theorem call_satisfiable (p : Program) (hl : layoutOk p = true) (d k : Nat)
   refine ⟨?_, rfl, ?_⟩
   · show (entryState p d k ra).regs.rsp.toBitVec.toNat % 16 = 8
     rw [hrsp]
-    have : (8 * k + argPad k) < 2 ^ 64 := by omega
+    have : (8 * k + argPad k) < 2 ^ 64 := by lia
     rw [BitVec.toNat_sub_of_le (by
-      rw [BitVec.le_def, BitVec.toNat_ofNat, Nat.mod_eq_of_lt this]; simp; omega)]
+      rw [BitVec.le_def, BitVec.toNat_ofNat, Nat.mod_eq_of_lt this]; simp; lia)]
     simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt this]
-    simp; omega
+    simp; lia
   rw [hrsp]
   simp only [sep_emp]
   have hsb : (stackBytes (List.replicate k (0 : UInt64))).length = 8 * k := by simp
   generalize hb : (0xfffffff8 : BitVec 64) - .ofNat 64 (8 * k + argPad k) - .ofNat 64 d = b
   have hdisj := disjoint_At_gap (List.replicate d (0 : UInt8) ++ Int.toBytes 8 ra.toBitVec.toInt ++
       stackBytes (List.replicate k 0)) (dataBytes p) b (argPad k)
-    (by simp only [List.length_append, List.length_replicate, Int.toBytes_length, hsb]; omega)
+    (by simp only [List.length_append, List.length_replicate, Int.toBytes_length, hsb]; lia)
   have h4 : b + BitVec.ofNat 64 ((List.replicate d (0 : UInt8) ++ Int.toBytes 8 ra.toBitVec.toInt ++
       stackBytes (List.replicate k 0)).length + argPad k) = BitVec.ofNat 64 (2 ^ 32) := by
     simp only [List.length_append, List.length_replicate, Int.toBytes_length, hsb, ← hb]
@@ -102,9 +102,9 @@ theorem call_satisfiable (p : Program) (hl : layoutOk p = true) (d k : Nat)
     rw [← hb]; exact ⟨_, _, rfl, hb ▸ hdisj, rfl, rfl⟩
   have h2 := Mem.At_append_sep (List.replicate d (0 : UInt8) ++ Int.toBytes 8 ra.toBitVec.toInt)
     (stackBytes (List.replicate k 0)) b
-    (by simp only [List.length_append, List.length_replicate, Int.toBytes_length, hsb]; omega)
+    (by simp only [List.length_append, List.length_replicate, Int.toBytes_length, hsb]; lia)
   have h3 := Mem.At_append_sep (List.replicate d (0 : UInt8)) (Int.toBytes 8 ra.toBitVec.toInt) b
-    (by simp [Int.toBytes_length]; omega)
+    (by simp [Int.toBytes_length]; lia)
   simp only [List.length_append, List.length_replicate, Int.toBytes_length] at h2 h3
   have h5 : b + BitVec.ofNat 64 (d + 8) =
       (0xfffffff8 : BitVec 64) - BitVec.ofNat 64 (8 * k + argPad k) + 8 := by

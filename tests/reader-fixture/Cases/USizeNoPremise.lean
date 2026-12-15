@@ -15,7 +15,7 @@ public section
 namespace Cases.USizeNoPremise
 
 set_option asm_extern.testing.dropPremise true in
-@[asm_extern AsmExternTests.USizeRoutines.xor_spec] def f :=
-  AsmExternTests.USizeRoutines.xor_prototype
+@[asm_extern AsmExternTests.USizeRoutines.usizeXor.spec] def f :=
+  AsmExternTests.USizeRoutines.usizeXor.prototype
 
 end Cases.USizeNoPremise

@@ -12,7 +12,7 @@ public import AsmExtern
 
 /-! # The smallest example: `double`, one `leaq` and a `ret`
 
-`double.spec` is proved by `asm_exec`; `double_spec'` is the same proof written out by hand. -/
+`double.spec` is proved by `asm_exec`; `double.spec'` is the same proof written out by hand. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExtern
 
@@ -28,7 +28,7 @@ double:
   proof by asm_exec
 
 /-- The same theorem, proved by the steps `asm_exec` takes, with `Implements.intro` directly. -/
-theorem double_spec' : Implements double.prog "double" double.prototype := by
+theorem double.spec' : Implements double.prog "double" double.prototype := by
   refine Implements.intro (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩

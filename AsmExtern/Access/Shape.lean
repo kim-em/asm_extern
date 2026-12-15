@@ -109,15 +109,15 @@ theorem go_some (l : Kraken.Label) :
         cases j' with
         | zero => simp only [List.getElem?_cons_zero, ne_eq, Option.some.injEq,
             Kraken.Directive.label.injEq]; exact hne
-        | succ j' => exact hfirst j' (by omega)
+        | succ j' => exact hfirst j' (by lia)
     | byteArray a =>
       simp only [labelOffset.go] at h
       obtain ⟨j, hj, hfirst, hsum⟩ := ih _ o h ht'
       refine ⟨j + 1, hj, fun j' hj' => ?_, ?_⟩
       · cases j' with
         | zero => simp
-        | succ j' => exact hfirst j' (by omega)
-      · simp only [List.take_succ_cons, List.map_cons, List.sum_cons, unitSize]; omega
+        | succ j' => exact hfirst j' (by lia)
+      · simp only [List.take_succ_cons, List.map_cons, List.sum_cons, unitSize]; lia
     | instr i => simp [isTail] at ht
     | word b e => simp [isTail] at ht
 
@@ -126,7 +126,7 @@ theorem labelOffset_some {t : Program} {l : Kraken.Label} {o : Nat}
     ∃ j, t[j]? = some (.label l) ∧ (∀ j' < j, t[j']? ≠ some (.label l)) ∧
       ((t.take j).map unitSize).sum = o := by
   obtain ⟨j, h1, h2, h3⟩ := go_some l t 0 o h ht
-  exact ⟨j, h1, h2, by omega⟩
+  exact ⟨j, h1, h2, by lia⟩
 
 /-! ### The facts `admits` gives -/
 
@@ -181,7 +181,7 @@ theorem sum_unitSize_tail {t : Program} (ht : ∀ d ∈ t, isTail d = true) :
 theorem getElem?_tail (p : Program) (j : Nat) :
     p[(code p).length + j]? = (tail p)[j]? := by
   have h := List.getElem?_append_right (l₁ := code p) (l₂ := tail p)
-    (i := (code p).length + j) (by omega)
+    (i := (code p).length + j) (by lia)
   rw [code_append_tail] at h
   simpa using h
 
@@ -216,12 +216,12 @@ theorem sizeBefore_tail (j : Nat) (hj : j ≤ (tail p).length) :
   induction j with
   | zero => simp
   | succ j ih =>
-    have hjl : j < (tail p).length := by omega
+    have hjl : j < (tail p).length := by lia
     have hpj : p[(code p).length + j]? = some (tail p)[j] := by
       rw [getElem?_tail]; simp
     have hd := isTail_of_mem_tail (List.getElem_mem hjl)
     rw [← Nat.add_assoc, p.toExecutable.sizeBefore_succ (Profile.program_getElem? _ hpj),
-      ih (by omega), List.take_add_one, List.getElem?_eq_getElem hjl]
+      ih (by lia), List.take_add_one, List.getElem?_eq_getElem hjl]
     simp only [Option.toList_some, List.map_append, List.map_cons, List.map_nil, List.sum_append,
       List.sum_cons, List.sum_nil, Nat.add_zero, Nat.add_assoc]
     congr 2
@@ -241,7 +241,7 @@ theorem dataSize_tail_lt : dataSize (tail p) < 2 ^ 64 := by
   have h := Kraken.Program.sizeBefore_lt p ((code p).length + (tail p).length)
   rw [sizeBefore_tail _ (Nat.le_refl _), List.take_length,
     sum_unitSize_tail fun _ => isTail_of_mem_tail] at h
-  omega
+  lia
 
 /-- The constants start at the end of the code. -/
 theorem addrOf_dataIdx {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) :
@@ -250,13 +250,13 @@ theorem addrOf_dataIdx {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S 
   refine (Profile.addrOf_eq_of_labels (Nat.le_add_right _ _) fun m h1 h2 => ?_).symm
   have hlt : m - (code p).length < (tail p).length := by
     have := List.findIdx_le_length (p := Directive.isData) (xs := tail p)
-    unfold dataIdx at h2; omega
+    unfold dataIdx at h2; lia
   have hpm : p[m]? = some (tail p)[m - (code p).length] := by
     have := getElem?_tail p (m - (code p).length)
-    rw [show (code p).length + (m - (code p).length) = m by omega] at this
+    rw [show (code p).length + (m - (code p).length) = m by lia] at this
     rw [this]; simp
   have hnd := List.not_of_lt_findIdx (p := Directive.isData) (xs := tail p)
-    (i := m - (code p).length) (by unfold dataIdx at h2; omega)
+    (i := m - (code p).length) (by unfold dataIdx at h2; lia)
   have hd := isTail_of_mem_tail (List.getElem_mem hlt)
   rw [hpm]
   generalize (tail p)[m - (code p).length] = d at hd hnd
@@ -285,7 +285,7 @@ theorem labelsOK {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) :
     refine ⟨hplen, ?_, fun j' hj' hl => ?_⟩
     · rw [(List.getElem?_eq_some_iff.mp hpj).2]; simp [Kraken.Directive.isLabel]
     · have hj'' : p[j']? = some (.label l) := by
-        rw [List.getElem?_eq_getElem (by omega)]
+        rw [List.getElem?_eq_getElem (by lia)]
         congr 1
         revert hl
         generalize p[j'] = d
@@ -293,9 +293,9 @@ theorem labelsOK {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) :
       rcases Nat.lt_or_ge j' (code p).length with h | h
       · rw [getElem?_code p h] at hj''
         exact labels_disjoint hs.nodup (List.mem_of_getElem? hj'') (List.mem_of_getElem? hj)
-      · rw [show j' = (code p).length + (j' - (code p).length) by omega, getElem?_tail] at hj''
-        exact hfirst _ (by omega) hj''
-  rw [Labels.label!_of_label? (Kraken.label?_eq_some_addrOf hk), addrOf_tail j (by omega),
+      · rw [show j' = (code p).length + (j' - (code p).length) by lia, getElem?_tail] at hj''
+        exact hfirst _ (by lia) hj''
+  rw [Labels.label!_of_label? (Kraken.label?_eq_some_addrOf hk), addrOf_tail j (by lia),
     addrOf_dataIdx hs, hsum, Int64.toBitVec_add, Int64.toBitVec_ofNat']
 
 /-- The constant-load facts, in every well-formed layout. -/
@@ -320,7 +320,7 @@ theorem code_label {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) {
     revert hkl
     generalize p[k] = d
     cases d <;> simp [Kraken.Directive.isLabel]
-  rw [show k = (code p).length + (k - (code p).length) by omega, getElem?_tail] at hkl'
+  rw [show k = (code p).length + (k - (code p).length) by lia, getElem?_tail] at hkl'
   exact go_none l _ 0 hn (List.mem_of_getElem? hkl')
 
 end

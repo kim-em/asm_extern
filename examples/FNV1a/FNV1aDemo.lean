@@ -8,7 +8,7 @@ import Lean.Environment
 
 /-! # Runs the verified FNV-1a loop next to the Lean prototype
 
-`ByteArray.fnv1a` calls the verified assembly; `fnv1a_prototype` is the code Lean compiles from
+`ByteArray.fnv1a` calls the verified assembly; `fnv1a.prototype` is the code Lean compiles from
 the definition. The demo checks the test vectors, compares the two on arrays of every length up to
 a few kilobytes and on larger ones (Lean's small-object allocator serves objects up to 4096 bytes,
 larger ones come from `malloc`), on an array shared between two references, on slices of one
@@ -59,7 +59,7 @@ unsafe def main (args : List String) : IO UInt32 := do
       ("foobar", 0x85944171f73967e8)] do
     let b := s.toUTF8
     let asm := b.fnv1a
-    let lean := fnv1a_prototype b
+    let lean := fnv1a.prototype b
     let ok := asm == expected && lean == expected
     unless ok do failures := failures + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} fnv1a {repr s}: assembly {hex asm}, \
@@ -69,17 +69,17 @@ unsafe def main (args : List String) : IO UInt32 := do
   let lengths := (List.range 5001) ++ [65536, 100000, 1000000]
   for n in lengths do
     let b := randomBytes n (n.toUInt64 + 1)
-    if b.fnv1a != fnv1a_prototype b then mismatches := mismatches + 1
+    if b.fnv1a != fnv1a.prototype b then mismatches := mismatches + 1
   IO.println s!"{if mismatches == 0 then "ok  " else "FAIL"} assembly and Lean agree on \
     {lengths.length} arrays of lengths 0 to 1000000 ({mismatches} mismatches)"
   if mismatches != 0 then failures := failures + 1
   -- A shared array (reference count above one) and arrays built by `extract` from it.
   let big := randomBytes 10000 7
   let shared := big
-  let ok := shared.fnv1a == big.fnv1a && big.fnv1a == fnv1a_prototype big &&
+  let ok := shared.fnv1a == big.fnv1a && big.fnv1a == fnv1a.prototype big &&
     (List.range 50).all fun i =>
       let s := big.extract (i * 97) (i * 97 + i * 31)
-      s.fnv1a == fnv1a_prototype s
+      s.fnv1a == fnv1a.prototype s
   IO.println s!"{if ok then "ok  " else "FAIL"} a shared array and 50 slices of it"
   unless ok do failures := failures + 1
   -- Arrays in a compacted region: below and above the small-object limit.
@@ -90,7 +90,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let (cs, mapped) ← compacted path originals
   IO.FS.removeFile path
   let ok := cs.size == originals.size &&
-    (cs.zip originals).all fun (c, o) => c.fnv1a == fnv1a_prototype o && c.data == o.data
+    (cs.zip originals).all fun (c, o) => c.fnv1a == fnv1a.prototype o && c.data == o.data
   IO.println s!"{if ok then "ok  " else "FAIL"} {cs.size} arrays in a compacted region \
     ({if mapped then "a read-only mapping of the file" else "read into memory"})"
   unless ok do failures := failures + 1
@@ -103,7 +103,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   for i in [0:n] do a := a ^^^ (b.set! (i % 65536) 0).fnv1a
   let t1 ← IO.monoNanosNow
   let mut c : UInt64 := 0
-  for i in [0:n] do c := c ^^^ fnv1a_prototype (b.set! (i % 65536) 0)
+  for i in [0:n] do c := c ^^^ fnv1a.prototype (b.set! (i % 65536) 0)
   let t2 ← IO.monoNanosNow
   if a != c then failures := failures + 1
   let perByte (dt : Nat) : String :=

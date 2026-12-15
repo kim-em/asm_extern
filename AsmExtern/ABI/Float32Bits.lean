@@ -33,20 +33,20 @@ private theorem uE (b : BitVec 32) : (unpackExponent (spec := .binary32) b).toNa
 private theorem uM (b : BitVec 32) : (unpackMantissa (spec := .binary32) b).toNat = b.toNat % 2 ^ 23 := by
   simp [unpackMantissa]
 private theorem uS (b : BitVec 32) : (unpackSign (spec := .binary32) b).toNat = b.toNat / 2 ^ 31 := by
-  simp [unpackSign, Nat.shiftRight_eq_div_pow]; have := b.isLt; omega
+  simp [unpackSign, Nat.shiftRight_eq_div_pow]; have := b.isLt; lia
 
 private theorem isNaNBits_iff (b : BitVec 32) :
     isNaNBits b = true ↔ (b.toNat / 2 ^ 23 % 256 = 255 ∧ b.toNat % 2 ^ 23 ≠ 0) := by
   have h : (b &&& 0x7fffffff#32).toNat = b.toNat % 2 ^ 31 := by
     rw [BitVec.toNat_and]; exact Nat.and_two_pow_sub_one_eq_mod _ 31
   simp only [isNaNBits, decide_eq_true_eq, BitVec.lt_def, h]
-  have := b.isLt; simp; omega
+  have := b.isLt; simp; lia
 
 private theorem packComponents_toNat (s : Sign) (e : BitVec 8) (m : BitVec 23) :
     (packComponents .binary32 s e m).toNat = s.toBitVec.toNat * 2 ^ 31 + e.toNat * 2 ^ 23 + m.toNat := by
   simp only [packComponents]
   rw [BitVec.toNat_append_eq_mul_add, BitVec.toNat_append_eq_mul_add]
-  omega
+  lia
 
 
 private theorem sign_roundtrip (s : BitVec 1) : (Sign.ofBitVec s).toBitVec = s := by
@@ -57,10 +57,10 @@ private theorem sign_roundtrip (s : BitVec 1) : (Sign.ofBitVec s).toBitVec = s :
 private theorem log2_lt23 (m : Nat) (h : m < 2 ^ 23) : m.log2 < 23 := by
   rcases Nat.eq_zero_or_pos m with rfl | hm
   · simp
-  · exact (Nat.log2_lt (by omega)).2 h
+  · exact (Nat.log2_lt (by lia)).2 h
 
 private theorem log2_normal (m : Nat) (h : m < 2 ^ 23) : (2 ^ 23 + m).log2 = 23 := by
-  rw [Nat.log2_eq_iff] <;> omega
+  rw [Nat.log2_eq_iff] <;> lia
 
 private theorem pack_unpack (b : BitVec 32) :
     UnpackedFloat.pack .binary32 (UnpackedFloat.unpack .binary32 b) = canon b := by
@@ -77,17 +77,17 @@ private theorem pack_unpack (b : BitVec 32) :
     · have hm : (unpackMantissa (spec := .binary32) b).toNat = 0 := by simp [h2]
       simp only [h1, h2, ite_true, UnpackedFloat.pack, packedInfinity]
       have : isNaNBits b = false := by
-        cases h : isNaNBits b; rfl; exact absurd (hN.1 h) (by omega)
+        cases h : isNaNBits b; rfl; exact absurd (hN.1 h) (by lia)
       simp only [canon, this]
       apply BitVec.eq_of_toNat_eq
-      rw [packComponents_toNat, hsr]; simp; omega
+      rw [packComponents_toNat, hsr]; simp; lia
     · have hm : (unpackMantissa (spec := .binary32) b).toNat ≠ 0 := fun h => h2 (BitVec.eq_of_toNat_eq (by simp [h]))
       simp only [h1, h2, ite_true, ite_false, UnpackedFloat.pack, packedNaN]
-      simp only [canon, hN.2 ⟨by omega, by omega⟩, ite_true]
+      simp only [canon, hN.2 ⟨by lia, by lia⟩, ite_true]
       decide
   · have he : E.toNat ≠ 255 := fun h => h1 (BitVec.eq_of_toNat_eq (by simp [h]))
     have hnan : isNaNBits b = false := by
-      cases h : isNaNBits b; rfl; exact absurd (hN.1 h).1 (by omega)
+      cases h : isNaNBits b; rfl; exact absurd (hN.1 h).1 (by lia)
     simp only [canon, hnan, Bool.false_eq_true, ite_false]
     by_cases h3 : E = 0#8
     · subst h3
@@ -98,16 +98,16 @@ private theorem pack_unpack (b : BitVec 32) :
       · have hm : (unpackMantissa (spec := .binary32) b).toNat = 0 := by simp [h2]
         simp only [h2, dite_true, UnpackedFloat.pack, packedZero]
         apply BitVec.eq_of_toNat_eq
-        rw [packComponents_toNat, hsr]; simp; omega
+        rw [packComponents_toNat, hsr]; simp; lia
       · have hm : (unpackMantissa (spec := .binary32) b).toNat ≠ 0 :=
           fun h => h2 (BitVec.eq_of_toNat_eq (by simp [h]))
         simp only [h2, dite_false, UnpackedFloat.pack, Format.exponentBias, Format.mantissaBits]
         have hl := log2_lt23 (unpackMantissa (spec := .binary32) b).toNat hMl
         simp only [BitVec.toNat_ofNat, Nat.zero_mod, Nat.reducePow, Nat.reduceSub, Int.cast_ofNat_Int,
           Int.reduceAdd, Int.reduceSub, Int.reduceToNat, Nat.reduceAdd,
-          Nat.reduceLeDiff, ite_false, show ¬ ((unpackMantissa (spec := .binary32) b).toNat.log2 + 1 = 24) by omega]
+          Nat.reduceLeDiff, ite_false, show ¬ ((unpackMantissa (spec := .binary32) b).toNat.log2 + 1 = 24) by lia]
         apply BitVec.eq_of_toNat_eq
-        rw [packComponents_toNat, hsr]; simp; omega
+        rw [packComponents_toNat, hsr]; simp; lia
     · have he0 : E.toNat ≠ 0 := fun h => h3 (BitVec.eq_of_toNat_eq (by simp [h]))
       simp only [h1, h3, ite_false, UnpackedFloat.pack, Format.exponentBias, Format.mantissaBits]
       have hm' : (1#1 ++ unpackMantissa (spec := .binary32) b).toNat =
@@ -116,11 +116,11 @@ private theorem pack_unpack (b : BitVec 32) :
       rw [hm', log2_normal _ hMl]
       have hE8 := E.isLt
       simp only [Nat.reducePow, Nat.reduceSub, Int.cast_ofNat_Int, Nat.reduceAdd, ite_true]
-      have hz : ((E.toNat : Int) - (127 + 23) + 127 + 23).toNat = E.toNat := by omega
+      have hz : ((E.toNat : Int) - (127 + 23) + 127 + 23).toNat = E.toNat := by lia
       rw [hz]
-      simp only [show ¬ (256 ≤ E.toNat + 1) by omega, ite_false]
+      simp only [show ¬ (256 ≤ E.toNat + 1) by lia, ite_false]
       apply BitVec.eq_of_toNat_eq
-      rw [packComponents_toNat, hsr]; simp; omega
+      rw [packComponents_toNat, hsr]; simp; lia
 
 theorem toBits_ofBits (b : UInt32) : (Float32.ofBits b).toBits.toBitVec = canon b.toBitVec := by
   simp only [Float32.ofBits, Float32.toBits, Float32.Model.ofBits, Float32.Model.pack,
@@ -132,8 +132,8 @@ private theorem canon_of_valid (b : BitVec 32) (h : Format.binary32.Valid b) : c
   cases hn : isNaNBits b
   · rfl
   · have := (isNaNBits_iff b).1 hn
-    have hb := h.eq_packedNaN (BitVec.eq_of_toNat_eq (by rw [uE]; simp; omega))
-      (fun h0 => by have := congrArg BitVec.toNat h0; rw [uM] at this; simp at this; omega)
+    have hb := h.eq_packedNaN (BitVec.eq_of_toNat_eq (by rw [uE]; simp; lia))
+      (fun h0 => by have := congrArg BitVec.toNat h0; rw [uM] at this; simp at this; lia)
     rw [hb]; decide
 
 theorem canon_toBits (x : Float32) : canon x.toBits.toBitVec = x.toBits.toBitVec :=
@@ -158,9 +158,9 @@ private theorem unpack_and_mask (b : BitVec 32) :
   have h := and_mask_toNat b
   have hb := b.isLt
   have hE : unpackExponent (spec := .binary32) (b &&& 0x7fffffff#32) = unpackExponent (spec := .binary32) b :=
-    BitVec.eq_of_toNat_eq (by rw [uE, uE, h]; omega)
+    BitVec.eq_of_toNat_eq (by rw [uE, uE, h]; lia)
   have hM : unpackMantissa (spec := .binary32) (b &&& 0x7fffffff#32) = unpackMantissa (spec := .binary32) b :=
-    BitVec.eq_of_toNat_eq (by rw [uM, uM, h]; omega)
+    BitVec.eq_of_toNat_eq (by rw [uM, uM, h]; lia)
   have hS : unpackSign (spec := .binary32) (b &&& 0x7fffffff#32) = 0#1 :=
     BitVec.eq_of_toNat_eq (by rw [uS, h]; simp)
   simp only [UnpackedFloat.unpack, hE, hM, hS]
@@ -186,7 +186,7 @@ theorem toBits_abs (x : Float32) :
   · have : isNaNBits (b &&& 0x7fffffff#32) = false := by
       cases h' : isNaNBits (b &&& 0x7fffffff#32); rfl
       have := (isNaNBits_iff _).1 h'; rw [h] at this
-      have := (isNaNBits_iff b).2 ⟨by omega, by omega⟩; simp_all
+      have := (isNaNBits_iff b).2 ⟨by lia, by lia⟩; simp_all
     simp [this]
   · simp only [ite_true] at hv; subst hv; decide
 
@@ -196,7 +196,7 @@ private theorem key_toNat (b : BitVec 32) :
   unfold key
   split
   · rename_i h
-    have hm : b.msb = false := by rw [BitVec.msb_eq_false_iff_two_mul_lt]; omega
+    have hm : b.msb = false := by rw [BitVec.msb_eq_false_iff_two_mul_lt]; lia
     have hs : b.sshiftRight 31 ||| 0x80000000#32 = 0x80000000#32 := by
       apply BitVec.eq_of_toNat_eq
       rw [BitVec.toNat_or, BitVec.toNat_sshiftRight_of_msb_false hm, Nat.shiftRight_eq_div_pow,
@@ -208,13 +208,13 @@ private theorem key_toNat (b : BitVec 32) :
     have h2 : (b.toNat ^^^ (0x80000000#32).toNat) / 2 ^ 31 = 1 := by
       rw [Nat.xor_div_two_pow, Nat.div_eq_of_lt h]; simp
     have := Nat.div_add_mod (b.toNat ^^^ (0x80000000#32).toNat) (2 ^ 31)
-    omega
+    lia
   · rename_i h
-    have hm : b.msb = true := by rw [BitVec.msb_eq_true_iff_two_mul_ge]; omega
+    have hm : b.msb = true := by rw [BitVec.msb_eq_true_iff_two_mul_ge]; lia
     have hs : b.sshiftRight 31 ||| 0x80000000#32 = BitVec.allOnes 32 := by
       apply BitVec.eq_of_toNat_eq
       rw [BitVec.toNat_or, BitVec.toNat_sshiftRight_of_msb_true hm, Nat.shiftRight_eq_div_pow,
-        Nat.div_eq_of_lt (by omega)]
+        Nat.div_eq_of_lt (by lia)]
       simp
     rw [hs, BitVec.xor_allOnes, BitVec.toNat_not]
 
@@ -225,10 +225,10 @@ private theorem sign_cases (b : BitVec 32) :
   have hb := b.isLt
   unfold Sign.ofBitVec
   by_cases h0 : unpackSign (spec := .binary32) b = 0#1
-  · left; simp only [h0, ite_true, true_and]; rw [h0] at h; simp at h; omega
+  · left; simp only [h0, ite_true, true_and]; rw [h0] at h; simp at h; lia
   · right; simp only [h0, ite_false, true_and]
     have : (unpackSign (spec := .binary32) b).toNat ≠ 0 := fun h' => h0 (BitVec.eq_of_toNat_eq (by simp [h']))
-    omega
+    lia
 
 /-- The unpacked form of a non-NaN pattern. -/
 private theorem unpack_class (b : BitVec 32) (hn : isNaNBits b = false) :
@@ -254,11 +254,11 @@ private theorem unpack_class (b : BitVec 32) (hn : isNaNBits b = false) :
   · have he : E.toNat = 255 := by simp [h1]
     by_cases h2 : unpackMantissa (spec := .binary32) b = 0#23
     · left; have : (unpackMantissa (spec := .binary32) b).toNat = 0 := by simp [h2]
-      refine ⟨by omega, by omega, ?_⟩; simp only [h1, h2, ite_true]
+      refine ⟨by lia, by lia, ?_⟩; simp only [h1, h2, ite_true]
     · exfalso
       have : (unpackMantissa (spec := .binary32) b).toNat ≠ 0 :=
         fun h => h2 (BitVec.eq_of_toNat_eq (by simp [h]))
-      have := hN.2 ⟨by omega, by omega⟩; simp_all
+      have := hN.2 ⟨by lia, by lia⟩; simp_all
   · have he : E.toNat ≠ 255 := fun h => h1 (BitVec.eq_of_toNat_eq (by simp [h]))
     simp only [h1, ite_false]
     by_cases h3 : E = 0#8
@@ -267,18 +267,18 @@ private theorem unpack_class (b : BitVec 32) (hn : isNaNBits b = false) :
       simp only [ite_true]
       by_cases h2 : unpackMantissa (spec := .binary32) b = 0#23
       · right; left; have : (unpackMantissa (spec := .binary32) b).toNat = 0 := by simp [h2]
-        refine ⟨by omega, by omega, ?_⟩; simp only [h2, dite_true]
+        refine ⟨by lia, by lia, ?_⟩; simp only [h2, dite_true]
       · right; right; left
         have : (unpackMantissa (spec := .binary32) b).toNat ≠ 0 :=
           fun h => h2 (BitVec.eq_of_toNat_eq (by simp [h]))
         simp only [h2, dite_false]
-        refine ⟨by omega, by omega, ?_⟩
+        refine ⟨by lia, by lia, ?_⟩
         simp only [UnpackedFloat.finite.injEq, true_and, hM]
         simp [Format.exponentBias]
     · have he0 : E.toNat ≠ 0 := fun h => h3 (BitVec.eq_of_toNat_eq (by simp [h]))
       right; right; right
       simp only [h3, ite_false]
-      refine ⟨by omega, by omega, by omega, ?_⟩
+      refine ⟨by lia, by lia, by lia, ?_⟩
       simp only [UnpackedFloat.finite.injEq, true_and]
       have hm' : (1#1 ++ unpackMantissa (spec := .binary32) b).toNat =
           2 ^ 23 + (unpackMantissa (spec := .binary32) b).toNat := by
@@ -291,14 +291,14 @@ private theorem cmp_int (a b : Int) : compare a b = if a < b then .lt else if a 
   · exact Int.compare_eq_lt.2 ‹_›
   · split
     · exact Int.compare_eq_eq.2 ‹_›
-    · exact Int.compare_eq_gt.2 (by omega)
+    · exact Int.compare_eq_gt.2 (by lia)
 
 private theorem cmp_nat (a b : Nat) : compare a b = if a < b then .lt else if a = b then .eq else .gt := by
   split
   · exact Nat.compare_eq_lt.2 ‹_›
   · split
     · exact Nat.compare_eq_eq.2 ‹_›
-    · exact Nat.compare_eq_gt.2 (by omega)
+    · exact Nat.compare_eq_gt.2 (by lia)
 
 private theorem key_lt_iff (a b : BitVec 32) :
     key b < key a ↔ (if b.toNat < 2 ^ 31 then b.toNat + 2 ^ 31 else 2 ^ 32 - 1 - b.toNat) <
@@ -328,7 +328,7 @@ private theorem le_unpack (a b : BitVec 32) (ha : isNaNBits a = false) (hb : isN
   rw [hua, hub] <;> rw [hsa] <;> rw [hsb] <;>
   simp only [UnpackedFloat.le, UnpackedFloat.compare, cmp_int, cmp_nat, sign_cmp_pp, sign_cmp_pn,
     sign_cmp_np, sign_cmp_nn] <;>
-  (repeat' split) <;> simp [Ordering.then, Ordering.swap, Option.any, Ordering.isLE] <;> first | omega | contradiction
+  (repeat' split) <;> simp [Ordering.then, Ordering.swap, Option.any, Ordering.isLE] <;> first | lia | contradiction
 
 private theorem minimum_eq (x y : UnpackedFloat) (hx : x ≠ .notANumber) (hy : y ≠ .notANumber)
     (hz : (∀ s, x ≠ .zero s) ∨ (∀ t, y ≠ .zero t)) :
@@ -345,7 +345,7 @@ private theorem mag_of_zero (a : BitVec 32) (ha : isNaNBits a = false) (s : Sign
     (h : UnpackedFloat.unpack .binary32 a = .zero s) : a.toNat % 2 ^ 31 = 0 := by
   have := Nat.div_add_mod a.toNat (2 ^ 23); have := Nat.div_add_mod (a.toNat / 2 ^ 23) 256
   rcases unpack_class a ha with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, ⟨_, h'⟩⟩ | ⟨_, _, ⟨_, h'⟩⟩ <;>
-    rw [h'] at h <;> first | omega | simp at h
+    rw [h'] at h <;> first | lia | simp at h
 
 private theorem min_unpack (a b : BitVec 32) (ha : isNaNBits a = false) (hb : isNaNBits b = false) :
     UnpackedFloat.minimum (UnpackedFloat.unpack .binary32 a) (UnpackedFloat.unpack .binary32 b) =
@@ -360,10 +360,10 @@ private theorem min_unpack (a b : BitVec 32) (ha : isNaNBits a = false) (hb : is
     rcases unpack_class a ha with ⟨ea, ma, hua⟩ | ⟨ea, ma, hua⟩ | ⟨ea, ⟨_, hua⟩⟩ | ⟨ea, ea', ⟨_, hua⟩⟩ <;>
     rcases unpack_class b hb with ⟨eb, mb, hub⟩ | ⟨eb, mb, hub⟩ | ⟨eb, ⟨_, hub⟩⟩ | ⟨eb, eb', ⟨_, hub⟩⟩ <;>
     first
-      | (exfalso; omega)
+      | (exfalso; omega)  -- `lia` does not prove this
       | (rw [hua, hub, hsa, hsb]; simp only [hsa', hsb', ite_true, ite_false]
          simp only [UnpackedFloat.minimum]
-         first | (rw [ite_eq_left (by omega)]) | (rw [ite_eq_right (by omega)]))
+         first | (rw [ite_eq_left (by omega)]) | (rw [ite_eq_right (by omega)]))  -- `lia` does not prove this
   · rw [minimum_eq _ _ (unpack_ne_nan a ha) (unpack_ne_nan b hb)
       (by
         by_cases h : a.toNat % 2 ^ 31 = 0
@@ -375,7 +375,7 @@ private theorem min_unpack (a b : BitVec 32) (ha : isNaNBits a = false) (hb : is
     rcases sign_cases b with ⟨-, h2⟩ | ⟨-, h2⟩ <;>
     simp only [h1, h2, ite_true, ite_false] <;>
     split <;> rename_i hc1 <;> split <;> rename_i hc2 <;> simp only [decide_eq_true_eq] at hc1 <;>
-    first | rfl | (exfalso; omega)
+    first | rfl | (exfalso; lia)
 
 private theorem unpack_nan (a : BitVec 32) (ha : isNaNBits a = true) :
     UnpackedFloat.unpack .binary32 a = .notANumber := by
@@ -384,9 +384,9 @@ private theorem unpack_nan (a : BitVec 32) (ha : isNaNBits a = true) :
   simp only [UnpackedFloat.unpack]
   generalize unpackExponent (spec := .binary32) a = E at *
   have hE' : BitVec.toNat (w := 8) E = a.toNat / 2 ^ 23 % 256 := hE
-  have h1 : E = BitVec.allOnes _ := by apply BitVec.eq_of_toNat_eq; simp; omega
+  have h1 : E = BitVec.allOnes _ := by apply BitVec.eq_of_toNat_eq; simp; lia
   have h2 : unpackMantissa (spec := .binary32) a ≠ 0 := by
-    intro h; rw [h] at hM; simp at hM; omega
+    intro h; rw [h] at hM; simp at hM; lia
   simp only [h1]
   simp; exact h2
 

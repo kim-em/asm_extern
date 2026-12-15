@@ -23,9 +23,9 @@ public section
 
 namespace AsmExternTests.FloatSubset
 
-def id_prototype (x : UInt64) : UInt64 := x
+def id.prototype (x : UInt64) : UInt64 := x
 
-/-- Proves `Implements p "f" id_prototype` for a program whose entry `f` runs
+/-- Proves `Implements p "f" id.prototype` for a program whose entry `f` runs
 `movq %rdi, %rax; ret`. -/
 macro "idf_proof" : tactic => `(tactic| (
   refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
@@ -37,12 +37,12 @@ macro "idf_proof" : tactic => `(tactic| (
   · simp (config := { zetaDelta := true })
   · exact Owned.intro hmem (Int.toBytes_length _ _)
   · simp (config := { zetaDelta := true }) [SysVFn.Spec, entryArgs, argRegs, Holds,
-      id_prototype]))
+      id.prototype]))
 
 /-! ## Accepted -/
 
 /-- SSE rows and a constant after the code, unreached. -/
-def okProg : Program := ⸨prog|
+def identF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
@@ -51,9 +51,9 @@ f:
   ret
 .LC:⸩ ++ ([.byteArray ⟨#[0, 0, 0x80, 0x3f]⟩] : Program)
 
-theorem ok_spec : Implements okProg "f" id_prototype := by idf_proof
+theorem identF.spec : Implements identF.prog "f" id.prototype := by idf_proof
 
-@[asm_extern ok_spec] def identF := id_prototype
+@[asm_extern identF.spec] def identF := id.prototype
 
 /-! ## Rejected -/
 
@@ -65,63 +65,63 @@ f:
   ret
 .LC:⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0]⟩] : Program)
 
-theorem store_spec : Implements storeProg "f" id_prototype := by idf_proof
+theorem storeF.spec : Implements storeProg "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: stores are not allowed
 -/
 #guard_msgs in
-@[asm_extern store_spec] def storeF := id_prototype
+@[asm_extern storeF.spec] def storeF := id.prototype
 
-def storeGprProg : Program := ⸨prog|
+def storeGprF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
   movd %xmm0, (%rdi)
   ret⸩
 
-theorem storeGpr_spec : Implements storeGprProg "f" id_prototype := by idf_proof
+theorem storeGprF.spec : Implements storeGprF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: stores are not allowed
 -/
 #guard_msgs in
-@[asm_extern storeGpr_spec] def storeGprF := id_prototype
+@[asm_extern storeGprF.spec] def storeGprF := id.prototype
 
 /-- A load based at `rsp`, outside the reservation (budget 0) and the stack arguments (none). -/
-def loadProg : Program := ⸨prog|
+def loadF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
   movss (%rsp), %xmm0
   ret⸩
 
-theorem load_spec : Implements loadProg "f" id_prototype := by idf_proof
+theorem loadF.spec : Implements loadF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: the 4-byte stack load at 0(%rsp) lies outside the reservation [rsp - 0, rsp) and the stack arguments [rsp + 8, rsp + 8)
 -/
 #guard_msgs in
-@[asm_extern load_spec] def loadF := id_prototype
+@[asm_extern loadF.spec] def loadF := id.prototype
 
 /-- An absolute address (no base register). -/
-def absProg : Program := ⸨prog|
+def absF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
   movss 16(,%rcx,4), %xmm0
   ret⸩
 
-theorem abs_spec : Implements absProg "f" id_prototype := by idf_proof
+theorem absF.spec : Implements absF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: a load needs a base register (absolute addresses are not allowed)
 -/
 #guard_msgs in
-@[asm_extern abs_spec] def absF := id_prototype
+@[asm_extern absF.spec] def absF := id.prototype
 
 /-- An indexed address with a label displacement. -/
-def labelDispProg : Program := ⸨prog|
+def labelDispF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
@@ -129,16 +129,16 @@ f:
   ret
 .LC:⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0]⟩] : Program)
 
-theorem labelDisp_spec : Implements labelDispProg "f" id_prototype := by idf_proof
+theorem labelDispF.spec : Implements labelDispF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: the displacement of an indexed load must be an integer (no labels)
 -/
 #guard_msgs in
-@[asm_extern labelDisp_spec] def labelDispF := id_prototype
+@[asm_extern labelDispF.spec] def labelDispF := id.prototype
 
 /-- `lea` of a label of the code. -/
-def leaCodeProg : Program := ⸨prog|
+def leaCodeF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
@@ -146,48 +146,48 @@ g:
   leaq g(%rip), %rcx
   ret⸩
 
-theorem leaCode_spec : Implements leaCodeProg "f" id_prototype := by idf_proof
+theorem leaCodeF.spec : Implements leaCodeF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 4: `%rip`-relative addresses are not allowed
 -/
 #guard_msgs in
-@[asm_extern leaCode_spec] def leaCodeF := id_prototype
+@[asm_extern leaCodeF.spec] def leaCodeF := id.prototype
 
 /-- An integer store through a computed address. -/
-def storeIdxProg : Program := ⸨prog|
+def storeIdxF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
   movl %eax, (%r10,%rcx,4)
   ret⸩
 
-theorem storeIdx_spec : Implements storeIdxProg "f" id_prototype := by idf_proof
+theorem storeIdxF.spec : Implements storeIdxF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: memory operands are not allowed
 -/
 #guard_msgs in
-@[asm_extern storeIdx_spec] def storeIdxF := id_prototype
+@[asm_extern storeIdxF.spec] def storeIdxF := id.prototype
 
 /-- An integer arithmetic row with a memory source (only `mov` loads). -/
-def aluLoadProg : Program := ⸨prog|
+def aluLoadF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
   addq (%r10,%rcx,8), %rax
   ret⸩
 
-theorem aluLoad_spec : Implements aluLoadProg "f" id_prototype := by idf_proof
+theorem aluLoadF.spec : Implements aluLoadF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: memory operands are not allowed
 -/
 #guard_msgs in
-@[asm_extern aluLoad_spec] def aluLoadF := id_prototype
+@[asm_extern aluLoadF.spec] def aluLoadF := id.prototype
 
 /-- A constant operand naming a code label. -/
-def codeLabelProg : Program := ⸨prog|
+def codeLabelF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
@@ -195,16 +195,16 @@ g:
   movss g(%rip), %xmm0
   ret⸩
 
-theorem codeLabel_spec : Implements codeLabelProg "f" id_prototype := by idf_proof
+theorem codeLabelF.spec : Implements codeLabelF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 4: `g(%rip)` must name a label after the last instruction (a constant)
 -/
 #guard_msgs in
-@[asm_extern codeLabel_spec] def codeLabelF := id_prototype
+@[asm_extern codeLabelF.spec] def codeLabelF := id.prototype
 
 /-- A 4-byte load at the last 2 data bytes. -/
-def spanProg : Program := ⸨prog|
+def spanF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
@@ -212,31 +212,31 @@ f:
   ret
 .LC:⸩ ++ ([.byteArray ⟨#[0, 0]⟩, .label ".LC2", .byteArray ⟨#[0, 0]⟩] : Program)
 
-theorem span_spec : Implements spanProg "f" id_prototype := by idf_proof
+theorem spanF.spec : Implements spanF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: the 4-byte load at label `.LC2` does not lie inside the constants
 -/
 #guard_msgs in
-@[asm_extern span_spec] def spanF := id_prototype
+@[asm_extern spanF.spec] def spanF := id.prototype
 
 /-- Data before the last instruction. -/
-def earlyDataProg : Program := ⸨prog|
+def earlyDataF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0]⟩] : Program) ++ ⸨prog|
   ret⸩
 
-theorem earlyData_spec : Implements earlyDataProg "f" id_prototype := by idf_proof
+theorem earlyDataF.spec : Implements earlyDataF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: data must follow the last instruction (the routine's constants)
 -/
 #guard_msgs in
-@[asm_extern earlyData_spec] def earlyDataF := id_prototype
+@[asm_extern earlyDataF.spec] def earlyDataF := id.prototype
 
 /-- A jump to a constant's label. -/
-def jumpDataProg : Program := ⸨prog|
+def jumpDataF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
@@ -244,57 +244,57 @@ f:
   ret
 .LC:⸩ ++ ([.byteArray ⟨#[0xc3]⟩] : Program)
 
-theorem jumpData_spec : Implements jumpDataProg "f" id_prototype := by idf_proof
+theorem jumpDataF.spec : Implements jumpDataF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: label `.LC` follows the last instruction, so jumping to it falls off the end of the routine
 -/
 #guard_msgs in
-@[asm_extern jumpData_spec] def jumpDataF := id_prototype
+@[asm_extern jumpDataF.spec] def jumpDataF := id.prototype
 
-def packedProg : Program := ⸨prog|
+def packedF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
   addps %xmm1, %xmm0
   ret⸩
 
-theorem packed_spec : Implements packedProg "f" id_prototype := by idf_proof
+theorem packedF.spec : Implements packedF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: `addps` is outside the profile (only the SSE/SSE2 scalar rows are admitted)
 -/
 #guard_msgs in
-@[asm_extern packed_spec] def packedF := id_prototype
+@[asm_extern packedF.spec] def packedF := id.prototype
 
-def vexProg : Program := ⸨prog|
+def vexF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
   vmovdqu %xmm1, %xmm0
   ret⸩
 
-theorem vex_spec : Implements vexProg "f" id_prototype := by idf_proof
+theorem vexF.spec : Implements vexF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: `vmovdqu` is outside the profile (only the SSE/SSE2 scalar rows are admitted)
 -/
 #guard_msgs in
-@[asm_extern vex_spec] def vexF := id_prototype
+@[asm_extern vexF.spec] def vexF := id.prototype
 
-def highXmmProg : Program := ⸨prog|
+def highXmmF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
   movss %xmm16, %xmm0
   ret⸩
 
-theorem highXmm_spec : Implements highXmmProg "f" id_prototype := by idf_proof
+theorem highXmmF.spec : Implements highXmmF.prog "f" id.prototype := by idf_proof
 
 /--
 error: asm_extern: the program is outside the profile: directive 3: `%xmm16`–`%xmm31` need an EVEX encoding (not in x86-64-v1)
 -/
 #guard_msgs in
-@[asm_extern highXmm_spec] def highXmmF := id_prototype
+@[asm_extern highXmmF.spec] def highXmmF := id.prototype
 
 end AsmExternTests.FloatSubset

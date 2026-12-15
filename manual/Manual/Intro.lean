@@ -39,17 +39,17 @@ open Kraken.X64 AsmExtern
 ```
 
 ```lean
-def double_prototype (x : UInt64) : UInt64 := x + x
+def double.prototype (x : UInt64) : UInt64 := x + x
 
 def prog : Program := ⸨prog|
 double:
   leaq (%rdi,%rdi), %rax
   ret⸩
 
-theorem double_spec : Implements prog "double" double_prototype := by
+theorem double.spec : Implements prog "double" double.prototype := by
   asm_exec
 
-@[asm_extern double_spec] def double := double_prototype
+@[asm_extern double.spec] def double := double.prototype
 ```
 
 The example has four declarations:
@@ -61,8 +61,8 @@ The example has four declarations:
  4. the _attribute_, which defines {name}`double` as the prototype and binds the assembly as its
     compiled code.
 
-If the proof of {name}`double_spec` fails or uses {tactic}`sorry`, Lean rejects the attribute.
-The kernel sees {lean}`double = double_prototype`.
+If the proof of {name}`double.spec` fails or uses {tactic}`sorry`, Lean rejects the attribute.
+The kernel sees {lean}`double = double.prototype`.
 The compiled program executes `leaq` and `ret`.
 
 ```lean -show

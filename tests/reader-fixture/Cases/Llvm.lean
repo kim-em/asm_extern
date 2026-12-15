@@ -14,6 +14,6 @@ public section
 
 namespace Cases.Llvm
 
-@[asm_extern AsmExternTests.Inc.inc_spec] def f := AsmExternTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc.spec] def f := AsmExternTests.Inc.inc.prototype
 
 end Cases.Llvm

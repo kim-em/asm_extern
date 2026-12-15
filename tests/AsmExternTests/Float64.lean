@@ -44,9 +44,9 @@ open AsmExtern.FloatStep
 
 theorem fabs_admits : AsmExtern.Profile.admits prog "fabs64" = true := by decide +kernel
 
-def fabs_prototype (x : Float) : Float := Float.abs x
+def fabs64.prototype (x : Float) : Float := Float.abs x
 
-theorem fabs_spec : Implements prog "fabs64" fabs_prototype := by
+theorem fabs64.spec : Implements prog "fabs64" fabs64.prototype := by
   refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
@@ -65,7 +65,7 @@ theorem fabs_spec : Implements prog "fabs64" fabs_prototype := by
       simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, BitVec.setWidth_eq] at h ⊢
       generalize X.setWidth 64 = b at h ⊢
       rintro _ rfl
-      simp only [fabs_prototype, F64.toBits_abs, F64.toBits_ofBits, F64.canon, F64.isNaNBits]
+      simp only [fabs64.prototype, F64.toBits_abs, F64.toBits_ofBits, F64.canon, F64.isNaNBits]
       simp only [BitVec.unsigned, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq,
         BitVec.zero_eq] at h
       by_cases hn : 0x7ff0000000000000#64 < b &&& 0x7fffffffffffffff#64 <;>
@@ -76,6 +76,6 @@ theorem fabs_spec : Implements prog "fabs64" fabs_prototype := by
 
 end Fabs
 
-@[asm_extern Fabs.fabs_spec] def fabs64 := Fabs.fabs_prototype
+@[asm_extern Fabs.fabs64.spec] def fabs64 := Fabs.fabs64.prototype
 
 end AsmExternTests.Float64

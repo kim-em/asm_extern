@@ -43,7 +43,7 @@ theorem log2_shiftLeft {m : Nat} (hm : m ≠ 0) (j : Nat) : (m <<< j).log2 = m.l
   rw [Nat.shiftLeft_eq, Nat.log2_eq_iff (Nat.mul_ne_zero hm (Nat.ne_of_gt (Nat.two_pow_pos j)))]
   have h1 := Nat.log2_self_le hm
   have h2 := @Nat.lt_log2_self m
-  rw [Nat.pow_add, show m.log2 + j + 1 = (m.log2 + 1) + j by omega, Nat.pow_add]
+  rw [Nat.pow_add, show m.log2 + j + 1 = (m.log2 + 1) + j by lia, Nat.pow_add]
   exact ⟨Nat.mul_le_mul_right _ h1, Nat.mul_lt_mul_of_pos_right h2 (Nat.two_pow_pos j)⟩
 
 variable (F : Float.Model.Format)
@@ -61,12 +61,12 @@ theorem pack_round (s : Sign) (m : Nat) (e : Int) (hm : m ≠ 0) :
       Nat.one_pos]
     congr 1
     · rw [Nat.pow_add]; simp only [Nat.mul_comm, Nat.mul_left_comm]
-    · omega
+    · lia
   · simp only [accCode, Nat.add_zero, Nat.shiftLeft_eq]
     exact Nat.mul_ne_zero (by decide) (Nat.mul_ne_zero hm (Nat.ne_of_gt (Nat.two_pow_pos _)))
   · simp only [totalExponent, hlog] at *
     simp only [Float.Model.Format.targetExponent]
-    omega
+    lia
 
 
 theorem toNat_encode_zero (s : Bool) :
@@ -83,14 +83,14 @@ theorem pack_normalize (mant k : Int) (zs : Sign) :
   rcases Int.lt_trichotomy mant 0 with h | h | h
   · have hc : compare mant 0 = .lt := Int.compare_eq_lt.mpr h
     simp only [hc, Int.ne_of_lt h, ite_false, decide_eq_true h]
-    rw [pack_round F _ _ _ (by omega)]
-    congr 4; omega
+    rw [pack_round F _ _ _ (by lia)]
+    congr 4; lia
   · subst h
     simp only [Int.compare_eq_eq.mpr rfl, ite_true, UnpackedFloat.pack]
     rw [toNat_packedZero, toNat_encode_zero]
   · have hc : compare mant 0 = .gt := Int.compare_eq_gt.mpr h
     simp only [hc, Int.ne_of_gt h, ite_false, decide_eq_false (Int.not_lt.mpr (Int.le_of_lt h))]
-    rw [pack_round F _ _ _ (by omega)]
-    congr 4; omega
+    rw [pack_round F _ _ _ (by lia)]
+    congr 4; lia
 
 end AsmExtern.FloatBridge

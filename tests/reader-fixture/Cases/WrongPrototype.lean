@@ -10,6 +10,6 @@ import AsmExternTests.Inc
 namespace Cases.WrongPrototype
 
 set_option asm_extern.testing.recordPrototype "AsmExternTests.Inc.prog" in
-@[asm_extern AsmExternTests.Inc.inc_spec] def f := AsmExternTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc.spec] def f := AsmExternTests.Inc.inc.prototype
 
 end Cases.WrongPrototype

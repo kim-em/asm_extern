@@ -17,31 +17,31 @@ within the memory budget. Two things put such a literal in front of the kernel i
 
 open Kraken.X64 AsmExtern
 
-def mulProg : Program := ⸨prog|
+def mulk.prog : Program := ⸨prog|
 mulk:
   movabsq $0x100000001b3, %rax
   imulq %rdi, %rax
   ret⸩
 
-def mulk_prototype (x : UInt64) : UInt64 := x * 0x100000001b3
+def mulk.prototype (x : UInt64) : UInt64 := x * 0x100000001b3
 
-theorem mulk_spec : Implements mulProg "mulk" mulk_prototype := by
+theorem mulk.spec : Implements mulk.prog "mulk" mulk.prototype := by
   asm_exec
   all_goals asm_close
 
-def addProg : Program := ⸨prog|
+def addk.prog : Program := ⸨prog|
 addk:
   movabsq $0xcbf29ce484222325, %rax
   addq %rdi, %rax
   ret⸩
 
-def addk_prototype (x : UInt64) : UInt64 := 0xcbf29ce484222325 + x
+def addk.prototype (x : UInt64) : UInt64 := 0xcbf29ce484222325 + x
 
-theorem addk_spec : Implements addProg "addk" addk_prototype := by
+theorem addk.spec : Implements addk.prog "addk" addk.prototype := by
   asm_exec
   all_goals asm_close
 
-def addrProg : Program := ⸨prog|
+def addr.prog : Program := ⸨prog|
 addr:
   movabsq $0xcbf29ce484222325, %rax
   addq %rdi, %rax
@@ -49,22 +49,22 @@ addr:
   addq %rcx, %rax
   ret⸩
 
-def addr_prototype (x : UInt64) : UInt64 := (x + 0xcbf29ce484222325) + (x + 0xcbf29ce484222325)
+def addr.prototype (x : UInt64) : UInt64 := (x + 0xcbf29ce484222325) + (x + 0xcbf29ce484222325)
 
-theorem addr_spec : Implements addrProg "addr" addr_prototype := by
+theorem addr.spec : Implements addr.prog "addr" addr.prototype := by
   asm_exec
   all_goals asm_close
 
-def subProg : Program := ⸨prog|
+def subk.prog : Program := ⸨prog|
 subk:
   movq %rdi, %rax
   movabsq $0xcbf29ce484222325, %rcx
   subq %rcx, %rax
   ret⸩
 
-def subk_prototype (x : UInt64) : UInt64 := x - 0xcbf29ce484222325
+def subk.prototype (x : UInt64) : UInt64 := x - 0xcbf29ce484222325
 
-theorem subk_spec : Implements subProg "subk" subk_prototype := by
+theorem subk.spec : Implements subk.prog "subk" subk.prototype := by
   asm_exec
   all_goals asm_close
 

@@ -131,9 +131,9 @@ theorem safeA_require_write_of (addr : BitVec 64) (k : UInt64)
     refine ⟨hok _ fun a h1 h2 => ?_, hc⟩
     dsimp only at h1 h2
     rw [val_castSucc_toFin] at h1 h2
-    refine ⟨a - addr.toNat, by omega, ?_⟩
-    rw [h64, Nat.mod_eq_of_lt (by omega)]
-    omega
+    refine ⟨a - addr.toNat, by lia, ?_⟩
+    rw [h64, Nat.mod_eq_of_lt (by lia)]
+    lia
   · rename_i hn
     rw [val_castSucc_toFin] at hn
     simp only [UInt64.size] at hn
@@ -141,15 +141,15 @@ theorem safeA_require_write_of (addr : BitVec 64) (k : UInt64)
     · dsimp only at h1 h2
       rw [val_castSucc_toFin] at h1
       simp only [Fin.val_last, UInt64.size] at h2
-      refine ⟨a - addr.toNat, by omega, ?_⟩
-      rw [h64, Nat.mod_eq_of_lt (by omega)]
-      omega
+      refine ⟨a - addr.toNat, by lia, ?_⟩
+      rw [h64, Nat.mod_eq_of_lt (by lia)]
+      lia
     · dsimp only at h1 h2
       rw [val_castSucc_toFin] at h2
       simp only [UInt64.size] at h2
-      refine ⟨18446744073709551616 - addr.toNat + a, by omega, ?_⟩
+      refine ⟨18446744073709551616 - addr.toNat + a, by lia, ?_⟩
       rw [h64, show addr.toNat + (18446744073709551616 - addr.toNat + a) =
-        a + 18446744073709551616 by omega, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+        a + 18446744073709551616 by lia, Nat.add_mod_right, Nat.mod_eq_of_lt (by lia)]
 
 end
 
@@ -198,11 +198,11 @@ theorem eq_at_split3 (bs : List UInt8) (b : BitVec 64) (j n : Nat) (hk : j + n �
     (hbs : bs.length ≤ 2 ^ 64) :
     Eq (bs.At b) = Eq ((bs.take j).At b) ⋆ (Eq (((bs.drop j).take n).At (b + .ofNat 64 j)) ⋆
       Eq ((bs.drop (j + n)).At (b + .ofNat 64 (j + n)))) := by
-  have h1 := Mem.At_append_sep (bs.take j) (bs.drop j) b (by simp; omega)
-  rw [List.take_append_drop, List.length_take, Nat.min_eq_left (by omega)] at h1
+  have h1 := Mem.At_append_sep (bs.take j) (bs.drop j) b (by simp; lia)
+  rw [List.take_append_drop, List.length_take, Nat.min_eq_left (by lia)] at h1
   have h2 := Mem.At_append_sep ((bs.drop j).take n) ((bs.drop j).drop n) (b + .ofNat 64 j)
-    (by simp; omega)
-  rw [List.take_append_drop, List.length_take, List.length_drop, Nat.min_eq_left (by omega),
+    (by simp; lia)
+  rw [List.take_append_drop, List.length_take, List.length_drop, Nat.min_eq_left (by lia),
     List.drop_drop, BitVec.add_assoc, ← BitVec.ofNat_add] at h2
   rw [h1, h2]
 
@@ -211,30 +211,30 @@ theorem storeInt_owned {S : Nat} {b : BitVec 64} {X : Mem 64 → Prop} {m : Mem 
     (h : m =⋆ Owned S b ⋆ X) (hS : S ≤ 2 ^ 64) (j n : Nat) (hk : j + n ≤ S) (v : Int) :
     Mem.storeInt m (b + .ofNat 64 j) n v =⋆ Owned S b ⋆ X := by
   obtain ⟨bs, hl, h⟩ := Owned.elim h
-  rw [eq_at_split3 bs b j n (by omega) (by omega)] at h
+  rw [eq_at_split3 bs b j n (by lia) (by lia)] at h
   rw [sep_assoc, sep_comm_l, sep_assoc] at h
-  have hs := Mem.storeInt_sep _ n _ _ _ ⟨h, by simp; omega⟩ v
+  have hs := Mem.storeInt_sep _ n _ _ _ ⟨h, by simp; lia⟩ v
   rw [← sep_assoc, ← sep_comm_l, ← sep_assoc] at hs
   have hrej : Eq ((bs.take j).At b) ⋆ (Eq ((Int.toBytes n v).At (b + .ofNat 64 j)) ⋆
       Eq ((bs.drop (j + n)).At (b + .ofNat 64 (j + n)))) =
       Eq ((bs.take j ++ (Int.toBytes n v ++ bs.drop (j + n))).At b) := by
     have h1 := Mem.At_append_sep (bs.take j) (Int.toBytes n v ++ bs.drop (j + n)) b
-      (by simp [Int.toBytes_length]; omega)
+      (by simp [Int.toBytes_length]; lia)
     have h2 := Mem.At_append_sep (Int.toBytes n v) (bs.drop (j + n)) (b + .ofNat 64 j)
-      (by simp [Int.toBytes_length]; omega)
-    rw [List.length_take, Nat.min_eq_left (by omega)] at h1
+      (by simp [Int.toBytes_length]; lia)
+    rw [List.length_take, Nat.min_eq_left (by lia)] at h1
     rw [Int.toBytes_length, BitVec.add_assoc, ← BitVec.ofNat_add] at h2
     rw [h1, h2]
   rw [hrej] at hs
-  exact Owned.intro hs (by simp [Int.toBytes_length]; omega)
+  exact Owned.intro hs (by simp [Int.toBytes_length]; lia)
 
 /-- A load inside an owned region succeeds. -/
 theorem loadInt_owned {S : Nat} {b : BitVec 64} {X : Mem 64 → Prop} {m : Mem 64}
     (h : m =⋆ Owned S b ⋆ X) (hS : S ≤ 2 ^ 64) (j n : Nat) (hk : j + n ≤ S) (hn : n ≤ 2 ^ 64) :
     ∃ v, Mem.loadInt m (b + .ofNat 64 j) n = some v := by
   obtain ⟨bs, hl, h⟩ := Owned.elim h
-  obtain ⟨R, hR⟩ := slice_sep h (by omega) j n (by omega)
-  exact ⟨_, Mem.loadInt_sep _ _ n R m hR (by simp; omega) hn⟩
+  obtain ⟨R, hR⟩ := slice_sep h (by lia) j n (by lia)
+  exact ⟨_, Mem.loadInt_sep _ _ n R m hR (by simp; lia) hn⟩
 
 /-- The address `disp(%rsp)`. -/
 theorem stack_addr [Labels] {a : AddrExpr} {o : Int} (h : stackDisp? a = some o) (regs : Reg64s)
@@ -261,12 +261,12 @@ theorem inConsts_of_offset {base addr : BitVec 64} {j n N : Nat}
     InConsts base N sp := by
   intro a h1 h2
   obtain ⟨i, hi, rfl⟩ := hsp a h1 h2
-  refine ⟨j + i, by omega, ?_⟩
+  refine ⟨j + i, by lia, ?_⟩
   subst ha
   have := base.isLt
   simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
-  rw [Nat.mod_eq_of_lt (show j < 2 ^ 64 by omega)]
-  omega
+  rw [Nat.mod_eq_of_lt (show j < 2 ^ 64 by lia)]
+  lia
 
 /-- The offset of a stack access from the start of its region, as a `BitVec` equation. -/
 theorem stack_offset (r : BitVec 64) (o : Int) (c : Nat) (hc : 0 ≤ (c : Int) + o) :
@@ -280,9 +280,9 @@ theorem stack_offset (r : BitVec 64) (o : Int) (c : Nat) (hc : 0 ≤ (c : Int) +
 theorem stack_offset_args (r : BitVec 64) (o : Int) (h8 : 8 ≤ o) :
     r + BitVec.ofInt 64 o = (r + 8) + .ofNat 64 (o - 8).toNat := by
   have : (BitVec.ofNat 64 (o - 8).toNat) = BitVec.ofInt 64 (o - 8) := by
-    rw [← BitVec.ofInt_natCast, Int.toNat_of_nonneg (by omega)]
-  rw [this, show o = (o - 8) + 8 by omega, BitVec.ofInt_add]
-  rw [show o - 8 + 8 - 8 = o - 8 by omega]
+    rw [← BitVec.ofInt_natCast, Int.toNat_of_nonneg (by lia)]
+  rw [this, show o = (o - 8) + 8 by lia, BitVec.ofInt_add]
+  rw [show o - 8 + 8 - 8 = o - 8 by lia]
   have : BitVec.ofInt 64 (8 : Int) = 8 := rfl
   rw [this]
   generalize BitVec.ofInt 64 (o - 8) = x
@@ -320,17 +320,17 @@ theorem stack_load [Labels] {r : BitVec 64} {S K : Nat} (hS : S ≤ maxStack)
     rw [hr] at haddr
     obtain ⟨X, hX⟩ := hs
     rcases hst.2 with ⟨h1, h2⟩ | ⟨h1, h2⟩
-    · have hoff := stack_offset r o S (by omega)
-      obtain ⟨v, hv⟩ := loadInt_owned hX (by omega) ((S : Int) + o).toNat w.bytes (by omega)
-        (by omega)
+    · have hoff := stack_offset r o S (by lia)
+      obtain ⟨v, hv⟩ := loadInt_owned hX (by lia) ((S : Int) + o).toNat w.bytes (by lia)
+        (by lia)
       refine ⟨_, .ofInt _ v, ?_, fun sp hsp => .inl (inConsts_of_offset (haddr.trans hoff)
-        (by omega) (by omega) sp hsp)⟩
+        (by lia) (by lia) sp hsp)⟩
       simp only [RegOrMem.interp, MachineData.load, haddr, hoff, hv]
     · have hoff := stack_offset_args r o h1
       rw [sep_comm_l] at hX
-      obtain ⟨v, hv⟩ := loadInt_owned hX (by omega) (o - 8).toNat w.bytes (by omega) (by omega)
+      obtain ⟨v, hv⟩ := loadInt_owned hX (by lia) (o - 8).toNat w.bytes (by lia) (by lia)
       refine ⟨_, .ofInt _ v, ?_, fun sp hsp => .inr (inConsts_of_offset (haddr.trans hoff)
-        (by omega) (by omega) sp hsp)⟩
+        (by lia) (by lia) sp hsp)⟩
       simp only [RegOrMem.interp, MachineData.load, haddr, hoff, hv]
   · cases hst
 
@@ -356,16 +356,16 @@ theorem stack_store [Labels] {r : BitVec 64} {S K : Nat} (hS : S ≤ maxStack) {
     have haddr := stack_addr ho s.regs p
     rw [hr] at haddr
     obtain ⟨X, hX⟩ := hs
-    have hoff := stack_offset r o S (by omega)
-    obtain ⟨u, hu⟩ := loadInt_owned hX (by omega) ((S : Int) + o).toNat w.bytes (by omega)
-      (by omega)
+    have hoff := stack_offset r o S (by lia)
+    obtain ⟨u, hu⟩ := loadInt_owned hX (by lia) ((S : Int) + o).toNat w.bytes (by lia)
+      (by lia)
     have hkeep : Keep r S s.dmem (Mem.storeInt s.dmem
         ((r - .ofNat 64 S) + .ofNat 64 ((S : Int) + o).toNat) w.bytes v.toInt) := by
       intro Y hY
-      exact storeInt_owned (j := ((S : Int) + o).toNat) (n := w.bytes) hY (by omega) (by omega)
+      exact storeInt_owned (j := ((S : Int) + o).toNat) (n := w.bytes) hY (by lia) (by lia)
         v.toInt
     refine ⟨_, _, ?_, hkeep,
-      fun sp hsp => inConsts_of_offset (haddr.trans hoff) (by omega) (by omega) sp hsp⟩
+      fun sp hsp => inConsts_of_offset (haddr.trans hoff) (by lia) (by lia) sp hsp⟩
     simp only [MachineData.set, MachineData.store, haddr, hoff, hu]
   · cases hst
 

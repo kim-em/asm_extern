@@ -41,16 +41,16 @@ theorem allBlock_eq_true_iff {f : Nat → Bool} {k lo : Nat} :
   induction k generalizing lo with
   | zero =>
     simp only [allBlock, Nat.pow_zero]
-    exact ⟨fun h i h1 h2 => (show i = lo by omega) ▸ h, fun h => h lo (Nat.le_refl _) (by omega)⟩
+    exact ⟨fun h i h1 h2 => (show i = lo by lia) ▸ h, fun h => h lo (Nat.le_refl _) (by lia)⟩
   | succ k ih =>
     simp only [allBlock, Bool.and_eq_true, ih, Nat.pow_succ]
     constructor
     · rintro ⟨h1, h2⟩ i hlo hhi
       by_cases h : i < lo + 2 ^ k
       · exact h1 i hlo h
-      · exact h2 i (by omega) (by omega)
+      · exact h2 i (by lia) (by lia)
     · intro h
-      exact ⟨fun i h1 h2 => h i h1 (by omega), fun i h1 h2 => h i (by omega) (by omega)⟩
+      exact ⟨fun i h1 h2 => h i h1 (by lia), fun i h1 h2 => h i (by lia) (by lia)⟩
 
 /-- **The specification of `allBelow`.** -/
 theorem allBelow_eq_true_iff {n : Nat} {f : Nat → Bool} :
@@ -59,7 +59,7 @@ theorem allBelow_eq_true_iff {n : Nat} {f : Nat → Bool} :
   rw [allBelow, allBlock_eq_true_iff]
   constructor
   · intro h i hi
-    have := h i (Nat.zero_le _) (by omega)
+    have := h i (Nat.zero_le _) (by lia)
     simpa [hi] using this
   · intro h i _ _
     by_cases hi : i < n

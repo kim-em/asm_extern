@@ -47,7 +47,7 @@ one goal per register or fact. Here is a two-block program, its blocks, and the 
 them:
 
 ```lean
-def maxAddProg : Program := ⸨prog|
+def maxadd.prog : Program := ⸨prog|
 maxadd:
   movq %rdi, %rax
   cmpq %rsi, %rdi
@@ -56,20 +56,20 @@ maxadd:
   addq %rdx, %rax
   ret⸩
 
-theorem max_blk [Kraken.WellFormedLayout maxAddProg] :
-    Block maxAddProg "maxadd" [".Ladd"] (fun _ => True)
+theorem max_blk [Kraken.WellFormedLayout maxadd.prog] :
+    Block maxadd.prog "maxadd" [".Ladd"] (fun _ => True)
       (fun _ s s' => Writes s s'
         { s.regs with rax := if s.regs.rdi < s.regs.rsi then s.regs.rsi else s.regs.rdi }) := by
   asm_exec
 
-theorem add_blk [Kraken.WellFormedLayout maxAddProg] :
-    Block maxAddProg ".Ladd" [.ret] (fun _ => True)
+theorem add_blk [Kraken.WellFormedLayout maxadd.prog] :
+    Block maxadd.prog ".Ladd" [.ret] (fun _ => True)
       (fun _ s s' => Writes s s' { s.regs with rax := s.regs.rax + s.regs.rdx }) := by
   asm_exec
 
-def maxadd_prototype (a b c : UInt64) : UInt64 := (if a < b then b else a) + c
+def maxadd.prototype (a b c : UInt64) : UInt64 := (if a < b then b else a) + c
 
-theorem maxadd_spec : Implements maxAddProg "maxadd" maxadd_prototype := by
+theorem maxadd.spec : Implements maxadd.prog "maxadd" maxadd.prototype := by
   asm_exec using max_blk, add_blk
 ```
 

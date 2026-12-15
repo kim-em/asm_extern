@@ -112,7 +112,7 @@ static uint64_t float_word(uint64_t x, size_t i) {
   return i % 7 == 3 ? x | 0x7ff0000000000001ull : x;
 }
 
-/* `xorBits_prototype`: Lean's `Float.toBits` is the canonical NaN `0x7ff8000000000000` for every
+/* `xorBits.prototype`: Lean's `Float.toBits` is the canonical NaN `0x7ff8000000000000` for every
    NaN encoding (`docs/floats.md` §3). */
 static uint64_t xor_ref(const uint64_t *bits, size_t n) {
   uint64_t h = 0;

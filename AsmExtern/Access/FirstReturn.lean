@@ -129,14 +129,14 @@ theorem next_instr {p : Program} [l : WellFormedLayout p] {entry : Kraken.Label}
   obtain ⟨c', hc'⟩ := hs.last
   have hlen : (code p).length = c'.length + 1 := by rw [hc']; simp
   have hL : p[c'.length]? = some retD := by
-    rw [getElem?_code p (by omega), hc']; simp
+    rw [getElem?_code p (by lia), hc']; simp
   have hdir : ∀ k, (hk : k < (code p).length) → codeDirective (tail p) S K (code p)[k] = true :=
     fun k hk => hs.code_dir _ (List.getElem_mem hk)
   intro k hk
   obtain ⟨n, hn⟩ : ∃ n, c'.length - k = n := ⟨_, rfl⟩
   induction n generalizing k with
   | zero =>
-    obtain rfl : k = c'.length := by omega
+    obtain rfl : k = c'.length := by lia
     have := hdir _ hk
     have hk' : (code p)[c'.length] = retD := by
       have := getElem?_code p hk; rw [hL, List.getElem?_eq_getElem hk] at this
@@ -149,11 +149,11 @@ theorem next_instr {p : Program} [l : WellFormedLayout p] {entry : Kraken.Label}
     generalize (code p)[k] = d at hpk hd
     cases d with
     | label lb =>
-      obtain ⟨j, i, hj, hadm, heq⟩ := ih (k + 1) (by omega) (by omega)
+      obtain ⟨j, i, hj, hadm, heq⟩ := ih (k + 1) (by lia) (by lia)
       refine ⟨j, i, hj, hadm, ?_⟩
       rw [← heq]
       exact Profile.addrOf_eq_of_labels (Nat.le_succ k) fun m h1 h2 => by
-        obtain rfl : m = k := by omega
+        obtain rfl : m = k := by lia
         exact ⟨lb, hpk⟩
     | instr i => exact ⟨k, i, hpk, hd, rfl⟩
     | byteArray => simp [codeDirective] at hd
@@ -219,7 +219,7 @@ theorem mem_of_owned_eq {S : Nat} {b : BitVec 64} {mr m1 m2 : Mem 64}
   rcases ha with ha | ha
   · rw [mem_At_iff] at ha
     obtain ⟨i, hi, rfl⟩ := ha
-    exact .inl ((mem_At_iff _ _ _).2 ⟨i, by omega, rfl⟩)
+    exact .inl ((mem_At_iff _ _ _).2 ⟨i, by lia, rfl⟩)
   · exact .inr ha
 
 /-- What the frame `mr` holds, framed, a memory that is `mr` with a reservation holds, framed by
@@ -264,7 +264,7 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
   have hcode : ∀ j, ∀ i, p[j]? = some (.instr i) → j < (code p).length := fun j i hj => by
     refine Nat.lt_of_not_le fun hge => ?_
     have := getElem?_tail p (j - (code p).length)
-    rw [show (code p).length + (j - (code p).length) = j by omega, hj] at this
+    rw [show (code p).length + (j - (code p).length) = j by lia, hj] at this
     have := isTail_of_mem_tail (List.mem_of_getElem? this.symm)
     simp [isTail] at this
   suffices H : ∀ st, Eventually (step1 p.toExecutable) Q st →
@@ -276,7 +276,7 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
         (InRes t.regs.rsp.toBitVec S) (Keep t.regs.rsp.toBitVec S t.dmem) ra t halign
         (AtInstr p (· = retI)) (AtInstr p fun i => instr (tail p) S K i = true ∧ i ≠ retI) Q
         st by
-    obtain ⟨j, i, hj, hadmi, heq⟩ := next_instr hs 0 (by omega)
+    obtain ⟨j, i, hj, hadmi, heq⟩ := next_instr hs 0 (by lia)
     exact H _ hev ⟨j, i, hj, hadmi, by rw [← heq, Kraken.Executable.addrOf_zero]; rfl⟩ rfl
       (Keep.refl _ _ _)
   intro st hev
@@ -341,12 +341,12 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
         have := hcode j i hj
         rcases Nat.lt_or_ge j c'.length with h | h
         · exact h
-        · obtain rfl : j = c'.length := by omega
-          rw [getElem?_code p (by omega), hc'] at hj
+        · obtain rfl : j = c'.length := by lia
+          rw [getElem?_code p (by lia), hc'] at hj
           simp at hj
           exact absurd hj.symm hi
       rcases hm3 with hm3 | ⟨lb, hlb, hnone, hm3⟩
-      · obtain ⟨j', i', hj', ha', heq'⟩ := next_instr hs (j + 1) (by omega)
+      · obtain ⟨j', i', hj', ha', heq'⟩ := next_instr hs (j + 1) (by lia)
         exact ⟨j', i', hj', ha', hm3.trans heq'⟩
       · have hlbp : lb ∈ p.usedLabels :=
           List.mem_flatMap.mpr ⟨_, List.mem_of_getElem? hj, hlb⟩

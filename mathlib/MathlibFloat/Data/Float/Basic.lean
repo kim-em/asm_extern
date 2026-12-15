@@ -83,7 +83,7 @@ theorem isPositiveNormal_iff_bits (x : Float) :
   have := x.toBits.toNat_lt
   simp only [IsPositiveNormal, Format.sign, Format.IsNormal, Format.biasedExp]
   norm_num
-  omega
+  lia
 
 theorem IsPositiveNormal.isFinite {x : Float} (h : x.IsPositiveNormal) : x.IsFinite :=
   h.2.2
@@ -144,32 +144,32 @@ private theorem pack_unpack (v : BitVec 64)
     replace h2 := congrArg BitVec.toNat h2
     simp only [hE, hM, BitVec.toNat_neg, BitVec.toNat_ofNat] at h1 h2
     simp only [UnpackedFloat.pack, packedInfinity, toNat_packComponents, hs, hS]
-    simp; omega
+    simp; lia
   · simp only [← BitVec.toNat_inj, hE, hM, BitVec.toNat_neg, BitVec.toNat_ofNat] at h1 h2
-    omega
+    lia
   · replace h3 := congrArg BitVec.toNat h3
     replace h4 := congrArg BitVec.toNat h4
     simp only [hE, hM, BitVec.toNat_ofNat] at h3 h4
     simp only [UnpackedFloat.pack, packedZero, toNat_packComponents, hs, hS]
-    simp; omega
+    simp; lia
   · simp only [← BitVec.toNat_inj, hE, hM, BitVec.toNat_neg, BitVec.toNat_ofNat] at h1 h3 h4
-    have hlog : (v.toNat % 2 ^ 52).log2 < 52 := (Nat.log2_lt (by omega)).2 hm52
+    have hlog : (v.toNat % 2 ^ 52).log2 < 52 := (Nat.log2_lt (by lia)).2 hm52
     simp only [UnpackedFloat.pack, hbias, hmb, hM, hE]
     split_ifs
-    · omega
-    · omega
-    · rw [toNat_packComponents, hs, hS]; simp; omega
+    · lia
+    · lia
+    · rw [toNat_packComponents, hs, hS]; simp; lia
   · simp only [← BitVec.toNat_inj, hE, BitVec.toNat_neg, BitVec.toNat_ofNat] at h1 h3
     have hn : (1#1 ++ unpackMantissa (spec := Format.binary64) v).toNat =
         2 ^ 52 + v.toNat % 2 ^ 52 := by
       rw [BitVec.toNat_append, ← Nat.shiftLeft_add_eq_or_of_lt (by rw [hM]; exact hm52), hM]
       simp [Nat.shiftLeft_eq]
     have hlog : (2 ^ 52 + v.toNat % 2 ^ 52).log2 = 52 := by
-      rw [Nat.log2_eq_iff (by omega)]; omega
+      rw [Nat.log2_eq_iff (by lia)]; lia
     simp only [UnpackedFloat.pack, hbias, hmb, hn, hlog, hE]
     split_ifs
-    · omega
-    · rw [toNat_packComponents, hs, hS]; simp; omega
+    · lia
+    · rw [toNat_packComponents, hs, hS]; simp; lia
 
 /-- `Float.ofBits` is the identity on bit patterns that are not NaNs. (Every NaN bit pattern
 is sent to the canonical NaN.) -/

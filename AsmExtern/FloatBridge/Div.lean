@@ -33,12 +33,12 @@ theorem rto_four_mul (m d : Nat) (hd : 0 < d) :
   subst hdm
   have h4 : 4 * (d * q + r) = (4 * r) + d * (4 * q) := by grind
   have hq : (4 * (d * q + r)) / d = 4 * q + (4 * r) / d := by
-    rw [h4, Nat.add_mul_div_left _ _ hd]; omega
+    rw [h4, Nat.add_mul_div_left _ _ hd]; lia
   have hm : (4 * (d * q + r)) % d = (4 * r) % d := by
     rw [h4, Nat.add_mul_mod_self_left]
   have ha := Nat.div_add_mod (4 * r) d
   have hb := Nat.mod_lt (4 * r) hd
-  have ha4 : 4 * r / d < 4 := (Nat.div_lt_iff_lt_mul hd).2 (by omega)
+  have ha4 : 4 * r / d < 4 := (Nat.div_lt_iff_lt_mul hd).2 (by lia)
   generalize 4 * r / d = a at ha ha4 hq
   generalize 4 * r % d = b at ha hb hm
   rw [Fast.rto_eq, hq, hm]
@@ -49,10 +49,10 @@ theorem rto_four_mul (m d : Nat) (hd : 0 < d) :
     · rw [Nat.compare_eq_eq.2 h]; simp [h]
     · rw [Nat.compare_eq_gt.2 h]; simp [Nat.not_lt.2 (Nat.le_of_lt h), Nat.ne_of_gt h]
   simp only [accuracyOfFraction, hcmp]
-  have hda : a = 0 ∨ a = 1 ∨ a = 2 ∨ a = 3 := by omega
+  have hda : a = 0 ∨ a = 1 ∨ a = 2 ∨ a = 3 := by lia
   rcases hda with rfl | rfl | rfl | rfl <;>
   by_cases hr0 : r = 0 <;> by_cases h1 : 2 * r < d <;> by_cases h2 : 2 * r = d <;>
-  simp only [hr0, h1, h2, Nat.lt_irrefl, ↓reduceIte, accCode] <;> split <;> omega
+  simp only [hr0, h1, h2, Nat.lt_irrefl, ↓reduceIte, accCode] <;> split <;> lia
 
 theorem signOf_div (a b : Bool) : signOf a / signOf b = signOf (a != b) := by
   cases a <;> cases b <;> rfl
@@ -94,9 +94,9 @@ theorem pack_div_finite (s : Sign) (n d : Nat) (qx qy : Int) (hn : 0 < n) (hd : 
   simp only [divCore]
   generalize hT0 : F.targetExponent (totalExponent n qx - totalExponent d qy) = T0
   generalize he : min (qx - qy) T0 = e
-  have hek : e ≤ qx - qy := by omega
+  have hek : e ≤ qx - qy := by lia
   generalize hsh : (qx - qy - e).toNat = sh
-  have hsh' : (sh : Int) = qx - qy - e := by omega
+  have hsh' : (sh : Int) = qx - qy - e := by lia
   rw [Nat.shiftLeft_eq]
   have hm0 : 0 < n * 2 ^ sh := Nat.mul_pos hn (Nat.two_pow_pos _)
   generalize hmdef : n * 2 ^ sh = m at hm0
@@ -105,11 +105,11 @@ theorem pack_div_finite (s : Sign) (n d : Nat) (qx qy : Int) (hn : 0 < n) (hd : 
     rcases Nat.eq_zero_or_pos (m / d) with h0 | h0
     · have hdm := Nat.div_add_mod m d
       rw [h0, Nat.mul_zero, Nat.zero_add] at hdm
-      have : m % d ≠ 0 := by omega
+      have : m % d ≠ 0 := by lia
       simp only [accuracyOfFraction, this, ite_false, h0]
       generalize compare (2 * (m % d)) d = o
       cases o <;> simp [accCode]
-    · omega
+    · lia
   have hM := F.hm
   have hmin := minExponent_eq F
   -- the rounding lands no lower than `e`
@@ -117,10 +117,10 @@ theorem pack_div_finite (s : Sign) (n d : Nat) (qx qy : Int) (hn : 0 < n) (hd : 
     simp only [Float.Model.Format.targetExponent, totalExponent, Float.Model.Format.mantissaBits]
       at hT0 ⊢
     by_cases hemin : e ≤ F.minExponent
-    · omega
+    · lia
     · have hT0e : T0 = (n.log2 : Int) + 1 + qx - ((d.log2 : Int) + 1 + qy) -
-          (F.mantissaBitsWithoutImplicit + 1) := by omega
-      have hl : d.log2 + F.mantissaBitsWithoutImplicit + 1 ≤ n.log2 + sh := by omega
+          (F.mantissaBitsWithoutImplicit + 1) := by lia
+      have hl : d.log2 + F.mantissaBitsWithoutImplicit + 1 ≤ n.log2 + sh := by lia
       have h1 : 2 ^ (d.log2 + F.mantissaBitsWithoutImplicit + 1) ≤ m := by
         rw [← hmdef]
         calc 2 ^ (d.log2 + F.mantissaBitsWithoutImplicit + 1)
@@ -135,24 +135,24 @@ theorem pack_div_finite (s : Sign) (n d : Nat) (qx qy : Int) (hn : 0 < n) (hd : 
           Nat.mul_le_mul_left _ (Nat.le_of_lt hd2)
         rw [← Nat.pow_add] at this
         rw [show F.mantissaBitsWithoutImplicit + (d.log2 + 1) =
-          d.log2 + F.mantissaBitsWithoutImplicit + 1 by omega] at this
-        omega
+          d.log2 + F.mantissaBitsWithoutImplicit + 1 by lia] at this
+        lia
       have h3 : F.mantissaBitsWithoutImplicit ≤ (m / d).log2 :=
-        (Nat.le_log2 (by have := Nat.two_pow_pos F.mantissaBitsWithoutImplicit; omega)).2 h2
-      omega
+        (Nat.le_log2 (by have := Nat.two_pow_pos F.mantissaBitsWithoutImplicit; lia)).2 h2
+      lia
   rw [pack_roundWithAccuracy F s _ _ _ hpos hle]
   simp only [Ref.roundBits]
   congr 2
   have hrto : Fast.rtoAt n d (qx - qy - (e - 2)) = 4 * (m / d) + accCode (accuracyOfFraction (m % d) d) := by
     unfold Fast.rtoAt
     rw [Fast.scale_eq]
-    have e1 : (qx - qy - (e - 2)).toNat = sh + 2 := by omega
-    have e2 : (-(qx - qy - (e - 2))).toNat = 0 := by omega
+    have e1 : (qx - qy - (e - 2)).toNat = sh + 2 := by lia
+    have e2 : (-(qx - qy - (e - 2))).toNat = 0 := by lia
     rw [e1, e2, Nat.pow_zero, Nat.mul_one, ← rto_four_mul m d hd, ← hmdef, Nat.pow_add]
     congr 1; grind
   rw [round_fst_rto (x86 F) _ n d (qx - qy) (e - 2) hn hd, hrto]
-  rw [hrto, ← Fast.log2_c _ _ (by omega), quantumExp_eq_targetExponent F hc hpos hle]
-  omega
+  rw [hrto, ← Fast.log2_c _ _ (by lia), quantumExp_eq_targetExponent F hc hpos hle]
+  lia
 
 theorem pack_div_values (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (x y : Value (x86 F))
     (hvA : x.Valid) (hvB : y.Valid) (hA : ¬ x.isNaN = true) (hB : ¬ y.isNaN = true) :

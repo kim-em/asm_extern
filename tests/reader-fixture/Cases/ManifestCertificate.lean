@@ -10,6 +10,6 @@ import AsmExternTests.Inc
 namespace Cases.ManifestCertificate
 
 set_option asm_extern.testing.manifestFault "certificate" in
-@[asm_extern AsmExternTests.Inc.inc_spec] def f := AsmExternTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc.spec] def f := AsmExternTests.Inc.inc.prototype
 
 end Cases.ManifestCertificate

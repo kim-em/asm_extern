@@ -17,6 +17,6 @@ public section
 
 namespace Stale
 
-@[asm_extern AsmExternTests.Inc.inc_spec] def inc := AsmExternTests.Inc.inc_prototype
+@[asm_extern AsmExternTests.Inc.inc.spec] def inc := AsmExternTests.Inc.inc.prototype
 
 end Stale

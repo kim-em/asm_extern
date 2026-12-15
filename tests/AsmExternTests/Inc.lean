@@ -16,7 +16,7 @@ public section
 
 namespace AsmExternTests.Inc
 
-def inc_prototype (x : UInt64) : UInt64 := x + 1
+def inc.prototype (x : UInt64) : UInt64 := x + 1
 
 def prog : Program := ⸨prog|
 inc:
@@ -24,11 +24,11 @@ inc:
   addq $1, %rax
   ret⸩
 
-theorem inc_spec : Implements prog "inc" inc_prototype := by asm_exec
+theorem inc.spec : Implements prog "inc" inc.prototype := by asm_exec
 
 /-- The program is admitted by the profile (checked by the kernel). -/
 theorem inc_admits : Profile.admits prog "inc" = true := by decide +kernel
 
-@[asm_extern inc_spec] def inc := inc_prototype
+@[asm_extern inc.spec] def inc := inc.prototype
 
 end AsmExternTests.Inc

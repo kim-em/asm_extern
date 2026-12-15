@@ -281,8 +281,8 @@ theorem sign_decode_binary64 (a : BitVec 64) : (decode (f := X86Float.F64.fmt) a
   have := a.isLt
   change (a.toNat / 2 ^ 63 % 2 == 1) = decide (2 ^ 63 ≤ a.toNat)
   by_cases h : 2 ^ 63 ≤ a.toNat
-  · simp only [h, decide_true]; simp only [beq_iff_eq]; omega
-  · simp only [h, decide_false]; simp only [beq_eq_false_iff_ne]; omega
+  · simp only [h, decide_true]; simp only [beq_iff_eq]; lia
+  · simp only [h, decide_false]; simp only [beq_eq_false_iff_ne]; lia
 
 /-- In range, `cvttsd2si` to a 32-bit register computes Lean's `Float.toInt32`: both truncate
 toward zero. -/
@@ -297,11 +297,11 @@ theorem F64.toInt32_ofBits (a : BitVec 64) (t : Int)
   obtain ⟨h1, h2, h3⟩ := h'
   rw [show Int32.minValue.toInt = -2 ^ 31 from rfl, show Int32.maxValue.toInt = 2 ^ 31 - 1 from rfl,
     h1]
-  refine ⟨Int32.toInt_ofIntClamp (by rw [Int32.toInt_minValue]; omega)
-    (by rw [Int32.toInt_maxValue]; omega), ?_⟩
+  refine ⟨Int32.toInt_ofIntClamp (by rw [Int32.toInt_minValue]; lia)
+    (by rw [Int32.toInt_maxValue]; lia), ?_⟩
   have hc : Int32.ofIntClamp t = Int32.ofInt t := by
-    have hl : Int32.minValue.toInt ≤ t := by rw [Int32.toInt_minValue]; omega
-    have hr : t ≤ Int32.maxValue.toInt := by rw [Int32.toInt_maxValue]; omega
+    have hl : Int32.minValue.toInt ≤ t := by rw [Int32.toInt_minValue]; lia
+    have hr : t ≤ Int32.maxValue.toInt := by rw [Int32.toInt_maxValue]; lia
     simp only [Int32.ofIntClamp, Int32.ofIntLE, hl, hr, ↓reduceDIte]
   rw [hc, Int32.toBitVec_ofInt]
   simp only [X86Float.F64.cvtt32, X86Float.F64.cvtt32With, Spec.cvtt]
@@ -351,11 +351,11 @@ theorem F64.toInt64_ofBits (a : BitVec 64) (t : Int)
   obtain ⟨h1, h2, h3⟩ := h'
   rw [show Int64.minValue.toInt = -2 ^ 63 from rfl, show Int64.maxValue.toInt = 2 ^ 63 - 1 from rfl,
     h1]
-  refine ⟨Int64.toInt_ofIntClamp (by rw [Int64.toInt_minValue]; omega)
-    (by rw [Int64.toInt_maxValue]; omega), ?_⟩
+  refine ⟨Int64.toInt_ofIntClamp (by rw [Int64.toInt_minValue]; lia)
+    (by rw [Int64.toInt_maxValue]; lia), ?_⟩
   have hc : Int64.ofIntClamp t = Int64.ofInt t := by
-    have hl : Int64.minValue.toInt ≤ t := by rw [Int64.toInt_minValue]; omega
-    have hr : t ≤ Int64.maxValue.toInt := by rw [Int64.toInt_maxValue]; omega
+    have hl : Int64.minValue.toInt ≤ t := by rw [Int64.toInt_minValue]; lia
+    have hr : t ≤ Int64.maxValue.toInt := by rw [Int64.toInt_maxValue]; lia
     simp only [Int64.ofIntClamp, Int64.ofIntLE, hl, hr, ↓reduceDIte]
   rw [hc, Int64.toBitVec_ofInt]
   simp only [X86Float.F64.cvtt64, X86Float.F64.cvtt64With, Spec.cvtt]

@@ -13,7 +13,7 @@ namespace Cases.NonTheorem
 
 axiom cheat : False
 
-@[extern "asm_extern_Cases_NonTheorem_f"] def f := AsmExternTests.Inc.inc_prototype
+@[extern "asm_extern_Cases_NonTheorem_f"] def f := AsmExternTests.Inc.inc.prototype
 
 /-- Add the certificate and the manifest of `f`, by hand. -/
 elab "hand_written_triple" : command => liftTermElabM do
@@ -38,7 +38,7 @@ elab "hand_written_triple" : command => liftTermElabM do
   let m : Manifest.Manifest := {
     module := `Cases.NonTheorem, decl := decl, symbol := sym, stack := 0, entry := "inc",
     program := prog, signature := sig, cPrototype := sig.cPrototype sym,
-    prototype := ``AsmExternTests.Inc.inc_prototype, spec := ``cheat,
+    prototype := ``AsmExternTests.Inc.inc.prototype, spec := ``cheat,
     certificate := Name.str decl "_asm_verified", inputs := #[], source := src,
     sourceSha256 := Sha256.ofString src }
   let some text := m.render.toOption | throwError "cannot render"

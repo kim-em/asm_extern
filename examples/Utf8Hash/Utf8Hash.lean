@@ -10,7 +10,7 @@ import Utf8Hash.Spec
 /-!
 # A UTF-8 decoder and hash, proved from its blocks
 
-`utf8Prog` (245 directives) hashes the code points of a borrowed `ByteArray` with 64-bit FNV-1a,
+`utf8hash.prog` (245 directives) hashes the code points of a borrowed `ByteArray` with 64-bit FNV-1a,
 and returns `0` if the bytes are not UTF-8. It checks sixteen bytes at a time for ASCII and hashes
 them without decoding; otherwise it decodes one character of one to four bytes, rejecting
 overlong forms, surrogates, code points past `0x10FFFF` and truncated sequences.

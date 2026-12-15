@@ -7,8 +7,8 @@ import AsmExternTests.Inc
 
 /-! # A false spec, added without kernel checking
 
-`add_unchecked_spec` adds `bad_spec : Implements Inc.prog "inc" (· + 2)` with the proof of
-`Inc.inc_spec`, which is about `· + 1`, under `debug.skipKernelTC`. Nothing records that the check
+`add_unchecked_spec` adds `plusTwo.spec : Implements Inc.prog "inc" (· + 2)` with the proof of
+`Inc.inc.spec`, which is about `· + 1`, under `debug.skipKernelTC`. Nothing records that the check
 was skipped, and `#print axioms` reports only the standard axioms. `lake run asm_extern_replay` must reject the
 certificate of `ReplayFixtures.Use`, which depends on it. This library is not a default target. -/
 
@@ -20,13 +20,13 @@ elab "add_unchecked_spec" : command => liftTermElabM do
   Term.synthesizeSyntheticMVarsNoPostponing
   let ty ← instantiateMVars ty
   withOptions (fun o => debug.skipKernelTC.set o true) do
-    addDecl (.thmDecl { name := `ReplayFixtures.bad_spec, levelParams := [], type := ty,
-                        value := mkConst ``AsmExternTests.Inc.inc_spec })
+    addDecl (.thmDecl { name := `ReplayFixtures.plusTwo.spec, levelParams := [], type := ty,
+                        value := mkConst ``AsmExternTests.Inc.inc.spec })
 
 add_unchecked_spec
 
 /--
-info: 'ReplayFixtures.bad_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'ReplayFixtures.plusTwo.spec' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in
-#print axioms ReplayFixtures.bad_spec
+#print axioms ReplayFixtures.plusTwo.spec

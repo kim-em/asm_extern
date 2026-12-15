@@ -12,5 +12,5 @@ import Challenge.RSqrt.Fast
 image: it compares `rsqrt` with its prototype on a few inputs, by `toBits` (`Challenge.Probe`). -/
 
 def main : IO UInt32 := do
-  let ok ← Challenge.Probe.agrees "rsqrt" rsqrt rsqrt_prototype
+  let ok ← Challenge.Probe.agrees "rsqrt" rsqrt rsqrt.prototype
   Challenge.Probe.finish "challenge_main_rsqrt" ok "rsqrt agrees with its prototype"

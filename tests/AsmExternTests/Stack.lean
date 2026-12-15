@@ -26,11 +26,11 @@ public section
 
 namespace AsmExternTests.Stack
 
-/-- `Inc.prog` computes `Inc.inc_prototype` with any reservation: it never touches the stack
+/-- `Inc.prog` computes `Inc.inc.prototype` with any reservation: it never touches the stack
 before its `ret`. This is the premise of `Implements.intro`, for every budget. -/
 theorem inc_with (d : Nat) [WellFormedLayout Inc.prog] (R : Mem 64 → Prop) (ra : Int64) :
     CallSpec Inc.prog "inc" ra (fun t => SysV.Call d R ra t)
-      (fun t s => SysV.Ret d R ra t s ∧ SysVFn.Spec Inc.inc_prototype (entryArgs t) s)
+      (fun t s => SysV.Ret d R ra t s ∧ SysVFn.Spec Inc.inc.prototype (entryArgs t) s)
       (by decide) := by
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
@@ -39,7 +39,7 @@ theorem inc_with (d : Nat) [WellFormedLayout Inc.prog] (R : Mem 64 → Prop) (ra
   · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
   · simp (config := { zetaDelta := true })
   · exact Owned.intro hmem (Int.toBytes_length _ _)
-  · simp (config := { zetaDelta := true }) [argRegs, Inc.inc_prototype, BitVec.add_comm,
+  · simp (config := { zetaDelta := true }) [argRegs, Inc.inc.prototype, BitVec.add_comm,
       ← UInt64.toBitVec_inj]
 
 /-! ## Accepted budgets -/
@@ -50,16 +50,16 @@ example (p : Program) (f : UInt64 → UInt64) :
     Implements (stack := 64) p "f" f =
       (64 ≤ maxStack ∧ 0 ≤ maxStackArgs ∧ ImplementsWith 64 0 p "f" f) := rfl
 
-theorem inc_spec64 : Implements (stack := 64) Inc.prog "inc" Inc.inc_prototype :=
+theorem inc_spec64 : Implements (stack := 64) Inc.prog "inc" Inc.inc.prototype :=
   Implements.intro (spec := inc_with 64)
 
-@[asm_extern inc_spec64] def inc64 := Inc.inc_prototype
+@[asm_extern inc_spec64] def inc64 := Inc.inc.prototype
 
 -- A raw literal is also a numeral.
-theorem inc_spec128 : Implements Inc.prog "inc" Inc.inc_prototype (nat_lit 128) :=
+theorem inc_spec128 : Implements Inc.prog "inc" Inc.inc.prototype (nat_lit 128) :=
   Implements.intro (spec := inc_with _)
 
-@[asm_extern inc_spec128] def inc128 := Inc.inc_prototype
+@[asm_extern inc_spec128] def inc128 := Inc.inc.prototype
 
 /-! ## Rejected budgets -/
 
@@ -79,17 +79,17 @@ theorem call_unsat {R : Mem 64 → Prop} {ra : Int64} {t : MachineData} :
   exact not_mem_empty this
 
 /-- So `ImplementsWith (2^64)` holds for a function that the program does not compute. -/
-theorem vacuous_spec :
+theorem plusTwo.spec :
     ImplementsWith (2 ^ 64) 0 Inc.prog "inc" (fun x : UInt64 => x + 2) :=
   ⟨by decide, fun _ _ _ _ t ht => (call_unsat ht).elim⟩
 
 -- Fixture 1a: only `Implements` is accepted.
 /--
-error: asm_extern: `AsmExternTests.Stack.vacuous_spec` must state `AsmExtern.Implements prog entry f (stack := d)`, but its type is
+error: asm_extern: `AsmExternTests.Stack.plusTwo.spec` must state `AsmExtern.Implements prog entry f (stack := d)`, but its type is
   ImplementsWith (2 ^ 64) 0 Inc.prog "inc" fun x => x + 2
 -/
 #guard_msgs in
-@[asm_extern vacuous_spec] def plusTwo (x : UInt64) : UInt64 := x + 2
+@[asm_extern plusTwo.spec] def plusTwo (x : UInt64) : UInt64 := x + 2
 
 -- Fixture 1b: `Implements` itself bounds the budget.
 /--
@@ -100,13 +100,13 @@ error: Tactic `decide` proved that the proposition
 is false
 -/
 #guard_msgs in
-theorem inc_spec200 : Implements (stack := 200) Inc.prog "inc" Inc.inc_prototype :=
+theorem inc_spec200 : Implements (stack := 200) Inc.prog "inc" Inc.inc.prototype :=
   Implements.intro (spec := inc_with 200)
 
 -- Fixture 1c: the budget must be a numeral.
 def n : Nat := 64
 
-theorem inc_spec_n : Implements (stack := n) Inc.prog "inc" Inc.inc_prototype :=
+theorem inc_spec_n : Implements (stack := n) Inc.prog "inc" Inc.inc.prototype :=
   Implements.intro (spec := inc_with _)
 
 /--
@@ -114,14 +114,14 @@ error: asm_extern: the stack budget in `AsmExternTests.Stack.inc_spec_n` must be
   n
 -/
 #guard_msgs in
-@[asm_extern inc_spec_n] def inc_n := Inc.inc_prototype
+@[asm_extern inc_spec_n] def inc_n := Inc.inc.prototype
 
 -- Fixture 1d: a numeral elaborated with a non-standard `OfNat Nat` instance (this one makes `64`
 -- denote `0`).
 section
 local instance zeroInst : OfNat Nat 64 := ⟨0⟩
 
-theorem inc_spec_zero : Implements (stack := 64) Inc.prog "inc" Inc.inc_prototype :=
+theorem inc_spec_zero : Implements (stack := 64) Inc.prog "inc" Inc.inc.prototype :=
   Implements.intro (spec := inc_with _)
 end
 
@@ -131,23 +131,23 @@ error: asm_extern: the stack budget in `AsmExternTests.Stack.inc_spec_zero` must
 rather than `instOfNatNat 64`
 -/
 #guard_msgs in
-@[asm_extern inc_spec_zero] def inc_zero := Inc.inc_prototype
+@[asm_extern inc_spec_zero] def inc_zero := Inc.inc.prototype
 
 -- A budget above `maxStack` (only reachable from an unproved statement).
-axiom big_spec : Implements (stack := 200) Inc.prog "inc" Inc.inc_prototype
+axiom inc_big.spec : Implements (stack := 200) Inc.prog "inc" Inc.inc.prototype
 
 /--
-error: asm_extern: the stack budget in `AsmExternTests.Stack.big_spec` is 200 bytes, but at most 128 bytes (the red zone) are supported
+error: asm_extern: the stack budget in `AsmExternTests.Stack.inc_big.spec` is 200 bytes, but at most 128 bytes (the red zone) are supported
 -/
 #guard_msgs in
-@[asm_extern big_spec] def inc_big := Inc.inc_prototype
+@[asm_extern inc_big.spec] def inc_big := Inc.inc.prototype
 
 /-! ## Non-vacuity
 
 Each accepted example in this file and `Inc` yields an actual run of the model, through the layout
 `mkLayout` builds from `layoutOk`, checked by `decide`. -/
 
-example (ra : Int64) := Implements.exists_run Inc.inc_spec (by decide) ra
+example (ra : Int64) := Implements.exists_run Inc.inc.spec (by decide) ra
 example (ra : Int64) := Implements.exists_run inc_spec64 (by decide) ra
 example (ra : Int64) := Implements.exists_run inc_spec128 (by decide) ra
 

@@ -36,7 +36,7 @@ theorem retCell_load (ra : Int64) (rsp : BitVec 64) (R : Mem 64 → Prop) (m : M
 
 /-- The slot at an entry-aligned `rsp`, as one span. -/
 def slot (rsp : BitVec 64) (h : rsp.toNat % 16 = 8) : Std.Rco Kraken.AddressBound :=
-  ⟨rsp.toFin.castSucc, ⟨rsp.toNat + 8, by have := rsp.isLt; simp only [UInt64.size]; omega⟩⟩
+  ⟨rsp.toFin.castSucc, ⟨rsp.toNat + 8, by have := rsp.isLt; simp only [UInt64.size]; lia⟩⟩
 
 /-- `require_access` splits a wrapping access in two (`Kraken/Effects.lean`). At an aligned `rsp`
 the slot does not wrap, so it issues exactly one span. -/
@@ -46,7 +46,7 @@ theorem require_access_single {Data} (acc : Std.Rco Kraken.AddressBound →
     Kraken.require_access acc rsp 8 ok = acc (slot rsp halign) ok := by
   have hlt := rsp.isLt
   have h : rsp.toFin.castSucc.val + (8 : UInt64).toNat ≤ UInt64.size := by
-    simp [UInt64.size]; omega
+    simp [UInt64.size]; lia
   simp only [Kraken.require_access]
   rw [dite_eq_left_of_eq_true (eq_true h)]
   rfl

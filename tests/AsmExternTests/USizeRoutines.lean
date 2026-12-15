@@ -31,63 +31,63 @@ example : SysVScalar.width USize = 64 := rfl
 /-- A register holds a `USize` exactly when it is its zero extension (`AsmExtern.holds_usize`). -/
 example (r : UInt64) (x : USize) : Holds r x ↔ r = x.toUInt64 := holds_usize r x
 
-def xor_prototype (x y : USize) : USize := x ^^^ y
+def usizeXor.prototype (x y : USize) : USize := x ^^^ y
 
-def xorProg : Program := ⸨prog|
+def usizeXor.prog : Program := ⸨prog|
 usize_xor:
   movq %rdi, %rax
   xorq %rsi, %rax
   ret⸩
 
-theorem xor_spec : Implements xorProg "usize_xor" xor_prototype := by asm_exec
+theorem usizeXor.spec : Implements usizeXor.prog "usize_xor" usizeXor.prototype := by asm_exec
 
 /-- The program is admitted by the profile (checked by the kernel). -/
-theorem xor_admits : Profile.admits xorProg "usize_xor" = true := by decide +kernel
+theorem xor_admits : Profile.admits usizeXor.prog "usize_xor" = true := by decide +kernel
 
-@[asm_extern xor_spec] def usizeXor := xor_prototype
+@[asm_extern usizeXor.spec] def usizeXor := usizeXor.prototype
 
-def toUInt64_prototype (x : USize) : UInt64 := x.toUInt64
+def usizeToUInt64.prototype (x : USize) : UInt64 := x.toUInt64
 
-def toUInt64Prog : Program := ⸨prog|
+def usizeToUInt64.prog : Program := ⸨prog|
 usize_to_uint64:
   movq %rdi, %rax
   ret⸩
 
-theorem toUInt64_spec : Implements toUInt64Prog "usize_to_uint64" toUInt64_prototype := by asm_exec
+theorem usizeToUInt64.spec : Implements usizeToUInt64.prog "usize_to_uint64" usizeToUInt64.prototype := by asm_exec
 
-@[asm_extern toUInt64_spec] def usizeToUInt64 := toUInt64_prototype
+@[asm_extern usizeToUInt64.spec] def usizeToUInt64 := usizeToUInt64.prototype
 
 /-- A `USize` result only: the constant `0`, whose zero extension is `0` at both widths. -/
-def zero_prototype (_ : UInt64) : USize := 0
+def usizeZero.prototype (_ : UInt64) : USize := 0
 
-def zeroProg : Program := ⸨prog|
+def usizeZero.prog : Program := ⸨prog|
 usize_zero:
   movq $0, %rax
   ret⸩
 
-theorem zero_spec : Implements zeroProg "usize_zero" zero_prototype := by asm_exec
+theorem usizeZero.spec : Implements usizeZero.prog "usize_zero" usizeZero.prototype := by asm_exec
 
-@[asm_extern zero_spec] def usizeZero := zero_prototype
+@[asm_extern usizeZero.spec] def usizeZero := usizeZero.prototype
 
 /-! Width-dependent arithmetic, under the premise `System.Platform.numBits = 64`. Without it, the
 spec would have to hold at 32 bits too, where `USize` addition wraps at `2^32` and `addq` does
 not. The certificate of every `USize` routine has the premise, and the configuration check
 discharges it for the image (§2.4, §3.4). -/
 
-def add_prototype (x y : USize) : USize := x + y
+def usizeAdd.prototype (x y : USize) : USize := x + y
 
-def addProg : Program := ⸨prog|
+def usizeAdd.prog : Program := ⸨prog|
 usize_add:
   leaq (%rdi,%rsi), %rax
   ret⸩
 
-theorem add_spec : System.Platform.numBits = 64 → Implements addProg "usize_add" add_prototype := by
+theorem usizeAdd.spec : System.Platform.numBits = 64 → Implements usizeAdd.prog "usize_add" usizeAdd.prototype := by
   asm_exec
-  rw [add_prototype, usize_toUInt64_add h_bits, UInt64.toBitVec_add]
+  rw [usizeAdd.prototype, usize_toUInt64_add h_bits, UInt64.toBitVec_add]
 
-@[asm_extern add_spec] def usizeAdd := add_prototype
+@[asm_extern usizeAdd.spec] def usizeAdd := usizeAdd.prototype
 
-def mul_prototype (x y : USize) : USize := x * y
+def usizeMul.prototype (x y : USize) : USize := x * y
 
 def mulProg : Program := ⸨prog|
 usize_mul:
@@ -95,10 +95,10 @@ usize_mul:
   imulq %rsi, %rax
   ret⸩
 
-theorem mul_spec : System.Platform.numBits = 64 → Implements mulProg "usize_mul" mul_prototype := by
+theorem usizeMul.spec : System.Platform.numBits = 64 → Implements mulProg "usize_mul" usizeMul.prototype := by
   asm_exec
-  rw [mul_prototype, usize_toUInt64_mul h_bits, UInt64.toBitVec_mul]
+  rw [usizeMul.prototype, usize_toUInt64_mul h_bits, UInt64.toBitVec_mul]
 
-@[asm_extern mul_spec] def usizeMul := mul_prototype
+@[asm_extern usizeMul.spec] def usizeMul := usizeMul.prototype
 
 end AsmExternTests.USizeRoutines

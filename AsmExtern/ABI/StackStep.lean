@@ -49,9 +49,9 @@ theorem owned_split3 (r : BitVec 64) (o : Int) (a n b m : Nat) (hm : m = a + n +
     Owned m (slotAddr r o) =
       Owned a (slotAddr r o) ⋆ (Owned n (slotAddr r o₁) ⋆ Owned b (slotAddr r o₂)) := by
   subst hm h₁ h₂
-  rw [Owned.split (a + n) b _ (by omega), Owned.split a n _ (by omega), sep_assoc,
+  rw [Owned.split (a + n) b _ (by lia), Owned.split a n _ (by lia), sep_assoc,
     slotAddr_add, slotAddr_add,
-    show o + ((a + n : Nat) : Int) = o + a + n by omega]
+    show o + ((a + n : Nat) : Int) = o + a + n by lia]
 
 /-- The words `ws`, from offset `o`, one `Eq` per word. -/
 def Words (r : BitVec 64) : Int → List UInt64 → Mem 64 → Prop
@@ -63,16 +63,16 @@ theorem eq_words (r : BitVec 64) : ∀ (ws : List UInt64) (o : Int),
     Eq ((stackBytes ws).At (slotAddr r o)) = Words r o ws
   | [], o, _ => by rw [stackBytes_nil, eq_nil_At, Words]
   | w :: ws, o, h => by
-    rw [stackBytes_cons, Mem.At_append_sep _ _ _ (by simp [Int.toBytes_length] at h ⊢; omega),
+    rw [stackBytes_cons, Mem.At_append_sep _ _ _ (by simp [Int.toBytes_length] at h ⊢; lia),
       Int.toBytes_length,
-      slotAddr_add, eq_words r ws (o + ((8 : Nat) : Int)) (by simp at h; omega)]
+      slotAddr_add, eq_words r ws (o + ((8 : Nat) : Int)) (by simp at h; lia)]
     rfl
 
 /-- The stack arguments, one `Eq` per word, from `slotAddr r 8`. -/
 theorem stackArgs_words (ws : List UInt64) (r : BitVec 64) (h : ws.length ≤ maxStackArgs) :
     StackArgs ws r = Words r 8 ws := by
   have : r + 8 = slotAddr r 8 := rfl
-  rw [StackArgs, this, eq_words r ws 8 (by unfold maxStackArgs at h; omega)]
+  rw [StackArgs, this, eq_words r ws 8 (by unfold maxStackArgs at h; lia)]
 
 /-- A framed slot at an address written as another term. -/
 theorem sep_addr_congr {m : Mem 64} {bs : List UInt8} {a a' : BitVec 64} {R : Mem 64 → Prop}

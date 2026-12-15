@@ -455,7 +455,7 @@ cbrt:
 .LCL:
 ⸩
 
-def _root_.cbrt_prog : Program := cbrt_code ++
+def _root_.cbrt.prog : Program := cbrt_code ++
   ([.byteArray ⟨#[199, 199, 109, 101, 168, 17, 140, 192]⟩,
    .label ".LCD",
    .byteArray ⟨#[200, 116, 79, 184, 119, 34, 134, 64]⟩,
@@ -559,7 +559,7 @@ def cbrtBits (b : BitVec 32) : BitVec 32 :=
 end CbrtLab
 
 open CbrtLab in
-def cbrt_prototype (x : Float32) : Float32 := Float32.ofBits (.ofBitVec (cbrtBits x.toBits.toBitVec))
+def cbrt.prototype (x : Float32) : Float32 := Float32.ofBits (.ofBitVec (cbrtBits x.toBits.toBitVec))
 
 end
 
@@ -675,10 +675,10 @@ theorem cube_words (c : Nat) (hc : c < 2 ^ 26) :
   · exact Nat.mod_mod _ _
   · exact Nat.mod_eq_of_lt (by lia)
 
-variable [WellFormedLayout cbrt_prog]
+variable [WellFormedLayout cbrt.prog]
 
 theorem loop_body (s₀ : MachineData) (N g : Nat) :
-    Blk cbrt_prog 147 [147, 168] (fun s => N = wide s₀ ∧ 2 ^ 72 ≤ N ∧ N < 2 ^ 75 ∧ LoopInv s₀ g s)
+    Blk cbrt.prog 147 [147, 168] (fun s => N = wide s₀ ∧ 2 ^ 72 ≤ N ∧ N < 2 ^ 75 ∧ LoopInv s₀ g s)
       (fun k _ s' => (k = 147 ∧ ∃ g', InvImage (· < ·) (dist (icbrt N)) g' g ∧ LoopInv s₀ g' s') ∨
         (k ∈ [168] ∧ Keeps s₀ s' ∧
           (xmmOf s' .mm0).setWidth 32 = BitVec.ofNat 32 (s₀.regs.r8.toNat + (icbrt N + 1) / 2))) := by
@@ -756,7 +756,7 @@ theorem loop_body (s₀ : MachineData) (N g : Nat) :
 
 /-- `.Lloop`: from any start `2^24 ≤ c ≤ 2^25`, the loop finds `⌊∛N⌋` for `N = rdi:rsi` in
 `[2^72, 2^75)`, rounds it to `⌊∛N⌉/2` and returns it plus `r8` in `xmm0`. -/
-theorem loop_spec : Blk cbrt_prog 147 [168]
+theorem loop_spec : Blk cbrt.prog 147 [168]
     (fun s => 2 ^ 72 ≤ wide s ∧ wide s < 2 ^ 75 ∧ 2 ^ 24 ≤ s.regs.rcx.toNat ∧ s.regs.rcx.toNat ≤ 2 ^ 25)
     (fun _ s₀ s' => Keeps s₀ s' ∧
       (xmmOf s' .mm0).setWidth 32 = BitVec.ofNat 32 (s₀.regs.r8.toNat + (icbrt (wide s₀) + 1) / 2)) := by
@@ -783,19 +783,19 @@ structure KeepsArgs (s s' : MachineData) : Prop where
 
 /-- The starting guess of `.Lmain`, in binary64 (whose value does not matter: the loop corrects
 any start in `[2^24, 2^25]`). -/
-theorem guess_spec : Blk cbrt_prog 95 [141] (fun _ => True) (fun _ s s' => KeepsArgs s s') := by
+theorem guess_spec : Blk cbrt.prog 95 [141] (fun _ => True) (fun _ s s' => KeepsArgs s s') := by
   intro s _
   sym => kstep 46; tactic =>
   exact .done _ ⟨141, by simp, rfl, ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩, rfl, rfl, rfl⟩
 
-omit [WellFormedLayout cbrt_prog] in
+omit [WellFormedLayout cbrt.prog] in
 /-- Division by 3 as a multiplication and a shift. -/
 theorem div3_magic (a : Nat) (h : a < 2 ^ 16) : a * 43691 / 131072 = a / 3 := by
   have := Nat.div_add_mod a 3
   have := Nat.mod_lt a (show 3 > 0 by decide)
   apply Nat.div_eq_of_lt_le <;> lia
 
-omit [WellFormedLayout cbrt_prog] in
+omit [WellFormedLayout cbrt.prog] in
 /-- The sign bit and a value below it, `or`ed. -/
 theorem sign_or {s b : Nat} (hs : s = 0 ∨ s = 2 ^ 31) (hb : b < 2 ^ 31) : s ||| b = s + b := by
   rcases hs with rfl | rfl
@@ -804,7 +804,7 @@ theorem sign_or {s b : Nat} (hs : s = 0 ∨ s = 2 ^ 31) (hb : b < 2 ^ 31) : s ||
 
 /-- `.Lmain`, first part: `T mod 3` in `rdx` and the sign and exponent field in `r8`, with
 `T / 3` computed as `(43691 T) >> 17`. -/
-theorem exp_spec : Blk cbrt_prog 66 [77]
+theorem exp_spec : Blk cbrt.prog 66 [77]
     (fun s => s.regs.rdx.toNat ≤ 277 ∧ (s.regs.r8.toNat = 0 ∨ s.regs.r8.toNat = 2 ^ 31))
     (fun _ s s' => Keeps s s' ∧ s'.regs.rcx = s.regs.rcx ∧
       s'.regs.rdx.toNat = s.regs.rdx.toNat % 3 ∧
@@ -824,7 +824,7 @@ theorem exp_spec : Blk cbrt_prog 66 [77]
 
 /-- `.Lmain`, second part: `m' = m · 2^r` for `r = T mod 3` (by `cmov`), and `N = m' · 2^49` in
 `rdi:rsi`. -/
-theorem wide_spec : Blk cbrt_prog 77 [95]
+theorem wide_spec : Blk cbrt.prog 77 [95]
     (fun s => s.regs.rcx.toNat < 2 ^ 24 ∧ s.regs.rdx.toNat < 3)
     (fun _ s s' => Keeps s s' ∧ s'.regs.r8 = s.regs.r8 ∧
       wide s' = s.regs.rcx.toNat * 2 ^ (49 + s.regs.rdx.toNat)) := by
@@ -841,7 +841,7 @@ theorem wide_spec : Blk cbrt_prog 77 [95]
     lia
 
 /-- `.Lmain`, the clamp of the guess to `[2^24, 2^25]`. -/
-theorem clamp_spec : Blk cbrt_prog 141 [147] (fun _ => True)
+theorem clamp_spec : Blk cbrt.prog 141 [147] (fun _ => True)
     (fun _ s s' => KeepsArgs s s' ∧ 2 ^ 24 ≤ s'.regs.rcx.toNat ∧ s'.regs.rcx.toNat ≤ 2 ^ 25) := by
   intro s _
   sym => kstep 6; tactic =>
@@ -854,7 +854,7 @@ theorem clamp_spec : Blk cbrt_prog 141 [147] (fun _ => True)
 
 /-- `.Lmain` and `.Lloop`: with `rcx = m`, `rdx = T` and the sign `s` in `r8`, return
 `mainBits s m T`. -/
-theorem main_spec : Blk cbrt_prog 66 [168]
+theorem main_spec : Blk cbrt.prog 66 [168]
     (fun s => 2 ^ 23 ≤ s.regs.rcx.toNat ∧ s.regs.rcx.toNat < 2 ^ 24 ∧ s.regs.rdx.toNat ≤ 277 ∧
       (s.regs.r8.toNat = 0 ∨ s.regs.r8.toNat = 2 ^ 31))
     (fun _ s s' => Keeps s s' ∧ (xmmOf s' .mm0).setWidth 32 =
@@ -889,7 +889,7 @@ theorem main_spec : Blk cbrt_prog 66 [168]
 
 /-! ## `.Lsub`: normalizing a subnormal significand -/
 
-omit [WellFormedLayout cbrt_prog] in
+omit [WellFormedLayout cbrt.prog] in
 /-- The shift that brings `0 < f` into `[2^23, 2^24)` is `23 - log₂ f`. -/
 theorem log2_of_normalized {f j : Nat} (hf : 0 < f) (h1 : 2 ^ 23 ≤ f * 2 ^ j)
     (h2 : f * 2 ^ j < 2 ^ 24) : j ≤ 23 ∧ Nat.log2 f = 23 - j := by
@@ -918,7 +918,7 @@ structure SubInv (f : Nat) (s₀ : MachineData) (g : Nat) (s : MachineData) : Pr
   small : f * 2 ^ (24 - g) < 2 ^ 24
 
 theorem subloop_body (f : Nat) (hf : 0 < f) (s₀ : MachineData) (g : Nat) :
-    Blk cbrt_prog 177 [177, 66] (SubInv f s₀ g)
+    Blk cbrt.prog 177 [177, 66] (SubInv f s₀ g)
       (fun k _ s' => (k = 177 ∧ ∃ g', g' < g ∧ SubInv f s₀ g' s') ∨
         (k ∈ [66] ∧ Keeps s₀ s' ∧ s'.regs.r8 = s₀.regs.r8 ∧
           s'.regs.rcx.toNat = (normSub f).1 ∧ s'.regs.rdx.toNat = (normSub f).2)) := by
@@ -966,14 +966,14 @@ theorem subloop_body (f : Nat) (hf : 0 < f) (s₀ : MachineData) (g : Nat) :
 
 /-- `.Lsub`: shift a subnormal significand `0 < f < 2^23` (in `rcx`) up to `[2^23, 2^24)`,
 counting the exponent in `rdx`; then on to `.Lmain`. -/
-theorem sub_spec : Blk cbrt_prog 175 [66]
+theorem sub_spec : Blk cbrt.prog 175 [66]
     (fun s => 0 < s.regs.rcx.toNat ∧ s.regs.rcx.toNat < 2 ^ 23)
     (fun _ s s' => Keeps s s' ∧ s'.regs.r8 = s.regs.r8 ∧
       s'.regs.rcx.toNat = (normSub s.regs.rcx.toNat).1 ∧
       s'.regs.rdx.toNat = (normSub s.regs.rcx.toNat).2) := by
   rintro s ⟨hf, hf2⟩
   sym => kstep 1; tactic =>
-  have loop : Blk cbrt_prog 177 [66] (SubInv s.regs.rcx.toNat s 24)
+  have loop : Blk cbrt.prog 177 [66] (SubInv s.regs.rcx.toNat s 24)
       (fun _ _ s' => Keeps s s' ∧ s'.regs.r8 = s.regs.r8 ∧
         s'.regs.rcx.toNat = (normSub s.regs.rcx.toNat).1 ∧
         s'.regs.rdx.toNat = (normSub s.regs.rcx.toNat).2) := by
@@ -1000,7 +1000,7 @@ def arg (s : MachineData) : BitVec 32 := (xmmOf s .mm0).setWidth 32
 `.Lspecial`, with `b` in `eax` and `a` in `ecx`), or a subnormal (to `.Lsub`, with its
 significand in `rcx`), or a normal (to `.Lmain`, with its significand and exponent), and the sign
 in `r8`. -/
-theorem entry_spec : Blk cbrt_prog 49 [183, 175, 66] (fun _ => True)
+theorem entry_spec : Blk cbrt.prog 49 [183, 175, 66] (fun _ => True)
     (fun k s s' => Keeps s s' ∧
       let b := (arg s).toNat
       let a := b % 2 ^ 31
@@ -1048,7 +1048,7 @@ theorem entry_spec : Blk cbrt_prog 49 [183, 175, 66] (fun _ => True)
       · knorm [hb]; lia
 
 /-- `.Lspecial`: zeros and infinities are their own cube roots; a NaN becomes the canonical NaN. -/
-theorem special_spec (b a : Nat) : Blk cbrt_prog 183 [188]
+theorem special_spec (b a : Nat) : Blk cbrt.prog 183 [188]
     (fun s => s.regs.rax.toNat % 2 ^ 32 = b ∧ s.regs.rcx.toNat % 2 ^ 32 = a)
     (fun _ s s' => Keeps s s' ∧
       (xmmOf s' .mm0).setWidth 32 = BitVec.ofNat 32 (if 0x7f800000 < a then 0x7fc00000 else b)) := by
@@ -1061,7 +1061,7 @@ theorem special_spec (b a : Nat) : Blk cbrt_prog 183 [188]
   split <;> rename_i h1 <;> split <;>
     simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, AsmExtern.KClean.and_0x80000000, AsmExtern.KClean.toNat_zero, AsmExtern.KClean.and_0x7fffffff, AsmExtern.KClean.and_0x7fffff, AsmExtern.KClean.and_0x1fffffff, AsmExtern.KClean.or_0x800000, BitVec.toNat_setWidth, BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_mul, AsmExtern.KClean.ushiftRight_toNat, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, UInt64.toNat_toBitVec, UInt32.toNat_toBitVec, Nat.shiftLeft_eq, BitVec.toNat_and, BitVec.toNat_or, Nat.reducePow, Nat.reduceMod] at h1 ⊢ <;> lia
 
-omit [WellFormedLayout cbrt_prog] in
+omit [WellFormedLayout cbrt.prog] in
 /-- `normSub` lands in `[2^23, 2^24)` with an exponent at most 23. -/
 theorem normSub_spec {f : Nat} (h0 : 0 < f) (h1 : f < 2 ^ 23) :
     2 ^ 23 ≤ (normSub f).1 ∧ (normSub f).1 < 2 ^ 24 ∧ (normSub f).2 ≤ 23 := by
@@ -1082,7 +1082,7 @@ theorem normSub_spec {f : Nat} (h0 : 0 < f) (h1 : f < 2 ^ 23) :
   · lia
 
 /-- The exact path, from `.Lentry` to one of its two `ret`s: the model `exact`. -/
-theorem exact_spec : Blk cbrt_prog 49 [168, 188] (fun _ => True)
+theorem exact_spec : Blk cbrt.prog 49 [168, 188] (fun _ => True)
     (fun _ s s' => Keeps s s' ∧ arg s' = BitVec.ofNat 32 (exact (arg s).toNat)) := by
   intro s _
   have hb := (arg s).isLt
@@ -1182,13 +1182,13 @@ theorem seed_eq (b : BitVec 32) : seed b =
   simp only [seed]
   congr 1
 
-variable [WellFormedLayout cbrt_prog]
+variable [WellFormedLayout cbrt.prog]
 
 /-- The low 64 bits of an `xmm` register. -/
 def lo64 (s : MachineData) (r : RegMm) : BitVec 64 := (xmmOf s r).setWidth 64
 
 /-- `cbrt` up to `jae .Lold`: the seed in `xmm1` and the range test. -/
-theorem range_spec : Blk cbrt_prog 0 [47, 14] (fun _ => True)
+theorem range_spec : Blk cbrt.prog 0 [47, 14] (fun _ => True)
     (fun k s s' => Keeps s s' ∧ s'.regs.rax.toNat % 2 ^ 32 = (arg s).toNat ∧
       ((k = 47 ∧ inRange (arg s) = false) ∨
        (k = 14 ∧ inRange (arg s) = true ∧ lo64 s' .mm1 = seed (arg s) ∧
@@ -1223,32 +1223,32 @@ theorem range_spec : Blk cbrt_prog 0 [47, 14] (fun _ => True)
 
 /-! ## The constants -/
 
-omit [WellFormedLayout cbrt_prog] in
-theorem admits_cbrt : Profile.admits cbrt_prog "cbrt" = true := by decide +kernel
+omit [WellFormedLayout cbrt.prog] in
+theorem admits_cbrt : Profile.admits cbrt.prog "cbrt" = true := by decide +kernel
 
 /-- The `k`-th binary64 constant's bytes. -/
-def cbytes (k : Nat) : List UInt8 := ((dataBytes cbrt_prog).drop (8 * k)).take 8
+def cbytes (k : Nat) : List UInt8 := ((dataBytes cbrt.prog).drop (8 * k)).take 8
 
 /-- The `k`-th constant, at the directive `189 + 2k` (its label), framed. -/
-theorem const_at {R : DataMem → Prop} {m : DataMem} (hm : (Consts cbrt_prog ⋆ R) m) (k i : Nat)
+theorem const_at {R : DataMem → Prop} {m : DataMem} (hm : (Consts cbrt.prog ⋆ R) m) (k i : Nat)
     (hk : k < 8) (hi : i = 189 + 2 * k) :
-    ∃ R', m =⋆ Eq ((cbytes k).At (cbrt_prog.toExecutable.addrOf i).toBitVec) ⋆ R' := by
+    ∃ R', m =⋆ Eq ((cbytes k).At (cbrt.prog.toExecutable.addrOf i).toBitVec) ⋆ R' := by
   subst hi
-  have hoff : (((Profile.tail cbrt_prog).take (2 * k)).map unitSize).sum = 8 * k := by
+  have hoff : (((Profile.tail cbrt.prog).take (2 * k)).map unitSize).sum = 8 * k := by
     have : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by lia
     rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
-  have hcode : (Profile.code cbrt_prog).length = 189 := by decide +kernel
-  have htail : (Profile.tail cbrt_prog).length = 16 := by decide +kernel
-  have hlen : (dataBytes cbrt_prog).length = 64 := by rw [FloatStep.dataBytes_eq_data]; decide
+  have hcode : (Profile.code cbrt.prog).length = 189 := by decide +kernel
+  have htail : (Profile.tail cbrt.prog).length = 16 := by decide +kernel
+  have hlen : (dataBytes cbrt.prog).length = 64 := by rw [FloatStep.dataBytes_eq_data]; decide
   have := KClean.tail_slice admits_cbrt hm (2 * k) 8 (by lia) (by lia)
   rwa [hoff, hcode] at this
 
-omit [WellFormedLayout cbrt_prog] in
+omit [WellFormedLayout cbrt.prog] in
 theorem cbytes_length (k : Nat) (hk : k < 8) : (cbytes k).length = 8 := by
-  have hlen : (dataBytes cbrt_prog).length = 64 := by rw [FloatStep.dataBytes_eq_data]; decide
+  have hlen : (dataBytes cbrt.prog).length = 64 := by rw [FloatStep.dataBytes_eq_data]; decide
   simp only [cbytes, List.length_take, List.length_drop, hlen]; lia
 
-omit [WellFormedLayout cbrt_prog] in
+omit [WellFormedLayout cbrt.prog] in
 theorem cbytes_vals :
     BitVec.ofInt 64 (Int.ofBytes (cbytes 0)) = kCL ∧ BitVec.ofInt 64 (Int.ofBytes (cbytes 1)) = kCD ∧
     BitVec.ofInt 64 (Int.ofBytes (cbytes 2)) = kP0 ∧ BitVec.ofInt 64 (Int.ofBytes (cbytes 3)) = kQ0 ∧
@@ -1265,7 +1265,7 @@ structure FKeep (s s' : MachineData) (ws : List RegMm) : Prop where
   rax : s'.regs.rax = s.regs.rax
   zmm : ∀ r, r ∉ ws → s'.zmms.get512 r = s.zmms.get512 r
 
-omit [WellFormedLayout cbrt_prog] in
+omit [WellFormedLayout cbrt.prog] in
 theorem frame_ne {ws : List RegMm} {r : RegMm} (hr : r ∉ ws) {q : RegMm} (hq : q ∈ ws) : q ≠ r :=
   fun h => hr (h ▸ hq)
 
@@ -1287,7 +1287,7 @@ macro_rules
         try simp (disch := simp) only [FloatStep.setWidth_replaceLow_le, BitVec.setWidth_setWidth_of_le,
           BitVec.setWidth_eq]))
 
-theorem fpA_spec (V : BitVec 64) : Blk cbrt_prog 14 [21] (fun s => lo64 s .mm1 = V)
+theorem fpA_spec (V : BitVec 64) : Blk cbrt.prog 14 [21] (fun s => lo64 s .mm1 = V)
     (fun _ s s' => FKeep s s' [.mm0, .mm2, .mm3] ∧
       let a := F64.mul (F32.toF64 (arg s)) V
       lo64 s' .mm2 = F64.mul (F64.mul V V) a ∧ lo64 s' .mm3 = F64.mul a V) := by
@@ -1303,8 +1303,8 @@ theorem fpA_spec (V : BitVec 64) : Blk cbrt_prog 14 [21] (fun s => lo64 s .mm1 =
     rw [hv']
 
 /-- `xmm4 = (z·CL + CD)·w`, with `z` in `xmm2` and `w` in `xmm3`. -/
-theorem fpB_spec (R : DataMem → Prop) (z w : BitVec 64) : Blk cbrt_prog 21 [25]
-    (fun s => (Consts cbrt_prog ⋆ R) s.dmem ∧ lo64 s .mm2 = z ∧ lo64 s .mm3 = w)
+theorem fpB_spec (R : DataMem → Prop) (z w : BitVec 64) : Blk cbrt.prog 21 [25]
+    (fun s => (Consts cbrt.prog ⋆ R) s.dmem ∧ lo64 s .mm2 = z ∧ lo64 s .mm3 = w)
     (fun _ s s' => FKeep s s' [.mm4] ∧ lo64 s' .mm4 = F64.mul (F64.add (F64.mul z kCL) kCD) w) := by
   rintro s ⟨hm, hz, hw⟩
   have hz' : (s.zmms.get512 .mm2).setWidth 64 = z := by
@@ -1335,8 +1335,8 @@ theorem fpB_spec (R : DataMem → Prop) (z w : BitVec 64) : Blk cbrt_prog 21 [25
     rw [hz', hw']
 
 /-- `mm5 = (z + P0)·z + Q0`, with `z` in `xmm2`. -/
-theorem fpQ0_spec (R : DataMem → Prop) (z : BitVec 64) : Blk cbrt_prog 25 [29]
-    (fun s => (Consts cbrt_prog ⋆ R) s.dmem ∧ lo64 s .mm2 = z)
+theorem fpQ0_spec (R : DataMem → Prop) (z : BitVec 64) : Blk cbrt.prog 25 [29]
+    (fun s => (Consts cbrt.prog ⋆ R) s.dmem ∧ lo64 s .mm2 = z)
     (fun _ s s' => FKeep s s' [.mm5] ∧ lo64 s' .mm5 = quad z kP0 kQ0) := by
   rintro s ⟨hm, hz⟩
   have hz' : (s.zmms.get512 .mm2).setWidth 64 = z := by
@@ -1366,8 +1366,8 @@ theorem fpQ0_spec (R : DataMem → Prop) (z : BitVec 64) : Blk cbrt_prog 25 [29]
     rw [hz']
 
 /-- `mm6 = (z + P1)·z + Q1`, with `z` in `xmm2`. -/
-theorem fpQ1_spec (R : DataMem → Prop) (z : BitVec 64) : Blk cbrt_prog 29 [33]
-    (fun s => (Consts cbrt_prog ⋆ R) s.dmem ∧ lo64 s .mm2 = z)
+theorem fpQ1_spec (R : DataMem → Prop) (z : BitVec 64) : Blk cbrt.prog 29 [33]
+    (fun s => (Consts cbrt.prog ⋆ R) s.dmem ∧ lo64 s .mm2 = z)
     (fun _ s s' => FKeep s s' [.mm6] ∧ lo64 s' .mm6 = quad z kP1 kQ1) := by
   rintro s ⟨hm, hz⟩
   have hz' : (s.zmms.get512 .mm2).setWidth 64 = z := by
@@ -1397,8 +1397,8 @@ theorem fpQ1_spec (R : DataMem → Prop) (z : BitVec 64) : Blk cbrt_prog 29 [33]
     rw [hz']
 
 /-- `mm7 = (z + P2)·z + Q2`, with `z` in `xmm2`. -/
-theorem fpQ2_spec (R : DataMem → Prop) (z : BitVec 64) : Blk cbrt_prog 33 [37]
-    (fun s => (Consts cbrt_prog ⋆ R) s.dmem ∧ lo64 s .mm2 = z)
+theorem fpQ2_spec (R : DataMem → Prop) (z : BitVec 64) : Blk cbrt.prog 33 [37]
+    (fun s => (Consts cbrt.prog ⋆ R) s.dmem ∧ lo64 s .mm2 = z)
     (fun _ s s' => FKeep s s' [.mm7] ∧ lo64 s' .mm7 = quad z kP2 kQ2) := by
   rintro s ⟨hm, hz⟩
   have hz' : (s.zmms.get512 .mm2).setWidth 64 = z := by
@@ -1428,7 +1428,7 @@ theorem fpQ2_spec (R : DataMem → Prop) (z : BitVec 64) : Blk cbrt_prog 33 [37]
     rw [hz']
 
 /-- `xmm4 = (L·q₀)·(q₁·q₂)`. -/
-theorem fpD_spec (L q0 q1 q2 : BitVec 64) : Blk cbrt_prog 37 [40]
+theorem fpD_spec (L q0 q1 q2 : BitVec 64) : Blk cbrt.prog 37 [40]
     (fun s => lo64 s .mm4 = L ∧ lo64 s .mm5 = q0 ∧ lo64 s .mm6 = q1 ∧ lo64 s .mm7 = q2)
     (fun _ s s' => FKeep s s' [.mm4, .mm6] ∧ lo64 s' .mm4 = F64.mul (F64.mul L q0) (F64.mul q1 q2)) := by
   rintro s ⟨h4, h5, h6, h7⟩
@@ -1440,7 +1440,7 @@ theorem fpD_spec (L q0 q1 q2 : BitVec 64) : Blk cbrt_prog 37 [40]
   · kxmm
     rw [e _ _ h4, e _ _ h5, e _ _ h6, e _ _ h7]
 
-omit [WellFormedLayout cbrt_prog] in
+omit [WellFormedLayout cbrt.prog] in
 theorem roundsSafely_iff (y : BitVec 64) : roundsSafely y = true ↔
     524288 ≤ (268697600 + y.toNat % 4294967296) % 536870912 := by
   have h1 : ((y.setWidth 32 + 0x10040000#32) &&& 0x1fffffff#32).toNat =
@@ -1454,7 +1454,7 @@ theorem roundsSafely_iff (y : BitVec 64) : roundsSafely y = true ↔
 
 /-- The rounding test on `y` in `xmm4`; if it passes, `xmm0 = y` rounded to binary32 and return,
 otherwise on to `.Lold`. -/
-theorem check_spec (y : BitVec 64) : Blk cbrt_prog 40 [46, 47] (fun s => lo64 s .mm4 = y)
+theorem check_spec (y : BitVec 64) : Blk cbrt.prog 40 [46, 47] (fun s => lo64 s .mm4 = y)
     (fun k s s' => Keeps s s' ∧ s'.regs.rax = s.regs.rax ∧
       ((k = 46 ∧ roundsSafely y = true ∧ arg s' = F64.toF32 y) ∨ (k = 47 ∧ roundsSafely y = false))) := by
   intro s hy
@@ -1485,7 +1485,7 @@ theorem check_spec (y : BitVec 64) : Blk cbrt_prog 40 [46, 47] (fun s => lo64 s 
       rw [hy']
 
 /-- `.Lold`: back to the exact path with the argument from `eax`. -/
-theorem old_spec : Blk cbrt_prog 47 [49] (fun _ => True)
+theorem old_spec : Blk cbrt.prog 47 [49] (fun _ => True)
     (fun _ s s' => Keeps s s' ∧ (arg s').toNat = s.regs.rax.toNat % 2 ^ 32) := by
   intro s _
   sym => kstep 1; tactic =>
@@ -1494,12 +1494,12 @@ theorem old_spec : Blk cbrt_prog 47 [49] (fun _ => True)
   kxmm
   knorm
 
-omit [WellFormedLayout cbrt_prog] in
+omit [WellFormedLayout cbrt.prog] in
 theorem FKeep.lo64_eq {s s' : MachineData} {ws : List RegMm} (h : FKeep s s' ws) {r : RegMm}
     (hr : r ∉ ws := by simp) : lo64 s' r = lo64 s r := by
   simp only [lo64, xmmOf, h.zmm r hr]
 
-omit [WellFormedLayout cbrt_prog] in
+omit [WellFormedLayout cbrt.prog] in
 theorem FKeep.trans {s₁ s₂ s₃ : MachineData} {ws ws' : List RegMm} (h : FKeep s₁ s₂ ws)
     (h' : FKeep s₂ s₃ ws') : FKeep s₁ s₃ (ws ++ ws') :=
   ⟨h.keeps.trans h'.keeps, h'.rax.trans h.rax, fun r hr => by
@@ -1507,8 +1507,8 @@ theorem FKeep.trans {s₁ s₂ s₃ : MachineData} {ws ws' : List RegMm} (h : FK
     rw [h'.zmm r hr.2, h.zmm r hr.1]⟩
 
 /-- The binary64 part of the fast path: `y = fastY b` in `xmm4`. -/
-theorem poly_spec (R : DataMem → Prop) (b : BitVec 32) : Blk cbrt_prog 14 [40]
-    (fun s => (Consts cbrt_prog ⋆ R) s.dmem ∧ arg s = b ∧ lo64 s .mm1 = seed b)
+theorem poly_spec (R : DataMem → Prop) (b : BitVec 32) : Blk cbrt.prog 14 [40]
+    (fun s => (Consts cbrt.prog ⋆ R) s.dmem ∧ arg s = b ∧ lo64 s .mm1 = seed b)
     (fun _ s s' => Keeps s s' ∧ s'.regs.rax = s.regs.rax ∧ lo64 s' .mm4 = fastY b) := by
   rintro s ⟨hm, hb, hv⟩
   let V := seed b
@@ -1520,19 +1520,19 @@ theorem poly_spec (R : DataMem → Prop) (b : BitVec 32) : Blk cbrt_prog 14 [40]
   rintro _ hk s₁ ⟨f₁, hz, hw⟩
   obtain rfl := List.mem_singleton.1 hk
   rw [hb] at hz hw
-  have hm₁ : (Consts cbrt_prog ⋆ R) s₁.dmem := by rw [f₁.keeps.2.2.2]; exact hm
+  have hm₁ : (Consts cbrt.prog ⋆ R) s₁.dmem := by rw [f₁.keeps.2.2.2]; exact hm
   refine (fpB_spec R z w).apply ⟨hm₁, hz, hw⟩ ?_
   rintro _ hk s₂ ⟨f₂, hL⟩
   obtain rfl := List.mem_singleton.1 hk
-  have hm₂ : (Consts cbrt_prog ⋆ R) s₂.dmem := by rw [f₂.keeps.2.2.2]; exact hm₁
+  have hm₂ : (Consts cbrt.prog ⋆ R) s₂.dmem := by rw [f₂.keeps.2.2.2]; exact hm₁
   refine (fpQ0_spec R z).apply ⟨hm₂, by rw [f₂.lo64_eq, hz]⟩ ?_
   rintro _ hk s₃ ⟨f₃, h0⟩
   obtain rfl := List.mem_singleton.1 hk
-  have hm₃ : (Consts cbrt_prog ⋆ R) s₃.dmem := by rw [f₃.keeps.2.2.2]; exact hm₂
+  have hm₃ : (Consts cbrt.prog ⋆ R) s₃.dmem := by rw [f₃.keeps.2.2.2]; exact hm₂
   refine (fpQ1_spec R z).apply ⟨hm₃, by rw [f₃.lo64_eq, f₂.lo64_eq, hz]⟩ ?_
   rintro _ hk s₄ ⟨f₄, h1⟩
   obtain rfl := List.mem_singleton.1 hk
-  have hm₄ : (Consts cbrt_prog ⋆ R) s₄.dmem := by rw [f₄.keeps.2.2.2]; exact hm₃
+  have hm₄ : (Consts cbrt.prog ⋆ R) s₄.dmem := by rw [f₄.keeps.2.2.2]; exact hm₃
   refine (fpQ2_spec R z).apply ⟨hm₄, by rw [f₄.lo64_eq, f₃.lo64_eq, f₂.lo64_eq, hz]⟩ ?_
   rintro _ hk s₅ ⟨f₅, h2⟩
   obtain rfl := List.mem_singleton.1 hk
@@ -1548,8 +1548,8 @@ theorem poly_spec (R : DataMem → Prop) (b : BitVec 32) : Blk cbrt_prog 14 [40]
 theorem old_exact {s : MachineData} {post : MachineState → Prop} (b : BitVec 32)
     (hax : s.regs.rax.toNat % 2 ^ 32 = b.toNat)
     (hk : ∀ k ∈ [168, 188], ∀ s', Keeps s s' → arg s' = BitVec.ofNat 32 (exact b.toNat) →
-      Eventually (step1 cbrt_prog.toExecutable) post ⟨s', cbrt_prog.toExecutable.addrOf k⟩) :
-    Eventually (step1 cbrt_prog.toExecutable) post ⟨s, cbrt_prog.toExecutable.addrOf 47⟩ := by
+      Eventually (step1 cbrt.prog.toExecutable) post ⟨s', cbrt.prog.toExecutable.addrOf k⟩) :
+    Eventually (step1 cbrt.prog.toExecutable) post ⟨s, cbrt.prog.toExecutable.addrOf 47⟩ := by
   refine old_spec.apply trivial ?_
   rintro _ hk' s₁ ⟨k₁, ha⟩
   obtain rfl := List.mem_singleton.1 hk'
@@ -1560,8 +1560,8 @@ theorem old_exact {s : MachineData} {post : MachineState → Prop} (b : BitVec 3
   exact hk k hk₂ s₂ (k₁.trans k₂) hout
 
 /-- The whole routine, from its entry to one of its three `ret`s: `cbrtBits`. -/
-theorem body_spec (R : DataMem → Prop) : Blk cbrt_prog 0 [46, 168, 188]
-    (fun s => (Consts cbrt_prog ⋆ R) s.dmem)
+theorem body_spec (R : DataMem → Prop) : Blk cbrt.prog 0 [46, 168, 188]
+    (fun s => (Consts cbrt.prog ⋆ R) s.dmem)
     (fun _ s s' => Keeps s s' ∧ arg s' = cbrtBits (arg s)) := by
   intro s hm
   refine range_spec.apply trivial ?_
@@ -1572,7 +1572,7 @@ theorem body_spec (R : DataMem → Prop) : Blk cbrt_prog 0 [46, 168, 188]
     rw [hout, cbrtBits, fast, hr, Bool.false_and,
       ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true), Option.getD_none]
   · have hb : arg s₁ = arg s := by simp only [arg, xmmOf, h0]
-    have hm₁ : (Consts cbrt_prog ⋆ R) s₁.dmem := by rw [k₁.2.2.2]; exact hm
+    have hm₁ : (Consts cbrt.prog ⋆ R) s₁.dmem := by rw [k₁.2.2.2]; exact hm
     refine (poly_spec R (arg s)).apply ⟨hm₁, hb, hv⟩ ?_
     rintro _ hk s₂ ⟨k₂, hax₂, hy⟩
     obtain rfl := List.mem_singleton.1 hk
@@ -3789,12 +3789,12 @@ end
 
 open CbrtImpl
 
-def cbrt_prototype : Float32 → Float32 := fun x =>
+def cbrt.prototype : Float32 → Float32 := fun x =>
   Float32.ofBits (UInt32.ofNat (cbrtBits x.toBits.toNat))
 
 namespace CbrtImpl
 
-theorem correct (x : Float32) : cbrt_prototype x = ieeeCbrt x := by
+theorem correct (x : Float32) : cbrt.prototype x = ieeeCbrt x := by
   have hx : Float32.ofBits (UInt32.ofNat x.toBits.toNat) = x := by
     rw [UInt32.ofNat_toNat, AsmExtern.F32.ofBits_toBits]
   have hnan := nan_bits x
@@ -3802,7 +3802,7 @@ theorem correct (x : Float32) : cbrt_prototype x = ieeeCbrt x := by
   have hv : finiteValue x.expField x.fracField = encodingValue (x.toBits.toNat % 2 ^ 31) := by
     unfold encodingValue Float32.expField Float32.fracField; congr 1 <;> lia
   have hE : x.expField = x.toBits.toNat / 2 ^ 23 % 2 ^ 8 := rfl
-  simp only [ieeeCbrt, Float32.toRat?, hv, Float32.signField, cbrt_prototype]
+  simp only [ieeeCbrt, Float32.toRat?, hv, Float32.signField, cbrt.prototype]
   generalize x.toBits.toNat = B at hx hnan hB hE ⊢
   by_cases he : x.expField = 255
   · simp only [he, ↓reduceIte]
@@ -3905,8 +3905,8 @@ theorem cbrtBits_canon (b : BitVec 32) : cbrtBits (F32.canon b) = cbrtBits b := 
 
 end CbrtLab
 
-theorem cbrt_prototype_eq (x : Float32) : cbrt_prototype x = ChallengeReal.ieeeCbrt x := by
-  rw [← Challenge.ieeeCbrt_eq, ← CbrtM.CbrtImpl.correct, cbrt_prototype, CbrtLab.cbrtBits_eq,
+theorem cbrt_prototype_eq (x : Float32) : cbrt.prototype x = ChallengeReal.ieeeCbrt x := by
+  rw [← Challenge.ieeeCbrt_eq, ← CbrtM.CbrtImpl.correct, cbrt.prototype, CbrtLab.cbrtBits_eq,
     CbrtLab.exact_eq]
   rfl
 
@@ -3922,11 +3922,11 @@ set_option linter.concreteInstances false
 
 namespace CbrtLab
 
-theorem cbrt_spec' : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := by
+theorem cbrt.spec' : AsmExtern.Implements cbrt.prog "cbrt" cbrt.prototype := by
   refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
-  have hm : (Consts cbrt_prog ⋆ (RetCell ra t.regs.rsp.toBitVec ⋆ (Reserve 0 t.regs.rsp.toBitVec ⋆ R)))
+  have hm : (Consts cbrt.prog ⋆ (RetCell ra t.regs.rsp.toBitVec ⋆ (Reserve 0 t.regs.rsp.toBitVec ⋆ R)))
       t.dmem := by
     rw [Std.ExtHashMap.sep_comm_l (Reserve _ _) (Consts _),
       Std.ExtHashMap.sep_comm_l (RetCell _ _) (Consts _)] at hmem
@@ -3934,7 +3934,7 @@ theorem cbrt_spec' : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := by
   refine (body_spec _).apply hm ?_
   rintro k hk s' ⟨⟨hrsp, hsaved, hdf', hdm⟩, hout⟩
   have hmem' : (RetCell ra s'.regs.rsp.toBitVec ⋆ (Reserve 0 s'.regs.rsp.toBitVec ⋆
-      (Consts cbrt_prog ⋆ R))) s'.dmem := by rw [hrsp, hdm]; exact hmem
+      (Consts cbrt.prog ⋆ R))) s'.dmem := by rw [hrsp, hdm]; exact hmem
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
   rcases hk with rfl | rfl | rfl
   all_goals
@@ -3948,7 +3948,7 @@ theorem cbrt_spec' : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := by
       intro x hx
       subst hx
       change arg s' = _
-      rw [hout, cbrt_prototype, F32.toBits_ofBits, F32.toBits_ofBits]
+      rw [hout, cbrt.prototype, F32.toBits_ofBits, F32.toBits_ofBits]
       change cbrtBits (arg t) = F32.canon (cbrtBits (F32.canon (arg t)))
       rw [cbrtBits_canon, canon_cbrtBits]
 
@@ -3956,8 +3956,8 @@ end CbrtLab
 
 end
 
-theorem cbrt_spec : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := CbrtLab.cbrt_spec'
-@[asm_extern cbrt_spec] def cbrt := cbrt_prototype
+theorem cbrt.spec : AsmExtern.Implements cbrt.prog "cbrt" cbrt.prototype := CbrtLab.cbrt.spec'
+@[asm_extern cbrt.spec] def cbrt := cbrt.prototype
 
 /-- `cbrt` is the cube root, correctly rounded to nearest `Float32` with ties to even:
 * `±0 ↦ ±0` and `±∞ ↦ ±∞`, keeping the sign, and `NaN ↦ NaN`;
@@ -3972,6 +3972,6 @@ theorem cbrt_correct : ∀ x : Float32, cbrt x =
   cbrt_prototype_eq
 
 /-- No call, and at most 1 KiB of data. -/
-theorem cbrt_small : (∀ i ∈ cbrt_prog.instructions, ¬ i.isCall) ∧
-    (AsmExtern.dataBytes cbrt_prog).length ≤ 1024 := by
+theorem cbrt_small : (∀ i ∈ cbrt.prog.instructions, ¬ i.isCall) ∧
+    (AsmExtern.dataBytes cbrt.prog).length ≤ 1024 := by
   decide +kernel

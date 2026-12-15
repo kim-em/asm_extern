@@ -175,11 +175,11 @@ def sipHash (c d : Nat) (k0 k1 m : UInt64) : UInt64 :=
   let s := sipRounds d { s with v2 := s.v2 ^^^ 0xff }
   s.v0 ^^^ s.v1 ^^^ s.v2 ^^^ s.v3
 
-def siphash13_prototype (k0 k1 m : UInt64) : UInt64 := sipHash 1 3 k0 k1 m
+def siphash13.prototype (k0 k1 m : UInt64) : UInt64 := sipHash 1 3 k0 k1 m
 ```
 
 In the repository, `#guard`s check {lean}`sipHash 2 4` against the published SipHash-2-4 test
-vector and {name}`siphash13_prototype` against the values of Rust's `std::hash::DefaultHasher`.
+vector and {name}`siphash13.prototype` against the values of Rust's `std::hash::DefaultHasher`.
 
 ## The assembly
 
@@ -247,7 +247,7 @@ theorem toBitVec_rotl (x n : UInt64) (h0 : 0 < n) (h : n < 64) :
     UInt64.toBitVec_sub, BitVec.shiftLeft_eq', BitVec.ushiftRight_eq']
   congr 2
   simp [BitVec.toNat_umod, BitVec.toNat_sub, Nat.mod_eq_of_lt h']
-  omega
+  lia
 
 theorem shrd_rotl16 (x : BitVec 64) :
     BitVec.setWidth 64 ((x.append (x ^^^ 576460752303423488#64)) >>> 48) =
@@ -260,9 +260,9 @@ theorem shrd_rotl16 (x : BitVec 64) :
     BitVec.getElem_rotateLeft, BitVec.getElem_xor, BitVec.getLsbD_xor, BitVec.getLsbD_twoPow,
     BitVec.getElem_twoPow]
   by_cases h : i < 16
-  · simp [h, show 48 + i < 64 by omega, eq_comm]
-  · simp [h, show ¬ 48 + i < 64 by omega, show i - 16 ≠ 59 by omega,
-      show 48 + i - 64 = i - 16 by omega, BitVec.getLsbD_eq_getElem, show i - 16 < 64 by omega]
+  · simp [h, show 48 + i < 64 by lia, eq_comm]
+  · simp [h, show ¬ 48 + i < 64 by lia, show i - 16 ≠ 59 by lia,
+      show 48 + i - 64 = i - 16 by lia, BitVec.getLsbD_eq_getElem, show i - 16 < 64 by lia]
 ```
 
 The complete proof is:
@@ -270,10 +270,10 @@ The complete proof is:
 ```lean
 -- `kstep` logs every step it takes; the log is dropped.
 #guard_msgs (drop info) in
-theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
+theorem siphash13.spec : Implements prog "siphash13" siphash13.prototype := by
   asm_exec
   rw [hrdx₁, shrd_rotl16] at hrdx₃
-  simp (disch := decide) only [siphash13_prototype, sipHash, sipRounds, sipRound,
+  simp (disch := decide) only [siphash13.prototype, sipHash, sipRounds, sipRound,
     toBitVec_rotl, UInt64.reduceToNat, UInt64.toBitVec_xor, UInt64.toBitVec_add,
     UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat]
   grind -lia -linarith
@@ -283,7 +283,7 @@ The proof has these steps:
 
  1. {tactic}`asm_exec` runs all 86 instructions in Kraken's x86-64 semantics and proves the calling
     convention: nothing touched the stack or a callee-saved register, and `ret` returned to `ra`.
-    It leaves one goal, the final `rax` against `(siphash13_prototype k0 k1 m).toBitVec`. The
+    It leaves one goal, the final `rax` against `(siphash13.prototype k0 k1 m).toBitVec`. The
     values the instructions compute are named after the register that holds them, `rax₁`, `r8₂`,
     and so on, each with its definition as a hypothesis, such as
     `hrax₁ : rax₁ = 7237128888997146477#64 ^^^ k1.toBitVec`. A value used once is substituted
@@ -301,10 +301,10 @@ The proof has these steps:
 As in the other examples, the binding is one line:
 
 ```lean -keep
-@[asm_extern siphash13_spec] def siphash13 := siphash13_prototype
+@[asm_extern siphash13.spec] def siphash13 := siphash13.prototype
 ```
 
-The kernel and every proof see `siphash13 = siphash13_prototype`; compiled code calls
+The kernel and every proof see `siphash13 = siphash13.prototype`; compiled code calls
 clang's 86 instructions.
 
 ```lean -show
@@ -313,7 +313,7 @@ end Manual.Examples.SipHash
 
 ## The numbers
 
-The proof of {name Manual.Examples.SipHash.siphash13_spec}`siphash13_spec` elaborates in about 6 s at the default heartbeats, as fast as
+The proof of {name Manual.Examples.SipHash.siphash13.spec}`siphash13.spec` elaborates in about 6 s at the default heartbeats, as fast as
 the same proof written out without {tactic}`asm_exec`.
 
 The demo executable,
@@ -323,7 +323,7 @@ inputs.
 Then it times ten million calls of each in the same loop, which derives each call's key and
 message from a xorshift generator and xors the results together, so that no call can be skipped.
 One side calls the verified assembly, `siphash13`; the
-other calls {name Manual.Examples.SipHash.siphash13_prototype}`siphash13_prototype`, which
+other calls {name Manual.Examples.SipHash.siphash13.prototype}`siphash13.prototype`, which
 is the code Lean's compiler generates from the definition.
 On the development machine, an AMD Zen 4 server, the assembly takes 11.5 ns per call and the
 compiled Lean 32.6 ns; on GitHub's `ubuntu-24.04` CI runner, 8.1 ns against 22.3 ns.
@@ -378,12 +378,12 @@ def prime : UInt64 := 1099511628211
 def fnvStep (h : UInt64) (x : UInt8) : UInt64 := (h ^^^ x.toUInt64) * prime
 
 /-- FNV-1a, 64-bit, over the bytes of `b`. -/
-def fnv1a_prototype (b : @& ByteArray) : UInt64 := b.data.foldl fnvStep offsetBasis
+def fnv1a.prototype (b : @& ByteArray) : UInt64 := b.data.foldl fnvStep offsetBasis
 
 -- The published test vectors (Fowler, Noll, Vo).
-#guard fnv1a_prototype ByteArray.empty == 0xcbf29ce484222325
-#guard fnv1a_prototype "a".toUTF8 == 0xaf63dc4c8601ec8c
-#guard fnv1a_prototype "foobar".toUTF8 == 0x85944171f73967e8
+#guard fnv1a.prototype ByteArray.empty == 0xcbf29ce484222325
+#guard fnv1a.prototype "a".toUTF8 == 0xaf63dc4c8601ec8c
+#guard fnv1a.prototype "foobar".toUTF8 == 0x85944171f73967e8
 ```
 
 ## The assembly
@@ -470,7 +470,7 @@ theorem loop_body [WellFormedLayout prog] (s : MachineData) (bs : List UInt8) (i
   by_cases hin : i = bs.length
   · have hc : (v == BitVec.zero 64) = true := by
       have e : s.regs.rdx.toBitVec = s.regs.rcx.toBitVec :=
-        BitVec.eq_of_toNat_eq (show s.regs.rdx.toNat = s.regs.rcx.toNat by omega)
+        BitVec.eq_of_toNat_eq (show s.regs.rdx.toNat = s.regs.rcx.toNat by lia)
       rw [hv, e]; simp [BitVec.zero]
     simp only [hc, ↓reduceIte]
     sym => kstep 0; tactic =>
@@ -483,15 +483,15 @@ theorem loop_body [WellFormedLayout prog] (s : MachineData) (bs : List UInt8) (i
       have h2 : s.regs.rcx.toBitVec.toNat = bs.length := hrcx
       rw [BitVec.toNat_sub, h1, h2] at this
       simp at this
-      omega
+      lia
     simp only [hc, Bool.false_eq_true, ↓reduceIte]
     sym => kstep 0; tactic =>
-    have hlt : i < bs.length := by omega
+    have hlt : i < bs.length := by lia
     have hin' : ((s.regs.rdi.toBitVec + s.regs.rdx.toBitVec + 24#64) -
         (s.regs.rdi.toBitVec + 24)).toNat + 1 ≤ bs.length := by
       have e : s.regs.rdi.toBitVec + s.regs.rdx.toBitVec + 24#64 - (s.regs.rdi.toBitVec + 24) =
           s.regs.rdx.toBitVec := by bv_omega
-      rw [e]; show s.regs.rdx.toNat + 1 ≤ _; omega
+      rw [e]; show s.regs.rdx.toNat + 1 ≤ _; lia
     have hidx : (s.regs.rdi.toBitVec + s.regs.rdx.toBitVec + 24#64 -
         (s.regs.rdi.toBitVec + 24)).toNat = i := by
       have e : s.regs.rdi.toBitVec + s.regs.rdx.toBitVec + 24#64 - (s.regs.rdi.toBitVec + 24) =
@@ -501,7 +501,7 @@ theorem loop_body [WellFormedLayout prog] (s : MachineData) (bs : List UInt8) (i
     kstep 1
     case h_mem => tactic =>
       simp (config := { zetaDelta := true })
-      exact AsmExtern.FloatStep.consts_slice h (by omega) hin'
+      exact AsmExtern.FloatStep.consts_slice h (by lia) hin'
     case h_len => exact AsmExtern.FloatStep.slice_length hin'
     kstep 4
     tactic =>
@@ -518,7 +518,7 @@ theorem loop_body [WellFormedLayout prog] (s : MachineData) (bs : List UInt8) (i
 ```lean
 -- `kstep` logs every step it takes; the log is dropped.
 #guard_msgs (drop info) in
-theorem fnv1a_spec : Implements prog "fnv1a" fnv1a_prototype := by
+theorem fnv1a.spec : Implements prog "fnv1a" fnv1a.prototype := by
   refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
   obtain rfl := List.eq_nil_of_length_eq_zero hsa
@@ -530,7 +530,7 @@ theorem fnv1a_spec : Implements prog "fnv1a" fnv1a_prototype := by
   simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
   generalize hbs : b0.data.toList = bs at hb
   obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, ⟨R0, hdat⟩⟩ := hb
-  have hn : bs.length < 2 ^ 64 := by have := t.regs.rdi.toBitVec.isLt; omega
+  have hn : bs.length < 2 ^ 64 := by have := t.regs.rdi.toBitVec.isLt; lia
   let Q (st : MachineState) : Prop :=
     st.pc = prog.toExecutable.addrOf 13 ∧ st.data.regs.rax = hashTake bs bs.length ∧
     st.data.regs.rsp = t.regs.rsp ∧ st.data.df = false ∧ SysV.SavedRegs t st.data ∧
@@ -559,7 +559,7 @@ theorem fnv1a_spec : Implements prog "fnv1a" fnv1a_prototype := by
     · show (BitVec.ofInt 64 (Int.ofBytes (Int.toBytes 8 ↑bs.length))).toNat = bs.length
       rw [ofBytes_toBytes]
       simp only [Int.take, BitVec.toNat_ofInt]
-      omega
+      lia
     · simp (config := { zetaDelta := true }) [hv32]
     · rintro i ⟨s, pc⟩ ⟨hpc, hi, hrdi, hrcx, hrdx, hrax, hr8, hrsp, hdf', hsaved, hdm⟩
       dsimp only at hpc hi hrdi hrcx hrdx hrax hr8 hrsp hdf' hsaved hdm
@@ -576,8 +576,8 @@ theorem fnv1a_spec : Implements prog "fnv1a" fnv1a_prototype := by
           hdm'.trans hdm⟩
       · refine .loop (i + 1) ⟨hpc', hlt, hrdi'.trans hrdi, by rw [hrcx']; exact hrcx, ?_,
           ?_, hr8'.trans hr8, hrsp'.trans hrsp, hdf''.trans hdf', hsaved_t, hdm'.trans hdm⟩
-          (by omega) (fun _ h => h)
-        · rw [hrdx', UInt64.toNat_add, hrdx]; simp; omega
+          (by lia) (fun _ h => h)
+        · rw [hrdx', UInt64.toNat_add, hrdx]; simp; lia
         · rw [hrax', hrax, hashTake_succ bs i hlt]
   · rintro ⟨s, pc⟩ ⟨hpc, hrax, hrsp, hdf', hsaved, hdm⟩
     dsimp only at hpc hrax hrsp hdf' hsaved hdm
@@ -600,13 +600,13 @@ theorem fnv1a_spec : Implements prog "fnv1a" fnv1a_prototype := by
       change Holds _ _
       rw [holds_uint64]
       show s.regs.rax = _
-      rw [hrax, fnv1a_prototype, ← Array.foldl_toList, hxb, hashTake, List.take_length]
+      rw [hrax, fnv1a.prototype, ← Array.foldl_toList, hxb, hashTake, List.take_length]
 ```
 
 ## The binding
 
 ```lean -keep
-@[asm_extern fnv1a_spec] def fnv1a := fnv1a_prototype
+@[asm_extern fnv1a.spec] def fnv1a := fnv1a.prototype
 ```
 
 ```lean -show

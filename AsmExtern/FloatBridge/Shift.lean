@@ -65,7 +65,7 @@ theorem emCode_shiftRight (em : ExtendedMantissa) (k : Nat) :
 
 theorem mantissa_eq_emCode_div (em : ExtendedMantissa) : em.mantissa = emCode em / 4 := by
   rcases em with ⟨m, r, s⟩
-  cases r <;> cases s <;> simp [emCode] <;> omega
+  cases r <;> cases s <;> simp [emCode] <;> lia
 
 theorem roundedMantissa_eq (em : ExtendedMantissa) (neg : Bool) :
     em.roundedMantissa = (Ref.roundDiv .nearestEven neg (emCode em) 4).1 := by

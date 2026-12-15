@@ -11,10 +11,10 @@ import Mathlib.Analysis.Real.Sqrt
 
 Implement `rsqrt`, an approximation to `x ↦ 1/√x` on `Float32`, in x86-64 assembly. -/
 
-def rsqrt_prototype : Float32 → Float32 := sorry
-def rsqrt_prog : Program := sorry
-theorem rsqrt_spec : AsmExtern.Implements rsqrt_prog "rsqrt" rsqrt_prototype := sorry
-@[asm_extern rsqrt_spec] def rsqrt := rsqrt_prototype
+def rsqrt.prototype : Float32 → Float32 := sorry
+def rsqrt.prog : Program := sorry
+theorem rsqrt.spec : AsmExtern.Implements rsqrt.prog "rsqrt" rsqrt.prototype := sorry
+@[asm_extern rsqrt.spec] def rsqrt := rsqrt.prototype
 
 /-- On positive normal inputs, the output is positive and finite, with relative error at most
 `0.00176`. -/
@@ -24,6 +24,6 @@ theorem rsqrt_accurate : ∀ x : Float32, x.IsPositiveNormal →
 
 /-- At most 16 instructions; no division, square root or call, and no memory access besides a
 `ret`. -/
-theorem rsqrt_frugal : rsqrt_prog.instructions.length ≤ 16 ∧
-    ∀ i ∈ rsqrt_prog.instructions,
+theorem rsqrt_frugal : rsqrt.prog.instructions.length ≤ 16 ∧
+    ∀ i ∈ rsqrt.prog.instructions,
       i.isRet ∨ ¬ (i.isDivision ∨ i.isSquareRoot ∨ i.isCall ∨ i.accessesMemory) := sorry

@@ -22,7 +22,7 @@ import AsmExternTests.Float
 import AsmExternTests.FloatSubset
 import AsmExternTests.FloatTable
 import AsmExternTests.ConstLoads
-import AsmExternTests.VCGen
+import AsmExternTests.Exec
 import AsmExternTests.Float64
 import AsmExternTests.FloatCanon
 import AsmExternTests.Signatures
@@ -89,10 +89,10 @@ def arraysOk (ws : Array UInt64) : Bool :=
   let u8 := ws.map (·.toUInt8)
   let u32 := ws.map (·.toUInt32)
   let fl := ws.map Float.ofBits
-  Arrays.sumU8 u8 == Arrays.sumU8_prototype u8 &&
-    Arrays.sumU32 u32 == Arrays.sumU32_prototype u32 &&
-    Arrays.sumU64 ws == Arrays.sumU64_prototype ws &&
-    Arrays.xorF fl == Arrays.xorF_prototype fl
+  Arrays.sumU8 u8 == Arrays.sumU8.prototype u8 &&
+    Arrays.sumU32 u32 == Arrays.sumU32.prototype u32 &&
+    Arrays.sumU64 ws == Arrays.sumU64.prototype ws &&
+    Arrays.xorF fl == Arrays.xorF.prototype fl
 
 /-- A string of `n` pseudo-random characters of one to four bytes, built with `String.push`. -/
 def randomString (n : Nat) (x : UInt64) : String := Id.run do
@@ -230,7 +230,7 @@ unsafe def main : IO UInt32 := do
   -- an enumeration is passed and returned as its constructor index, a structure as its field, a
   -- signed type as its bits, `Char` as its scalar value, and a `Prop` argument not at all.
   for c in [Signatures.Color.red, .green, .blue] do
-    check s!"next {c.ctorIdx}" (Signatures.next c).ctorIdx (Signatures.next_prototype c).ctorIdx
+    check s!"next {c.ctorIdx}" (Signatures.next c).ctorIdx (Signatures.next.prototype c).ctorIdx
   for o in [Ordering.lt, .eq, .gt] do
     check s!"swap {o.ctorIdx}" (Signatures.swap o).ctorIdx o.swap.ctorIdx
   check "low32 0xFFFFFFFF" (Signatures.low32 0xFFFFFFFF (by decide)) 0xFFFFFFFF
@@ -282,7 +282,7 @@ unsafe def main : IO UInt32 := do
   let lengths := List.range 601 ++ [65536, 1000000]
   let mismatches := lengths.filter fun n =>
     let a := randomFloats n (n.toUInt64 + 1)
-    Objects.xorBits a != Objects.xorBits_prototype a
+    Objects.xorBits a != Objects.xorBits.prototype a
   check s!"xorBits agrees with the prototype on {lengths.length} arrays" mismatches.length 0
   -- A NaN computed at run time: x86's default NaN, `0xfff8000000000000`, which the routine must
   -- treat as Lean's one NaN, `0x7ff8000000000000` (`Float.toBits`, here and in the model). The
@@ -290,7 +290,7 @@ unsafe def main : IO UInt32 := do
   let zero ← IO.mkRef (0.0 : Float)
   let z ← zero.get
   let nans : FloatArray := ⟨#[z / z, z / z, -(z / z), 1.0]⟩
-  check "xorBits of computed NaNs" (Objects.xorBits nans) (Objects.xorBits_prototype nans)
+  check "xorBits of computed NaNs" (Objects.xorBits nans) (Objects.xorBits.prototype nans)
   check "xorBits #[0/0]" (Objects.xorBits ⟨#[z / z]⟩) 0x7ff8000000000000
   -- (The arrays in a compacted region are checked with the strings below.)
   -- Borrowed arrays of scalars: fixed values (literals, which the compiler may build as
@@ -314,7 +314,7 @@ unsafe def main : IO UInt32 := do
   check "sumU32 of shared scalars" (Arrays.sumU32 (Array.replicate 1001 (w.toUInt32 + 2))) 3003
   let fnans : Array Float := #[z / z, -(z / z), Float.ofBits 0x7ff0000000000001,
     Float.ofBits 0xfff0000deadbeef1, 1.0]
-  check "xorF of NaNs" (Arrays.xorF fnans) (Arrays.xorF_prototype fnans)
+  check "xorF of NaNs" (Arrays.xorF fnans) (Arrays.xorF.prototype fnans)
   check "xorF #[0/0]" (Arrays.xorF #[z / z]) 0x7ff8000000000000
   -- Borrowed `String`s: literals (whose `m_length` the compiler computes), strings built by
   -- `push`, `++`, `intercalate`, `map`, `replace`, `fromUTF8?` and `ofList`, objects on both
@@ -360,7 +360,7 @@ unsafe def main : IO UInt32 := do
   check "compacted arrays" cfs.size floatOriginals.size
   for (c, o) in cfs.zip floatOriginals do
     check s!"xorBits of a compacted {o.size}-element array"
-      (Objects.xorBits c == Objects.xorBits_prototype o &&
+      (Objects.xorBits c == Objects.xorBits.prototype o &&
         c.data.map Float.toBits == o.data.map Float.toBits) true
   check "compacted strings" css.size stringOriginals.size
   check "String routines on the compacted strings"
@@ -370,16 +370,16 @@ unsafe def main : IO UInt32 := do
   for i in [0:wordOriginals.size] do
     let n := wordOriginals[i]!.size
     check s!"sumU8 of a compacted {n}-element array"
-      (Arrays.sumU8 cu8[i]! == Arrays.sumU8_prototype u8Originals[i]! && cu8[i]! == u8Originals[i]!)
+      (Arrays.sumU8 cu8[i]! == Arrays.sumU8.prototype u8Originals[i]! && cu8[i]! == u8Originals[i]!)
       true
     check s!"sumU32 of a compacted {n}-element array"
-      (Arrays.sumU32 cu32[i]! == Arrays.sumU32_prototype u32Originals[i]! &&
+      (Arrays.sumU32 cu32[i]! == Arrays.sumU32.prototype u32Originals[i]! &&
         cu32[i]! == u32Originals[i]!) true
     check s!"sumU64 of a compacted {n}-element array"
-      (Arrays.sumU64 cu64[i]! == Arrays.sumU64_prototype wordOriginals[i]! &&
+      (Arrays.sumU64 cu64[i]! == Arrays.sumU64.prototype wordOriginals[i]! &&
         cu64[i]! == wordOriginals[i]!) true
     check s!"xorF of a compacted {n}-element array"
-      (Arrays.xorF cfl[i]! == Arrays.xorF_prototype flOriginals[i]! &&
+      (Arrays.xorF cfl[i]! == Arrays.xorF.prototype flOriginals[i]! &&
         cfl[i]!.map Float.toBits == flOriginals[i]!.map Float.toBits) true
   let n ← failures.get
   if n == 0 then

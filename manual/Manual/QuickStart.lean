@@ -87,28 +87,28 @@ open Kraken.X64 AsmExtern
 namespace MyLib
 
 /-- Exclusive or: the prototype, which says what `myXor` computes. -/
-def xor_prototype (a b : UInt64) : UInt64 := a ^^^ b
+def myXor.prototype (a b : UInt64) : UInt64 := a ^^^ b
 
 /-- The assembly. -/
-def xorProg : Program := ⸨prog|
+def myXor.prog : Program := ⸨prog|
 xor_entry:
   movq %rdi, %rax
   xorq %rsi, %rax
   ret⸩
 
 /-- The procedure at `xor_entry` implements the prototype. -/
-theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_exec
+theorem myXor.spec : Implements myXor.prog "xor_entry" myXor.prototype := by asm_exec
 
 /-- Exclusive or, running the assembly above. -/
-@[asm_extern xor_spec] def myXor := xor_prototype
+@[asm_extern myXor.spec] def myXor := myXor.prototype
 
 end MyLib
 ```
 
 The file has the four declarations of the {ref "intro"}[first example]:
-the prototype {name MyLib.xor_prototype}`xor_prototype` says what {name MyLib.myXor}`myXor`
-means; {name MyLib.xorProg}`xorProg` is the program, AT&T-syntax assembly parsed into a Kraken
-{name}`Program`; the theorem {name MyLib.xor_spec}`xor_spec` says that the procedure at label
+the prototype {name MyLib.myXor.prototype}`myXor.prototype` says what {name MyLib.myXor}`myXor`
+means; {name MyLib.myXor.prog}`myXor.prog` is the program, AT&T-syntax assembly parsed into a Kraken
+{name}`Program`; the theorem {name MyLib.myXor.spec}`myXor.spec` says that the procedure at label
 `xor_entry` implements the prototype; and the attribute defines {name MyLib.myXor}`myXor` as the
 prototype and binds the assembly as its compiled code.
 {tactic}`asm_exec` runs the program symbolically, proves the calling convention, and closes the
@@ -151,7 +151,7 @@ lake run asm_extern_replay --image my_exe
 # Assembly in a separate file
 
 To keep the assembly in a `.s` file next to the Lean file, write
-`def xorProg : Program := include_asm "Xor.s"` instead, and make every module of the library
+`def myXor.prog : Program := include_asm "Xor.s"` instead, and make every module of the library
 depend on the directory of assembly files, so that editing a `.s` file rebuilds what uses it:
 
 ```fileListing "lakefile.lean"

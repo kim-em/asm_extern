@@ -75,23 +75,23 @@ theorem refRound_fst (f : X86Float.Format) (neg : Bool) (n d : Nat) (k : Int) (h
 theorem two_pow_exponentBits :
     2 ^ F.exponentBits = 2 * 2 ^ (F.exponentBits - 1) := by
   have := F.he
-  rw [← Nat.pow_succ']; congr 1; omega
+  rw [← Nat.pow_succ']; congr 1; lia
 
 theorem one_le_two_pow_exponentBits_sub_one : 2 ≤ 2 ^ (F.exponentBits - 1) := by
   have := F.he
-  have : 2 ^ 1 ≤ 2 ^ (F.exponentBits - 1) := Nat.pow_le_pow_right (by decide) (by omega)
+  have : 2 ^ 1 ≤ 2 ^ (F.exponentBits - 1) := Nat.pow_le_pow_right (by decide) (by lia)
   simpa using this
 
 theorem minExponent_eq :
     F.minExponent = 2 - ((2 ^ (F.exponentBits - 1) : Nat) : Int) - F.mantissaBitsWithoutImplicit := by
   simp only [Float.Model.Format.minExponent, Float.Model.Format.mantissaBits]
-  push_cast; omega
+  push_cast; lia
 
 theorem x86_emin :
     (x86 F).emin = 2 - ((2 ^ (F.exponentBits - 1) : Nat) : Int) := by
   have := one_le_two_pow_exponentBits_sub_one F
   simp only [X86Float.Format.emin, x86_bias, Float.Model.Format.exponentBias]
-  omega
+  lia
 
 theorem x86_maxQuantumExp :
     (x86 F).maxQuantumExp =
@@ -99,29 +99,29 @@ theorem x86_maxQuantumExp :
   have := one_le_two_pow_exponentBits_sub_one F
   simp only [X86Float.Format.maxQuantumExp, X86Float.Format.emax, x86_bias, x86_fracBits,
     Float.Model.Format.exponentBias]
-  omega
+  lia
 
 theorem log2_four_mul_add {t c : Nat} (ht : t ≠ 0) (hc : c < 4) :
     Nat.log2 (4 * t + c) = Nat.log2 t + 2 := by
-  rw [Nat.log2_eq_iff (by omega)]
+  rw [Nat.log2_eq_iff (by lia)]
   have h1 := Nat.log2_self_le ht
   have h2 := @Nat.lt_log2_self t
-  have e1 : 2 ^ (Nat.log2 t + 2) = 4 * 2 ^ Nat.log2 t := by rw [Nat.pow_add]; omega
+  have e1 : 2 ^ (Nat.log2 t + 2) = 4 * 2 ^ Nat.log2 t := by rw [Nat.pow_add]; lia
   have e2 : 2 ^ (Nat.log2 t + 2 + 1) = 4 * 2 ^ (Nat.log2 t + 1) := by
-    rw [show Nat.log2 t + 2 + 1 = (Nat.log2 t + 1) + 2 by omega, Nat.pow_add]; omega
+    rw [show Nat.log2 t + 2 + 1 = (Nat.log2 t + 1) + 2 by lia, Nat.pow_add]; lia
   rw [e1, e2]
-  constructor <;> omega
+  constructor <;> lia
 
 theorem log2_lt_two {c : Nat} (hc : c < 4) : Nat.log2 c ≤ 1 := by
   rcases Nat.eq_zero_or_pos c with rfl | h
   · simp
-  · have := (Nat.log2_lt (k := 2) (n := c) (by omega)).2 (by simpa using hc); omega
+  · have := (Nat.log2_lt (k := 2) (n := c) (by lia)).2 (by simpa using hc); lia
 
 /-- The quantum `Ref.round` uses for the quarter-unit value is core's target exponent. -/
 theorem quantumExp_eq_targetExponent {t c : Nat} {e : Int} (hc : c < 4) (hpos : 4 * t + c ≠ 0)
     (he : e ≤ F.targetExponent (totalExponent t e)) :
     (x86 F).quantumExp (Ref.log2 (4 * t + c) 1 (e - 2)) = F.targetExponent (totalExponent t e) := by
-  rw [Fast.log2_c _ _ (by omega)]
+  rw [Fast.log2_c _ _ (by lia)]
   have hmin := minExponent_eq F
   have hemin := x86_emin F
   have hM := F.hm
@@ -132,9 +132,9 @@ theorem quantumExp_eq_targetExponent {t c : Nat} {e : Int} (hc : c < 4) (hpos : 
   rcases Nat.eq_zero_or_pos t with rfl | ht
   · have := log2_lt_two hc
     simp only [Nat.mul_zero, Nat.zero_add, Nat.log2_zero] at he ⊢
-    omega
-  · rw [log2_four_mul_add (by omega) hc]
-    omega
+    lia
+  · rw [log2_four_mul_add (by lia) hc]
+    lia
 
 
 theorem roundWithAccuracy_eq (s : Sign) (t : Nat) (e : Int) (acc : Accuracy) :
@@ -165,7 +165,7 @@ theorem toNat_encode_inf (neg : Bool) :
         (2 ^ F.exponentBits - 1) * 2 ^ F.mantissaBitsWithoutImplicit := by
   simp only [encode]
   have := Nat.two_pow_pos F.exponentBits
-  rw [Bits.toNat_ofFields (by simp [X86Float.Format.maxBExp, x86_e]; omega)
+  rw [Bits.toNat_ofFields (by simp [X86Float.Format.maxBExp, x86_e]; lia)
     (by exact Nat.two_pow_pos _), x86_fracBits]
   cases neg <;> simp [x86_e, X86Float.Format.maxBExp]
 
@@ -176,7 +176,7 @@ theorem toNat_packedInfinity (s : Sign) :
   rw [packedInfinity, toNat_packComponents]
   have := one_le_two_pow_exponentBits_sub_one F
   have h := two_pow_exponentBits F
-  simp [BitVec.toNat_neg, Nat.mod_eq_of_lt (show 1 < 2 ^ F.exponentBits by omega)]
+  simp [BitVec.toNat_neg, Nat.mod_eq_of_lt (show 1 < 2 ^ F.exponentBits by lia)]
 
 theorem toNat_packedZero (s : Sign) :
     (packedZero F s).toNat =
@@ -220,9 +220,9 @@ theorem pack_final (s : Sign) (r : Nat) (T : Int)
   have hE := two_pow_exponentBits F
   have hM := F.hm
   have hbias : (F.exponentBias : Int) = ((2 ^ (F.exponentBits - 1) : Nat) : Int) - 1 := by
-    simp only [Float.Model.Format.exponentBias]; omega
+    simp only [Float.Model.Format.exponentBias]; lia
   have hpM : 2 ^ (F.mantissaBitsWithoutImplicit + 1) = 2 * 2 ^ F.mantissaBitsWithoutImplicit := by
-    rw [Nat.pow_succ]; omega
+    rw [Nat.pow_succ]; lia
   have hp : (x86 F).p = F.mantissaBitsWithoutImplicit + 1 := rfl
   simp only [refFinal, hp, x86_fracBits]
   simp only [Float.Model.Format.targetExponent, totalExponent, Float.Model.Format.mantissaBits]
@@ -235,14 +235,14 @@ theorem pack_final (s : Sign) (r : Nat) (T : Int)
     have hlog : r.log2 < F.mantissaBitsWithoutImplicit := by
       rcases Nat.eq_zero_or_pos r with h0 | h0
       · simp [h0, hM]
-      · exact (Nat.log2_lt (by omega)).2 (by omega)
+      · exact (Nat.log2_lt (by lia)).2 (by lia)
     have hk : (max (↑r.log2 + 1 + T - ↑(1 + F.mantissaBitsWithoutImplicit)) F.minExponent - T).toNat
-        = 0 := by omega
-    have hr2 : r ≠ 2 ^ (F.mantissaBitsWithoutImplicit + 1) := by omega
-    have hov : ¬ (x86 F).maxQuantumExp < T := by omega
+        = 0 := by lia
+    have hr2 : r ≠ 2 ^ (F.mantissaBitsWithoutImplicit + 1) := by lia
+    have hov : ¬ (x86 F).maxQuantumExp < T := by lia
     simp only [hk, Nat.pow_zero, Nat.div_one, Int.natCast_zero, Int.add_zero, hr2, ite_false,
       hov, hrP, ite_true]
-    rw [toNat_encode_finite F _ (by omega) (by omega)]
+    rw [toNat_encode_finite F _ (by lia) (by lia)]
     by_cases hr0 : r = 0
     · subst hr0
       simp only [dite_true]
@@ -251,65 +251,65 @@ theorem pack_final (s : Sign) (r : Nat) (T : Int)
     · simp only [hr0, ↓reduceDIte]
       rw [toNat_pack_finite]
       have h1 : ¬ 2 ^ F.exponentBits ≤ (T + F.exponentBias + F.mantissaBitsWithoutImplicit).toNat + 1 := by
-        omega
+        lia
       have h2 : ¬ r.log2 + 1 = F.mantissaBits := by
-        simp only [Float.Model.Format.mantissaBits]; omega
+        simp only [Float.Model.Format.mantissaBits]; lia
       rw [ite_eq_right h1, ite_eq_right h2, hMdef, Nat.mod_eq_of_lt hrP]
       simp
   · rcases Nat.lt_or_eq_of_le hr with hr' | hr'
     · -- a normal number
       have hlog : r.log2 = F.mantissaBitsWithoutImplicit := by
-        rw [Nat.log2_eq_iff (by omega), hMdef, Nat.pow_succ, hMdef]; omega
+        rw [Nat.log2_eq_iff (by lia), hMdef, Nat.pow_succ, hMdef]; lia
       have hk : (max (↑r.log2 + 1 + T - ↑(1 + F.mantissaBitsWithoutImplicit)) F.minExponent -
-          T).toNat = 0 := by omega
-      have hr2 : r ≠ 2 ^ (F.mantissaBitsWithoutImplicit + 1) := by omega
-      have hr0 : r ≠ 0 := by omega
+          T).toNat = 0 := by lia
+      have hr2 : r ≠ 2 ^ (F.mantissaBitsWithoutImplicit + 1) := by lia
+      have hr0 : r ≠ 0 := by lia
       simp only [hk, Nat.pow_zero, Nat.div_one, Int.natCast_zero, Int.add_zero, hr2, ite_false,
         hr0, ↓reduceDIte]
       rw [toNat_pack_finite]
       have h2 : r.log2 + 1 = F.mantissaBits := by
-        simp only [Float.Model.Format.mantissaBits]; omega
+        simp only [Float.Model.Format.mantissaBits]; lia
       by_cases hov : (x86 F).maxQuantumExp < T
       · have h1 : 2 ^ F.exponentBits ≤ (T + F.exponentBias + F.mantissaBitsWithoutImplicit).toNat + 1 := by
-          omega
+          lia
         rw [ite_eq_left h1, ite_eq_left hov, toNat_encode_inf]
       · have h1 : ¬ 2 ^ F.exponentBits ≤ (T + F.exponentBias + F.mantissaBitsWithoutImplicit).toNat + 1 := by
-          omega
-        have hrP' : ¬ r < P := by omega
+          lia
+        have hrP' : ¬ r < P := by lia
         rw [ite_eq_right h1, ite_eq_right hov, ite_eq_right hrP', ite_eq_left h2,
-          toNat_encode_finite F _ (by omega) (by omega), hMdef]
+          toNat_encode_finite F _ (by lia) (by lia), hMdef]
         have e1 : (T - ((x86 F).emin - ↑F.mantissaBitsWithoutImplicit) + 1).toNat =
-            (T + F.exponentBias + F.mantissaBitsWithoutImplicit).toNat := by omega
-        rw [e1, Nat.mod_eq_of_lt (by omega)]
+            (T + F.exponentBias + F.mantissaBitsWithoutImplicit).toNat := by lia
+        rw [e1, Nat.mod_eq_of_lt (by lia)]
         have : r % P = r - P := by
-          rw [Nat.mod_eq_sub_mod hrP, Nat.mod_eq_of_lt (by omega)]
+          rw [Nat.mod_eq_sub_mod hrP, Nat.mod_eq_of_lt (by lia)]
         rw [this]
     · -- carry into the next binade
       have hlog : r.log2 = F.mantissaBitsWithoutImplicit + 1 := by
         rw [hr', Nat.log2_two_pow]
       have hk : (max (↑r.log2 + 1 + T - ↑(1 + F.mantissaBitsWithoutImplicit)) F.minExponent -
-          T).toNat = 1 := by omega
-      have hrd : r / 2 ^ 1 = P := by rw [hr', hpM]; omega
-      have hP0 : P ≠ 0 := by omega
+          T).toNat = 1 := by lia
+      have hrd : r / 2 ^ 1 = P := by rw [hr', hpM]; lia
+      have hP0 : P ≠ 0 := by lia
       simp only [hk, hrd, hP0, ↓reduceDIte]
       simp only [hr', ite_true]
       rw [toNat_pack_finite]
       have h2 : P.log2 + 1 = F.mantissaBits := by
-        simp only [Float.Model.Format.mantissaBits, ← hMdef, Nat.log2_two_pow]; omega
+        simp only [Float.Model.Format.mantissaBits, ← hMdef, Nat.log2_two_pow]; lia
       by_cases hov : (x86 F).maxQuantumExp < T + 1
       · have h1 : 2 ^ F.exponentBits ≤
             (T + ((1 : Nat) : Int) + F.exponentBias + F.mantissaBitsWithoutImplicit).toNat + 1 := by
-          omega
+          lia
         rw [ite_eq_left h1, ite_eq_left hov, toNat_encode_inf]
       · have h1 : ¬ 2 ^ F.exponentBits ≤
             (T + ((1 : Nat) : Int) + F.exponentBias + F.mantissaBitsWithoutImplicit).toNat + 1 := by
-          omega
+          lia
         rw [ite_eq_right h1, ite_eq_right hov, ite_eq_left h2, ite_eq_right (Nat.lt_irrefl P),
-          toNat_encode_finite F _ (by omega) (by omega), hMdef]
+          toNat_encode_finite F _ (by lia) (by lia), hMdef]
         have e1 : (T + 1 - ((x86 F).emin - ↑F.mantissaBitsWithoutImplicit) + 1).toNat =
             (T + ((1 : Nat) : Int) + F.exponentBias + F.mantissaBitsWithoutImplicit).toNat := by
-          omega
-        rw [e1, Nat.mod_eq_of_lt (by omega), Nat.mod_self, Nat.sub_self]
+          lia
+        rw [e1, Nat.mod_eq_of_lt (by lia), Nat.mod_self, Nat.sub_self]
 
 
 theorem roundDiv_fst_cases (neg : Bool) (N D : Nat) :
@@ -328,7 +328,7 @@ theorem four_mul_add_div {t c : Nat} (hc : c < 4) (k : Nat) :
   rw [Nat.mul_comm (2 ^ k), ← Nat.div_div_eq_div_mul]
   congr 1
   show (4 * t + c) / 4 = t
-  omega
+  lia
 
 /-- **Core rounding is `Ref.round`.** Rounding an extended mantissa `t` at exponent `e` with
 accuracy `acc` (`roundWithAccuracy`) gives, as a bit pattern, `Ref.round` to nearest even of the
@@ -344,17 +344,17 @@ theorem pack_roundWithAccuracy (s : Sign) (t : Nat) (e : Int) (acc : Accuracy)
   have hmin := minExponent_eq F
   have hM := F.hm
   have hTmin : F.minExponent ≤ F.targetExponent (totalExponent t e) := by
-    simp only [Float.Model.Format.targetExponent]; omega
+    simp only [Float.Model.Format.targetExponent]; lia
   generalize hTdef : F.targetExponent (totalExponent t e) = T at he hTmin
-  have heT : e + ((T - e).toNat : Int) = T := by omega
+  have heT : e + ((T - e).toNat : Int) = T := by lia
   rw [heT]
   have hsc : Ref.scale (4 * t + accCode acc) 1 (e - 2 - T) =
       (4 * t + accCode acc, 2 ^ (T - e).toNat * 2 ^ 2) := by
     rw [Fast.scale_eq]
-    have : (e - 2 - T).toNat = 0 := by omega
+    have : (e - 2 - T).toNat = 0 := by lia
     rw [this, ← Nat.pow_add]
     simp only [Nat.pow_zero, Nat.mul_one, Nat.one_mul]
-    congr 2; omega
+    congr 2; lia
   rw [hsc]
   -- the bounds on the rounded significand
   have hdiv := four_mul_add_div (t := t) hc (T - e).toNat
@@ -369,18 +369,18 @@ theorem pack_roundWithAccuracy (s : Sign) (t : Nat) (e : Int) (acc : Accuracy)
   · intro hr
     false_or_by_contra
     rename_i hne
-    have hT2 : T = (t.log2 : Int) + e - F.mantissaBitsWithoutImplicit := by omega
+    have hT2 : T = (t.log2 : Int) + e - F.mantissaBitsWithoutImplicit := by lia
     have ht0 : t ≠ 0 := by
-      rintro rfl; simp at hT2; omega
-    have hk : (T - e).toNat + F.mantissaBitsWithoutImplicit = t.log2 := by omega
+      rintro rfl; simp at hT2; lia
+    have hk : (T - e).toNat + F.mantissaBitsWithoutImplicit = t.log2 := by lia
     have h1 : 2 ^ F.mantissaBitsWithoutImplicit ≤ t / 2 ^ (T - e).toNat := by
       rw [Nat.le_div_iff_mul_le (Nat.two_pow_pos _), ← Nat.pow_add, Nat.add_comm, hk]
       exact Nat.log2_self_le ht0
-    omega
-  · have hk : t.log2 + 1 ≤ (T - e).toNat + (F.mantissaBitsWithoutImplicit + 1) := by omega
+    lia
+  · have hk : t.log2 + 1 ≤ (T - e).toNat + (F.mantissaBitsWithoutImplicit + 1) := by lia
     have h1 : t / 2 ^ (T - e).toNat < 2 ^ (F.mantissaBitsWithoutImplicit + 1) := by
       rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos _), ← Nat.pow_add, Nat.add_comm]
       exact Nat.lt_of_lt_of_le Nat.lt_log2_self (Nat.pow_le_pow_right (by decide) hk)
-    omega
+    lia
 
 end AsmExtern.FloatBridge

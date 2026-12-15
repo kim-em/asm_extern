@@ -343,7 +343,7 @@ def Implements {α : Sort u} [SysVFn α] (prog : Program) (entry : Kraken.Label)
 @[simp] theorem stackBytes_length (sa : List UInt64) : (stackBytes sa).length = 8 * sa.length := by
   induction sa with
   | nil => rfl
-  | cons w sa ih => simp [Int.toBytes_length, ih]; omega
+  | cons w sa ih => simp [Int.toBytes_length, ih]; lia
 
 /-- No stack arguments: the empty memory. -/
 theorem eq_nil_At (a : BitVec 64) : Eq (([] : List UInt8).At a) = Std.ExtHashMap.emp := by

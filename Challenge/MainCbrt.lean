@@ -12,5 +12,5 @@ import Challenge.Cbrt.Exact
 image: it compares `cbrt` with its prototype on a few inputs, by `toBits` (`Challenge.Probe`). -/
 
 def main : IO UInt32 := do
-  let ok ← Challenge.Probe.agrees "cbrt" cbrt cbrt_prototype
+  let ok ← Challenge.Probe.agrees "cbrt" cbrt cbrt.prototype
   Challenge.Probe.finish "challenge_main_cbrt" ok "cbrt agrees with its prototype"

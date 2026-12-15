@@ -64,8 +64,8 @@ theorem isZero_iff_toReal_eq_zero {a : Bits (x86 F)} (ha : a.isFinite = true) :
   · intro h
     have h' : F.absValue N = 0 := by split_ifs at h <;> linarith
     by_contra hN
-    have := (Format.absValue_lt_absValue_iff (F := F) (m := 0) (n := N) (by omega)
-      (by omega)).2 (by omega)
+    have := (Format.absValue_lt_absValue_iff (F := F) (m := 0) (n := N) (by lia)
+      (by lia)).2 (by lia)
     simp only [Format.absValue_zero] at this
     linarith
 
@@ -83,7 +83,7 @@ theorem toNat_eq_negZero_iff {a : Bits (x86 F)} (ha : a.isFinite = true) :
   rw [isZero_iff_of_isFinite ha, h₁]
   cases a.sign
   · simp only [Bool.false_eq_true, ite_false, zero_add, and_false, iff_false]
-    omega
+    lia
   · simp
 
 theorem toNat_eq_zero_iff {a : Bits (x86 F)} (ha : a.isFinite = true) :
@@ -316,12 +316,12 @@ theorem toInt?_eq_some {a : Bits (x86 F)} (ha : a.isFinite = true) {lo hi : ℤ}
     have h₄ : ⌈F.toReal a.toNat⌉ ≤ 0 := Int.ceil_le.2 (by simpa using h.le)
     have : (lo : ℝ) - 1 < ⌈F.toReal a.toNat⌉ := by linarith
     have : lo - 1 < ⌈F.toReal a.toNat⌉ := by exact_mod_cast this
-    omega
+    lia
   · have h₃ := Int.floor_le (F.toReal a.toNat)
     have h₄ : 0 ≤ ⌊F.toReal a.toNat⌋ := Int.floor_nonneg.2 (not_lt.1 h)
     have : (⌊F.toReal a.toNat⌋ : ℝ) < hi + 1 := by linarith
     have : ⌊F.toReal a.toNat⌋ < hi + 1 := by exact_mod_cast this
-    omega
+    lia
 
 /-- Out of a range `lo ≤ 0 ≤ hi`, conversion to an integer fails. -/
 theorem toInt?_eq_none {a : Bits (x86 F)} (ha : a.isFinite = true) {lo hi : ℤ} (hlo : lo ≤ 0)
@@ -336,9 +336,9 @@ theorem toInt?_eq_none {a : Bits (x86 F)} (ha : a.isFinite = true) {lo hi : ℤ}
   rcases h with h | h
   · rw [ite_eq_left (by linarith)] at h₁
     have : ⌈F.toReal a.toNat⌉ ≤ lo - 1 := Int.ceil_le.2 (by push_cast; exact h)
-    omega
+    lia
   · rw [ite_eq_right (by linarith)] at h₂
     have : hi + 1 ≤ ⌊F.toReal a.toNat⌋ := Int.le_floor.2 (by push_cast; exact h)
-    omega
+    lia
 
 end AsmExtern.FloatReal

@@ -46,26 +46,26 @@ theorem low_replaceLow (old : BitVec 512) (new : BitVec 128) :
     ((old.replaceLow new).setWidth 128).setWidth 32 = new.setWidth 32 := by
   simp only [BitVec.replaceLow]
   ext i hi
-  simp [show i < 128 by omega, show i < 512 by omega]
+  simp [show i < 128 by lia, show i < 512 by lia]
   rw [BitVec.getElem_append]
-  simp [show i < 128 by omega]
+  simp [show i < 128 by lia]
 
 theorem low_replaceLow64 (old : BitVec 512) (new : BitVec 128) :
     ((old.replaceLow new).setWidth 128).setWidth 64 = new.setWidth 64 := by
   simp only [BitVec.replaceLow]
   ext i hi
-  simp [show i < 128 by omega, show i < 512 by omega]
+  simp [show i < 128 by lia, show i < 512 by lia]
   rw [BitVec.getElem_append]
-  simp [show i < 128 by omega]
+  simp [show i < 128 by lia]
 
 /-- The low `k` bits of `old.replaceLow new`, for `k` at most the width of `new`. -/
 theorem setWidth_replaceLow_le {w n k : Nat} (old : BitVec w) (new : BitVec n) (h₁ : k ≤ n)
     (h₂ : n ≤ w) : (old.replaceLow new).setWidth k = new.setWidth k := by
   simp only [BitVec.replaceLow]
   ext i hi
-  simp [show i < n by omega, show i < w by omega]
+  simp [show i < n by lia, show i < w by lia]
   rw [BitVec.getLsbD_append]
-  simp [show i < n by omega]
+  simp [show i < n by lia]
 
 /-- `ByteArray.toList` (well-founded recursion) as the list of the underlying array, which the
 kernel evaluates. -/
@@ -74,13 +74,13 @@ theorem byteArray_toList_loop (b : ByteArray) (i : Nat) (r : List UInt8) :
   induction h : b.size - i generalizing i r with
   | zero =>
     rw [ByteArray.toList.loop]
-    have : ¬ i < b.size := by omega
+    have : ¬ i < b.size := by lia
     rw [ite_eq_right_iff.mpr (fun h => absurd h this), List.drop_eq_nil_of_le (by simp only [Array.length_toList]; exact Nat.le_of_not_lt this), List.append_nil]
   | succ n ih =>
     rw [ByteArray.toList.loop]
-    have hi : i < b.size := by omega
+    have hi : i < b.size := by lia
     simp only [hi, ite_true]
-    rw [ih (i + 1) _ (by omega), List.reverse_cons, List.append_assoc, List.singleton_append]
+    rw [ih (i + 1) _ (by lia), List.reverse_cons, List.append_assoc, List.singleton_append]
     congr 1
     have hi' : i < b.data.toList.length := by simp only [Array.length_toList]; exact hi
     rw [← List.getElem_cons_drop hi']
@@ -166,7 +166,7 @@ theorem load_consts (s : MachineData) (addr base : BitVec 64) (w : Width)
   have ha : base + BitVec.ofNat 64 (addr - base).toNat = addr := by
     rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, BitVec.add_comm, BitVec.sub_add_cancel]
   rw [ha] at hR'
-  exact load_sep s addr w ret _ R' hR' (by simp only [List.length_take, List.length_drop]; omega)
+  exact load_sep s addr w ret _ R' hR' (by simp only [List.length_take, List.length_drop]; lia)
 
 theorem consts_slice_ex {bs : List UInt8} {base : BitVec 64} {R : DataMem → Prop} {m : DataMem}
     (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (h_len : bs.length ≤ 2 ^ 64) {addr : BitVec 64} {n : Nat}
@@ -189,7 +189,7 @@ theorem consts_slice {bs : List UInt8} {base : BitVec 64} {R : DataMem → Prop}
 
 theorem slice_length {bs : List UInt8} {o n : Nat} (h : o + n ≤ bs.length) :
     ((bs.drop o).take n).length = n := by
-  simp only [List.length_take, List.length_drop]; omega
+  simp only [List.length_take, List.length_drop]; lia
 
 /-- `movss`/`movsd` from memory, as the load it performs. -/
 theorem movScalar_mem {_ : Labels} (s : MachineData) (n : Width) (d : AvxReg .W128)
@@ -267,7 +267,7 @@ theorem consts_frame {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.L
     at hm
   exact hm
 
-/-- A masked value is at most the mask: the fact `omega` needs for a masked table index. -/
+/-- A masked value is at most the mask: the fact `lia` needs for a masked table index. -/
 theorem toNat_and_le_right {n : Nat} (x y : BitVec n) : (x &&& y).toNat ≤ y.toNat := by
   rw [BitVec.toNat_and]; exact Nat.and_le_right
 
@@ -276,10 +276,10 @@ theorem toNat_setWidth_mul (x : BitVec 32) (k : Nat) (hk : k ≤ 8) :
     (BitVec.setWidth 64 x * BitVec.ofNat 64 k).toNat = x.toNat * k := by
   have := x.isLt
   rw [BitVec.toNat_mul, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
-  rw [Nat.mod_eq_of_lt (by omega : x.toNat < 2 ^ 64), Nat.mod_eq_of_lt (by omega : k < 2 ^ 64)]
+  rw [Nat.mod_eq_of_lt (by lia : x.toNat < 2 ^ 64), Nat.mod_eq_of_lt (by lia : k < 2 ^ 64)]
   exact Nat.mod_eq_of_lt (by
     have : x.toNat * k ≤ x.toNat * 8 := Nat.mul_le_mul_left _ hk
-    omega)
+    lia)
 
 /-- The number of data bytes, in a form that `decide` evaluates (`ByteArray.toList` is defined by
 well-founded recursion, which `decide` does not unfold). -/
@@ -303,7 +303,7 @@ theorem tail_slice {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Lab
     rw [Profile.dataBytes_eq (Profile.shape_of_admits h)]
     exact Profile.dataSize_tail_lt
   have hlen : (dataBytes p).length ≤ 2 ^ 64 := Nat.le_of_lt hlt
-  have ho : (((Profile.tail p).take j).map unitSize).sum < 2 ^ 64 := by omega
+  have ho : (((Profile.tail p).take j).map unitSize).sum < 2 ^ 64 := by lia
   rw [Profile.addrOf_tail j hj]
   have e : ((p.toExecutable.addrOf (Profile.code p).length +
       Int64.ofNat (((Profile.tail p).take j).map unitSize).sum).toBitVec -

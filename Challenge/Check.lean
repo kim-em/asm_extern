@@ -46,7 +46,7 @@ there), which imports the solution modules and this file, and confirms that:
   `--fixture`, the accuracy and correctness statements are the relaxed ones of the fixture;
 - the theorems are about the very declaration, literal program, entry and symbol that
   `@[asm_extern]` registered: the manifest and certificate of `rsqrt` and `cbrt` name them, and
-  the kernel finds `rsqrt_prog` and `cbrt_prog` equal to the certified literals;
+  the kernel finds `rsqrt.prog` and `cbrt.prog` equal to the certified literals;
 - every theorem, spec and certificate depends only on `propext`, `Classical.choice` and
   `Quot.sound` (as `#print axioms` shows them).
 
@@ -126,8 +126,8 @@ structure Routine where
   prog : Name
   entry : String
 
-def rsqrt : Routine := ⟨`rsqrt, `rsqrt_prototype, `rsqrt_spec, `rsqrt_prog, "rsqrt"⟩
-def cbrt : Routine := ⟨`cbrt, `cbrt_prototype, `cbrt_spec, `cbrt_prog, "cbrt"⟩
+def rsqrt : Routine := ⟨`rsqrt, `rsqrt.prototype, `rsqrt.spec, `rsqrt.prog, "rsqrt"⟩
+def cbrt : Routine := ⟨`cbrt, `cbrt.prototype, `cbrt.spec, `cbrt.prog, "cbrt"⟩
 
 /-- The two tiers of the challenge, each with its own setup file. -/
 inductive Tier where
@@ -167,11 +167,11 @@ def statements (fixture : Bool) : Tier → List (Name × Name × Name)
   | .rsqrt =>
     [(`rsqrt_accurate,
         if fixture then ``Statement.rsqrtAccurateRelaxed else ``Statement.rsqrtAccurate, `rsqrt),
-     (`rsqrt_frugal, ``Statement.rsqrtFrugal, `rsqrt_prog)]
+     (`rsqrt_frugal, ``Statement.rsqrtFrugal, `rsqrt.prog)]
   | .cbrt =>
     [(`cbrt_correct, if fixture then ``Statement.cbrtCorrectRelaxed else ``Statement.cbrtCorrect,
         `cbrt),
-     (`cbrt_small, ``Statement.cbrtSmall, `cbrt_prog)]
+     (`cbrt_small, ``Statement.cbrtSmall, `cbrt.prog)]
 
 /-- The solution file of the tier, and where the fixture keeps its version. -/
 def Tier.files : Tier → String × String

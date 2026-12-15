@@ -79,9 +79,9 @@ noncomputable def _root_.Real.toNearest (r : ℝ) : ℕ :=
 variable {F}
 
 theorem one_le_infEnc : 1 ≤ F.infEnc := by
-  have := Nat.one_lt_two_pow (n := F.exponentBits) (by have := F.he; omega)
+  have := Nat.one_lt_two_pow (n := F.exponentBits) (by have := F.he; lia)
   have := Nat.two_pow_pos F.mantissaBitsWithoutImplicit
-  exact Nat.one_le_iff_ne_zero.2 (Nat.mul_ne_zero (by omega) (by omega))
+  exact Nat.one_le_iff_ne_zero.2 (Nat.mul_ne_zero (by lia) (by lia))
 
 @[simp]
 theorem absValue_zero : F.absValue 0 = 0 := by
@@ -93,7 +93,7 @@ theorem floorEnc_lt_infEnc (r : ℝ) : F.floorEnc r < F.infEnc := by
   have := one_le_infEnc (F := F)
   have := Nat.findGreatest_le (P := fun n => F.absValue n ≤ r) (F.infEnc - 1)
   rw [floorEnc]
-  omega
+  lia
 
 theorem absValue_floorEnc_le {r : ℝ} (hr : 0 ≤ r) : F.absValue (F.floorEnc r) ≤ r :=
   Nat.findGreatest_spec (P := fun n => F.absValue n ≤ r) (Nat.zero_le _) (by simpa using hr)
@@ -101,7 +101,7 @@ theorem absValue_floorEnc_le {r : ℝ} (hr : 0 ≤ r) : F.absValue (F.floorEnc r
 theorem lt_absValue_floorEnc_add_one (r : ℝ) (h : F.floorEnc r + 1 < F.infEnc) :
     r < F.absValue (F.floorEnc r + 1) :=
   not_le.1 (Nat.findGreatest_is_greatest (P := fun n => F.absValue n ≤ r) (n := F.infEnc - 1)
-    (Nat.lt_succ_self _) (by omega))
+    (Nat.lt_succ_self _) (by lia))
 
 theorem floorEnc_mono {r s : ℝ} (h : r ≤ s) : F.floorEnc r ≤ F.floorEnc s :=
   Nat.findGreatest_mono_left (fun _ hn => hn.trans h) _
@@ -109,7 +109,7 @@ theorem floorEnc_mono {r s : ℝ} (h : r ≤ s) : F.floorEnc r ≤ F.floorEnc s 
 /-- If `n` is finite and nonnegative and its value is at most `r`, then `n ≤ floorEnc r`. -/
 theorem le_floorEnc {n : ℕ} {r : ℝ} (hn : n < F.infEnc) (h : F.absValue n ≤ r) :
     n ≤ F.floorEnc r :=
-  Nat.le_findGreatest (by omega) h
+  Nat.le_findGreatest (by lia) h
 
 theorem floorEnc_absValue {n : ℕ} (hn : n < F.infEnc) : F.floorEnc (F.absValue n) = n := by
   refine le_antisymm ?_ (le_floorEnc hn le_rfl)
@@ -122,12 +122,12 @@ theorem floorEnc_absValue {n : ℕ} (hn : n < F.infEnc) : F.floorEnc (F.absValue
 `floorEnc r = n`. -/
 theorem floorEnc_eq_of_le_of_lt {r : ℝ} {n : ℕ} (hn : n + 1 < F.infEnc)
     (h₁ : F.absValue n ≤ r) (h₂ : r < F.absValue (n + 1)) : F.floorEnc r = n := by
-  refine le_antisymm ?_ (le_floorEnc (by omega) h₁)
+  refine le_antisymm ?_ (le_floorEnc (by lia) h₁)
   by_contra h
   have hk := floorEnc_lt_infEnc (F := F) r
   have hI := infEnc_lt (F := F)
-  have := (absValue_le_absValue_iff (F := F) (m := n + 1) (n := F.floorEnc r) (by omega)
-    (by omega)).2 (by omega)
+  have := (absValue_le_absValue_iff (F := F) (m := n + 1) (n := F.floorEnc r) (by lia)
+    (by lia)).2 (by lia)
   have := absValue_floorEnc_le (F := F) ((absValue_nonneg n).trans h₁)
   linarith
 
@@ -139,11 +139,11 @@ theorem _root_.Real.toNearestAbs_eq_or (r : ℝ) :
   split_ifs <;> simp
 
 theorem floorEnc_le_toNearestAbs (r : ℝ) : F.floorEnc r ≤ Real.toNearestAbs F r := by
-  rcases Real.toNearestAbs_eq_or (F := F) r with h | h <;> omega
+  rcases Real.toNearestAbs_eq_or (F := F) r with h | h <;> lia
 
 theorem _root_.Real.toNearestAbs_le_infEnc (r : ℝ) : Real.toNearestAbs F r ≤ F.infEnc := by
   have := floorEnc_lt_infEnc (F := F) r
-  rcases Real.toNearestAbs_eq_or (F := F) r with h | h <;> omega
+  rcases Real.toNearestAbs_eq_or (F := F) r with h | h <;> lia
 
 theorem _root_.Real.toNearestAbs_lt (r : ℝ) :
     Real.toNearestAbs F r < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) :=
@@ -152,7 +152,7 @@ theorem _root_.Real.toNearestAbs_lt (r : ℝ) :
 /-- Every finite nonnegative encoding is the rounding of its own value. -/
 theorem _root_.Real.toNearestAbs_absValue {n : ℕ} (hn : n < F.infEnc) :
     Real.toNearestAbs F (F.absValue n) = n := by
-  have h := absValue_lt_absValue_add_one (F := F) (n := n) (by have := infEnc_lt (F := F); omega)
+  have h := absValue_lt_absValue_add_one (F := F) (n := n) (by have := infEnc_lt (F := F); lia)
   unfold Real.toNearestAbs
   rw [floorEnc_absValue hn, ite_eq_right (by linarith), ite_eq_left (by linarith)]
 
@@ -161,10 +161,10 @@ theorem _root_.Real.toNearestAbs_mono {r s : ℝ} (h : r ≤ s) :
     Real.toNearestAbs F r ≤ Real.toNearestAbs F s := by
   rcases (floorEnc_mono (F := F) h).lt_or_eq with hk | hk
   · have := floorEnc_le_toNearestAbs (F := F) s
-    rcases Real.toNearestAbs_eq_or (F := F) r with h' | h' <;> omega
+    rcases Real.toNearestAbs_eq_or (F := F) r with h' | h' <;> lia
   · unfold Real.toNearestAbs
     rw [← hk]
-    split_ifs <;> first | omega | linarith
+    split_ifs <;> first | lia | linarith
 
 theorem odd_infEnc_sub_one : Odd (F.infEnc - 1) := by
   have : Even F.infEnc := by
@@ -181,14 +181,14 @@ theorem _root_.Real.toNearestAbs_lt_infEnc_iff {r : ℝ} :
   have hk := floorEnc_lt_infEnc (F := F) r
   have hlt : F.absValue (F.infEnc - 1) < F.absValue F.infEnc := by
     have := absValue_lt_absValue_add_one (F := F) (n := F.infEnc - 1)
-      (by have := infEnc_lt (F := F); omega)
+      (by have := infEnc_lt (F := F); lia)
     rwa [Nat.sub_add_cancel h1] at this
   constructor
   · intro h
     by_contra hr
     rw [not_lt] at hr
     have hk' : F.floorEnc r = F.infEnc - 1 :=
-      le_antisymm (by omega) (le_floorEnc (by omega) (by linarith))
+      le_antisymm (by lia) (le_floorEnc (by lia) (by linarith))
     revert h
     unfold Real.toNearestAbs
     rw [hk', Nat.sub_add_cancel h1]
@@ -200,11 +200,11 @@ theorem _root_.Real.toNearestAbs_lt_infEnc_iff {r : ℝ} :
     · simp
   · intro hr
     rcases Nat.lt_or_ge (F.floorEnc r + 1) F.infEnc with h | h
-    · rcases Real.toNearestAbs_eq_or (F := F) r with h' | h' <;> omega
-    · have hk' : F.floorEnc r = F.infEnc - 1 := by omega
+    · rcases Real.toNearestAbs_eq_or (F := F) r with h' | h' <;> lia
+    · have hk' : F.floorEnc r = F.infEnc - 1 := by lia
       unfold Real.toNearestAbs
       rw [hk', Nat.sub_add_cancel h1, ite_eq_right (by linarith), ite_eq_left hr]
-      omega
+      lia
 
 /-- Between the values of two consecutive finite encodings `n` and `n + 1`, rounding chooses by
 comparing with their midpoint. -/
@@ -233,7 +233,7 @@ theorem _root_.Real.toNearestAbs_eq_of_forall {r : ℝ} {n : ℕ} (hr₀ : 0 ≤
     rw [abs_of_nonpos (by linarith)]; ring
   have hle : F.floorEnc r ≤ n := by
     by_contra h
-    have := (absValue_lt_absValue_iff (F := F) (by omega) (by omega)).2 (not_le.1 h)
+    have := (absValue_lt_absValue_iff (F := F) (by lia) (by lia)).2 (not_le.1 h)
     have h' := hnear _ hk
     rw [e₁, abs_of_nonpos (by linarith)] at h'
     linarith
@@ -243,16 +243,16 @@ theorem _root_.Real.toNearestAbs_eq_of_forall {r : ℝ} {n : ℕ} (hr₀ : 0 ≤
       abs_of_pos (by linarith)
     have hge : n ≤ F.floorEnc r + 1 := by
       by_contra h'
-      have := (absValue_lt_absValue_iff (F := F) (by omega) (by omega)).2 (not_le.1 h')
+      have := (absValue_lt_absValue_iff (F := F) (by lia) (by lia)).2 (not_le.1 h')
       have h'' := hnear _ h
       rw [e₂, abs_of_pos (by linarith)] at h''
       linarith
     have h₁ := hnear _ hk
     have h₂ := hnear _ h
     unfold Real.toNearestAbs
-    rcases (show n = F.floorEnc r ∨ n = F.floorEnc r + 1 by omega) with rfl | rfl
+    rcases (show n = F.floorEnc r ∨ n = F.floorEnc r + 1 by lia) with rfl | rfl
     · rw [e₁, e₂] at h₂
-      have htie' := htie _ h (by omega)
+      have htie' := htie _ h (by lia)
       rw [e₁, e₂] at htie'
       split_ifs with h₃ h₄ h₅
       · linarith
@@ -260,16 +260,16 @@ theorem _root_.Real.toNearestAbs_eq_of_forall {r : ℝ} {n : ℕ} (hr₀ : 0 ≤
       · rfl
       · exact absurd (htie' (by linarith)) h₅
     · rw [e₁, e₂] at h₁
-      have htie' := htie _ hk (by omega)
+      have htie' := htie _ hk (by lia)
       rw [e₁, e₂] at htie'
       split_ifs with h₃ h₄ h₅
       · rfl
       · linarith
       · exact absurd h₅ (Nat.even_add_one.1 (htie' (by linarith)))
       · rfl
-  · have hn' : n = F.floorEnc r := by omega
+  · have hn' : n = F.floorEnc r := by lia
     have := floorEnc_le_toNearestAbs (F := F) r
-    omega
+    lia
 
 /-! ### Rounding signed reals -/
 
@@ -338,8 +338,8 @@ theorem _root_.Real.toNearest_toReal {n : ℕ} (hn : n < 2 ^ F.numBits) (hf : F.
       Real.toNearest_of_nonneg (absValue_nonneg _),
       Real.toNearestAbs_absValue ((isFinite_iff_lt_infEnc h).1 hf)]
   · obtain ⟨m, rfl⟩ := Nat.exists_eq_add_of_le h
-    have hm : m < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) := by omega
-    have hm0 : 0 < m := by omega
+    have hm : m < 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) := by lia
+    have hm0 : 0 < m := by lia
     have hpos : 0 < F.absValue m := by
       simpa using absValue_strictMonoOn (F := F) (Set.mem_Iio.2 hN) (Set.mem_Iio.2 hm) hm0
     rw [isFinite_two_pow_add] at hf

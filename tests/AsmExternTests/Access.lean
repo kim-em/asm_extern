@@ -64,12 +64,12 @@ f:
 theorem fallsOff_rejected : admits fallsOff "f" = false := by decide +kernel
 
 /-- `btc` is rejected (its ZF: undefined in the AMD APM, kept by Kraken). -/
-def btcProg : Program := ⸨prog|
+def btcId.prog : Program := ⸨prog|
 f:
   btcq $5, %rax
   ret⸩
 
-theorem btc_rejected : admits btcProg "f" = false := by decide +kernel
+theorem btc_rejected : admits btcId.prog "f" = false := by decide +kernel
 
 /-- A store outside the reservation is rejected. -/
 def stores : Program := ⸨prog|

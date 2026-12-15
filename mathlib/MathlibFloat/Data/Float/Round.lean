@@ -51,8 +51,8 @@ theorem toNearest_binary64_lt (r : ℝ) : Real.toNearest Format.binary64 r < 2 ^
   rw [h] at h₁ h₂
   unfold Real.toNearest
   split_ifs
-  · rw [h]; omega
-  · omega
+  · rw [h]; lia
+  · lia
 
 @[simp]
 theorem toBits_toNearestFloat (r : ℝ) :

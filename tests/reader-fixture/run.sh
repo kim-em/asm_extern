@@ -76,7 +76,7 @@ expect_fail JointFault \
   'asm_extern: the certificate type of `Cases.JointFault.f` does not match its manifest (directive 2)' \
   "$(facet JointFault)"
 expect_fail WrongPrototype \
-  'asm_extern: `Cases.WrongPrototype.f` is defined as `AsmExternTests.Inc.inc_prototype`, but its manifest records the prototype `AsmExternTests.Inc.prog`' \
+  'asm_extern: `Cases.WrongPrototype.f` is defined as `AsmExternTests.Inc.inc.prototype`, but its manifest records the prototype `AsmExternTests.Inc.prog`' \
   "$(facet WrongPrototype)"
 expect_fail DropCertificate \
   'asm_extern: `Cases.DropCertificate.f` is registered as `asm_extern_Cases_DropCertificate_f`, which uses the reserved prefix `asm_extern_`, but has no certificate' \
