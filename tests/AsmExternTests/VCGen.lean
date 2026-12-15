@@ -200,4 +200,41 @@ example (x : UInt64) (h : x.toNat < 10) : x.toBitVec.toNat < 10 := by
   kclean
   exact h
 
+/-- A product with a 64-bit literal: `kclean` leaves it a product (no `BitVec.toNat_mul`), and the
+kernel checks the result at the default limits. -/
+def mulk_prototype (x : UInt64) : UInt64 := x * 0x9E3779B97F4A7C15
+
+def mulkProg : Program := ⸨prog|
+mulk:
+  movabsq $0x9E3779B97F4A7C15, %rax
+  imulq %rdi, %rax
+  ret⸩
+
+theorem mulk_spec : Implements mulkProg "mulk" mulk_prototype := by
+  asm_vcgen
+
+example (x : BitVec 64) (h : x * 0x9E3779B97F4A7C15#64 = 7#64) :
+    BitVec.ofNat 64 ((BitVec.ofNat 64 (x.toNat >>> 0)).toNat >>> 0) * 0x9E3779B97F4A7C15#64 =
+      7#64 := by
+  kclean
+  exact h
+
+/-- `kclose` closes what `kclean` leaves, and succeeds when `kclean` closes the goal itself. -/
+example (x : UInt64) (h : x.toNat < 10) : x.toBitVec.toNat < 11 := by kclose
+
+example : ((Width.W32 == Width.W32) = true) := by kclose
+
+/-- `movaps` between registers: `kstep` unfolds its operands and the write. -/
+def through_prototype (x : UInt64) : UInt64 := x
+
+def throughProg : Program := ⸨prog|
+through:
+  movq %rdi, %xmm0
+  movaps %xmm0, %xmm1
+  movq %xmm1, %rax
+  ret⸩
+
+theorem through_spec : ImplementsFloat throughProg "through" through_prototype := by
+  asm_vcgen
+
 end AsmExternTests.VCGen

@@ -359,13 +359,15 @@ Then, as a second step, the value of a `UInt64` (and of the narrower types) as a
 the form `x.toNat` rather than `x.toBitVec.toNat`, so that it matches hypotheses about `x.toNat`.
 The second step comes last, after the rewrites of the first step that are stated over
 `BitVec.toNat`. A two-word comparison, from `cmp` and `sbb`, is turned into one over numbers by
-`AsmExtern.VCGen.lt_add_borrow_iff`, which is not part of `kclean`. For `bv_omega`, which relates
+`AsmExtern.VCGen.lt_add_borrow_iff`, which is not part of `kclean`. `kclean` has no rewrite of
+`BitVec.toNat` of a product (`BitVec.toNat_mul`): over a product with a 64-bit literal the kernel
+would take very long to check it. With no goals, `kclean` does nothing. For `bv_omega`, which relates
 `x.toBitVec.toNat` to the bit vectors, `asm_omega` puts the numbers back in that form first. -/
 syntax "kclean" (Lean.Parser.Tactic.location)? : tactic
 
 macro_rules
   | `(tactic| kclean $[$loc]?) =>
-    `(tactic| ((simp (config := { failIfUnchanged := false }) (disch := decide) only
+    `(tactic| all_goals ((simp (config := { failIfUnchanged := false }) (disch := decide) only
         [Nat.shiftRight_zero, AsmExtern.VCGen.ofNat_toNat_uint64, BitVec.ofNat_toNat,
          BitVec.setWidth_eq, BitVec.setWidth_setWidth_of_le, BitVec.unsigned, BitVec.signed,
          BitVec.ofInt_toInt, Width.bits, AsmExtern.VCGen.width_beq, reduceCtorEq, AsmExtern.VCGen.borrow_eq,
@@ -386,6 +388,13 @@ back in terms of their bits, `x.toBitVec.toNat`, which `bv_omega` relates to the
 macro "asm_omega" : tactic =>
   `(tactic| ((try simp only [← UInt64.toNat_toBitVec, ← UInt32.toNat_toBitVec,
       ← UInt16.toNat_toBitVec, ← UInt8.toNat_toBitVec] at *) <;> bv_omega))
+
+/-- `kclose`: `kclean`, then `rfl`, `omega`, `asm_omega`, `simp_all` or `decide` on what is left.
+It succeeds when `kclean` alone closes the goal (or there is no goal), so a proof that uses it
+does not change when a change to the cleanup starts closing goals, and its steps are not
+reported by the linters for unused tactics or simp arguments. It fails if a goal remains. -/
+macro "kclose" : tactic =>
+  `(tactic| (kclean; all_goals first | rfl | omega | asm_omega | (simp_all; done) | decide))
 
 /-- Rewrites that inline Kraken's address arithmetic and put register reads in the form
 `r.toBitVec` or `r.toBitVec.setWidth n`; then `kclean`. -/
