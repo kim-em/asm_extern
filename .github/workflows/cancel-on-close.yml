@@ -1,0 +1,35 @@
+name: Cancel on close
+
+# When a pull request is merged or closed, cancel its CI and Dependency tracking runs, running or
+# queued. Pull requests here merge on local evidence, so their CI is advisory, and leftover runs
+# only hold runners that the Pages deploy needs.
+#
+# Each job joins the concurrency group of one workflow's runs for this pull request, with
+# `cancel-in-progress: true`, so GitHub cancels the run in progress and drops the queued one. This
+# needs no token and no script, and it also works for pull requests from forks, where the token
+# would be read-only. The group strings must match the `concurrency.group` of ci.yml and
+# tracking.yml with `github.workflow` written out as the workflow's `name`; rename one, and the
+# matching group here must change with it. Pages does not run on pull requests.
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  cancel-ci:
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: CI-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - run: echo "Cancelled CI runs for pull request ${{ github.event.pull_request.number }}."
+
+  cancel-tracking:
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: Dependency tracking-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - run: echo "Cancelled Dependency tracking runs for pull request ${{ github.event.pull_request.number }}."
