@@ -4,14 +4,20 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import VersoManual
+import Manual.Imports
 
 open Verso.Genre Manual
+open Verso.Genre.Manual.InlineLean
 
 #doc (Manual) "Limitations and roadmap" =>
 %%%
 tag := "roadmap"
 file := "roadmap"
 %%%
+
+```lean -show
+open Kraken.X64 Kraken.X64.Stack AsmExtern
+```
 
 `asm_extern` is pre-release. The soundness work of its first milestone is complete; most of the
 work on usability is still to come. The current status is in
@@ -22,20 +28,20 @@ acceptance criteria for each milestone, in
 # Limitations today
 
  * *x86-64 Linux only*, ELF images, with the toolchain `v4.37.0-rc2`.
- * *Scalar signatures, and borrowed objects*: the unsigned and signed integer types, `Bool`,
-   `Char`, `Float32`, `Float`, enumerations, single-field structures and `Subtype` over these,
-   and erased `Prop` and `(α : Type)` arguments; in the float profile, borrowed `@& ByteArray`, `@& FloatArray`,
-   `@& String` and `@& Array T` arguments for `T` one of `UInt8`, `UInt32`, `UInt64` and
-   `Float`, read only; at most six
+ * *Scalar signatures, and borrowed objects*: the unsigned and signed integer types, {name}`Bool`,
+   {name}`Char`, {name}`Float32`, {name}`Float`, enumerations, single-field structures and {name}`Subtype` over these,
+   and erased {lean}`Prop` and `(α : Type)` arguments; in the float profile, borrowed `@& ByteArray`, `@& FloatArray`,
+   `@& String` and `@& Array T` arguments for `T` one of {name}`UInt8`, {name}`UInt32`, {name}`UInt64` and
+   {name}`Float`, read only; at most six
    integer and eight floating-point arguments in registers (the float profile takes up to 16 more
-   on the stack), and one result. Other type arguments, `Unit`, closures, monadic types, owned
+   on the stack), and one result. Other type arguments, {name}`Unit`, closures, monadic types, owned
    objects, object results and other boxed values are rejected.
  * *Leaf routines*: no calls, no indirect jumps, no stack frame beyond the 128-byte red zone.
    Memory operands are the float profile's constants, its stack slots at `disp(%rsp)`, and loads
    from borrowed objects.
- * *`USize` specs may assume a 64-bit platform, and nothing more.* A spec stated as
+ * *{name}`USize` specs may assume a 64-bit platform, and nothing more.* A spec stated as
    `System.Platform.numBits = 64 → Implements …` can use the premise, so wrapping arithmetic such
-   as `x + y` can be proved; a spec without it must also be true for 32-bit `USize`.
+   as `x + y` can be proved; a spec without it must also be true for 32-bit {name}`USize`.
  * *Only checked images carry the guarantee.* Lake's own link (`lake build`, `lake exe`) is
    object-checked only. Calls across shared libraries, indirect entry under CET's indirect-branch
    tracking, the interpreter and the LLVM backend are outside the guarantee.
@@ -46,7 +52,7 @@ acceptance criteria for each milestone, in
    "could not find native implementation" error.
  * *`include_asm` files are tracked per library*, so editing one `.s` file rebuilds every module
    of its library.
- * *`asm_vcgen` handles leaf routines without memory access*, other than loads of a float-profile
+ * *{tactic}`asm_vcgen` handles leaf routines without memory access*, other than loads of a float-profile
    routine's own constants (at `L(%rip)` or through a table index) and of its object arguments,
    whose bounds it states as arithmetic goals, and of its stack slots and stack arguments. A routine with a loop, or with
    stack accesses that overlap at different offsets or widths, needs a proof by hand.
@@ -55,7 +61,7 @@ acceptance criteria for each milestone, in
 
  * *Adversarial ABI tests*: differential tests that call every routine and its compiled prototype
    on edge cases, with garbage in the unused register bits and canaries in the callee-saved ones.
- * *`asm_vcgen` for loops*, over Kraken's `tailrec_loop` with a user-supplied invariant.
+ * *{tactic}`asm_vcgen` for loops*, over Kraken's {name}`tailrec_loop` with a user-supplied invariant.
  * *Owned Lean objects and object results*, which need a contract for the allocator and the
    reference counts.
  * *AArch64*, as a stretch goal: Kraken has a model of the AAPCS64 calling convention, so one

@@ -31,7 +31,7 @@ We use the x86-64 semantics of
 
 # A first example
 
-The smallest example is a function that doubles a `UInt64`:
+The smallest example is a function that doubles a {name}`UInt64`:
 
 ```lean -show
 namespace Manual.Intro.First
@@ -52,22 +52,22 @@ theorem double_spec : Implements prog "double" double_prototype := by
 @[asm_extern double_spec] def double := double_prototype
 ```
 
-```lean -show
-end Manual.Intro.First
-```
-
 The example has four declarations:
 
- 1. the _prototype_, an ordinary Lean function that says what `double` means;
+ 1. the _prototype_, an ordinary Lean function that says what {name}`double` means;
  2. the _program_, two instructions of AT&T-syntax assembly, parsed by Kraken into a Lean value;
  3. the _spec_, a theorem that the procedure at label `double` implements the prototype under the
     System V calling convention;
- 4. the _attribute_, which defines `double` as the prototype and binds the assembly as its
+ 4. the _attribute_, which defines {name}`double` as the prototype and binds the assembly as its
     compiled code.
 
-If the proof of `double_spec` fails or uses `sorry`, Lean rejects the attribute.
-The kernel sees `double = double_prototype`.
+If the proof of {name}`double_spec` fails or uses {tactic}`sorry`, Lean rejects the attribute.
+The kernel sees {lean}`double = double_prototype`.
 The compiled program executes `leaq` and `ret`.
+
+```lean -show
+end Manual.Intro.First
+```
 
 The rest of this manual shows how to set this up in your own package ({ref "quickstart"}[Quick
 start]), worked {ref "examples"}[examples], from a branch-free maximum to the 86 instructions that
@@ -78,6 +78,6 @@ clang writes for {ref "siphash"}[SipHash-1-3], an AI agent inventing and proving
 ({ref "roadmap"}[Limitations and roadmap]).
 
 `asm_extern` is pre-release software.
-It supports x86-64 Linux only. Arguments and results can be integers, `Bool`, `Char`, `Float32`
-and `Float`, and arguments can also be borrowed `ByteArray`, `FloatArray`, `String` and scalar
-`Array` values; {ref "roadmap"}[Limitations and roadmap] has the full list.
+It supports x86-64 Linux only. Arguments and results can be integers, {name}`Bool`, {name}`Char`,
+{name}`Float32` and {name}`Float`, and arguments can also be borrowed {name}`ByteArray`,
+{name}`FloatArray`, {name}`String` and scalar {name}`Array` values; {ref "roadmap"}[Limitations and roadmap] has the full list.

@@ -36,7 +36,7 @@ example (prog : Program) (f : UInt64 → UInt64) : Prop :=
   Implements prog "entry" f
 ```
 
-where `prog` is a Kraken `Program`, `"entry"` is the label where the routine starts, and `f` is
+where `prog` is a Kraken {name}`Program`, `"entry"` is the label where the routine starts, and `f` is
 the Lean function it computes.
 Informally, `Implements prog "entry" f` says:
 
@@ -53,12 +53,12 @@ then every execution returns to the caller, and when it does:_
 
 A few details make the statement precise:
 
- * *Every execution.* Kraken's `Eventually` is total correctness: every path terminates, and
+ * *Every execution.* Kraken's {name}`Eventually` is total correctness: every path terminates, and
    where the machine leaves a value undefined, the proof must work for every choice.
  * *Narrow types.* Arguments narrower than 64 bits only fix the low bits of their register (the
    rest is garbage, as the ABI allows), and a narrow result only needs to be right in the low bits
-   of `rax`. A `Bool` is a `uint8_t` that is 0 or 1.
- * *The stack budget.* `Implements` takes an optional stack budget, `Implements (stack := d) prog
+   of `rax`. A {name}`Bool` is a `uint8_t` that is 0 or 1.
+ * *The stack budget.* {name}`Implements` takes an optional stack budget, `Implements (stack := d) prog
    "entry" f`, with a default of 0. It is the number of bytes below the return address that the
    routine may use. It must be at most 128, the size of the System V ABI's _red zone_, which
    signal handlers leave alone. A routine never moves `rsp` (except by its final `ret`), and a
@@ -72,7 +72,7 @@ A few details make the statement precise:
 
 The library also proves that the statement is not vacuous.
 For every budget up to 128 there is a machine state satisfying the call precondition, and the
-attribute builds a concrete layout of the program, so a proof of `Implements` describes at least
+attribute builds a concrete layout of the program, so a proof of {name}`Implements` describes at least
 one real run of the model.
 
 # Walking through `double`
@@ -88,7 +88,7 @@ double:
   ret⸩
 ```
 
-The `⸨prog| … ⸩` syntax parses AT&T assembly at elaboration time into a `Program` value: a list
+The `⸨prog| … ⸩` syntax parses AT&T assembly at elaboration time into a {name}`Program` value: a list
 of labels and instructions that Kraken gives a semantics to.
 
 The spec and its proof are:
@@ -97,10 +97,10 @@ The spec and its proof are:
 theorem double_spec : Implements prog "double" double_prototype := by asm_vcgen
 ```
 
-`asm_vcgen` runs the program symbolically and proves the calling convention. That leaves one
-goal, `x.toBitVec + x.toBitVec = (double_prototype x).toBitVec` for every `x`, which `simp`
-closes. When `simp` does not close the goal, `asm_vcgen` leaves it as the only goal, and a
-closing tactic such as `grind` or `bv_omega` follows ({ref "examples"}[Examples]).
+{tactic}`asm_vcgen` runs the program symbolically and proves the calling convention. That leaves one
+goal, `x.toBitVec + x.toBitVec = (double_prototype x).toBitVec` for every `x`, which {tactic}`simp`
+closes. When {tactic}`simp` does not close the goal, {tactic}`asm_vcgen` leaves it as the only goal, and a
+closing tactic such as {tactic}`grind` or {tactic}`bv_omega` follows ({ref "examples"}[Examples]).
 
 ## What `asm_vcgen` does
 
@@ -121,14 +121,14 @@ example : Implements prog "double" double_prototype := by
     rw [hx]
 ```
 
- 1. `Implements.intro` fixes the stack budget at 0 and checks by `decide` that it is at most 128
-    and that the label `double` exists. The `rw` unfolds the call specification, for an
-    arbitrary caller frame `R` and return address `ra`. `rintro` introduces the entry state `t`,
+ 1. {name}`Implements.intro` fixes the stack budget at 0 and checks by {tactic}`decide` that it is at most 128
+    and that the label `double` exists. The {tactic}`rw` unfolds the call specification, for an
+    arbitrary caller frame `R` and return address `ra`. {tactic}`rintro` introduces the entry state `t`,
     the clear direction flag `hdf`, and the memory at entry `hmem`: the return slot, the stack
     budget and the caller's frame `R`.
  2. `sym => kstep` is Kraken's symbolic execution. It steps through `leaq` and `ret` and leaves
     the state after the `ret`.
- 3. `Eventually.done` splits the postcondition. The direction flag is `hdf`, and the six `rfl`s
+ 3. {name}`Eventually.done` splits the postcondition. The direction flag is `hdf`, and the six `rfl`s
     hold because the callee-saved registers were not written. The three bullets show that `ret`
     jumped to `ra`, that `rsp` is its entry value plus 8, and that memory is the caller's frame
     with the return slot given back.
@@ -136,13 +136,13 @@ example : Implements prog "double" double_prototype := by
     `double_prototype x` for every `x` held in `rdi`.
 
 Steps 1 to 3 are the same for every leaf routine that makes no memory access other than its
-`ret`, and `asm_vcgen` does them. At a conditional jump it splits the path, names the branch
+`ret`, and {tactic}`asm_vcgen` does them. At a conditional jump it splits the path, names the branch
 condition `hb₁`, `hb₂`, …, and does them on each side, until the two sides meet again; there it
 joins them, and a register the sides set differently becomes a value `x` with
 `hx : x = if c then a else b`. For step 4 it introduces the prototype's arguments under their own
-names, replaces each argument register by its argument, and states the goal in `BitVec`. The
+names, replaces each argument register by its argument, and states the goal in {name}`BitVec`. The
 values the instructions compute stay variables named after their register, `rax₁`, `rax₂`, …,
-each with its definition as a hypothesis, unless they are used once. It then tries `simp` with the prototype's definition, `simp_all` and `decide`. It reports an
+each with its definition as a hypothesis, unless they are used once. It then tries {tactic}`simp` with the prototype's definition, {tactic}`simp_all` and {tactic}`decide`. It reports an
 error for a routine with a loop, a call or a memory access, and for one that changes a
 callee-saved register.
 
@@ -153,8 +153,8 @@ The last declaration is the attribute:
 ```
 
 `@[asm_extern double_spec]` checks that `double` is defined as its prototype, that the spec is
-about that prototype and uses no axioms beyond the standard three (`propext`, `Classical.choice`
-and `Quot.sound`), and that the program is in the supported subset. It then evaluates the program
+about that prototype and uses no axioms beyond the standard three ({name}`propext`, {name}`Classical.choice`
+and {name}`Quot.sound`), and that the program is in the supported subset. It then evaluates the program
 once, has the kernel check that the result is a fixed literal, and stores a certificate about that
 literal. The build emits assembly from the literal alone.
 
@@ -169,16 +169,16 @@ eta-expansion), with each argument and the result of one of these types:
   * Register
   * The spec gives you
 *
-  * `UInt8`–`UInt64`, `Int8`–`Int64`, `Bool`, `Char`, `USize`, `ISize`
+  * {name}`UInt8`–{name}`UInt64`, {name}`Int8`–{name}`Int64`, {name}`Bool`, {name}`Char`, {name}`USize`, {name}`ISize`
   * general-purpose, low bits
-  * the low bits are `x.toBitVec` (two's complement for signed types; `Bool` is 0 or 1; `Char` its
+  * the low bits are `x.toBitVec` (two's complement for signed types; {name}`Bool` is 0 or 1; {name}`Char` its
     scalar value); nothing about the upper bits
 *
-  * `Float32`, `Float` (needs `ImplementsFloat`)
+  * {name}`Float32`, {name}`Float` (needs {name}`ImplementsFloat`)
   * `xmm`, low 32 or 64 bits
   * an encoding of the value; a NaN may have any sign and payload
 *
-  * an enumeration, or a structure with one relevant field such as `Subtype` (needs a `SysVScalar`
+  * an enumeration, or a structure with one relevant field such as {name}`Subtype` (needs a {name}`SysVScalar`
     instance)
   * general-purpose, low bits
   * the constructor index (8 bits for fewer than 256 constructors, else 16 or 32), or the field
@@ -188,14 +188,14 @@ eta-expansion), with each argument and the result of one of these types:
   * none: erased
   * a `Prop` argument is a hypothesis in the functional goal
 *
-  * borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array T` for `T` one of `UInt8`,
-    `UInt32`, `UInt64`, `Float` (needs `ImplementsFloat`)
+  * borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array T` for `T` one of {name}`UInt8`,
+    {name}`UInt32`, {name}`UInt64`, {name}`Float` (needs {name}`ImplementsFloat`)
   * general-purpose, a pointer `p`
   * `leanByteArray p bs`, `leanFloatArray p xs`, `leanString p s`, `leanArray p xs`
 :::
 
 Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9` and an integer result in `rax`;
-`Float32` and `Float` arguments go in `xmm0`–`xmm7`, counted separately, and a float result in
+{name}`Float32` and {name}`Float` arguments go in `xmm0`–`xmm7`, counted separately, and a float result in
 `xmm0`. In the float profile, the arguments for which no register of their class is left go on
 the stack, one eight-byte word each in argument order from `8(%rsp)`, and the spec states their
 number, `ImplementsFloat (stackArgs := k) prog "entry" f`, which the attribute checks against the
@@ -205,17 +205,17 @@ A borrowed object is a read-only fact about the memory at entry, which a proof o
 call precondition. The routine may read the object's size fields and data
 ({ref "object-layouts"}[Object layouts]) and nothing else: not the header, whose reference count
 other threads may change, and it may not write the object. Each load from an object leaves a goal
-that the loaded bytes lie inside it; `asm_vcgen` introduces the object under the argument's name
-with its facts and closes these goals with `omega` and the branch conditions when it can, and
-otherwise leaves them, tagged `bound`. As for a `Float` argument, a `Float` element may be stored
+that the loaded bytes lie inside it; {tactic}`asm_vcgen` introduces the object under the argument's name
+with its facts and closes these goals with {tactic}`omega` and the branch conditions when it can, and
+otherwise leaves them, tagged `bound`. As for a {name}`Float` argument, a {name}`Float` element may be stored
 as any encoding of its value, so the result must not depend on a NaN's sign or payload.
-{ref "fnv1a"}[FNV-1a] reads a `ByteArray` in a loop.
+{ref "fnv1a"}[FNV-1a] reads a {name}`ByteArray` in a loop.
 
-`USize` and `ISize` are accepted only when `System.Platform.numBits` is 64, and a `USize` is
+{name}`USize` and {name}`ISize` are accepted only when {name}`System.Platform.numBits` is 64, and a {name}`USize` is
 passed as its zero extension to 64 bits. The kernel does not know the platform's width, so a spec
-about wrapping `USize` arithmetic needs the premise `System.Platform.numBits = 64`, which
-`asm_vcgen` introduces as `h_bits` for `usize_toUInt64_add`, `usize_toUInt64_sub` and
-`usize_toUInt64_mul`; the certificate is under that premise anyway, and the build's
+about wrapping {name}`USize` arithmetic needs the premise {lean}`System.Platform.numBits = 64`, which
+{tactic}`asm_vcgen` introduces as `h_bits` for {name}`usize_toUInt64_add`, {name}`usize_toUInt64_sub` and
+{name}`usize_toUInt64_mul`; the certificate is under that premise anyway, and the build's
 configuration check establishes it:
 
 ```lean
@@ -233,9 +233,9 @@ theorem usizeAdd_spec :
 ```
 
 An enumeration (at least two constructors, none with an argument other than a proof) or a
-structure with one relevant field of a type above needs a `SysVScalar` instance; the library has
-one for `Ordering` and for `Subtype`, and the attribute checks that yours is the one
-`SysVScalar.enum` (with the width and `ctorIdx`) or `SysVScalar.ofField` builds:
+structure with one relevant field of a type above needs a {name}`SysVScalar` instance; the library has
+one for {name}`Ordering` and for {name}`Subtype`, and the attribute checks that yours is the one
+{name}`SysVScalar.enum` (with the width and `ctorIdx`) or {name}`SysVScalar.ofField` builds:
 
 ```lean
 inductive Color | red | green | blue
@@ -252,14 +252,14 @@ A `Prop` argument costs nothing at the call, and its proof is a hypothesis of th
 only. The routine must still return, without faulting, for every value of the argument registers,
 so it cannot use the hypothesis to skip a check that keeps it from faulting.
 
-Everything else is refused with an error that says why: `Unit`, monadic types such as `IO UInt64`,
+Everything else is refused with an error that says why: {name}`Unit`, monadic types such as {lean}`IO UInt64`,
 closures, `Thunk` and `Task`, other type arguments, owned objects, object results, and other boxed
-values such as `Nat` or `Option UInt64` ({ref "roadmap"}[Limitations and roadmap]).
+values such as {name}`Nat` or {lean}`Option UInt64` ({ref "roadmap"}[Limitations and roadmap]).
 
 The program must be in one of two profiles, both leaf routines in x86-64-v1 with no calls or
 indirect jumps, unique labels and a final `ret`, that never write `rsp` other than by `ret`. The
-_integer profile_ (for `Implements`) has register operands only; the _float profile_ (for
-`ImplementsFloat`) adds SSE and SSE2 scalar instructions and three kinds of memory operand:
+_integer profile_ (for {name}`Implements`) has register operands only; the _float profile_ (for
+{name}`ImplementsFloat`) adds SSE and SSE2 scalar instructions and three kinds of memory operand:
 constants in a data block after the code, `disp(%rsp)` (stores within the stack budget, loads
 also from the stack arguments), and loads from borrowed objects. The attribute checks the profile
 with a decision procedure that the kernel evaluates, and the check can be stated directly:
@@ -315,17 +315,17 @@ the header, at 0, is never read):
   * Data (offset)
   * Element encoding
 *
-  * `ByteArray`
+  * {name}`ByteArray`
   * `m_size` (8): the number of bytes
   * 24
   * one byte each
 *
-  * `FloatArray`
+  * {name}`FloatArray`
   * `m_size` (8): the number of elements
   * 24
   * eight bytes each, a binary64 encoding
 *
-  * `String`
+  * {name}`String`
   * `m_size` (8): the number of bytes plus one, for the NUL; `m_length` (24): the number of
     characters
   * 32
@@ -334,11 +334,11 @@ the header, at 0, is never read):
   * `Array T`
   * `m_size` (8): the number of elements
   * 24
-  * one eight-byte word each: for `UInt8` and `UInt32` the scalar `2 * x + 1`; for `UInt64` and
-    `Float` a pointer to a box with the value at offset 8 (two elements may share a box)
+  * one eight-byte word each: for {name}`UInt8` and {name}`UInt32` the scalar `2 * x + 1`; for {name}`UInt64` and
+    {name}`Float` a pointer to a box with the value at offset 8 (two elements may share a box)
 :::
 
-A loop over a `String`'s bytes runs to `m_size - 1`, not to `m_length`, which is smaller as soon
+A loop over a {name}`String`'s bytes runs to `m_size - 1`, not to `m_length`, which is smaller as soon
 as a character takes more than one byte.
 [`docs/objects.md`](https://github.com/kim-em/asm_extern/blob/main/docs/objects.md) has the
 details.

@@ -27,8 +27,8 @@ comparison, narrow argument and result types, 86 instructions of compiler output
 a Lean object. Each is elaborated, proved and accepted by `@[asm_extern]` when this manual is
 built. The short ones are written with {ref "asm-extern-def"}[the command form], `asm_extern def`;
 SipHash-1-3 and FNV-1a are written out as separate declarations, each explained in turn.
-{ref "specs"}[Writing specs and proofs] explains the spec and the proof tactic `asm_vcgen` in
-detail.
+{ref "specs"}[Writing specs and proofs] explains the spec and the proof tactic {tactic}`asm_vcgen`
+in detail.
 The first two are also among the repository's tests
 ([`tests/AsmExternTests`](https://github.com/kim-em/asm_extern/tree/main/tests/AsmExternTests)),
 where the test executable calls the linked assembly and checks its results; SipHash-1-3 and
@@ -60,11 +60,11 @@ In the repository the assembly lives in a file,
 `implemented_by include_asm "Max.S" at "umax"`; here it is inline, with the same instructions.
 
 After `cmpq`, the carry flag records whether `a - b` borrowed, that is whether `a < b` as
-unsigned numbers, and `cmovb` moves `b` exactly then. `asm_vcgen` runs the program
+unsigned numbers, and `cmovb` moves `b` exactly then. {tactic}`asm_vcgen` runs the program
 symbolically, proves the calling convention, and rewrites Kraken's carry flag to that comparison,
 so the functional goal is
 `(if a.toBitVec < b.toBitVec then b.toBitVec else a.toBitVec) = (umax.prototype a b).toBitVec`,
-and `asm_vcgen` closes it with `simp`.
+and {tactic}`asm_vcgen` closes it with {tactic}`simp`.
 
 ```lean -show
 end Manual.Examples.Max
@@ -76,9 +76,9 @@ end Manual.Examples.Max
 namespace Manual.Examples.IsZero
 ```
 
-This example takes a `UInt32` and returns a `Bool`, so only part of each register matters.
-Lean passes the `UInt32` in the low 32 bits of `rdi`, with the upper half left as garbage, and
-expects the `Bool` as a byte, 0 or 1, in the low 8 bits of `rax`.
+This example takes a {name}`UInt32` and returns a {name}`Bool`, so only part of each register
+matters. Lean passes the {name}`UInt32` in the low 32 bits of `rdi`, with the upper half left as
+garbage, and expects the {name}`Bool` as a byte, 0 or 1, in the low 8 bits of `rax`.
 
 ```lean -keep
 asm_extern def isZero (x : UInt32) : Bool := x == 0
@@ -92,13 +92,13 @@ is_zero:
 
 `testl %edi, %edi` sets the zero flag from the low 32 bits only, and `sete %al` writes that flag
 to the low byte of `rax`, leaving the rest of `rax` alone.
-This meets the spec, because the spec statement `Implements` does not constrain the upper bits of
+This meets the spec, because the spec statement {name}`Implements` does not constrain the upper bits of
 a narrow result ({ref "specs"}[Writing specs and proofs] lists the signatures and how each type is
 passed).
-The argument hypothesis says only that the low 32 bits of `rdi` are `x`, and `asm_vcgen` rewrites
+The argument hypothesis says only that the low 32 bits of `rdi` are `x`, and {tactic}`asm_vcgen` rewrites
 those bits to `x.toBitVec`. Reading the low byte back after `sete` gives the byte `sete` wrote. The
-functional goal is `(x.toBitVec == 0#32) = isZero.prototype x`, which `asm_vcgen` closes with
-`simp`.
+functional goal is `(x.toBitVec == 0#32) = isZero.prototype x`, which {tactic}`asm_vcgen` closes
+with {tactic}`simp`.
 
 ```lean -show
 end Manual.Examples.IsZero
@@ -178,8 +178,8 @@ def sipHash (c d : Nat) (k0 k1 m : UInt64) : UInt64 :=
 def siphash13_prototype (k0 k1 m : UInt64) : UInt64 := sipHash 1 3 k0 k1 m
 ```
 
-In the repository, `#guard`s check `sipHash 2 4` against the published SipHash-2-4 test vector and
-`siphash13_prototype` against the values of Rust's `std::hash::DefaultHasher`.
+In the repository, `#guard`s check {lean}`sipHash 2 4` against the published SipHash-2-4 test
+vector and {name}`siphash13_prototype` against the values of Rust's `std::hash::DefaultHasher`.
 
 ## The assembly
 
@@ -234,8 +234,8 @@ from before the xor, and drops an update in the last round whose two copies canc
 The proof does not depend on these details.
 It uses two small lemmas, both in
 [`SipHash.lean`](https://github.com/kim-em/asm_extern/blob/main/examples/SipHash/SipHash.lean):
-`toBitVec_rotl` says that `rotl` is `BitVec.rotateLeft`, which is how Kraken specifies `rolq`, and
-`shrd_rotl16` says that clang's `shrdq` computes the rotate it replaces.
+`toBitVec_rotl` says that {name}`rotl` is {name}`BitVec.rotateLeft`, which is how Kraken
+specifies `rolq`, and `shrd_rotl16` says that clang's `shrdq` computes the rotate it replaces.
 
 ```lean -show
 theorem toBitVec_rotl (x n : UInt64) (h0 : 0 < n) (h : n < 64) :
@@ -281,17 +281,17 @@ theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
 
 The proof has these steps:
 
- 1. `asm_vcgen` runs all 86 instructions in Kraken's x86-64 semantics and proves the calling
+ 1. {tactic}`asm_vcgen` runs all 86 instructions in Kraken's x86-64 semantics and proves the calling
     convention: nothing touched the stack or a callee-saved register, and `ret` returned to `ra`.
     It leaves one goal, the final `rax` against `(siphash13_prototype k0 k1 m).toBitVec`. The
     values the instructions compute are named after the register that holds them, `rax₁`, `r8₂`,
     and so on, each with its definition as a hypothesis, such as
     `hrax₁ : rax₁ = 7237128888997146477#64 ^^^ k1.toBitVec`. A value used once is substituted
     into its use.
- 2. `rw` turns the `shrdq` into the rotation it computes, in the definition of `rdx₃`.
- 3. `simp` unfolds the prototype into `BitVec` additions, xors and rotates, using the lemma for
-    `rotl`.
- 4. The two sides now agree up to the order of operations and one update that cancels. `grind`,
+ 2. {tactic}`rw` turns the `shrdq` into the rotation it computes, in the definition of `rdx₃`.
+ 3. {tactic}`simp` unfolds the prototype into {name}`BitVec` additions, xors and rotates, using the lemma for
+    {name}`rotl`.
+ 4. The two sides now agree up to the order of operations and one update that cancels. {tactic}`grind`,
     with its commutative-ring and associative-commutative reasoning (and its linear arithmetic
     switched off, since nothing here needs it), proves them equal, working through the
     definitions of the named values.
@@ -304,8 +304,8 @@ As in the other examples, the binding is one line:
 @[asm_extern siphash13_spec] def siphash13 := siphash13_prototype
 ```
 
-The kernel and every proof see `siphash13 = siphash13_prototype`; compiled code calls clang's 86
-instructions.
+The kernel and every proof see `siphash13 = siphash13_prototype`; compiled code calls
+clang's 86 instructions.
 
 ```lean -show
 end Manual.Examples.SipHash
@@ -313,8 +313,8 @@ end Manual.Examples.SipHash
 
 ## The numbers
 
-The proof of `siphash13_spec` elaborates in about 6 s at the default heartbeats, as fast as the
-same proof written out without `asm_vcgen`.
+The proof of {name Manual.Examples.SipHash.siphash13_spec}`siphash13_spec` elaborates in about 6 s at the default heartbeats, as fast as
+the same proof written out without {tactic}`asm_vcgen`.
 
 The demo executable,
 [`SipHashDemo.lean`](https://github.com/kim-em/asm_extern/blob/main/examples/SipHash/SipHashDemo.lean),
@@ -322,7 +322,8 @@ checks the test vectors against both implementations and compares them on a mill
 inputs.
 Then it times ten million calls of each in the same loop, which derives each call's key and
 message from a xorshift generator and xors the results together, so that no call can be skipped.
-One side calls the verified assembly, `siphash13`; the other calls `siphash13_prototype`, which
+One side calls the verified assembly, `siphash13`; the
+other calls {name Manual.Examples.SipHash.siphash13_prototype}`siphash13_prototype`, which
 is the code Lean's compiler generates from the definition.
 On the development machine, an AMD Zen 4 server, the assembly takes 11.5 ns per call and the
 compiled Lean 32.6 ns; on GitHub's `ubuntu-24.04` CI runner, 8.1 ns against 22.3 ns.
@@ -354,7 +355,7 @@ namespace Manual.Examples.FNV1a
 open Kraken (WellFormedLayout)
 ```
 
-This example reads a Lean object. `ByteArray.fnv1a` takes a borrowed `@& ByteArray`, which Lean
+This example reads a Lean object. `fnv1a` takes a borrowed `@& ByteArray`, which Lean
 passes as a `lean_object*`, and the routine reads the array's size and bytes from the object
 directly, one byte per iteration of a loop.
 The example's files are in
@@ -388,7 +389,7 @@ def fnv1a_prototype (b : @& ByteArray) : UInt64 := b.data.foldl fnvStep offsetBa
 
 ## The assembly
 
-A `ByteArray` object has its size, `m_size`, eight bytes at offset 8, and its bytes from offset
+A {name}`ByteArray` object has its size, `m_size`, eight bytes at offset 8, and its bytes from offset
 24. The routine loads the size into `rcx`, keeps the index in `rdx` and the hash in `rax`, and
 loads each byte with an indexed `movb`:
 
@@ -415,13 +416,15 @@ done:
 
 ## The proof
 
-In the spec, the object is a read-only fact about memory, `leanByteArray p bs`: the size field
+In the spec, the object is a read-only fact about memory, {name}`leanByteArray` of the pointer `p`
+and the bytes `bs`: the size field
 at `p + 8` holds `bs.length`, and the bytes `bs` are at `p + 24`. Nothing is said about the
 object's header, so a proof cannot read it (its reference count may change while the routine
 runs), and nothing about the bytes after the last one. Each load from the object leaves a goal
 that the loaded byte lies inside `bs`.
 
-`asm_vcgen` does not handle loops, so the proof is written out with Kraken's `tailrec_loop` and
+{tactic}`asm_vcgen` does not handle loops, so the proof is written out with Kraken's
+{name}`tailrec_loop` and
 an invariant: at `loop:`, `rdx` is an index `i ≤ bs.length` and `rax` is the hash of the first `i`
 bytes.
 
@@ -439,7 +442,7 @@ The loop body, from `loop:` to `loop:` or to `done:`, is a lemma, `loop_body`, p
 its instructions with `kstep`, Kraken's symbolic execution ({ref "specs"}[Writing specs and
 proofs] walks through it on a small example); the bounds goal of the byte load follows from the
 loop condition `rdx < rcx`. The routine's proof reads the object from the call precondition, runs
-the prologue, applies `tailrec_loop` with the invariant and the measure `bs.length - i`, and
+the prologue, applies {name}`tailrec_loop` with the invariant and the measure `bs.length - i`, and
 returns:
 
 ```lean -show
