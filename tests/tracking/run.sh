@@ -7,7 +7,7 @@
 # in github.json: which rows are tracked and skipped (the "not yet depended on" and "fork only"
 # rows are never queried: github.json has no response for them), and which issue is opened,
 # updated or reopened.
-# Then the two disagreements between the table and the breadcrumbs must be rejected.
+# Then the disagreements between the table and the breadcrumbs must be rejected.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
