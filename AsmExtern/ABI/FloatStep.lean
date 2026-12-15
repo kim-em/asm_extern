@@ -73,12 +73,54 @@ theorem setWidth_replaceLow_le {w n k : Nat} (old : BitVec w) (new : BitVec n) (
   rw [BitVec.getLsbD_append]
   simp [show i < n by omega]
 
+/-- `ByteArray.toList` (well-founded recursion) as the list of the underlying array, which the
+kernel evaluates. -/
+theorem byteArray_toList_loop (b : ByteArray) (i : Nat) (r : List UInt8) :
+    ByteArray.toList.loop b i r = r.reverse ++ b.data.toList.drop i := by
+  induction h : b.size - i generalizing i r with
+  | zero =>
+    rw [ByteArray.toList.loop]
+    have : ¬ i < b.size := by omega
+    rw [ite_eq_right_iff.mpr (fun h => absurd h this), List.drop_eq_nil_of_le (by simp only [Array.length_toList]; exact Nat.le_of_not_lt this), List.append_nil]
+  | succ n ih =>
+    rw [ByteArray.toList.loop]
+    have hi : i < b.size := by omega
+    simp only [hi, ite_true]
+    rw [ih (i + 1) _ (by omega), List.reverse_cons, List.append_assoc, List.singleton_append]
+    congr 1
+    have hi' : i < b.data.toList.length := by simp only [Array.length_toList]; exact hi
+    rw [← List.getElem_cons_drop hi']
+    congr 1
+    obtain ⟨d⟩ := b
+    simp only [ByteArray.size] at hi
+    simp [ByteArray.get!, getElem!_pos, hi]
+
+theorem byteArray_toList_eq (b : ByteArray) : b.toList = b.data.toList := by
+  rw [ByteArray.toList, byteArray_toList_loop]; simp
+
+/-- The data bytes, in a form that `decide` and `rfl` evaluate (this is `dataBytes`'s definition). -/
+theorem dataBytes_eq_data (p : Program) :
+    dataBytes p = p.flatMap fun
+      | .byteArray a => a.data.toList
+      | _ => [] := rfl
+
+/-- `dataBytes` with `ByteArray.toList`, the form of its definition before it was restated
+with `a.data.toList`: the same bytes. -/
+theorem dataBytes_eq_toList (p : Program) :
+    dataBytes p = p.flatMap fun
+      | .byteArray a => a.toList
+      | _ => [] := by
+  unfold dataBytes
+  congr 1
+  funext d
+  cases d <;> simp [byteArray_toList_eq]
+
 theorem dataBytes_append (p q : Program) : dataBytes (p ++ q) = dataBytes p ++ dataBytes q := by
   simp [dataBytes]
 
 theorem dataBytes_cons_byteArray (a : ByteArray) (p : Program) :
     dataBytes (.byteArray a :: p) = a.toList ++ dataBytes p := by
-  simp [dataBytes]
+  simp [dataBytes, byteArray_toList_eq]
 
 theorem dataBytes_cons_label (l : Kraken.Label) (p : Program) :
     dataBytes (.label l :: p) = dataBytes p := by
@@ -230,41 +272,6 @@ theorem consts_frame {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.L
   rw [Std.ExtHashMap.sep_comm_l (Reserve _ _) (Eq _), Std.ExtHashMap.sep_comm_l (RetCell _ _) (Eq _)]
     at hm
   exact hm
-
-/-- `ByteArray.toList` (well-founded recursion) as the list of the underlying array, which the
-kernel evaluates. -/
-theorem byteArray_toList_loop (b : ByteArray) (i : Nat) (r : List UInt8) :
-    ByteArray.toList.loop b i r = r.reverse ++ b.data.toList.drop i := by
-  induction h : b.size - i generalizing i r with
-  | zero =>
-    rw [ByteArray.toList.loop]
-    have : ¬ i < b.size := by omega
-    rw [ite_eq_right_iff.mpr (fun h => absurd h this), List.drop_eq_nil_of_le (by simp only [Array.length_toList]; exact Nat.le_of_not_lt this), List.append_nil]
-  | succ n ih =>
-    rw [ByteArray.toList.loop]
-    have hi : i < b.size := by omega
-    simp only [hi, ite_true]
-    rw [ih (i + 1) _ (by omega), List.reverse_cons, List.append_assoc, List.singleton_append]
-    congr 1
-    have hi' : i < b.data.toList.length := by simp only [Array.length_toList]; exact hi
-    rw [← List.getElem_cons_drop hi']
-    congr 1
-    obtain ⟨d⟩ := b
-    simp only [ByteArray.size] at hi
-    simp [ByteArray.get!, getElem!_pos, hi]
-
-theorem byteArray_toList_eq (b : ByteArray) : b.toList = b.data.toList := by
-  rw [ByteArray.toList, byteArray_toList_loop]; simp
-
-/-- The data bytes, in a form that `decide` and `rfl` evaluate. -/
-theorem dataBytes_eq_data (p : Program) :
-    dataBytes p = p.flatMap fun
-      | .byteArray a => a.data.toList
-      | _ => [] := by
-  unfold dataBytes
-  congr 1
-  funext d
-  cases d <;> simp [byteArray_toList_eq]
 
 /-- A masked value is at most the mask: the fact `omega` needs for a masked table index. -/
 theorem toNat_and_le_right {n : Nat} (x y : BitVec n) : (x &&& y).toNat ≤ y.toNat := by

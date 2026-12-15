@@ -14,7 +14,7 @@ mode, which also fails if the table and the breadcrumbs disagree.
 
 | Dependency | Pinned to | Waiting on | Switch to | Status |
 |---|---|---|---|---|
-| Kraken | `kim-em/kraken` `combined/asm-external` @ `26491e4ee5a4be63c3df3115e7b9ef4ccc2beb6c` | [AeneasVerif/kraken#359](https://github.com/AeneasVerif/kraken/pull/359) (toolchain bump to `v4.37.0-rc2`), [#360](https://github.com/AeneasVerif/kraken/pull/360) (`kstep` on immediate shift counts), [#361](https://github.com/AeneasVerif/kraken/pull/361) (tabs in assembly sources), and [#363](https://github.com/AeneasVerif/kraken/pull/363) (scalar SSE/SSE2 moves, arithmetic, comparisons and conversions; `kim-em/kraken` `x64-sse-scalar-upstream` @ `28e24c3d7`) | AeneasVerif `main` at a commit containing all four | in use (`lakefile.lean`) |
+| Kraken | `kim-em/kraken` `combined/asm-external-open-premises` @ `7e0af1a55e189180bce475334940334c15048dad` | [AeneasVerif/kraken#359](https://github.com/AeneasVerif/kraken/pull/359) (toolchain bump to `v4.37.0-rc2`), [#360](https://github.com/AeneasVerif/kraken/pull/360) (`kstep` on immediate shift counts), [#361](https://github.com/AeneasVerif/kraken/pull/361) (tabs in assembly sources), and [#363](https://github.com/AeneasVerif/kraken/pull/363) (scalar SSE/SSE2 moves, arithmetic, comparisons and conversions; `kim-em/kraken` `x64-sse-scalar-upstream` @ `28e24c3d7`) | AeneasVerif `main` at a commit containing all four | in use (`lakefile.lean`) |
 | hardwarefloat (formerly X86Float) | `kim-em/lean-hardware-float` @ `6e4f0bc525ceb0993ae1547918fce7fba4172388` (on `main`; module system, `v4.37.0-rc2`), required by Kraken under its old package name `x86float` | Kraken's SSE scalar branch upstream; then a bump past the rename to `hardwarefloat` (`7af43c2`), in Kraken and here together | a tag of `kim-em/lean-hardware-float` | required through Kraken, not directly (requiring it under both names would install two copies); no PR to track: it moves with the Kraken pin |
 | Kraken's `kstep` simp set (`AsmExtern/ABI/FloatStep.lean`) | local `attribute [kstep]` on the SSE semantics (`AvxOperation.interp`, `AvxRegOrMem.interpScalar`, `MachineData.sseScalar`, `MachineData.setAvxLegacyReg`, `RegZmms.get`, `RegZmms.setLegacy`) | the same attributes in Kraken, with the SSE scalar branch | Kraken's own | local, until Kraken has them (a `TRACKING` note in that file; no PR to track yet) |
 | Mathlib (`mathlib/`, `Challenge/` and `floatreal/` only) | `leanprover-community/mathlib4` tag `v4.37.0-rc2` @ `0c200c9b54fe785fbaeea52be8f47c60245788bc` | — | the next toolchain tag | required at a release tag by `mathlib/lakefile.lean` (milestone 6), with its own `mathlib/lake-manifest.json`, and through it by `Challenge/lakefile.lean` and `floatreal/lakefile.lean`, which share the checkouts in `mathlib/.lake/packages` (`packagesDir`); moves with `lean-toolchain`, no PR to track. The root package does not require it |
@@ -24,7 +24,11 @@ mode, which also fails if the table and the breadcrumbs disagree.
 | Kraken parser: `stripDirectivesStrict` | `kim-em/kraken` `parser-strict-directives` @ `5fbc04adc56a0d754cbd4d04fcfb25ae780780cd` | [AeneasVerif/kraken#362](https://github.com/AeneasVerif/kraken/pull/362) (draft) | AeneasVerif `main` | not yet depended on |
 
 The combined branch is `x64-sse-scalar-upstream` (#363, which is based on #359) with #360 and #361 merged in,
-plus one commit that points the `x86float` requirement at the repository's new URL. Note: #359
+plus one commit that points the `x86float` requirement at the repository's new URL. The pinned branch
+`combined/asm-external-open-premises` is `combined/asm-external` (`26491e4ee`) plus two commits of
+ours with no upstream PR: when a spec lemma (`load_sep`, `store_sep`) leaves its premises to the
+user, `kstep` normalizes the main goal before returning it, so that no `require_access` is left at
+its head (`docs/floats.md` §6.2), with a regression example in `Kraken/X64/Examples/Memory.lean`. Note: #359
 predates some SIMD instruction support that is present in AeneasVerif `main` (for example, `vpxor`
 does not parse). This has no effect on the scalar examples.
 

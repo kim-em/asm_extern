@@ -679,7 +679,7 @@ What this needs:
 ## Toolchain and dependencies
 
 - Lean `v4.37.0-rc2`, which brings `Float32.Model`.
-- Kraken, pinned to `kim-em/kraken` `combined/asm-external` (`26491e4ee`): AeneasVerif/kraken#359
+- Kraken, pinned to `kim-em/kraken` `combined/asm-external-open-premises` (`7e0af1a55`, `combined/asm-external` with `kstep` normalizing after open spec premises): AeneasVerif/kraken#359
   (the toolchain bump), #360 (`kstep` on immediate shift counts), #361 (tabs in assembly sources)
   and #363 (SSE scalar, `x64-sse-scalar-upstream` @ `28e24c3d7`), until they merge, then `main`.
 - hardwarefloat (`kim-em/lean-hardware-float`, formerly `kim-em/lean-x86-float` and package
@@ -710,7 +710,7 @@ Current entries:
 
 | Dependency | Pinned to | Waiting on | Switch to |
 |---|---|---|---|
-| Kraken | `kim-em/kraken` `combined/asm-external` @ `26491e4ee` | AeneasVerif/kraken#359, #360, #361, #363 | AeneasVerif `main` |
+| Kraken | `kim-em/kraken` `combined/asm-external-open-premises` @ `7e0af1a55` | AeneasVerif/kraken#359, #360, #361, #363 | AeneasVerif `main` |
 | hardwarefloat | `kim-em/lean-hardware-float` @ `6e4f0bc`, through Kraken (as `x86float`) | Kraken's SSE branch upstream, then the rename | a tag |
 | Mathlib (`mathlib/`, `examples/`) | `v4.37.0-rc2` tag | — | next toolchain tag |
 

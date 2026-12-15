@@ -7,7 +7,7 @@ Status: design gate for milestone 5 (PLAN.md, *Process → Design gates*). It ex
 routines, their statement, certificate and checks are untouched. Scope: **`Float32`**.
 `Float` (binary64) was designed for here (§3.3) and added in milestone 5c. Snippets marked **[elaborated]**
 were type-checked against Lean `v4.37.0-rc2` and the pinned Kraken (`kim-em/kraken`
-`combined/asm-external` @ `26491e4ee`: AeneasVerif/kraken#359, #360, #361 and the SSE scalar
+`combined/asm-external-open-premises` @ `7e0af1a55`: AeneasVerif/kraken#359, #360, #361 and the SSE scalar
 branch, with hardwarefloat at `6e4f0bc`). Unmarked snippets are specifications that PR 5b implements.
 Indexed loads from read-only data (§6.2) extend the profile after 5b; the pinned Kraken already
 parses and models them, so they need no Kraken change.
@@ -113,7 +113,10 @@ def ImplementsFloat [SysVFnF α] (prog : Program) (entry : Kraken.Label) (f : α
 ```
 
 `dataBytes p` is the concatenation of the program's `byteArray` contents and `dataIdx p` the index
-of its first data directive. Kraken's `SysV.Call`/`Ret` are reused with frame `Consts prog ⋆ R`:
+of its first data directive. Each `byteArray a` contributes `a.data.toList`, which is
+`a.toList` (`FloatStep.dataBytes_eq_toList`); the definition reads the underlying array because
+`ByteArray.toList` is defined by well-founded recursion, which `decide` and `whnf` do not unfold. (Until the constant-load fix it was written with
+`a.toList`; the change is definitional only, and the value is the same.) Kraken's `SysV.Call`/`Ret` are reused with frame `Consts prog ⋆ R`:
 the constants are owned by the call like the caller's frame, and must be unchanged on return
 (they are; §6 admits no store). Everything else is S§2: every layout, every `R`, every `ra`,
 `Eventually` (total correctness, demonic `undefined`), the first-return boundary (S§2.2, here
@@ -369,6 +372,27 @@ The step lemma a proof uses is `FloatStep.load_consts`: if memory holds the cons
 `(bs.drop (addr - base).toNat).take w.bytes`. `asm_vcgen` applies it at each load and leaves the
 inequality, with the address normalized to the registers it is computed from, as a goal tagged
 `bound` when `omega` does not close it.
+
+**Stepping a constant load by hand.** An SSE arithmetic row with a constant operand (`mulsd
+L(%rip), %xmm0`) is a load inside the row's semantics, at which `kstep` applies Kraken's
+`load_sep` and leaves its premises `h_mem` (the bytes at `L`, framed) and `h_len` (their number).
+The constants are framed with `consts_frame` (or `tail_slice`) and the bytes at `L` taken with
+`consts_slice`, `slice_length` giving `h_len`; the address `kstep` leaves is `L` after
+`simp only [BitVec.setWidth_eq, ofInt_int64]`, `asm_vcgen_norm` and `rw [rip_base]`. The proof
+then continues with `kstep`, or with any tactic: `tests/AsmExternTests/ConstLoads.lean` is the
+worked example. Two things keep this at default `maxHeartbeats` and `maxRecDepth`:
+
+- `kstep` normalizes the main goal before it returns with open premises (the pinned Kraken
+  branch). Before, the goal was left as `Effects.All post (require_access … addr …)`, and any term
+  elaborated against it (`exact`, `refine e`, `sorry`) put it in weak head normal form at default
+  transparency for implicit lambdas: `whnf` unfolds `Effects.All` and `require_access` and
+  tries to decide `addr.toNat + n ≤ 2^64`, which evaluates `addrOf` over
+  `Layout.apply prog L.toLayout` (every directive's size, again for each occurrence of an
+  address, with `Nat` arithmetic unfolded in unary because the layout is a variable) before it
+  gets stuck on the layout. That ran out of heartbeats or recursion depth.
+- `dataBytes` reads `a.data.toList` (§2.2), so `decide` evaluates `admits`, `dataSize` and
+  `(dataBytes p).length`, and `dataBytes p` is the literal byte list by `rfl`
+  (`dataBytes_eq_data`).
 
 ### 6.4 The emitter, the object check and the image check (extend S§9)
 

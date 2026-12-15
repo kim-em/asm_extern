@@ -2532,6 +2532,12 @@ The rows of PLAN.md's table that milestone 1 makes true, and the rows it adds or
 | A borrowed object is live, 8-byte aligned, and its footprint does not change during the call (milestone 8) | **new.** The precondition describes the footprint (`m_size` and the data, for an array also the values in its elements' boxes, not the headers) as part of the caller's memory at entry, and the postcondition requires it unchanged (`docs/objects.md` §9). The header's `m_rc` may change, and is never read: `CertifiedFloat.firstReturn_frame` proves that a run in any larger memory reads only what the run in the footprint reads (`docs/objects.md` §4) |
 | The supported CPU profile | x86-64-v1, the matrix of §6.2 |
 
+The float profile's statement reads the bytes of a `byteArray` directive as `a.data.toList` in
+`dataBytes` (`docs/floats.md` §2.2), where it used to read `a.toList`. This is a change in the
+definition's text only: the two are equal (`FloatStep.dataBytes_eq_toList`), so the statement means
+the same; it is made because `ByteArray.toList` is well-founded recursion, which the elaborator does
+not unfold (so `decide` could not evaluate the profile check).
+
 ---
 
 ## 15. Open items, each an obligation of a named PR

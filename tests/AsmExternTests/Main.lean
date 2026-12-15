@@ -21,6 +21,7 @@ import AsmExternTests.TypeArgs
 import AsmExternTests.Float
 import AsmExternTests.FloatSubset
 import AsmExternTests.FloatTable
+import AsmExternTests.ConstLoads
 import AsmExternTests.VCGen
 import AsmExternTests.Float64
 import AsmExternTests.Signatures
