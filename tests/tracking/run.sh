@@ -4,9 +4,10 @@
 # Authors: Kim Morrison
 #
 # Offline tests of scripts/tracking.py, against the fixture tree tree/ and the GitHub responses
-# in github.json: which rows are tracked and skipped (the "not yet depended on" row is never
-# queried: github.json has no response for it), and which issue is opened, updated or reopened.
-# Then the two disagreements between the table and the breadcrumbs must be rejected.
+# in github.json: which rows are tracked and skipped (the "not yet depended on" and "fork only"
+# rows are never queried: github.json has no response for them), and which issue is opened,
+# updated or reopened.
+# Then the disagreements between the table and the breadcrumbs must be rejected.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -45,5 +46,10 @@ expect_error no-breadcrumb "the row \`Gamma\` waits on example/gamma#3 but no \`
 cp -r "$here/tree" "$work/no-row"
 echo "-- TRACKING: example/epsilon#5; switch to main once merged" >> "$work/no-row/lakefile.lean"
 expect_error no-row "the breadcrumb \`TRACKING: example/epsilon#5\` (lakefile.lean:12) has no row in use"
+
+# A fork-only row that names a PR.
+cp -r "$here/tree" "$work/fork-only-pr"
+sed -i 's/| no upstream PR yet | example `main` | fork only |/| example\/eta#7 | example `main` | fork only |/' "$work/fork-only-pr/DEPENDENCIES.md"
+expect_error fork-only-pr "the row \`Eta\` is fork only but names the PR example/eta#7"
 
 echo "tracking: all cases passed"
