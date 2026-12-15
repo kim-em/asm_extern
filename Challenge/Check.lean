@@ -11,9 +11,10 @@ import Lean.Compiler.NameMangling
 import Kraken.X64.PrintATT
 import AsmExtern.Manifest
 import AsmExtern.Freeze
-import Challenge.Contract
-import Challenge.ContractReal
-import ChallengeFixture
+public import AsmExtern
+public import MathlibFloat
+public import Mathlib.Analysis.SpecialFunctions.Pow.Real
+public import Mathlib.Analysis.Real.Sqrt
 
 /-!
 # `lake exe check`: the checker of example 3
@@ -29,7 +30,7 @@ with the dependency checkouts of the package (those of `mathlib/.lake/packages` 
 changed), and only the two solution files copied in, `Challenge/RSqrt/Fast.lean` and
 `Challenge/Cbrt/Exact.lean` from `DIR` (default: this repository). With `--fixture` they are the
 completed fixture of `tests/challenge/` instead, checked against its relaxed statements. Nothing
-else of the working tree is used, so the library, the contracts and this checker are those of
+else of the working tree is used, so the library, the frozen statements and this checker are those of
 `REV`.
 
 With `--tier rsqrt` (or `--tier cbrt`) only that tier is checked: only its solution file is copied
@@ -38,26 +39,78 @@ in, and everything below concerns that routine alone, with the executable `chall
 not built, so its `sorry`s do not matter. Without `--tier`, both tiers are checked.
 
 In that environment it builds `challenge_main` and runs `check --inspect` (this file, built
-there), which imports the solution modules and confirms that:
-- each theorem states exactly its statement, over the frozen contracts of the form in use
-  (`form`): `ChallengeReal.Accurate` and `ChallengeReal.ieeeCbrt` of `Challenge.ContractReal`
-  over the reals, or `Challenge.Accurate` and `Challenge.ieeeCbrt` of `Challenge.Contract` in exact
-  rational arithmetic; and `Challenge.Frugal` in both. The setup files state these contracts
-  themselves (`Accurate`, `Frugal`, `cubeRoot`, `ieeeCbrt`; `inlineContracts`), and each that a
-  statement uses must be a definition equal to its frozen copy (`checkContracts`); a solution may
-  also use the frozen definitions directly;
+there), which imports the solution modules and this file, and confirms that:
+- each theorem states exactly its frozen statement (`Statement`, below), which the setup file
+  writes out in full: the expression of its type is the frozen one, instantiated with the
+  routine's declaration or program, or else the kernel finds the two definitionally equal. With
+  `--fixture`, the accuracy and correctness statements are the relaxed ones of the fixture;
 - the theorems are about the very declaration, literal program, entry and symbol that
   `@[asm_extern]` registered: the manifest and certificate of `rsqrt` and `cbrt` name them, and
   the kernel finds `rsqrt_prog` and `cbrt_prog` equal to the certified literals;
 - every theorem, spec and certificate depends only on `propext`, `Classical.choice` and
-  `Quot.sound` (as `#print axioms` shows them);
-- `cbrt` has no call, and at most 1 KiB of data.
+  `Quot.sound` (as `#print axioms` shows them).
 
 It then runs the linked-image check on `challenge_main`, which calls both routines, checks that
-both are in the image with at most 4 KiB of code for `cbrt`, and runs the checked image. It prints
-a short report: per routine, the instruction count, the data and code bytes, and, as information,
-every instruction outside the `Frugal` rule.
+both are in the image and that `cbrt` has at most 4 KiB of code (`maxCodeBytes`), and runs the
+checked image. It prints a short report: per routine, the instruction count, the data and code
+bytes, and, as information, every division, square root, call and memory access other than a
+`ret`.
+
+The sizes are counted as follows. The data bytes of a routine are the bytes of its program's data
+directives (`AsmExtern.dataBytes`), which `cbrt_small` bounds by 1 KiB. Its code bytes are the size
+of its symbol in the linked image, less its data bytes: the encoded instructions, immediates
+included, and the padding between them. That count depends on the encoding the assembler chooses,
+so it is checked on the image rather than stated in Lean. `@[asm_extern]` itself rejects a jump out
+of the program: an indirect jump, or one to a label the program does not define.
 -/
+
+/-! ## The frozen statements
+
+Each is the statement of a theorem of a setup file, as a function of the routine's declaration or
+program, over which the setup file states it. -/
+
+@[expose] public section
+
+namespace Challenge.Check.Statement
+
+/-- `rsqrt_accurate`. -/
+def rsqrtAccurate (rsqrt : Float32 → Float32) : Prop :=
+  ∀ x : Float32, x.IsPositiveNormal →
+    (rsqrt x).IsFinite ∧ 0 < (rsqrt x).toReal ∧
+      |(rsqrt x).toReal * Real.sqrt x.toReal - 1| ≤ 0.00176
+
+/-- `rsqrt_frugal`. -/
+def rsqrtFrugal (rsqrt_prog : Program) : Prop :=
+  rsqrt_prog.instructions.length ≤ 16 ∧
+    ∀ i ∈ rsqrt_prog.instructions,
+      i.isRet ∨ ¬ (i.isDivision ∨ i.isSquareRoot ∨ i.isCall ∨ i.accessesMemory)
+
+/-- `cbrt_correct`. -/
+def cbrtCorrect (cbrt : Float32 → Float32) : Prop :=
+  ∀ x : Float32, cbrt x =
+    if x.IsFinite ∧ x.toReal ≠ 0 then
+      Real.toNearestFloat32
+        (if 0 ≤ x.toReal then x.toReal ^ (3⁻¹ : ℝ) else -((-x.toReal) ^ (3⁻¹ : ℝ)))
+    else x
+
+/-- `cbrt_small`. -/
+def cbrtSmall (cbrt_prog : Program) : Prop :=
+  (∀ i ∈ cbrt_prog.instructions, ¬ i.isCall) ∧ (AsmExtern.dataBytes cbrt_prog).length ≤ 1024
+
+/-- `rsqrt_accurate` in the fixture: the bound `1` instead of `0.00176`, required only on inputs
+in `[1, 4]`. The output must still be positive and finite on every positive normal input. -/
+def rsqrtAccurateRelaxed (rsqrt : Float32 → Float32) : Prop :=
+  ∀ x : Float32, x.IsPositiveNormal →
+    (rsqrt x).IsFinite ∧ 0 < (rsqrt x).toReal ∧
+      (1 ≤ x.toReal → x.toReal ≤ 4 → |(rsqrt x).toReal * Real.sqrt x.toReal - 1| ≤ 1)
+
+/-- `cbrt_correct` in the fixture: only on `±0`, `±∞` and NaN, which `cbrt` returns unchanged. -/
+def cbrtCorrectRelaxed (cbrt : Float32 → Float32) : Prop :=
+  ∀ x : Float32, (¬ x.IsFinite ∨ x.toReal = 0) → cbrt x = x
+
+end Challenge.Check.Statement
+
+end
 
 open Lean AsmExtern
 
@@ -108,66 +161,24 @@ def mainExe (tiers : List Tier) : String :=
   | [t] => s!"challenge_main_{t.name}"
   | _ => "challenge_main"
 
-/-- `c a`, for constants `c` and `a`. -/
-def app (c a : Name) : Expr := mkApp (mkConst c) (mkConst a)
-
-/-- `∀ x : Float32, f x = g x`. -/
-def forallEq (f g : Name) : Expr :=
-  .forallE `x (mkConst ``Float32)
-    (mkApp3 (mkConst ``Eq [1]) (mkConst ``Float32) (.app (mkConst f) (.bvar 0))
-      (.app (mkConst g) (.bvar 0))) .default
-
-/-- The two forms of the contracts: over the reals, and in exact rational arithmetic. -/
-inductive Form where
-  | real
-  | rational
-  deriving DecidableEq
-
-/-- The form the setup files state, and so the one checked. The other form's setup files are kept
-in `docs/example3-real/` or `docs/example3-rational/`, for comparison. -/
-def form : Form := .real
-
-/-- The directory of the fixture's solution files for each form, in `tests/challenge/`. -/
-def Form.fixtureDir : Form → String
-  | .real => "real"
-  | .rational => "rational"
-
-/-- The theorems a solution of the tier must prove, with their statements. -/
-def statements (fixture : Bool) (tier : Tier) : List (Name × Expr) :=
-  match tier, fixture, form with
-  | .rsqrt, true, .real =>
-    [(`rsqrt_accurate, app ``ChallengeFixture.AccurateRelaxedReal `rsqrt),
-     (`rsqrt_frugal, app ``Challenge.Frugal `rsqrt_prog)]
-  | .rsqrt, true, .rational =>
-    [(`rsqrt_accurate, app ``ChallengeFixture.AccurateRelaxed `rsqrt),
-     (`rsqrt_frugal, app ``Challenge.Frugal `rsqrt_prog)]
-  | .rsqrt, false, .real =>
-    [(`rsqrt_accurate, app ``ChallengeReal.Accurate `rsqrt),
-     (`rsqrt_frugal, app ``Challenge.Frugal `rsqrt_prog)]
-  | .rsqrt, false, .rational =>
-    [(`rsqrt_accurate, app ``Challenge.Accurate `rsqrt),
-     (`rsqrt_frugal, app ``Challenge.Frugal `rsqrt_prog)]
-  | .cbrt, true, .real => [(`cbrt_correct, app ``ChallengeFixture.CbrtRelaxedReal `cbrt)]
-  | .cbrt, true, .rational => [(`cbrt_correct, app ``ChallengeFixture.CbrtRelaxed `cbrt)]
-  | .cbrt, false, .real => [(`cbrt_correct, forallEq `cbrt ``ChallengeReal.ieeeCbrt)]
-  | .cbrt, false, .rational => [(`cbrt_correct, forallEq `cbrt ``Challenge.ieeeCbrt)]
-
-/-- The contracts that a setup file states, by their names there, with the frozen definition each
-must equal: those of the form in use. -/
-def inlineContracts : List (Name × Name) :=
-  match form with
-  | .real => [(`Accurate, ``ChallengeReal.Accurate), (`Frugal, ``Challenge.Frugal),
-      (`cubeRoot, ``ChallengeReal.cubeRoot), (`ieeeCbrt, ``ChallengeReal.ieeeCbrt)]
-  | .rational => [(`ε, ``Challenge.ε), (`Accurate, ``Challenge.Accurate),
-      (`Frugal, ``Challenge.Frugal), (`ieeeCbrt, ``Challenge.ieeeCbrt)]
+/-- The theorems a solution of the tier must prove: each with its frozen statement, and the
+constant that the statement is about. -/
+def statements (fixture : Bool) : Tier → List (Name × Name × Name)
+  | .rsqrt =>
+    [(`rsqrt_accurate,
+        if fixture then ``Statement.rsqrtAccurateRelaxed else ``Statement.rsqrtAccurate, `rsqrt),
+     (`rsqrt_frugal, ``Statement.rsqrtFrugal, `rsqrt_prog)]
+  | .cbrt =>
+    [(`cbrt_correct, if fixture then ``Statement.cbrtCorrectRelaxed else ``Statement.cbrtCorrect,
+        `cbrt),
+     (`cbrt_small, ``Statement.cbrtSmall, `cbrt_prog)]
 
 /-- The solution file of the tier, and where the fixture keeps its version. -/
 def Tier.files : Tier → String × String
-  | .rsqrt => ("Challenge/RSqrt/Fast.lean", s!"tests/challenge/{form.fixtureDir}/RSqrt/Fast.lean")
-  | .cbrt => ("Challenge/Cbrt/Exact.lean", s!"tests/challenge/{form.fixtureDir}/Cbrt/Exact.lean")
+  | .rsqrt => ("Challenge/RSqrt/Fast.lean", "tests/challenge/RSqrt/Fast.lean")
+  | .cbrt => ("Challenge/Cbrt/Exact.lean", "tests/challenge/Cbrt/Exact.lean")
 
-/-- The resource rules of `cbrt`. -/
-def maxDataBytes : Nat := 1024
+/-- The code bytes `cbrt` may have, in the linked image. -/
 def maxCodeBytes : Nat := 4096
 
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
@@ -203,39 +214,18 @@ def checkAxioms (env : Environment) (n : Name) : CheckM Unit := do
     unless standardAxioms.contains a do
       throw s!"`{n}` depends on the axiom `{a}`; only {standardAxioms} are allowed"
 
-/-- `e` with each contract of `inlineContracts` named as its frozen definition. -/
-def frozenNames (e : Expr) : Expr :=
-  e.replace fun
-    | .const n us => (inlineContracts.lookup n).map (mkConst · us)
-    | _ => none
-
-/-- Check that the contracts of `inlineContracts` that `e` uses, as the setup file states them,
-are their frozen definitions: definitions whose type and value are those of the frozen ones
-(syntactically, once the contracts they use are named as theirs, which are checked in turn; or
-else definitionally, by the kernel). `done` holds those already checked. -/
-partial def checkContracts (env : Environment) (e : Expr) (done : NameSet := {}) :
-    CheckM NameSet := do
-  let mut done := done
-  for n in e.getUsedConstants do
-    let some frozen := inlineContracts.lookup n | continue
-    if done.contains n then continue
-    done := done.insert n
-    let (some (.defnInfo d), some (.defnInfo f)) := (env.find? n, env.find? frozen)
-      | throw s!"`{n}` must be a definition, equal to the frozen `{frozen}`"
-    let same := d.levelParams == f.levelParams && frozenNames d.type == f.type &&
-      frozenNames d.value == f.value
-    unless same || Kernel.isDefEq env {} (mkConst n) (mkConst frozen) matches .ok true do
-      throw s!"`{n}` is not the frozen `{frozen}`: the contracts must not be changed"
-    done ← checkContracts env d.type done
-    done ← checkContracts env d.value done
-  return done
+/-- The frozen statement `stmt`, instantiated with the constant `c`. -/
+def frozen (env : Environment) (stmt c : Name) : CheckM Expr := do
+  let some (.defnInfo d) := env.find? stmt | throw s!"unknown frozen statement `{stmt}`"
+  return d.value.beta #[mkConst c]
 
 /-- What the inspection reports about a routine. -/
 structure Info where
   symbol : String
   instructions : Nat
   dataBytes : Nat
-  outsideFrugal : List String
+  /-- The divisions, square roots, calls and memory accesses other than a `ret`. -/
+  restricted : List String
 
 /-- Check the registration of `r` and return its certified literal. -/
 def checkRoutine (env : Environment) (r : Routine) : CheckM (Program × String) := do
@@ -284,26 +274,26 @@ def checkRoutine (env : Environment) (r : Routine) : CheckM (Program × String) 
   return (program, symbol)
 
 def info (program : Program) (symbol : String) : Info :=
-  let instrs := instructions program
+  let instrs := program.instructions
   { symbol, instructions := instrs.length, dataBytes := (dataBytes program).length
-    outsideFrugal := (instrs.filter (frugalInstr · == false)).map Kraken.X64.ATT.instr }
+    restricted := (instrs.filter fun i => !i.isRet &&
+      (i.isDivision || i.isSquareRoot || i.isCall || i.accessesMemory)).map Kraken.X64.ATT.instr }
 
 def Info.toJson (i : Info) : Json :=
   .mkObj [("symbol", i.symbol), ("instructions", i.instructions), ("dataBytes", i.dataBytes),
-    ("outsideFrugal", Lean.toJson i.outsideFrugal)]
+    ("restricted", Lean.toJson i.restricted)]
 
 /-- `check --inspect`: run under `lake env` in the fresh environment; writes `report.json`. -/
 def inspect (fixture : Bool) (tiers : List Tier) (report : System.FilePath) : CheckM Unit := do
   initSearchPath (← findSysroot)
-  -- The frozen contracts too, which a setup file need not import.
-  let env ← importModules (#[`Challenge.Contract, `Challenge.ContractReal].map ({ module := · }) ++
+  -- This module too, for the frozen statements.
+  let env ← importModules (#[{ module := `Challenge.Check }] ++
     tiers.toArray.map ({ module := ·.module })) {} (loadExts := false)
   IO.println "check: statements"
-  for (thm, type) in tiers.flatMap (statements fixture) do
+  for (thm, stmt, c) in tiers.flatMap (statements fixture) do
     let some (.thmInfo ci) := env.find? thm | throw s!"`{thm}` is not a theorem"
-    -- A contract that the setup file states (`Accurate`, …) must be the frozen one.
-    discard <| checkContracts env ci.type
-    unless frozenNames ci.type == type do
+    let type ← frozen env stmt c
+    unless ci.type == type || Kernel.isDefEq env {} ci.type type matches .ok true do
       throw s!"`{thm}` states\n  {ci.type}\nbut must state\n  {type}"
     checkAxioms env thm
   IO.println "check: registrations"
@@ -311,12 +301,6 @@ def inspect (fixture : Bool) (tiers : List Tier) (report : System.FilePath) : Ch
   for r in tiers.map Tier.routine do
     let (program, symbol) ← checkRoutine env r
     infos := infos.push (info program symbol)
-    if r.decl == cbrt.decl then
-      if (instructions program).any (· matches .regular _ _ (.call _)) then
-        throw "`cbrt` has a call"
-      unless (dataBytes program).length ≤ maxDataBytes do
-        throw s!"`cbrt` has {(dataBytes program).length} bytes of data; at most {maxDataBytes} \
-          are allowed"
   IO.FS.writeFile report ((Json.arr (infos.map Info.toJson)).pretty ++ "\n")
 
 /-! ## The driver -/
@@ -419,10 +403,10 @@ def driver (fixture : Bool) (base : String) (solution? : Option System.FilePath)
     let code := size - data
     if sym == cbrt.decl.mangle "asm_extern_" && code > maxCodeBytes then
       throw s!"`cbrt` has {code} bytes of code; at most {maxCodeBytes} are allowed"
-    let outside := (i.getObjValAs? (List String) "outsideFrugal").toOption.getD []
+    let restricted := (i.getObjValAs? (List String) "restricted").toOption.getD []
     IO.println s!"  {sym}: {n} instructions, {data} data bytes, {code} code bytes"
-    IO.println s!"    outside the Frugal rule: \
-      {if outside.isEmpty then "none" else ", ".intercalate outside}"
+    IO.println s!"    divisions, square roots, calls and memory accesses (besides `ret`): \
+      {if restricted.isEmpty then "none" else ", ".intercalate restricted}"
   IO.println "check: passed"
 
 def usage : String :=

@@ -8,10 +8,10 @@ open Lake DSL System
 
 /-! # Example 3, the package (`README.md`)
 
-The contracts, the setup files, the completed fixture of `tests/challenge/`, `challenge_main` and
-the checker `lake exe check`. They need Mathlib, which `asm_extern` itself does not require, so
-they are this package, which requires `asm_extern` (`..`) and `asm_extern_mathlib`
-(`../mathlib`, and through it Mathlib). Run `lake` in this directory.
+The setup files, the completed fixture of `tests/challenge/`, the rational contracts,
+`challenge_main` and the checker `lake exe check`. They need Mathlib, which `asm_extern` itself
+does not require, so they are this package, which requires `asm_extern` (`..`) and
+`asm_extern_mathlib` (`../mathlib`, and through it Mathlib). Run `lake` in this directory.
 
 The modules are named after their files from the repository's root (`srcDir := ".."`), so
 `Challenge.RSqrt.Fast` is `Challenge/RSqrt/Fast.lean`. -/
@@ -26,9 +26,9 @@ require asm_extern_mathlib from ".." / "mathlib"
 
 module_data asm_extern.o : FilePath
 
-/-- The frozen definitions: the contracts over the reals (`Challenge.ContractReal`) and in exact
-rational arithmetic (`Challenge.Value`, `Challenge.Round`, `Challenge.Contract`), and the proofs
-that the two forms agree (`Challenge.Bridge`, `Challenge.ContractReal`). -/
+/-- The contracts in exact rational arithmetic (`Challenge.Value`, `Challenge.Round`,
+`Challenge.Contract`), which the evaluator's oracle computes with, and the proofs that they agree
+with the statements over the reals (`Challenge.Bridge`, `Challenge.ContractReal`). -/
 @[default_target] lean_lib Challenge where
   srcDir := ".."
   roots := #[`Challenge]
@@ -79,8 +79,3 @@ lean_exe challenge_main_cbrt where
 lean_exe check where
   srcDir := ".."
   root := `Challenge.Check
-
-/-- The relaxed contracts of the completed fixture in `tests/challenge/`. -/
-@[default_target] lean_lib ChallengeFixture where
-  srcDir := ".." / "tests" / "challenge"
-  roots := #[`ChallengeFixture]

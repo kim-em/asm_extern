@@ -377,11 +377,9 @@ jobs:
           lake env lean ../tests/challenge/WithMathlib.lean
 
       # The setup files fail with exactly the expected messages (the attribute rejects a spec that
-      # is not proved), and so do those of the other form of the contracts, kept in docs/.
+      # is not proved).
       - name: "Example 3: setup files"
-        run: |
-          tests/challenge/setup.sh
-          tests/challenge/other-form.sh
+        run: tests/challenge/setup.sh
 
       # The manual shows the setup files with the highlighting SubVerso records here, where Mathlib
       # is available (manual/highlighted/generate.sh); the committed records must be current.

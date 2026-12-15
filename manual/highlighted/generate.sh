@@ -20,7 +20,8 @@ extract="$repo/manual/.lake/packages/subverso/.lake/build/bin/subverso-extract-m
 
 # The challenge's setup files. Their imports are built; the files themselves do not build by
 # design (the attribute refuses an unproved spec), and the error is part of the record.
-(cd "$repo/Challenge" && lake build Challenge > /dev/null)
+(cd "$repo/Challenge" && lake build AsmExtern MathlibFloat Mathlib.Analysis.Real.Sqrt \
+  Mathlib.Analysis.SpecialFunctions.Pow.Real > /dev/null)
 for mod in Challenge.RSqrt.Fast Challenge.Cbrt.Exact; do
   (cd "$repo/Challenge" && lake env "$extract" "$mod" "$out/$mod.json")
 done
