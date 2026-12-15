@@ -1945,19 +1945,40 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
     evalTactic (← `(tactic| refine AsmExtern.Block.apply_at (k := $kS) $h (by decide +kernel) ?_ ?_))
   let [pre, cont] ← getGoals | throwError "asm_vcgen: internal error: applying a block spec"
   let pre ← pre.withContext do pre.replaceTargetDefEq (← instantiateMVars (← pre.getType)).headBeta
-  unless ← closesWithin pre (← `(tactic| first | trivial | (kclose; done) | (simp_all; done))) do
-    pre.setTag `pre
-    c.bounds.modify (·.push pre)
+  -- The precondition conjunct by conjunct, over the fields of the state; those left are goals
+  -- tagged `pre`.
+  setGoals [pre]
+  evalTactic (← `(tactic| dsimp (config := { failIfUnchanged := false }) only))
+  evalTactic (← `(tactic| and_intros))
+  for pg in ← getGoals do
+    if ← closesWithin pg (← `(tactic| first | assumption | trivial)) then continue
+    -- As at the end of a path: the bytes read from objects, and the branch conditions as facts.
+    setGoals [pg]
+    objNorm
+    if (← getGoals).isEmpty then continue
+    normBranchHyps
+    if (← getGoals).isEmpty then continue
+    factBranchHyps
+    if (← getGoals).isEmpty then continue
+    let pg ← getMainGoal
+    unless ← closesWithin pg (← `(tactic|
+        first | assumption | omega | asm_omega | (kclose; done) | (simp_all; done))) do
+      pg.setTag `pre
+      c.bounds.modify (·.push pg)
   -- One goal for each exit.
-  setGoals [cont]
+  let mut rest := cont
+  let mut heads : Array MVarId := #[]
   for _ in sp.exits do
+    setGoals [rest]
     evalTactic (← `(tactic| refine AsmExtern.Block.cont_cons ?_ ?_))
-    let gs ← getGoals
-    setGoals (gs.getLast! :: gs.dropLast)
+    let [hd, tl] ← getGoals | throwError "asm_vcgen: internal error: the exits of a block spec"
+    heads := heads.push hd
+    rest := tl
+  setGoals [rest]
   evalTactic (← `(tactic| exact AsmExtern.Block.cont_nil))
-  let gs ← getGoals
+  let gs := heads.toList
   let mut out := #[]
-  for (gi, (_, idx?)) in gs.zip sp.exits.toList do
+  for (gi, (ex, idx?)) in gs.zip sp.exits.toList do
     setGoals [gi]
     let sN ← freshName c.counters "s"
     let hqN ← freshName c.counters "h_blk"
@@ -1966,9 +1987,13 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
     match idx? with
     | some k =>
       let kS := Syntax.mkNumLit (toString k)
-      evalTactic (← `(tactic| first
-        | (have _e := AsmExtern.Exit.at_label (k := $kS) _hpc (by decide +kernel); subst _e)
-        | (have _e := AsmExtern.Exit.at_idx _hpc; subst _e)))
+      -- By the kind of exit: elaborating the lemma of the other kind would unify the two
+      -- addresses, which unfolds the layout.
+      if ex.isAppOf ``AsmExtern.Exit.label then
+        evalTactic (← `(tactic|
+          (have _e := AsmExtern.Exit.at_label (k := $kS) _hpc (by decide +kernel); subst _e)))
+      else
+        evalTactic (← `(tactic| (have _e := AsmExtern.Exit.at_idx _hpc; subst _e)))
     | none =>
       let rs ← mkListLit (mkConst ``Nat) (c.info.rets.map mkNatLit)
       let rsS ← Term.exprToSyntax rs
@@ -2138,7 +2163,10 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
       let [gA, gB] ← getGoals | throwError "asm_vcgen: internal error: a branch"
       -- The join point: the immediate post-dominator of the branch.
       let j := c.info.ipdom[cur]?.getD c.info.ctl.size
-      let joinHere := c.joins && stk.isNone && j < c.info.ctl.size && !stops.contains j
+      -- No join at the start of a block spec: the spec's postcondition says nothing of the path
+      -- to it, so a joined goal would lose the facts of each side that the goal needs after it.
+      let joinHere := c.joins && stk.isNone && j < c.info.ctl.size && !stops.contains j &&
+        !c.specs.any (c.info.labelRun j ·.start)
       let stops' := if joinHere then j :: stops else stops
       let rA ← run c gA stk stops' false cur visited'
       let rB ← run c gB stk stops' false cur visited'
@@ -2655,9 +2683,17 @@ meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
 
 /-- The bytes of the constants of `prog` and the index of its first data byte, as literals. -/
 meta def constLiterals (prog : Expr) : MetaM (Expr × Expr) := do
-  let len ← reduce (← mkAppM ``List.length #[← mkAppM ``FloatProfile.code #[prog]])
-  let some lenN := len.nat? <|> len.rawNatLit? |
-    throwError "asm_vcgen: could not evaluate the length of the code of{indentExpr prog}"
+  -- The length of the code, one `cons` at a time: `reduce` on `List.length` recurses once per
+  -- instruction, past the default `maxRecDepth` on a program of a few hundred.
+  let mut code ← mkAppM ``FloatProfile.code #[prog]
+  let mut lenN := 0
+  for _ in [0:1000000] do
+    let c ← whnfD code
+    if c.isAppOfArity ``List.nil 1 then break
+    unless c.isAppOfArity ``List.cons 3 do
+      throwError "asm_vcgen: could not evaluate the length of the code of{indentExpr prog}"
+    lenN := lenN + 1
+    code := c.getArg! 2
   let eq ← inferType (mkApp (mkConst ``AsmExtern.FloatStep.dataBytes_eq_data) prog)
   let some (_, _, rhs) := eq.eq? | throwError "asm_vcgen: internal error: `dataBytes_eq_data`"
   let rec go (e : Expr) (fuel : Nat) : MetaM (List Expr) := do
@@ -2965,6 +3001,8 @@ meta def blockPost (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
     for d? in (← getLCtx).decls.toArray.reverse do
       if let some d := d? then
         if d.isLet then g ← g.tryClear d.fvarId
+        -- A `Bool` that nothing mentions (a flag that a later step overwrote).
+        else if (← whnfR d.type).isConstOf ``Bool then g ← g.tryClear d.fvarId
     return g
   setGoals [g]
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
@@ -2975,9 +3013,14 @@ meta def blockPost (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
   let mut out := #[]
   for g in ← getGoals do
     setGoals [g]
+    -- The bytes read from objects, as their elements.
+    objNorm
+    if (← getGoals).isEmpty then continue
     evalTactic (← `(tactic| asm_vcgen_norm))
     if (← getGoals).isEmpty then continue
-    atNamed named fun h => do evalTactic (← `(tactic| asm_vcgen_norm at $h:ident))
+    atNamed named fun h => do
+      objNorm (← `(Lean.Parser.Tactic.location| at $h:ident))
+      evalTactic (← `(tactic| asm_vcgen_norm at $h:ident))
     if (← getGoals).isEmpty then continue
     normBranchHyps
     if (← getGoals).isEmpty then continue

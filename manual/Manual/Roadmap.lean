@@ -52,16 +52,17 @@ acceptance criteria for each milestone, in
    "could not find native implementation" error.
  * *`include_asm` files are tracked per library*, so editing one `.s` file rebuilds every module
    of its library.
- * *{tactic}`asm_vcgen` handles leaf routines without memory access*, other than loads of a float-profile
+ * *{tactic}`asm_vcgen` handles leaf routines whose memory accesses are loads* of a float-profile
    routine's own constants (at `L(%rip)` or through a table index) and of its object arguments,
-   whose bounds it states as arithmetic goals, and of its stack slots and stack arguments. A routine with a loop, or with
-   stack accesses that overlap at different offsets or widths, needs a proof by hand.
+   whose bounds it states as arithmetic goals, and accesses to its stack slots and stack
+   arguments. A loop needs a block spec at its head, proved by {name}`Block.loop` with an invariant
+   that you write ({ref "large"}[Proving large routines]). Stack accesses that overlap at
+   different offsets or widths need a proof by hand.
 
 # What is coming
 
  * *Adversarial ABI tests*: differential tests that call every routine and its compiled prototype
    on edge cases, with garbage in the unused register bits and canaries in the callee-saved ones.
- * *{tactic}`asm_vcgen` for loops*, over Kraken's {name}`tailrec_loop` with a user-supplied invariant.
  * *Owned Lean objects and object results*, which need a contract for the allocator and the
    reference counts.
  * *AArch64*, as a stretch goal: Kraken has a model of the AAPCS64 calling convention, so one

@@ -143,9 +143,15 @@ joins them, and a register the sides set differently becomes a value `x` with
 `hx : x = if c then a else b`. For step 4 it introduces the prototype's arguments under their own
 names, replaces each argument register by its argument, and states the goal in {name}`BitVec`. The
 values the instructions compute stay variables named after their register, `rax₁`, `rax₂`, …,
-each with its definition as a hypothesis, unless they are used once. It then tries {tactic}`simp` with the prototype's definition, {tactic}`simp_all` and {tactic}`decide`. It reports an
-error for a routine with a loop, a call or a memory access, and for one that changes a
-callee-saved register.
+each with its definition as a hypothesis, unless they are used once. It then tries {tactic}`simp` with the prototype's definition, {tactic}`simp_all` and {tactic}`decide`.
+
+Beyond `ret`, it reads memory where it can frame the load: a float-profile routine's own
+constants, its stack slots and stack arguments, and the bytes of its object arguments, with each
+load's bounds as an arithmetic goal. It proves `Block` goals, the specs of regions of a program,
+and with `asm_vcgen using` it applies such specs where a path reaches them; a loop is proved this
+way, from a spec at its head ({ref "large"}[Proving large routines]). It reports an error for a
+routine with a loop that no spec covers, a call, or a memory access it cannot frame, and for one
+that changes a callee-saved register.
 
 The last declaration is the attribute:
 

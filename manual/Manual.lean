@@ -9,6 +9,7 @@ import Manual.QuickStart
 import Manual.Examples
 import Manual.Agent
 import Manual.Specs
+import Manual.Large
 import Manual.Trust
 import Manual.Roadmap
 
@@ -40,6 +41,8 @@ Lean and `@[asm_extern]` ensure correctness of the assembly code, and benchmarki
 {include 1 Manual.Agent}
 
 {include 1 Manual.Specs}
+
+{include 1 Manual.Large}
 
 {include 1 Manual.Trust}
 
