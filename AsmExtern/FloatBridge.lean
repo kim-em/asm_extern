@@ -15,7 +15,7 @@ Kraken's semantics computes the scalar SSE operations with `X86Float` (`X86Float
 `X86Float.F64`); Lean's `Float32` and `Float` are specified by `Float32.Model` and `Float.Model`.
 This library proves that the two agree on every operation the profile admits whose Lean counterpart
 has a model, and states the exact relation where they differ. The list of operations is in
-`docs/floats.md`, section 13.
+the manual, "Float instructions in Lean's terms".
 
 The generic statements are over a core `Float.Model.Format` (`AsmExtern.FloatBridge.Ops`,
 `Div`, `Sqrt`, `Cmp`, `Conv`); `Float32` and `Float64` instantiate them.

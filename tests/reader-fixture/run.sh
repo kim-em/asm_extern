@@ -2,11 +2,11 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
-# Build fixtures of docs/soundness.md §13 for the reader, the facet and the configuration checks.
+# Build fixtures for the reader, the facet and the configuration checks.
 # Each case is a library of this package; its `asm_extern.o` facet must succeed, or fail with the
-# expected message. Some cases change files left in `.lake` by an earlier build (the threat model of
-# docs/soundness.md §1.1 includes such state), and are restored afterwards. Run from this directory,
-# after `lake build` in the repository root.
+# expected message. Some cases change files left in `.lake` by an earlier build (the threat model
+# includes such state), and are restored afterwards. Run from this directory, after `lake build`
+# in the repository root.
 set -euo pipefail
 cd "$(dirname "$0")"
 work=$(mktemp -d)
@@ -68,10 +68,10 @@ hash_of() { printf %s "$(lean --run lake_hash.lean "$1")"; }
 # `-R`: start from the default configuration (no `-K` option left by an earlier run).
 expect_ok Ok -R "$(facet Ok)"
 expect_ok AllowedFlags "$(facet AllowedFlags)"
-# `USize` (§2.4, §10): the final signature has `USize`, and the C prototype `size_t`.
+# `USize`: the final signature has `USize`, and the C prototype `size_t`.
 expect_ok USizeOk "$(facet USizeOk)"
 
-# --- Correspondence (§8.3) ----------------------------------------------------------------------
+# --- Correspondence ------------------------------------------------------------------------------
 expect_fail JointFault \
   'asm_extern: the certificate type of `Cases.JointFault.f` does not match its manifest (directive 2)' \
   "$(facet JointFault)"
@@ -180,7 +180,7 @@ expect_fail DropInputs \
   'asm_extern: the manifest of `Cases.DropInputs.f` records the `include_asm` inputs [], but its spec reads [d.s]' \
   "$(facet DropInputs)"
 
-# --- Signatures (§10) and the object check (§9.2), in the build ---------------------------------
+# --- Signatures and the object check, in the build -----------------------------------------------
 expect_fail PerturbSignature \
   'asm_extern: the manifest of `Cases.PerturbSignature.f` records the parameters as (borrowed), but the binders of `Cases.PerturbSignature.f` declare (owned)' \
   "$(facet PerturbSignature)"
@@ -218,7 +218,7 @@ check "EmitterFault: the inventory's routines are unchanged" \
 check "EmitterFault: no evidence for the faulty object" \
   bash -c '! ls .lake/build/asm_extern/Cases.EmitterFault/*.evidence.json > /dev/null 2>&1'
 
-# --- State left by earlier builds (§1.1) --------------------------------------------------------
+# --- State left by earlier builds ----------------------------------------------------------------
 okdir=.lake/build/asm_extern/Cases.Ok
 okrec=.lake/build/asm_extern/lib/Ok/modules/Cases.Ok.json
 expect_ok Ok-warm "$(facet Ok)"
@@ -278,7 +278,7 @@ expect_fail C-prototype-usize \
 cp "$work/saved/$ir/USizeOk.c" "$ir/USizeOk.c"; cp "$work/saved/$ir/USizeOk.c.hash" "$ir/USizeOk.c.hash"
 expect_ok USizeOk-restored "$(facet USizeOk)"
 
-# --- The reader: exact parts (§8.2) -------------------------------------------------------------
+# --- The reader: exact parts ---------------------------------------------------------------------
 # The reader is run directly on the facet's request, changed.
 reader=../../.lake/build/bin/asm_extern_read
 request=.lake/build/asm_extern/lib/Ok/request.json
@@ -323,7 +323,7 @@ LEAN_PATH="$(cd ../.. && pwd)/.lake/build/lib/lean" \
   "asm_extern: the library's modules cannot be imported from exactly the parts in the request" \
   "$work/nodep.json"
 
-# --- The supported configuration (§3.4) ---------------------------------------------------------
+# --- The supported configuration -----------------------------------------------------------------
 expect_fail Llvm 'asm_extern: the LLVM backend is not supported (C backend only)' "$(facet Llvm)"
 # Each unsupported library option is set only under `-K cfg=<Library>` (the check covers every
 # library of the package).
@@ -338,7 +338,7 @@ expect_fail WeakLink 'asm_extern: `weakLinkArgs` must be empty (library `WeakLin
 expect_fail ProbeM32 \
   'asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of library `ProbeM32`' \
   -R -K cfg=ProbeM32 "$(facet ProbeM32)"
-# A 32-bit `size_t` with 64-bit pointers: the probe's own `size_t` assertion (§2.4, B7).
+# A 32-bit `size_t` with 64-bit pointers: the probe's own `size_t` assertion (B7).
 expect_fail ProbeSizeT 'asm_extern: size_t must be 64 bits' -R -K cfg=ProbeSizeT "$(facet ProbeSizeT)"
 grep -qF 'asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of library `ProbeSizeT`' \
   "$work/ProbeSizeT.log" || { echo "FAIL: ProbeSizeT: not reported by the probe"; fail=1; }
@@ -417,7 +417,7 @@ PATH="$work/bin:$PATH" expect_fail OtherReadobj \
   "$(facet Ok)"
 rm "$work/bin/llvm-readobj"
 
-# --- include_asm inputs (§11): fixtures 9a and 9b -----------------------------------------------
+# --- include_asm inputs: fixtures 9a and 9b ------------------------------------------------------
 evidence=.lake/build/asm_extern/Needs.F/asm_extern_Needs_f.evidence.json
 lake build needs_demo > "$work/9a-1.log" 2>&1 || { cat "$work/9a-1.log"; exit 1; }
 before=$(lake exe needs_demo 2>/dev/null)
@@ -450,7 +450,7 @@ grep -qF "Add the directory to the library's \`needs\` (see the manual)." "$work
 cp "$work/saved/NoNeeds/g.s" NoNeeds/g.s
 expect_ok 9b-restored "+NoNeeds.G:asm_extern.o"
 
-# --- A library without the `asm_extern.o` facet (§11) ---------------------------------------------
+# --- A library without the `asm_extern.o` facet --------------------------------------------------
 # The link of an executable that imports its routine fails before the linker runs, with the lines to
 # add to the lakefile, the library's name filled in.
 expect_fail NoFacet 'asm_extern: `Cases.NoFacet` has `@[asm_extern]` routines, but the library `NoFacet` (package `asm_extern_reader_fixture`) does not build them: its `nativeFacets` do not include the facet `asm_extern.o`, so the executable `nofacet_app` would not link (`asm_extern_Cases_NoFacet_f` is undefined).' nofacet_app

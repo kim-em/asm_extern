@@ -28,16 +28,16 @@ module_data asm_extern.facetcheck.export : FilePath
   nativeFacets := fun shouldExport =>
     #[if shouldExport then `module.asm_extern.facetcheck.export else `module.asm_extern.facetcheck]
 
-/-- The object check of `docs/soundness.md` §9.2: `asm_extern_objcheck <expected.json> <S.o>`. -/
+/-- The object check: `asm_extern_objcheck <expected.json> <S.o>`. -/
 @[default_target] lean_exe asm_extern_objcheck where
   root := `AsmExtern.ObjCheck.Main
 
-/-- The certificate reader of `docs/soundness.md` §8.2–8.3:
+/-- The certificate reader:
 `asm_extern_read <request.json> <out-dir>`, run once per library by the `asm_extern.read` facet. -/
 lean_exe asm_extern_read where
   root := `AsmExternTools.Read
 
-/-- The linked-image check of `docs/soundness.md` §9.3–9.5:
+/-- The linked-image check:
 `asm_extern_imagecheck <request.json>`, run by `lake run asm_extern_imagecheck` after the checked
 link. (The target has another name than the script.) -/
 lean_exe asm_extern_imagecheck_exe where
@@ -48,16 +48,16 @@ lean_exe asm_extern_imagecheck_exe where
 ## The `asm_extern.read` library facet and the `asm_extern.o` module facet
 
 `@[asm_extern]` stores, for each routine, a certificate `foo._asm_verified` and a manifest
-`foo._asm_manifest` in the module (`docs/soundness.md` §8). Both facets run on every build: they
+`foo._asm_manifest` in the module. Both facets run on every build: they
 cache no check result, so nothing left in `.lake` by an earlier build (or restored from an
 artifact cache) is trusted. For a library, `asm_extern.read`:
-1. checks the supported configuration (§3.4): no compiler-affecting environment variable
-   (`LEAN_CC`, `CCC_OVERRIDE_OPTIONS`, …); the C backend; the toolchain's C compiler targets
-   `x86_64-*-linux-gnu`, and a probe compiled with the library's flags is LP64 x86-64 Linux;
-   `moreLeancArgs` within an exact allowlist; `weakLeancArgs`, `moreLinkArgs` and `weakLinkArgs`
-   empty, on the library and every package, library and executable of its package and of the
-   root package; no `bootstrap` package; GNU `as` and `ld`, and
-   LLVM 15's `llvm-objdump` and `llvm-readobj`;
+1. checks the supported configuration (manual, "The supported configuration"): no
+   compiler-affecting environment variable (`LEAN_CC`, `CCC_OVERRIDE_OPTIONS`, …); the C backend;
+   the toolchain's C compiler targets `x86_64-*-linux-gnu`, and a probe compiled with the library's
+   flags is LP64 x86-64 Linux; `moreLeancArgs` within an exact allowlist; `weakLeancArgs`,
+   `moreLinkArgs` and `weakLinkArgs` empty, on the library and every package, library and executable
+   of its package and of the root package; no `bootstrap` package; GNU `as` and `ld`, and LLVM 15's
+   `llvm-objdump` and `llvm-readobj`;
 2. runs the reader `asm_extern_read` of the `asm_extern` package (not any executable of that
    name elsewhere in the workspace) on the exact `.olean` parts of every module of the library
    and of every module they import outside the toolchain, selected by each module's format from
@@ -72,7 +72,7 @@ the records' digest to be the one in the inventory and their fields to be consis
 the `include_asm` inputs have not changed, and, for each routine: writes `S.s` from the recorded
 source and assembles it with GNU `as` (no preprocessor); runs the object check
 `asm_extern_objcheck` on the certified literal, which writes the evidence; checks the C
-prototype in the module's C file (§10, part 3) against the one the reader derived from the final
+prototype in the module's C file against the one the reader derived from the final
 signature. It links the objects with `ld -r`, after checking that each still has the digest of the
 bytes that were checked, and runs the aggregate check, which writes the member record (the
 aggregate's digest, and which member carries each `.text.S`). Its trace is the aggregate's digest,
@@ -93,7 +93,7 @@ call these functions unless the module is loaded as native code. Only x86-64 Lin
 supported.
 -/
 
-/-- The options allowed in `moreLeancArgs` (§3.4). Everything else is an error. -/
+/-- The options allowed in `moreLeancArgs`. Everything else is an error. -/
 def leancAllowlist : Array String :=
   #["-O0", "-O1", "-O2", "-O3", "-Os", "-g", "-g0", "-fomit-frame-pointer",
     "-fno-omit-frame-pointer"]
@@ -108,7 +108,7 @@ def compilerEnvVars : Array String :=
 
 /-- The configuration probe: compiled with the library's C flags, it fails unless the target is
 LP64 x86-64 Linux with a 64-bit `size_t`. `size_t` is the type Lean's C uses for `USize`
-(`docs/soundness.md` §2.4, B7); it comes from `<stddef.h>`, as in `lean/lean.h`, which the probe
+(manual, "The call profile", B7); it comes from `<stddef.h>`, as in `lean/lean.h`, which the probe
 then includes. (That `System.Platform.numBits` is 64 is checked separately, `checkConfig`.) -/
 def probeSource : String :=
   "#include <stddef.h>\n\
@@ -121,7 +121,8 @@ def probeSource : String :=
    #include <lean/lean.h>\n"
 
 /-- The source of a module's object when it has no routines (`AsmExtern.Emit.emptySource`, which
-a lakefile cannot import): the stack note and the SHSTK property note of §9.5. -/
+a lakefile cannot import): the stack note and the SHSTK property note
+(`AsmExtern.Emit.shstkNote`). -/
 def emptySource : String :=
   "\t.section\t.note.GNU-stack,\"\",@progbits\n\
    \t.section\t.note.gnu.property,\"a\",@note\n\t.p2align\t3\n\
@@ -185,8 +186,8 @@ def asmExe (name : Lean.Name) : FetchM LeanExe := do
     | error s!"asm_extern: the package `asm_extern` has no executable `{name}`"
   return exe
 
-/-- The supported configuration of `docs/soundness.md` §3.4, for `lib`. Returns a description of
-the configuration and of the tools, for the traces. -/
+/-- The supported configuration (manual, "The supported configuration"), for `lib`. Returns a
+description of the configuration and of the tools, for the traces. -/
 def checkConfig (lib : LeanLib) : JobM String := do
   let pkg := lib.pkg
   if lib.backend matches .llvm then
@@ -212,7 +213,7 @@ def checkConfig (lib : LeanLib) : JobM String := do
   | .error e => error s!"asm_extern: could not run `{lean.cc}`: {e}"
   -- `System.Platform.numBits`, as the running Lake process's runtime reports it. That is the
   -- runtime images link only when Lake is co-located with the selected Lean installation (Lake's
-  -- default for a toolchain; `LAKE_OVERRIDE_LEAN`, which selects another, is rejected below): `USize` is encoded as 64 bits (§2.4), which covers every register value
+  -- default for a toolchain; `LAKE_OVERRIDE_LEAN`, which selects another, is rejected below): `USize` is encoded as 64 bits, which covers every register value
   -- only at 64. `ASM_EXTERN_TESTING_ASSUME_32BIT` (testing) makes this check fail; it can only
   -- make the build stricter.
   let bits := if (← IO.getEnv "ASM_EXTERN_TESTING_ASSUME_32BIT").isSome then 32
@@ -458,7 +459,7 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
     let recBytes ← try IO.FS.readBinFile recFile catch _ =>
       error s!"asm_extern: the reader wrote no records for `{mod.name}` ({recFile} is missing)"
     let (digest, flags, recs) ← checkRecords mod inv recBytes
-    -- The `include_asm` guard (§11).
+    -- The `include_asm` guard: each recorded input file still has its recorded hash.
     for r in recs do
       for (owner, path, recorded) in r.inputs do
         let some om := ws.findModule? owner
@@ -491,7 +492,7 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
                evidence.map (·.2) }
         (quiet := true)
       let aggHash ← sha256File oFile
-      -- The binding (docs/soundness.md §9.3): which reader record and inventory this aggregate,
+      -- The binding: which reader record and inventory this aggregate,
       -- its member record and its evidence were checked against, in this run of the facet.
       let evJson ← evidence.mapM fun (sym, ev) => do
         return Lean.Json.mkObj [("symbol", sym), ("evidence", ev), ("sha256", ← sha256File ev)]
@@ -509,7 +510,7 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
       return oFile
     if recs.isEmpty then
       let sFile := dir / "empty.s"
-      -- `AsmExtern.Emit.emptySource`: the stack note and the SHSTK note (§9.5), so that the
+      -- `AsmExtern.Emit.emptySource`: the stack note and the SHSTK note, so that the
       -- empty object does not clear the SHSTK property of a link. The aggregate check requires it.
       IO.FS.writeFile sFile emptySource
       assemble oFile sFile
@@ -525,7 +526,7 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
       IO.FS.writeFile sFile r.source
       IO.FS.writeFile expected (r.expected.pretty ++ "\n")
       assemble o sFile
-      -- The object check (§9.2) against the certified literal; it writes the evidence.
+      -- The object check against the certified literal; it writes the evidence.
       proc { cmd := checker.toString,
              args := #["--evidence", ev.toString, expected.toString, o.toString] }
         (quiet := true)
@@ -535,7 +536,7 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
         | .error _ => none
       unless checked == some (← sha256File o) do
         error s!"asm_extern: `{o}` is not the object that the object check accepted"
-      -- The C prototype (§10, part 3), as derived by the reader from the final signature.
+      -- The C prototype, as derived by the reader from the final signature.
       let decls := cLines.filter (declaresSym sym)
       match decls with
       | [line] =>
@@ -689,11 +690,11 @@ def facetCheck (exported : Bool) (mod : Module) : FetchM (Job FilePath) := do
 
 /-! ## The image check and the checked link invocation
 
-`lake run asm_extern_imagecheck TARGET…` (`docs/soundness.md` §3.4, §9.3–9.5), for each target, an
+`lake run asm_extern_imagecheck TARGET…`, for each target, an
 executable `exe` or the shared library of a library, `lib:shared`:
 1. builds what the target links (the modules' objects and facet aggregates: so the
    `asm_extern.read` and `asm_extern.o` facets run, with all their checks, in this invocation);
-2. checks the supported configuration (§3.4) for the library of every module linked into the
+2. checks the supported configuration for the library of every module linked into the
    image, which covers each such library's package (every package, library and executable of it)
    and the root package;
 3. classifies Lake's link inputs: the facet aggregate of a linked module (whose SHA-256 must be the
@@ -704,7 +705,7 @@ executable `exe` or the shared library of a library, `lib:shared`:
    from elsewhere, is caught, and nothing is deleted. (This relies on the compiler being
    deterministic; if it is not, the check fails closed);
 5. runs the certificate reader on every module linked into the image (not only those an audited
-   library imports: §15), so that every module's reserved extern symbols, inline patterns,
+   library imports), so that every module's reserved extern symbols, inline patterns,
    certificates and manifests are checked, and their routines and C prototypes are known;
 6. performs the link itself, with Lake's link command for the target (the same arguments, the
    checked empty flag lists), adding only the linker's diagnostics: the map (`-Map`), the input
@@ -1058,7 +1059,7 @@ record, and the inventory of the image check's reader run to still have its dige
 every module with a routine in that inventory, with exactly the inventory's certificates and
 against the `.olean` files that run read. It then writes `replay.json` beside the image record:
 the image's ELF digest, the digests of the image record, the inventory and each replay record,
-and the status `replay-checked` (`docs/soundness.md` §1, §5.5). See
+and the status `replay-checked`. See
 `AsmExternTools/Replay.lean`.
 -/
 
@@ -1305,8 +1306,7 @@ script asm_extern_replay (args) do
 
 /-! ## Tests: proved examples, `#guard_msgs` rejection tests, and an executable that runs them -/
 
-/-- The `include_asm` sources of the tests: a change to any of them rebuilds the test modules
-(`docs/soundness.md` §11). -/
+/-- The `include_asm` sources of the tests: a change to any of them rebuilds the test modules. -/
 input_dir asm_test_sources where
   path := "tests/AsmExternTests"
   filter := .extension (.mem #["s", "S"])

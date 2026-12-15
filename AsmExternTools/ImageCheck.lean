@@ -9,14 +9,14 @@ import AsmExtern.Sha256
 import Lean.Data.Json
 
 /-!
-# `asm_extern_imagecheck`: the linked-image check (`docs/soundness.md` §9.3–9.5)
+# `asm_extern_imagecheck`: the linked-image check
 
 ```
 asm_extern_imagecheck <request.json>
 ```
 
-`lake run asm_extern_imagecheck` writes the request after it has performed the checked link
-(§3.4); the request can also be written by hand for an image linked elsewhere (the CET, binding
+`lake run asm_extern_imagecheck` writes the request after it has performed the checked link;
+the request can also be written by hand for an image linked elsewhere (the CET, binding
 and constructed-ELF fixtures do this). It names:
 - `name`, `image`: the image and the name used in messages;
 - `map`, `linkerOutput` (optional): LLD's link map and the linker's standard output for the link

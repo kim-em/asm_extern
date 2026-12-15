@@ -3,14 +3,14 @@ Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 
-The C side of the scalar signatures (`docs/soundness.md` §10). It calls the routines of
+The C side of the scalar signatures. It calls the routines of
 `tests/AsmExternTests/Signatures.lean` through their C symbols, linked from the module's
 object-checked aggregate, with the C types that Lean's C backend declares for them: an
 enumeration is its constructor index in a `uint8_t`, a single-field structure or `Subtype` its
 field, a signed type its two's-complement bits in the unsigned type of its width (`ISize` in a
 `size_t`), `Char` its scalar value in a `uint32_t`, and an erased `Prop` argument has no C
-parameter. `stackMix` takes three arguments on the stack (`docs/stack.md`), which the C compiler
-places there by the psABI. `run.sh` checks that the declarations below are exactly the ones in the module's
+parameter. `stackMix` takes three arguments on the stack, which the C compiler places there by
+the psABI. `run.sh` checks that the declarations below are exactly the ones in the module's
 generated C, so the two sides agree on the lowering.
 */
 #include <stddef.h>

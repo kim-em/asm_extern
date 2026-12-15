@@ -115,7 +115,6 @@ oracle).
 ## The snapshot
 
 `snapshot.sh REV OUT` writes the agent's snapshot of the commit `REV` to `OUT`: the repository
-minus `PLAN.md`, `STATUS.md`, `docs/`, `evaluator/`, the manual chapter of example 3
-(`manual/Manual/Agent.lean`) and its placeholder files (`manual/placeholders/`), and the
-directories that will hold solutions and transcripts, as a fresh repository with one commit, so no
-history is included.
+minus `evaluator/`, the manual chapter of example 3 (`manual/Manual/Agent.lean`) and its
+placeholder files (`manual/placeholders/`), and the directories that will hold solutions and
+transcripts, as a fresh repository with one commit, so no history is included.

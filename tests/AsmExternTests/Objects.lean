@@ -12,13 +12,13 @@ public import AsmExtern
 import all Kraken.X64.Semantics
 import all Kraken.Mem
 
-/-! # Borrowed objects (`docs/objects.md`)
+/-! # Borrowed objects
 
 * `sizeSum`, a routine with two borrowed `ByteArray` arguments that reads both size fields. Its
   precondition holds each object as a read-only fact about the same memory, so the two may be
   the same object: `Main` and `tests/objects` call it with an aliased pair. It is proved by
   `asm_exec`, and also by hand.
-* Regressions for reads outside the footprint (`docs/objects.md` §6). Each of `readRc` (the
+* Regressions for reads outside the footprint. Each of `readRc` (the
   reference count in the header), `readCross` (eight bytes from offset 12, across the end of
   `m_size`) and `readPast` (the first data byte of an empty array) passes the subset check, and
   no specification can be proved for it: from the entry state of

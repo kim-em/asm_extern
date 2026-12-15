@@ -8,7 +8,7 @@ module
 import Kraken.X64.Parser
 public import AsmExtern
 
-/-! # Type arguments (`docs/soundness.md` §10.1)
+/-! # Type arguments
 
 A type argument `(α : Type)` is erased: Lean's C backend passes nothing for it, as for a `Prop`
 argument (`instSysVFnType`). The function's type is then in `Type 1`, so `SysVFn`, `Implements` and

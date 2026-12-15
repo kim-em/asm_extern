@@ -991,7 +991,7 @@ meta def intLoad (gs : List MVarId) (objs : Array Name := #[]) :
   let bounds ← boundGoal hin
   return some (main, bounds)
 
-/-! ### Stack accesses (`docs/stack.md`)
+/-! ### Stack accesses
 
 With a stack budget or stack arguments, memory is one hypothesis `h_consts`, whose first conjunct
 is the constants. The reservation starts as one owned piece at `slotAddr rsp (-d)`; at the first
@@ -2829,7 +2829,7 @@ meta def tryClose (g : MVarId) (unfold : Array Ident) (enums : Array Name) :
       if ← closesWithin g (← `(tactic| (subst_vars; $tac))) then return []
   return [g]
 
-/-! ### Object arguments (`docs/objects.md`)
+/-! ### Object arguments
 
 `Implements.introObj` gives a part of the entry memory that holds what the arguments require
 (`SysVFn.Pre`): for each object argument, a value that the memory holds at its pointer. Each
@@ -3266,7 +3266,7 @@ elab_rules : tactic
             numerals, but one is{indentExpr e}"
       return n
     let (d, k) := (← natArg 5, ← natArg 6)
-    -- The object arguments (`docs/objects.md`).
+    -- The object arguments.
     -- A type that mentions an earlier argument (`Handle α`) is not an object type.
     let objArgs ← g.withContext <| args.filterMapM fun (n, α, _, _) => do
         let lctx ← getLCtx

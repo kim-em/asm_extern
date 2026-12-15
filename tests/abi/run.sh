@@ -3,7 +3,7 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
 # Authors: Kim Morrison
 #
-# The ABI static assertions (PLAN.md, "ABI tests"): lean_abi.c compiled with the toolchain's C
+# The ABI static assertions: lean_abi.c compiled with the toolchain's C
 # compiler (`leanc`, the toolchain's clang with the toolchain's include directory, as Lake
 # compiles Lean's C) against the toolchain's lean.h. Then the fixture: for every assertion N,
 # the file compiled with `-DABI_NEGATE=N` (assertion N negated) must fail, with N's message.

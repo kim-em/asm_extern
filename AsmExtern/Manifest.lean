@@ -42,8 +42,8 @@ public section
 
 namespace AsmExtern.Manifest
 
-/-- The scalar rows: the types that Lean's C backend passes as one C scalar (`docs/soundness.md`
-§10). `Float32` and `Float` are passed in SSE registers. -/
+/-- The scalar rows: the types that Lean's C backend passes as one C scalar. `Float32`
+and `Float` are passed in SSE registers. -/
 inductive Scalar
   | uint8 | uint16 | uint32 | uint64 | bool | usize | float32
   | float | int8 | int16 | int32 | int64 | isize | char
@@ -92,7 +92,7 @@ def isPlatformWidth : Scalar → Bool
   | _ => false
 
 /-- The canonical `SysVScalar` instance, or for `Float32` and `Float` the canonical `SysVSSE`
-one. For `USize` and `ISize` it is the extension to 64 bits (`docs/soundness.md` §2.4), so its
+one. For `USize` and `ISize` it is the extension to 64 bits, so its
 width is the literal `64` at both platform widths. -/
 def inst : Scalar → Name
   | .uint8 => ``instSysVScalarUInt8 | .uint16 => ``instSysVScalarUInt16
@@ -109,7 +109,7 @@ def ofString? (s : String) : Option Scalar := all.find? (·.leanName.toString ==
 
 end Scalar
 
-/-- How a parameter or the result is passed (`docs/soundness.md` §10):
+/-- How a parameter or the result is passed (manual, "Supported signatures"):
 * `scalar`: a type of the scalar table;
 * `enum`: an enumeration, passed as its constructor index (`ty` is `uint8`, `uint16` or
   `uint32`);
@@ -117,7 +117,7 @@ end Scalar
   after unwrapping nested structures);
 * `erased`: a `Prop` argument, for which nothing is passed;
 * `type`: a type argument `(α : Type)`, for which nothing is passed;
-* `object`: a borrowed Lean object of one of the types of `objectTypes` (`docs/objects.md`),
+* `object`: a borrowed Lean object of one of the types of `objectTypes` (manual, "Object layouts"),
   passed as a `lean_object*` in an INTEGER register (`ty` is `uint64`, the pointer's class). Only
   a parameter. -/
 inductive Kind
@@ -137,9 +137,9 @@ def Kind.ofName? : String → Option Kind
   | "scalar" => some .scalar | "enum" => some .enum | "struct" => some .struct
   | "erased" => some .erased | "object" => some .object | "type" => some .type | _ => none
 
-/-- The object types an `@&` parameter may have (`docs/objects.md`), with the canonical `SysVObj`
-instance of each. A type is added here only once its runtime-to-model fixtures pass. An array
-type `Array T` is recorded as the name `Array.T` (`objectTypeName?`). -/
+/-- The object types an `@&` parameter may have (manual, "Object layouts"), with the canonical
+`SysVObj` instance of each. A type is added here only once its runtime-to-model fixtures pass. An
+array type `Array T` is recorded as the name `Array.T` (`objectTypeName?`). -/
 def objectTypes : List (Name × Name) :=
   [(``ByteArray, ``instSysVObjByteArray), (``FloatArray, ``instSysVObjFloatArray),
     (``String, ``instSysVObjString), (`Array.UInt8, ``instSysVObjArrayUInt8),
@@ -237,7 +237,7 @@ def hasPlatformWidth (s : Signature) : Bool :=
 def counts (s : Signature) : Nat × Nat :=
   ((s.passed.filter (!·.ty.isSSE)).size, (s.passed.filter (·.ty.isSSE)).size)
 
-/-- The number of stack argument words (`docs/stack.md` §3): the INTEGER parameters after the
+/-- The number of stack argument words: the INTEGER parameters after the
 sixth and the SSE parameters after the eighth, each in one eight-byte word. -/
 def stackWords (s : Signature) : Nat :=
   let (nInt, nSSE) := s.counts
@@ -305,9 +305,8 @@ def canonFn (params : List Canon) (result : Canon) : Expr × Expr :=
         (ty, mkApp4 (mkConst n [u]) p.type (bTy.lowerLooseBVars 1 1) p.inst
           (bInst.lowerLooseBVars 1 1))
 
-/-- The premise of the certificate of a signature with `USize` or `ISize`
-(`docs/soundness.md` §2.4): `System.Platform.numBits = 64`, with `64` as `OfNat.ofNat` elaborates
-it. -/
+/-- The premise of the certificate of a signature with `USize` or `ISize`:
+`System.Platform.numBits = 64`, with `64` as `OfNat.ofNat` elaborates it. -/
 def platformPremise : Expr :=
   mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) (mkConst ``System.Platform.numBits) (mkNatLit 64)
 

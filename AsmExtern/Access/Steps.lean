@@ -15,7 +15,7 @@ public import AsmExtern.Spec
 `CallSpec` identifies the final state only by `pc = ra`, and `Eventually` may take further steps
 from a state with `pc = ra`. So `Implements` alone does not say that the state right after the
 routine's first `ret` is the one that satisfies the postcondition: if `ra` were an address inside
-the routine, the model could continue there (`docs/soundness.md` §2.2). This file proves that, for
+the routine, the model could continue there. This file proves that, for
 an admitted program that satisfies `Implements`, and a return address outside the program's span
 `[S, S + size)` (addresses modulo 2^64), it is
 (`firstReturn`).

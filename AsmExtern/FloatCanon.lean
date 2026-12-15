@@ -11,10 +11,10 @@ public import AsmExtern.FloatBridge
 /-!
 # The NaN rule in proofs: canonical results
 
-A `Float32` or `Float` result must be exactly `toBits` of its value (`HoldsOut`,
-`docs/floats.md` §3), and `toBits (Float32.ofBits b)` is `canon b` (`F32.toBits_ofBits`), so the
-functional goal of a float routine is about `canon`. This file reduces such goals to two
-separate, simpler facts (`docs/floats.md` §3.4):
+A `Float32` or `Float` result must be exactly `toBits` of its value (`HoldsOut`;
+manual, "Float results and the canonical NaN"), and `toBits (Float32.ofBits b)` is `canon b`
+(`F32.toBits_ofBits`), so the functional goal of a float routine is about `canon`. This file
+reduces such goals to two separate, simpler facts:
 
 * **The value.** `F32.eq_toBits_iff`: the bits `r` a routine returns are `toBits y` exactly when
   `canon r = r` and `Float32.ofBits r = y`. The second is an equation between Lean values, which

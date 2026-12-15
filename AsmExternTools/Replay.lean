@@ -14,8 +14,7 @@ import Lean.Data.Json
 asm_extern_replay --sysroot DIR --base DIR… --inventory FILE [--record FILE] MODULE
 ```
 
-re-checks, in the kernel, the certificates that the reader's inventory `FILE` lists for `MODULE`
-(`docs/soundness.md`, §5.5):
+re-checks, in the kernel, the certificates that the reader's inventory `FILE` lists for `MODULE`:
 
 1. It builds a *base environment* by importing only the pinned trusted modules, `Init`, `Std`,
    `Lean`, `Kraken` and `AsmExtern`, from explicit locations: the toolchain at `--sysroot`, and
@@ -43,8 +42,8 @@ re-checks, in the kernel, the certificates that the reader's inventory `FILE` li
    `leanchecker`.
 5. On the resulting kernel environment, it walks each theorem's closure again (no precomputed
    summaries), checks that the theorem states `AsmExtern.Certified`, possibly under
-   the premise `System.Platform.numBits = 64` (`docs/soundness.md` §2.4), and requires that the only
-   axioms are `propext`, `Classical.choice` and `Quot.sound`.
+   the premise `System.Platform.numBits = 64`, and requires that the only axioms are `propext`,
+   `Classical.choice` and `Quot.sound`.
 6. With `--record FILE`, it writes a replay record: the inventory and its SHA-256, the
    certificate names, a hash of each certificate's type (`Expr.hash`), the toolchain's version and
    commit, and the path and SHA-256 of every `.olean` part loaded into the base or the target, the

@@ -10,7 +10,7 @@ public import AsmExtern.Access.Defs
 /-!
 # The access rule, row by row
 
-One `StepOK` lemma per admitted non-`ret` row of `docs/soundness.md` §6.2, under exactly the
+One `StepOK` lemma per admitted non-`ret` integer row (`Profile.intInstr`), under exactly the
 operand premises that `Profile.admits` imposes. Each says: the instruction issues no data
 request, keeps `rsp` and data memory, and continues at `next` or at a label it names. `ret` is
 treated separately (`AsmExtern.Access.Ret`).
@@ -30,7 +30,7 @@ The table below and the Q16 paragraph were checked, row by row, against these ed
   publication 24592, revision 3.25, May 2026.
 
 The proofs in this file do not depend on the table: it documents the trusted-base row "the ISA
-documentation agrees with Kraken for the admitted rows" (`docs/soundness.md` §14). Kraken's model
+documentation agrees with Kraken for the admitted rows" (manual, "What you trust"). Kraken's model
 of each row is in `Kraken/X64/Semantics.lean` (at the pinned commit), in `Operation.interp`; the
 "Kraken" column gives its lines.
 
@@ -74,7 +74,7 @@ a disagreement, and is removed from the profile.
 | `jcc` | Jcc, 2A 3-499 to 3-503 | Jcc p. 203 | 812-815 | no flags; branches on the condition; in 64-bit mode the displacement is sign-extended and added to RIP of the next instruction |
 | `jrcxz` | Jcc (`E3 cb JRCXZ rel8`, 2A 3-499) | JrCXZ p. 207 | 816-820 | tests `rcx` at the 64-bit address size; no flags; rel8 only |
 | `jmp` | JMP (relative), 2A 3-504 to 3-512 | JMP (Near) p. 208 | 821-823 | no flags (the SDM's exception, a task switch, needs a far jump) |
-| `ret` | RET (near), 2B 4-569 to 4-581 | RET (Near) pp. 311-312 | 828-831 | pops 8 bytes at `rsp` into RIP (2B 4-570; APM 3 p. 311); no flags. Exceptions: `#GP(0)` for a non-canonical target, `#SS(0)` for a non-canonical stack address, `#PF` (2B 4-581; APM 3 p. 312), `#AC` (both tables; ruled out by B1, which makes the entry `rsp`, and so the 8-byte slot, 8-byte aligned, `rsp` being unchanged before the first `ret`), and under CET `#CP` (the shadow-stack entry is assumption B13, `docs/soundness.md` §9.5). Kraken models none of these: the slot read is the access rule's one permitted request, and B5 says the slot is readable |
+| `ret` | RET (near), 2B 4-569 to 4-581 | RET (Near) pp. 311-312 | 828-831 | pops 8 bytes at `rsp` into RIP (2B 4-570; APM 3 p. 311); no flags. Exceptions: `#GP(0)` for a non-canonical target, `#SS(0)` for a non-canonical stack address, `#PF` (2B 4-581; APM 3 p. 312), `#AC` (both tables; ruled out by B1, which makes the entry `rsp`, and so the 8-byte slot, 8-byte aligned, `rsp` being unchanged before the first `ret`), and under CET `#CP` (the shadow-stack entry is assumption B13 of the call profile). Kraken models none of these: the slot read is the access rule's one permitted request, and B5 says the slot is readable |
 | `cld` | CLD, 2A 3-141 | CLD p. 149 | 832 | clears DF only |
 | `nop` | NOP (one-byte `90`), 2B 4-160 | NOP p. 272 | 834 | no effect |
 
@@ -464,8 +464,8 @@ theorem stepOK_btc [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = 
   simp [Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp, MachineData.set,
     MachineData.setReg, hn, rsp_set r hr]
 
-/-- `xchg` with two writable registers. the profile rejects `xchg` (§6.2, Q17); this lemma is here
-for when it returns. -/
+/-- `xchg` with two writable registers. The profile rejects `xchg` (manual, "What the profile
+admits"); this lemma is here for when it returns. -/
 theorem stepOK_xchg [Labels] {w} (d : RegOrMem w) (x : Reg w) (hd : rmWr d = true)
     (hx : wr x = true) : StepOK (.regular .W64 w (.xchg d x)) := by
   intro s p next jmp P hn _

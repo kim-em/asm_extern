@@ -16,10 +16,10 @@ asm_extern_objcheck --aggregate FILE <asm_extern.o> [<S.evidence.json>…]
 ```
 
 The first form checks that the object `S.o` is exactly the routine described by the
-expected-object record (`AsmExtern.ObjCheck.Json`), as specified in `docs/soundness.md` §9.2.
+expected-object record (`AsmExtern.ObjCheck.Json`).
 It reads the object once, and runs the tools on a private copy of those bytes. Exits with 0 if it
 is, and with 1 and a message on standard error otherwise. With `--evidence FILE`, and only after a
-successful comparison, it writes the evidence for the routine (§8.3): the symbol, the object's path
+successful comparison, it writes the evidence for the routine: the symbol, the object's path
 and the SHA-256 of the bytes that were checked, and the size and bytes of its `.text.S` section.
 Nothing is written for an object that fails the check.
 

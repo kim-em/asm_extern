@@ -8,7 +8,7 @@ module
 import Kraken.X64.Parser
 public meta import AsmExtern.Emit
 
-/-! # The emitter's output, pinned (`docs/soundness.md` §9.1) -/
+/-! # The emitter's output, pinned -/
 
 open AsmExtern.Emit
 
@@ -148,7 +148,7 @@ info: error: directive 2: alignment directives are not allowed inside a routine:
 #guard_msgs in
 #eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: popcntq %rdi, %rax; ret⸩ "f")
 
-/-- Indexed loads and `lea` of a data label (`docs/floats.md` §6.2). -/
+/-- Indexed loads and `lea` of a data label. -/
 meta def table : Program := ⸨prog|
 f:
   leaq T(%rip), %r10

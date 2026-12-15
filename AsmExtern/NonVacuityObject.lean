@@ -13,7 +13,7 @@ import all Kraken.Mem
 /-!
 # Non-vacuity of the float statement with a borrowed `ByteArray`
 
-`Implements.exists_run_byteArray` (`docs/objects.md` §5): for a signature whose first
+`Implements.exists_run_byteArray`: for a signature whose first
 argument is a borrowed `ByteArray`, the entry state of `Implements.exists_run` with `rdi`
 pointing at `2^33` and an empty `ByteArray`'s footprint there (its eight `m_size` bytes at
 `2^33 + 8`) satisfies the call precondition, with that footprint as the frame. So the object

@@ -3,7 +3,7 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
 # Authors: Kim Morrison
 #
-# A root package named `asm_extern` (docs/soundness.md §11). Lake loads both packages only when
+# A root package named `asm_extern`. Lake loads both packages only when
 # it resolves the dependencies afresh, so the manifest is removed first. The facets must reject
 # the workspace, and never run this package's same-named executables.
 set -u

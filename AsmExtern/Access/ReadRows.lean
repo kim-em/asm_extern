@@ -13,13 +13,13 @@ public import AsmExtern.Access.Rows
 
 One `StepOKA` lemma per admitted row of `Profile` that is not an integer row: the SSE/SSE2
 scalar rows of `sseOp`, the integer load `mov` (`movLoad`) and `lea` of a tail label
-(`dataLabel`), each under exactly the operand premises that the profile imposes
-(`docs/floats.md` §5–6). Each says: in a state whose memory holds the constants, if every
-successful outcome of the instruction satisfies `Q`, then the instruction issues no write and no
-`nonmem` effect, reads only what `ReadOK` allows (a constant `L(%rip)` reads constant bytes,
-`load_const_eq`; an indexed address reads bytes of data memory, `load_inMem`), keeps `rsp` and
-data memory, and continues at `next`. None of these rows transfers control, so `StepOKA` has no
-`jmp` premise: in particular, the label of a constant operand or of a `lea` is never a successor.
+(`dataLabel`), each under exactly the operand premises that the profile imposes. Each says: in a
+state whose memory holds the constants, if every successful outcome of the instruction satisfies
+`Q`, then the instruction issues no write and no `nonmem` effect, reads only what `ReadOK` allows (a
+constant `L(%rip)` reads constant bytes, `load_const_eq`; an indexed address reads bytes of data
+memory, `load_inMem`), keeps `rsp` and data memory, and continues at `next`. None of these rows
+transfers control, so `StepOKA` has no `jmp` premise: in particular, the label of a constant operand
+or of a `lea` is never a successor.
 -/
 
 open Kraken (Labels label!)
@@ -29,7 +29,7 @@ open Kraken.X64
 
 namespace AsmExtern.Profile
 
-/-- The `docs/floats.md` §6.3 form of a row that never jumps and does not write: in a state
+/-- The read-rule form of a row that never jumps and does not write: in a state
 meeting `Env` (the constants of the tail `t` at `base`, `rsp` the entry `rsp` `r`, and the
 reservation of `S` bytes and the `K` stack argument words in memory), if the instruction's tree
 satisfies `Effects.All Q`, and each call of `next` with `rsp` and data memory unchanged that
@@ -47,7 +47,7 @@ def StepOKA [Labels] (t : Program) (base : BitVec 64) (G : Prop) (r : BitVec 64)
     (i.interp s p next jmp).All Q →
     SafeR (ReadOKS base (dataSize t) G s.dmem r S K) P (i.interp s p next jmp)
 
-/-- The form of a stack store (`docs/stack.md` §4): in a state whose `rsp` is the entry `rsp`
+/-- The form of a stack store: in a state whose `rsp` is the entry `rsp`
 `r` and whose memory holds the stack, if each call of `next` with `rsp` unchanged and memory
 changed only inside the reservation (`Keep`) is `SafeA P` (for any read rule `ok`, writes inside
 the reservation), then so is the instruction's tree. -/

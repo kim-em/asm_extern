@@ -12,7 +12,7 @@ import all Kraken.Mem
 /-!
 # The access rule for stack memory
 
-`docs/stack.md` §4. A routine with stack budget `S` and `K` stack argument words may access
+A routine with stack budget `S` and `K` stack argument words may access
 `disp(%rsp)`: loads inside the reservation `[r - S, r)` or the stack arguments
 `[r + 8, r + 8 + 8K)`, and stores inside the reservation, where `r` is the entry `rsp` (which
 only `ret` changes). These spans are fixed offsets from `r`, so the rule needs no proof

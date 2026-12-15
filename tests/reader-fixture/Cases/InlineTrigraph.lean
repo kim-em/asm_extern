@@ -8,7 +8,7 @@ Authors: Kim Morrison
 
 Lean pastes an inline pattern into the caller's C, replacing each `#N` by an argument. The reader
 rejects a pattern outside the toolchain that could reach the preprocessor, inline assembly or the
-reserved names (`docs/soundness.md` §8.3). -/
+reserved names (manual, "Extern and export names"). -/
 
 namespace Cases.InlineTrigraph
 

@@ -37,7 +37,7 @@ jobs:
           path: .lake/packages
           key: lake-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'tests/downstream/lean-toolchain', 'tests/downstream/lake-manifest.json', 'tests/replay-fixture/lake-manifest.json', 'tests/reader-fixture/lake-manifest.json', 'tests/image-fixture/lake-manifest.json') }}
 
-      # The object check (`asm_extern_objcheck`, docs/soundness.md §9.2) reads the disassembly syntax
+      # The object check (`asm_extern_objcheck`) reads the disassembly syntax
       # of LLVM 15 (`AsmExtern.ObjCheck.llvmMajor`) and refuses any other version, so CI pins
       # Ubuntu's `llvm-15` package and puts it first on `PATH`. The object-check tests also run GNU
       # `as` (binutils from the runner image); the versions are printed below and by the tests.
@@ -69,25 +69,25 @@ jobs:
       - name: Run tests
         run: lake test
 
-      # The reader's cost per library (docs/soundness.md Q19), as measured by `asm_extern_read`.
+      # The reader's cost per library, as measured by `asm_extern_read`.
       - name: Reader timing
         run: cat .lake/build/asm_extern/lib/*/timing.json
 
-      # The Float32 and Float fixtures (docs/floats.md §9) called from C with raw NaN bit patterns,
+      # The Float32 and Float fixtures called from C with raw NaN bit patterns,
       # which Lean's runtime cannot produce: any NaN in, exactly the canonical NaN out.
       - name: Raw-NaN harness
         run: tests/floats/run.sh
 
-      # The routines of tests/AsmExternTests/Signatures.lean (docs/soundness.md §10) called from
-      # C, with the prototypes checked against the generated C: enumerations, structures, signed
-      # types, `Char` and an erased `Prop` argument.
+      # The routines of tests/AsmExternTests/Signatures.lean called from C, with the prototypes
+      # checked against the generated C: enumerations, structures, signed types, `Char` and an
+      # erased `Prop` argument.
       - name: Signatures from C
         run: tests/signatures/run.sh
 
-      # Borrowed `ByteArray`s, `FloatArray`s, `String`s and arrays of scalars from C
-      # (docs/objects.md §7): objects from the runtime's allocators and constructors match the
-      # models `leanByteArray`, `leanFloatArray`, `leanString` and `leanArray`, and the verified
-      # routines run on objects in a read-only mapping next to inaccessible pages.
+      # Borrowed `ByteArray`s, `FloatArray`s, `String`s and arrays of scalars from C: objects from
+      # the runtime's allocators and constructors match the models `leanByteArray`,
+      # `leanFloatArray`, `leanString` and `leanArray`, and the verified routines run on objects in
+      # a read-only mapping next to inaccessible pages.
       - name: Objects from C
         run: tests/objects/run.sh
 
@@ -102,7 +102,7 @@ jobs:
       - name: Replay certificates
         run: lake run asm_extern_replay
 
-      # The image check (docs/soundness.md §9.3) of the test executable, the replay bound to it, and
+      # The image check of the test executable, the replay bound to it, and
       # the checked copy run.
       - name: Image check and replay of the test executable
         run: |
@@ -151,7 +151,7 @@ jobs:
       # ---- end of example 4 -------------------------------------------------------------------
 
 
-      # The `USize` routines of the checked test executable (docs/soundness.md §13): retained in
+      # The `USize` routines of the checked test executable: retained in
       # the image, and a caller prototype over `uint64_t` rather than `size_t` is rejected.
       - name: USize image fixtures
         run: tests/usize/imagecheck.sh
@@ -189,7 +189,7 @@ jobs:
           # The Quick start's executable (manual/Manual/QuickStart.lean shows its files).
           test "$(.lake/build/bin/my_exe)" = 15
           lake run asm_extern_replay
-          # The end-to-end fixture (docs/soundness.md §13): routines of two packages, from the
+          # The end-to-end fixture: routines of two packages, from the
           # attribute through the image check and the replay bound to the image, and the checked
           # image run.
           lake run asm_extern_imagecheck downstream
@@ -239,14 +239,13 @@ jobs:
         working-directory: tests/krakenpin
         run: ./run.sh
 
-      # The reader, facet, signature and configuration fixtures of docs/soundness.md §13: each
+      # The reader, facet, signature and configuration fixtures: each
       # case is a library whose `asm_extern.o` facet must build, or fail with a given message.
       - name: Reader, facet and configuration fixtures
         working-directory: tests/reader-fixture
         run: ./run.sh
 
-      # The image-check, binding, CET and override fixtures of docs/soundness.md §13 (§9.3–9.5,
-      # §12 check 6).
+      # The image-check, binding, CET and override fixtures.
       - name: Image check fixtures
         working-directory: tests/image-fixture
         run: ./run.sh
@@ -341,7 +340,7 @@ jobs:
         working-directory: mathlib
         run: lake env lean scripts/Lint.lean
 
-      # The float bridge over the reals (docs/floats.md §13.1), which requires both the root package
+      # The float bridge over the reals, which requires both the root package
       # and `mathlib/`. Besides Kraken's, the warnings of hardwarefloat's sources (`X86Float/`), which
       # this package builds for the bridge, are allowed.
       - name: Build the float bridge over the reals

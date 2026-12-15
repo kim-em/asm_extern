@@ -3,7 +3,7 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
 # Authors: Kim Morrison
 #
-# The audit of PLAN.md ("Testing and CI"):
+# The audit:
 #
 #   sorry   no `sorry` (or `admit`) outside the allowed files below;
 #   native  no `native_decide`, `bv_decide` or `ofReduceBool` (and their relatives, see

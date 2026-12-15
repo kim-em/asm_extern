@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
-# The C side of the routines of `AsmExternTests.Signatures` (`docs/soundness.md` §10), after
+# The C side of the routines of `AsmExternTests.Signatures`, after
 # `lake build`: check that the prototypes `sigs.c` declares are exactly those in the generated C
 # of the module, then link `sigs.c` with the module's object-checked aggregate and run it.
 set -euo pipefail

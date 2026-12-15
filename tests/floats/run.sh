@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
-# Build and run the raw-NaN harness (`docs/floats.md` §9) against the object-checked aggregate of
+# Build and run the raw-NaN harness against the object-checked aggregate of
 # `AsmExternTests.Float`, `AsmExternTests.Float64` and `AsmExternTests.FloatCanon`, after
 # `lake build`.
 set -euo pipefail

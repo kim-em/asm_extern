@@ -10,7 +10,7 @@ import Kraken.X64.Sep
 import Kraken.X64.Parser
 public import AsmExtern
 
-/-! # Stepping RIP-relative constant loads with `kstep` (`docs/floats.md` §6.2)
+/-! # Stepping RIP-relative constant loads with `kstep`
 
 `mulsd`/`addsd` with an `L(%rip)` operand load a `.quad`-sized constant inside the row's
 semantics, where `kstep` applies Kraken's `load_sep` and leaves its premises. The proof discharges

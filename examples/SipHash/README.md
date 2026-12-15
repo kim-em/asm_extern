@@ -88,8 +88,9 @@ object-checks the routine: it assembles the certified instructions with GNU `as`
 object file, byte for byte, with the literal the theorem is about. `lake run
 asm_extern_imagecheck siphash_demo` then checks that the linked executable calls exactly those
 bytes, and `lake run asm_extern_replay --image siphash_demo` re-checks the certificate in the kernel
-against the pinned modules, bound to that image. See [`docs/soundness.md`](../../docs/soundness.md)
-for what each level guarantees.
+against the pinned modules, bound to that image. The manual's chapter
+["What is checked, and what you trust"](https://kim-em.github.io/asm_extern/trust/) says what
+each level guarantees.
 
 ## Running it
 

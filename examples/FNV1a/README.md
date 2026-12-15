@@ -4,7 +4,7 @@ FNV-1a (Fowler, Noll, Vo) is a simple non-cryptographic hash: for each byte, xor
 and multiply by a prime. This example hashes a Lean `ByteArray` with a nine-instruction loop that
 reads the array's object in memory, proves in Lean that the loop computes the hash, and makes it
 the compiled implementation of `ByteArray.fnv1a`. It is the first example with a Lean object as
-an argument (`docs/objects.md`).
+an argument (manual, "Object layouts").
 
 | File | What it is |
 |---|---|
@@ -65,4 +65,4 @@ time per byte (1000 hashes of 64 KiB, including a copy): assembly 1.10 ns, Lean 
 ```
 
 `tests/objects/run.sh` calls the routine from C on objects from the runtime's allocator and on
-objects in a read-only mapping next to inaccessible pages (`docs/objects.md` §7).
+objects in a read-only mapping next to inaccessible pages.

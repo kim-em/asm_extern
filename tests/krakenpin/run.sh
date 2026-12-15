@@ -3,7 +3,7 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
 # Authors: Kim Morrison
 #
-# The replay's pinned Kraken (docs/soundness.md §5.5) must be at the revision `asm_extern`'s
+# The replay's pinned Kraken must be at the revision `asm_extern`'s
 # manifest pins, with no change to a tracked file. A local clone of Kraken is required ahead of
 # `asm_extern`, at another revision (a commit on top of the pinned one), and then at the pinned one with a tracked file changed.
 # Both are rejected before anything is built.

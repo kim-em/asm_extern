@@ -14,7 +14,7 @@ public import Kraken.X64.OmniSemantics
 Kraken describes one instruction as an effect tree (`Kraken.Effects`). Data accesses appear in it
 as `require_read_access`/`require_write_access` nodes (issued by `MachineData.load`/`store`), and a
 load or store that data memory cannot satisfy is a `nonmem_load`/`nonmem_store` node. This file
-defines the predicates of `docs/soundness.md` §7 that the per-row lemmas (`AsmExtern.Access.Rows`)
+defines the predicates of the access rule that the per-row lemmas (`AsmExtern.Access.Rows`)
 establish:
 
 * `NoData e`: no data request and no `nonmem` effect anywhere in `e` (failures are vacuous);

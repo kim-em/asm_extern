@@ -154,7 +154,7 @@ unsafe def main : IO UInt32 := do
   check "computedIdent 0xFFFFFFFFFFFFFFFF" (Subset.computedIdent 0xFFFFFFFFFFFFFFFF)
     0xFFFFFFFFFFFFFFFF
   check "clangFile 0x8000000000000000" (Include.clangFile 0x8000000000000000) 0x8000000000000000
-  -- `USize` with bit 63 set, in an argument and in the result (`docs/soundness.md` §13).
+  -- `USize` with bit 63 set, in an argument and in the result.
   check "usizeXor 0x8000000000000005 3" (USizeRoutines.usizeXor 0x8000000000000005 3)
     0x8000000000000006
   check "usizeXor 0xFFFFFFFFFFFFFFFF 0x7FFFFFFFFFFFFFFF"
@@ -176,7 +176,7 @@ unsafe def main : IO UInt32 := do
   check "addAt 0xFFFFFFFFFFFFFFFF Unit 2" (TypeArgs.addAt 0xFFFFFFFFFFFFFFFF Unit 2) 1
   check "bump Bool ⟨41⟩" (TypeArgs.bump Bool ⟨41⟩).val 42
   check "taggedF (List Nat) 0xFFFFFFFFFFFFFFFF" (TypeArgs.taggedF (List Nat) 0xFFFFFFFFFFFFFFFF) 0
-  -- The `Float32` routines (`docs/floats.md` §9), against their prototypes, by `toBits`. Compiled
+  -- The `Float32` routines, against their prototypes, by `toBits`. Compiled
   -- `Float32.ofBits` canonicalizes NaNs, so raw NaN patterns are tested from C
   -- (`tests/floats/rawnan.c`); here a NaN is Lean's NaN.
   let pats : List UInt32 := [0x00000000, 0x80000000, 0x3f800000, 0xbf800000, 0x40490fdb,
@@ -191,7 +191,7 @@ unsafe def main : IO UInt32 := do
       let y := Float32.ofBits b
       check s!"fmin 0x{String.ofList (Nat.toDigits 16 a.toNat)} 0x{String.ofList (Nat.toDigits 16 b.toNat)}"
         (Float.fmin x y).toBits (Float32.minimum x y).toBits
-  -- Indexed loads from read-only data (`docs/floats.md` §6.2): every index, and indices with
+  -- Indexed loads from read-only data: every index, and indices with
   -- high bits set, which the mask drops.
   let idx : List UInt32 := [0, 1, 2, 3, 4, 7, 0x80000002, 0xFFFFFFFF]
   for i in idx do
@@ -202,7 +202,7 @@ unsafe def main : IO UInt32 := do
   check "fabs (-0.5)" (Float.fabs (-0.5)).toBits 0x3f000000
   check "fmin 2 (-3)" (Float.fmin 2 (-3)).toBits (-3 : Float32).toBits
   check "fmin nan 1" (Float.fmin (0 / 0) 1).toBits 0x7fc00000
-  -- `Float` (`docs/floats.md` §3.3), by `toBits`, as for `Float32`.
+  -- `Float`, by `toBits`, as for `Float32`.
   let pats64 : List UInt64 := [0x0000000000000000, 0x8000000000000000, 0x3ff0000000000000,
     0xbff0000000000000, 0x400921fb54442d18, 0xc00921fb54442d18, 0x0000000000000001,
     0x8000000000000001, 0x7fefffffffffffff, 0x7ff0000000000000, 0xfff0000000000000,
@@ -226,7 +226,7 @@ unsafe def main : IO UInt32 := do
       let y := Float.ofBits b
       check s!"fmul64 0x{String.ofList (Nat.toDigits 16 a.toNat)} 0x{String.ofList (Nat.toDigits 16 b.toNat)}"
         (FloatCanon.fmul64 x y).toBits (x * y).toBits
-  -- The routines of `Signatures` (`docs/soundness.md` §10), called from compiled Lean code:
+  -- The routines of `Signatures`, called from compiled Lean code:
   -- an enumeration is passed and returned as its constructor index, a structure as its field, a
   -- signed type as its bits, `Char` as its scalar value, and a `Prop` argument not at all.
   for c in [Signatures.Color.red, .green, .blue] do
@@ -257,7 +257,7 @@ unsafe def main : IO UInt32 := do
   check "charVal 'A'" (Signatures.charVal 'A') 65
   check "charVal 'é'" (Signatures.charVal 'é') 0xE9
   check "charVal max" (Signatures.charVal (Char.ofNat 0x10FFFF)) 0x10FFFF
-  -- Borrowed `ByteArray`s (docs/objects.md): small and large ones, and an aliased pair (the same
+  -- Borrowed `ByteArray`s: small and large ones, and an aliased pair (the same
   -- object passed twice).
   let small : ByteArray := ⟨#[1, 2, 3]⟩
   let large : ByteArray := ⟨Array.replicate 100000 7⟩

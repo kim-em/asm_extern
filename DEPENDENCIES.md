@@ -32,7 +32,7 @@ plus one commit that points the `x86float` requirement at the repository's new U
 `combined/asm-external-open-premises` is `combined/asm-external` (`26491e4ee`) plus two commits of
 ours with no upstream PR: when a spec lemma (`load_sep`, `store_sep`) leaves its premises to the
 user, `kstep` normalizes the main goal before returning it, so that no `require_access` is left at
-its head (`docs/floats.md` §6.2), with a regression example in `Kraken/X64/Examples/Memory.lean`. The pinned
+its head, with a regression example in `Kraken/X64/Examples/Memory.lean`. The pinned
 branch `asm-external/instruction-classes` is that branch plus one more commit of ours:
 `Program.instructions` and Boolean classes of instructions (`Instr.isDivision`, `isSquareRoot`,
 `isCall`, `isRet`, `accessesMemory`), in `Kraken/X64/Instructions.lean`, which example 3 states its

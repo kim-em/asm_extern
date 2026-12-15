@@ -51,7 +51,7 @@ Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64
 #guard_msgs in
 @[asm_extern Inc.inc.spec] def incNat := incNat.prototype
 
-/-! ### Types that are refused with a reason (`docs/soundness.md` §10) -/
+/-! ### Types that are refused with a reason -/
 
 set_option linter.unusedVariables false in
 def unitArg.prototype (u : Unit) (x : UInt64) : UInt64 := x + 1
@@ -202,7 +202,7 @@ error: asm_extern: `AsmExternTests.Errors.Wrapped.zero` is not the projection of
 #guard_msgs in
 @[asm_extern Inc.inc.spec] def wrapped := wrapped.prototype
 
--- `USize` is refused when the elaborating platform is not 64-bit (`docs/soundness.md` §2.4),
+-- `USize` is refused when the elaborating platform is not 64-bit,
 -- simulated by a testing option; `AsmExternTests.USizeRoutines` accepts the same spec.
 /--
 error: asm_extern: `AsmExternTests.Errors.usizeXor32` has `USize` in its signature, but this Lean reports `System.Platform.numBits = 32`; `USize` is supported only where it is 64 bits wide
@@ -406,7 +406,7 @@ error: asm_extern: could not evaluate the program `extern.prog`:
 set_option asm_extern.testing.skipOverrideCheck true in
 @[asm_extern extern.spec] def inc6d := Inc.inc.prototype
 
-/-! ## Compiler overrides on the declaration and its prototype (§12 check 6, fixture 4d)
+/-! ## Compiler overrides on the declaration and its prototype (fixture 4d)
 
 Hygiene, not part of the guarantee: a module compiled later can still add an override. -/
 

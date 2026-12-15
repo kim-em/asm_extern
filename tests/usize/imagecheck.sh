@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
-# The `USize` fixtures of docs/soundness.md §13 at the image level, on the checked test executable
+# The `USize` fixtures at the image level, on the checked test executable
 # `asm_extern_demo` (run `lake run asm_extern_imagecheck asm_extern_demo` first, from the
 # repository root). The checked request is accepted with the `USize` routines retained, and each
 # caller's C prototype must be the reader's, with `size_t`: a caller C file that declares a `USize`

@@ -10,7 +10,7 @@ public import AsmExtern
 public import AsmExternTests.Float
 import all AsmExternTests.Float
 
-/-! # The NaN rule with `AsmExtern.FloatCanon` (`docs/floats.md` §3.4)
+/-! # The NaN rule with `AsmExtern.FloatCanon`
 
 The functional goal of a float routine is `r = (f x).toBits.toBitVec` for the bits `r` it
 returns. `F32.eq_toBits_of_eq_canon` splits it into a fact about the encoding (`r` is `canon s`,

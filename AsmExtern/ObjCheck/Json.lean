@@ -12,7 +12,7 @@ public import Lean.Data.Json
 # The expected-object record
 
 The input of `asm_extern_objcheck`: the routine's symbol, its entry label and the literal program,
-with the program as the constructor tree of `docs/soundness.md` §8.1 (each node
+with the program as its constructor tree (each node
 `[constructor, args…]`, width indices kept, type arguments fixed by the position omitted, leaves
 `{"str": s}`, `{"nat": "n"}` and `{"int64": "n"}` with `n` the decimal value of `BitVec.ofNat 64 n`):
 

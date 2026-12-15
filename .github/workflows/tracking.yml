@@ -1,6 +1,6 @@
 name: Dependency tracking
 
-# The weekly job of PLAN.md ("Tracking branch dependencies"): every PR that a pinned dependency
+# The weekly dependency-tracking job: every PR that a pinned dependency
 # waits on (DEPENDENCIES.md and the `TRACKING:` breadcrumbs) is queried, and once one is merged
 # or closed, an issue "Switch dependency X back to main" is opened or updated. The logic is in
 # scripts/tracking.py. On every PR, the script's offline tests run, and the script itself runs

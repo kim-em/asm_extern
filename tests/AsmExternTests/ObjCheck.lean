@@ -9,7 +9,7 @@ import Kraken.X64.Parser
 import AsmExtern.Include
 public import AsmExtern.ObjCheck
 
-/-! # Unit tests of the emitter and the object check (`docs/soundness.md` §9)
+/-! # Unit tests of the emitter and the object check
 
 Each case assembles a routine with GNU `as` (the emitter's flags), runs the object check on the
 object against a literal program, and compares the verdict with the expected one. Most objects come
@@ -17,7 +17,7 @@ from the emitter. Rejection cases either edit the emitted source (an emitter fau
 does not have) or assemble a hand-written source.
 
 The first group pins the toolchain behaviour the comparison representation relies on (the alias
-table of §9.2), and the measurements of GNU `as`'s immediate ranges against `Emit.immFits` (Q13).
+table), and the measurements of GNU `as`'s immediate ranges against `Emit.immFits` (Q13).
 -/
 
 open Lean AsmExtern AsmExtern.Emit AsmExtern.ObjCheck
@@ -154,7 +154,7 @@ def addssProg : Program := ⸨prog| f: addss %xmm1, %xmm0; ret⸩ ++ nanConst
 /-- A table of 16 bytes at `T`, for the indexed loads. -/
 def table : Program := [.label "T", .byteArray ⟨(List.range 16).toArray.map (·.toUInt8)⟩]
 
-/-- The indexed loads and `lea` of a data label (`docs/floats.md` §6.2), with high registers as
+/-- The indexed loads and `lea` of a data label, with high registers as
 base and index (REX.X, REX.B), every scale, both displacement sizes, and every load width
 (`movb` into `r9b` and `sil` need a REX prefix). -/
 def indexedForms : Program := ⸨prog|
@@ -354,7 +354,7 @@ def boundaryPrograms : List (String × Program) := Id.run do
   return out
 
 def runCases (c : Ctx) : IO Unit := do
-  -- Toolchain pins: the alias table of §9.2, measured with `as` and LLVM 15.
+  -- Toolchain pins: the alias table, measured with `as` and LLVM 15.
   pin c "addb" "\taddb\t$255, %al\n\taddb\t$-1, %al\n"
     [("04 ff", "addb\t$-1, %al"), ("04 ff", "addb\t$-1, %al")]
   pin c "movl" "\tmovl\t$-1, %edx\n\tmovl\t$4294967295, %edx\n"
@@ -468,7 +468,7 @@ def runCases (c : Ctx) : IO Unit := do
     (edit := replace "\tret\n" "\t.globl\tother\nother:\n\tret\n")
   caseEmit c "extra_section" nopRet (.reject "unexpected section `.data.x`")
     (edit := replace "\t.section\t.note.GNU-stack" "\t.section\t.data.x,\"aw\"\n\t.byte\t1\n\t.section\t.note.GNU-stack")
-  -- The SHSTK property note (§9.5): exactly the emitter's 32 bytes. `as` would add its own
+  -- The SHSTK property note: exactly the emitter's 32 bytes. `as` would add its own
   -- `ISA_1_USED` property under `-mx86-used-note=yes`; an IBT bit, or no note at all, is rejected.
   caseEmit c "property_note" nopRet
     (.reject "section `.note.gnu.property` is not exactly the SHSTK property note")
@@ -557,7 +557,7 @@ def runCases (c : Ctx) : IO Unit := do
   caseEmit c "exec_stack_note" nopRet
     (.reject "section `.note.GNU-stack` does not have the expected type, flags")
     (edit := replace "\t.section\t.note.GNU-stack,\"\"" "\t.section\t.note.GNU-stack,\"x\"")
-  -- Whole-program admission (§6.1).
+  -- Whole-program admission.
   -- Injection: a label, symbol or header text carrying a line break and an instruction.
   let inj : Kraken.Label := "x\n\tmovq\t$1, %rax\n#"
   let injProg : Program := [.label "f", .instr (.regular .W64 .W64 (.jcc .z inj)),
@@ -637,7 +637,7 @@ def floatCases (c : Ctx) : IO Unit := do
     "stores are not allowed"
   caseEmitRejects c "float_load_rsp" (⸨prog| f: movss (%rsp), %xmm0; ret⸩ ++ nanConst)
     "the 4-byte stack load at 0(%rsp) lies outside the reservation"
-  -- Stack memory (`docs/stack.md`): red-zone stores and loads at every width, `movss`/`movsd`
+  -- Stack memory: red-zone stores and loads at every width, `movss`/`movsd`
   -- to and from the red zone, loads of stack argument words, and both displacement sizes.
   caseEmit c "stack_spill" (⸨prog| f: movq %rdi, -8(%rsp); movq -8(%rsp), %rax; ret⸩) .accept
     (stack := 8)
@@ -697,7 +697,7 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "float_movaps_mem" (⸨prog| f: movaps LC(%rip), %xmm0; ret⸩ ++ nanConst)
     "from memory is not supported"
   caseEmitRejects c "float_word" ([.label "f", retI, .word 4 (.int64 0)]) "`word` directives"
-  -- Indexed loads and `lea` of a data label (`docs/floats.md` §6.2).
+  -- Indexed loads and `lea` of a data label.
   caseEmit c "idx_forms" indexedForms .accept
   caseEmit c "idx_int_table" intTable .accept
   caseEmit c "idx_lea_empty_data" (⸨prog| f: leaq T(%rip), %rax; ret; T:⸩) .accept

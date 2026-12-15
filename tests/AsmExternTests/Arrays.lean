@@ -13,7 +13,7 @@ import AsmExternTests.Objects
 import all Kraken.X64.Semantics
 import all Kraken.Mem
 
-/-! # Borrowed arrays of scalars (`docs/objects.md`)
+/-! # Borrowed arrays of scalars
 
 An `Array` is a `lean_array_object` whose elements are `lean_object*` words (`leanArray`).
 
@@ -23,7 +23,7 @@ An `Array` is a `lean_array_object` whose elements are `lean_object*` words (`le
 * `sumU64`, over a borrowed `Array UInt64`: each element word points to a box, read at offset 8.
 * `xorF`, over a borrowed `Array Float`: as `sumU64`, and the box holds some binary64 encoding
   of the element, so the routine canonicalizes NaN patterns before it combines them.
-* Regressions for reads outside the footprint (`docs/objects.md` §6): `readPastA` (the first
+* Regressions for reads outside the footprint: `readPastA` (the first
   element word of an empty array) and `readBoxRc` (the reference count in the header of the box
   of the first element of `#[0]`, whose footprint `boxMem` holds the size, the element word and
   the value only) have no specification: the read leaves the memory.
