@@ -68,10 +68,12 @@ CHALLENGE_OTHER_FORM_SETUP_FILES=(
   docs/example3-rational/RSqrt/Fast.lean
   docs/example3-rational/Cbrt/Exact.lean
 )
-# The manual's agent-challenge chapter, whose prose names `sorry` (the Lean code it elaborates
-# builds with `warningAsError`, so a real `sorry` there fails the build), and the placeholder
-# stand-in solution file it shows until the runs are done (never built).
+# Manual chapters whose prose names `sorry` (the introduction and the agent-challenge chapter; the
+# Lean code they elaborate builds with `warningAsError`, so a real `sorry` there fails the build),
+# and the placeholder stand-in solution file the agent chapter shows until the runs are done
+# (never built).
 MANUAL_FILES=(
+  manual/Manual/Intro.lean
   manual/Manual/Agent.lean
   manual/placeholders/RSqrtFastSolved.lean
 )
