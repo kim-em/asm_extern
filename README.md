@@ -291,6 +291,7 @@ require asm_extern from git "https://github.com/kim-em/asm_extern" @ "main"
 module_data asm_extern.o : FilePath
 
 lean_lib MyLib where
+  globs := #[.submodules `MyLib]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 ```
@@ -298,7 +299,12 @@ lean_lib MyLib where
 The `asm_extern.o` module facet assembles the programs recorded by `@[asm_extern]`, checks the
 objects, and links them into every executable that imports the module. It runs the reader once
 per library, on every module of the library, so every module of a library with this facet must
-build. [`tests/downstream`](tests/downstream) is a complete example package. In it,
+build; `globs` makes those modules the files under `MyLib/` (without it the library's one module
+is `MyLib`, which must then exist). The `module_data` line and the `nativeFacets` override are
+both needed: Lake links into an executable the native facets of each library its modules belong
+to, a dependency cannot add a facet to another package's library, and a lakefile cannot import a
+dependency's code, so the facet's type must be declared where it is used.
+[`tests/downstream`](tests/downstream) is a complete example package. In it,
 ```
 lake run asm_extern_imagecheck downstream        # image-checked: .lake/build/asm_extern/image/exe/asm_extern_downstream/downstream/
 lake run asm_extern_replay --image downstream    # replay-checked: .../downstream/replay.json

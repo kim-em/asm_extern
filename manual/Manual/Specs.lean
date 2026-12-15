@@ -24,8 +24,8 @@ namespace Manual.Specs
 ```
 
 A routine has three parts that you write: a prototype, a program and a spec.
-This chapter explains what the spec says, walks through a proof, shows how `asm_extern def` writes
-all of it in one command, and shows the two ways to supply the assembly.
+This chapter explains what the spec says, walks through a proof, lists the supported signatures,
+and shows the two ways to supply the assembly.
 
 # What `Implements` says
 
@@ -158,84 +158,65 @@ and `Quot.sound`), and that the program is in the supported subset. It then eval
 once, has the kernel check that the result is a fixed literal, and stores a certificate about that
 literal. The build emits assembly from the literal alone.
 
-# The command form: `asm_extern def`
-%%%
-tag := "asm-extern-def"
-%%%
-
-`asm_extern def` writes the four declarations in one command:
-
-```lean
-asm_extern def addThree (x : UInt64) : UInt64 := x + 3
-  implemented_by ⸨prog|
-add_three:
-  leaq 3(%rdi), %rax
-  ret⸩ at "add_three"
-  proof by asm_vcgen
-```
-
-It adds `addThree.prototype`, defined by the body; `addThree.prog`, the program; the theorem
-`addThree.spec`, proved by the term after `proof`; and `addThree`, defined as
-`addThree.prototype` and marked `@[asm_extern addThree.spec]`:
-
-```lean
-example : addThree.prototype = fun x => x + 3 := rfl
-example : Implements addThree.prog "add_three" addThree.prototype := addThree.spec
-```
-
-The program may be any term of type `Program`, such as `include_asm "f.s"`. If it is a name, the
-command uses it as it is and adds no `addThree.prog`, so that lemmas about the named program
-apply to the spec's goal; a long proof with lemmas of its own is easier to write that way.
-
-The statement is `Implements` or, if the signature needs it (a `Float32`, `Float` or object
-argument or result, or arguments on the stack), `ImplementsFloat` with the signature's number of
-stack argument words. Two options after the entry label change it: `(stack := d)` sets the stack
-budget, and `(profile := float)` states `ImplementsFloat` for an integer signature, for a routine
-that uses its stack reservation.
-
-The doc comment and attributes go to `addThree`, the visibility (`private`) to all four
-declarations. Nothing is checked by the command itself: the attribute checks everything it checks
-for the long form, and its errors are reported on `asm_extern def addThree`.
-
 # Supported signatures
 
 `@[asm_extern spec] def foo := P` needs `foo` to be defined as its prototype `P` (or its
-eta-expansion). Each argument and the result must have one of the types below, and arguments may
-be borrowed (`@&`).
+eta-expansion), with each argument and the result of one of these types:
 
-| Lean type | Passed as (C type) | Register |
-|---|---|---|
-| `UInt8`, `UInt16`, `UInt32`, `UInt64` | `uint8_t` … `uint64_t` | general-purpose |
-| `Bool` | `uint8_t`, 0 or 1 | general-purpose |
-| `USize` | `size_t` | general-purpose |
-| `Int8`, `Int16`, `Int32`, `Int64` | the unsigned type of the same width: the two's-complement bits | general-purpose |
-| `ISize` | `size_t` | general-purpose |
-| `Char` | `uint32_t`, the scalar value | general-purpose |
-| an enumeration | `uint8_t` (fewer than 256 constructors), `uint16_t` or `uint32_t`: the constructor index | general-purpose |
-| a structure with one relevant field, such as `Subtype` | the field | the field's |
-| a `Prop` | nothing: the argument is erased | none |
-| `(α : Type)` | nothing: the argument is erased | none |
-| `Float32` | `float` | `xmm`, low 32 bits |
-| `Float` | `double` | `xmm`, low 64 bits |
-| `@& ByteArray` (borrowed) | `lean_object*` | general-purpose (a pointer) |
-| `@& FloatArray` (borrowed) | `lean_object*` | general-purpose (a pointer) |
-| `@& String` (borrowed) | `lean_object*` | general-purpose (a pointer) |
-| `@& Array T` (borrowed), `T` one of `UInt8`, `UInt32`, `UInt64`, `Float` | `lean_object*` | general-purpose (a pointer) |
+:::table +header
+*
+  * Lean type
+  * Register
+  * The spec gives you
+*
+  * `UInt8`–`UInt64`, `Int8`–`Int64`, `Bool`, `Char`, `USize`, `ISize`
+  * general-purpose, low bits
+  * the low bits are `x.toBitVec` (two's complement for signed types; `Bool` is 0 or 1; `Char` its
+    scalar value); nothing about the upper bits
+*
+  * `Float32`, `Float` (needs `ImplementsFloat`)
+  * `xmm`, low 32 or 64 bits
+  * an encoding of the value; a NaN may have any sign and payload
+*
+  * an enumeration, or a structure with one relevant field such as `Subtype` (needs a `SysVScalar`
+    instance)
+  * general-purpose, low bits
+  * the constructor index (8 bits for fewer than 256 constructors, else 16 or 32), or the field
+    as for its own type
+*
+  * a `Prop`, or `(α : Type)`
+  * none: erased
+  * a `Prop` argument is a hypothesis in the functional goal
+*
+  * borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array T` for `T` one of `UInt8`,
+    `UInt32`, `UInt64`, `Float` (needs `ImplementsFloat`)
+  * general-purpose, a pointer `p`
+  * `leanByteArray p bs`, `leanFloatArray p xs`, `leanString p s`, `leanArray p xs`
+:::
 
-Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, at most six of them, and an
-integer result in `rax`. In the float profile, the arguments for which no register of their class
-is left go on the stack, one eight-byte word each, in argument order, from `8(%rsp)` up; the spec
-states their number, `ImplementsFloat (stackArgs := k) prog "entry" f`, and the attribute checks
-it against the signature. `Float32` and `Float` arguments go in `xmm0`–`xmm7`, counted separately,
-and need the float profile: the spec states `ImplementsFloat` instead of `Implements`, and a
-`Float32` or `Float` result is in `xmm0`. There must be at least one argument that is not a
-`Prop`. `USize` and `ISize` are accepted only when `System.Platform.numBits` is 64.
+Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9` and an integer result in `rax`;
+`Float32` and `Float` arguments go in `xmm0`–`xmm7`, counted separately, and a float result in
+`xmm0`. In the float profile, the arguments for which no register of their class is left go on
+the stack, one eight-byte word each in argument order from `8(%rsp)`, and the spec states their
+number, `ImplementsFloat (stackArgs := k) prog "entry" f`, which the attribute checks against the
+signature. There must be at least one argument that is not a `Prop`.
 
-A `USize` is passed as its zero extension to 64 bits. The kernel does not know the platform's
-width, so a spec about `USize` addition, which wraps at `2^32` on a 32-bit platform and at `2^64`
-on a 64-bit one, can only be proved under the premise `System.Platform.numBits = 64`. The spec may
-state it; `asm_vcgen` introduces it as `h_bits`, and `usize_toUInt64_add`, `usize_toUInt64_sub`
-and `usize_toUInt64_mul` use it:
+A borrowed object is a read-only fact about the memory at entry, which a proof obtains from the
+call precondition. The routine may read the object's size fields and data
+({ref "object-layouts"}[Object layouts]) and nothing else: not the header, whose reference count
+other threads may change, and it may not write the object. Each load from an object leaves a goal
+that the loaded bytes lie inside it; `asm_vcgen` introduces the object under the argument's name
+with its facts and closes these goals with `omega` and the branch conditions when it can, and
+otherwise leaves them, tagged `bound`. As for a `Float` argument, a `Float` element may be stored
+as any encoding of its value, so the result must not depend on a NaN's sign or payload.
+{ref "fnv1a"}[FNV-1a] reads a `ByteArray` in a loop.
+
+`USize` and `ISize` are accepted only when `System.Platform.numBits` is 64, and a `USize` is
+passed as its zero extension to 64 bits. The kernel does not know the platform's width, so a spec
+about wrapping `USize` arithmetic needs the premise `System.Platform.numBits = 64`, which
+`asm_vcgen` introduces as `h_bits` for `usize_toUInt64_add`, `usize_toUInt64_sub` and
+`usize_toUInt64_mul`; the certificate is under that premise anyway, and the build's
+configuration check establishes it:
 
 ```lean
 def usizeAdd_prototype (x y : USize) : USize := x + y
@@ -251,50 +232,10 @@ theorem usizeAdd_spec :
   rw [usizeAdd_prototype, usize_toUInt64_add h_bits, UInt64.toBitVec_add]
 ```
 
-The certificate of a routine with `USize` or `ISize` in its signature is under the premise
-whether or not the spec has it, and the build's configuration check establishes it for the
-runtime that the image links. A spec without the premise must hold at both widths, which bitwise
-operations, comparisons and constants do.
-
-A borrowed `@& ByteArray` argument is a pointer to the Lean object, and needs the float profile.
-The routine may read the object's size (eight bytes at offset 8) and its bytes (from offset 24),
-and nothing else of it: not the header, whose reference count other threads may change. It may
-not write the object. In the spec, the object is a read-only fact about the memory at entry,
-`leanByteArray p bs`, which a proof obtains from the call precondition; each load from it leaves
-a goal that the loaded bytes lie inside the array. `asm_vcgen` does this: it introduces the
-array under the argument's name, with its facts `h_a_mem₁` (the size) and `h_a_mem₂` (the
-bytes), reads each load from the one whose address it falls in, and closes the bounds goal with
-`omega` when it can, using the branch conditions; otherwise it leaves it, tagged `bound`. An owned `ByteArray` (the routine would have to
-release it) and a `ByteArray` result (an allocation) are refused. The example
-{ref "fnv1a"}[FNV-1a] reads a `ByteArray` in a loop.
-
-A borrowed `@& FloatArray` is the same object with eight-byte elements: its size at offset 8 and
-element `i` at offset `24 + 8 * i`. In the spec it is `leanFloatArray p xs`: the memory holds
-words `ws`, eight bytes each, with `ws.map Float.ofBits = xs`. As for a `Float` argument, an
-element may be stored as any encoding of its value, so a NaN element may have any sign and
-payload, and the routine's result must not depend on them.
-
-A borrowed `@& String` stores two lengths: `m_size` at offset 8 is the number of bytes plus one
-(for the NUL that follows them), and `m_length` at offset 24 is the number of characters; the
-UTF-8 bytes start at offset 32. In the spec it is `leanString p s`: the bytes are
-`s.toByteArray`, `m_size` is `s.utf8ByteSize + 1` and `m_length` is `s.length`. A loop over the
-bytes runs to `m_size - 1`, not to `m_length`, which is smaller as soon as a character takes more
-than one byte. The NUL is not part of the footprint, so a routine may not read it.
-
-A borrowed `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` or `@& Array Float` has its
-size at offset 8 and, from offset 24, one eight-byte word per element, the element boxed as
-Lean boxes it. A `UInt8` or `UInt32` word is the scalar `2 * x + 1`, so the routine shifts it
-right by one. A `UInt64` or `Float` word is a pointer to a box whose eight bytes at offset 8 are
-the value; the routine may read those bytes but not the box's header. In the spec it is
-`leanArray p xs`, with `xs = a.toList`; as in a `FloatArray`, a `Float` box may hold any NaN
-pattern. Two elements may share a box.
-
-An *enumeration* is an inductive type with at least two constructors, none of which takes an
-argument other than a proof. A *structure with one relevant field* has exactly one field that is
-not a proof or a type; the field must have an integer type from this table (possibly another such
-structure). Both need an instance of `SysVScalar` that says how they are passed. The library has
-one for `Ordering` and for `Subtype`; for your own types, write it with `SysVScalar.enum` or
-`SysVScalar.ofField`:
+An enumeration (at least two constructors, none with an argument other than a proof) or a
+structure with one relevant field of a type above needs a `SysVScalar` instance; the library has
+one for `Ordering` and for `Subtype`, and the attribute checks that yours is the one
+`SysVScalar.enum` (with the width and `ctorIdx`) or `SysVScalar.ofField` builds:
 
 ```lean
 inductive Color | red | green | blue
@@ -307,52 +248,21 @@ structure Meters where
 instance : SysVScalar Meters := .ofField Meters.val
 ```
 
-The width given to `.enum` is 8, 16 or 32, as in the table, and the index is the type's
-`ctorIdx`. The attribute checks that the instance is this one.
+A `Prop` argument costs nothing at the call, and its proof is a hypothesis of the functional goal
+only. The routine must still return, without faulting, for every value of the argument registers,
+so it cannot use the hypothesis to skip a check that keeps it from faulting.
 
-A `Prop` argument costs nothing at the call, and its proof is a hypothesis in the functional goal.
-In this routine, `movl` keeps only the low 32 bits, which is right because of `h`:
+Everything else is refused with an error that says why: `Unit`, monadic types such as `IO UInt64`,
+closures, `Thunk` and `Task`, other type arguments, owned objects, object results, and other boxed
+values such as `Nat` or `Option UInt64` ({ref "roadmap"}[Limitations and roadmap]).
 
-```lean
-def low32_prototype (x : UInt64) (_h : x.toNat < 2 ^ 32) : UInt64 := x
-
-def low32Prog : Program := ⸨prog|
-low32:
-  movl %edi, %eax
-  ret⸩
-
-theorem low32_spec : Implements low32Prog "low32" low32_prototype := by
-  asm_vcgen
-  simp only [low32_prototype]
-  apply BitVec.eq_of_toNat_eq
-  simp at _h ⊢
-  omega
-
-@[asm_extern low32_spec] def low32 := low32_prototype
-```
-
-The proposition is a hypothesis of the result only. The routine must still return, without
-faulting, for every value of the argument registers, so it cannot use the hypothesis to skip a
-check that keeps it from faulting (a division by zero, say). A `Subtype` argument works the same
-way, with the property in the argument's type.
-
-Some types are refused, with an error that says why:
-
- * `Unit`, and any other type with one constructor and no relevant fields, is passed as a boxed
-   `lean_object*` that carries no information.
- * A monadic type such as `IO UInt64` or `BaseIO UInt64`: write the prototype as a pure function
-   and lift it with `pure` where it is used.
- * A function argument (a closure), `Thunk` or `Task`: using one needs a call into the runtime,
-   which a routine cannot make.
- * A type argument other than `(α : Type)`, such as `(f : Type → Type)` or `(α : Type 1)`.
- * Any other type, such as `Nat`, `Option UInt64` or a structure with two fields, is passed as a
-   `lean_object*`. Borrowed `ByteArray`, `FloatArray`, `String` and `Array UInt8`, `UInt32`,
-   `UInt64` and `Float` arguments are supported (above); other Lean objects are on {ref "roadmap"}[the roadmap].
-
-The program must be in the _integer profile_: register operands only, no writes to `rsp`, no
-calls or indirect jumps, x86-64-v1 instructions, unique labels, and a final `ret`.
-The attribute checks this with a decision procedure that the kernel evaluates.
-The same check can be stated and proved directly:
+The program must be in one of two profiles, both leaf routines in x86-64-v1 with no calls or
+indirect jumps, unique labels and a final `ret`, that never write `rsp` other than by `ret`. The
+_integer profile_ (for `Implements`) has register operands only; the _float profile_ (for
+`ImplementsFloat`) adds SSE and SSE2 scalar instructions and three kinds of memory operand:
+constants in a data block after the code, `disp(%rsp)` (stores within the stack budget, loads
+also from the stack arguments), and loads from borrowed objects. The attribute checks the profile
+with a decision procedure that the kernel evaluates, and the check can be stated directly:
 
 ```lean
 theorem double_admits : IntProfile.admits prog "double" = true := by decide +kernel
@@ -389,6 +299,49 @@ library's `needs`, as in the {ref "quickstart"}[Quick start]. Then editing a `.s
 re-elaborates the library and checks the proof again.
 Without it, the build detects the stale file and stops, without linking the old code, with an
 error that says how to fix the lakefile.
+
+# Object layouts
+%%%
+tag := "object-layouts"
+%%%
+
+The layouts of the borrowed objects, from `lean.h` (offsets in bytes from the object pointer;
+the header, at 0, is never read):
+
+:::table +header
+*
+  * Object
+  * Size field (offset)
+  * Data (offset)
+  * Element encoding
+*
+  * `ByteArray`
+  * `m_size` (8): the number of bytes
+  * 24
+  * one byte each
+*
+  * `FloatArray`
+  * `m_size` (8): the number of elements
+  * 24
+  * eight bytes each, a binary64 encoding
+*
+  * `String`
+  * `m_size` (8): the number of bytes plus one, for the NUL; `m_length` (24): the number of
+    characters
+  * 32
+  * UTF-8 bytes; the NUL after them is not readable
+*
+  * `Array T`
+  * `m_size` (8): the number of elements
+  * 24
+  * one eight-byte word each: for `UInt8` and `UInt32` the scalar `2 * x + 1`; for `UInt64` and
+    `Float` a pointer to a box with the value at offset 8 (two elements may share a box)
+:::
+
+A loop over a `String`'s bytes runs to `m_size - 1`, not to `m_length`, which is smaller as soon
+as a character takes more than one byte.
+[`docs/objects.md`](https://github.com/kim-em/asm_extern/blob/main/docs/objects.md) has the
+details.
 
 ```lean -show
 end Manual.Specs

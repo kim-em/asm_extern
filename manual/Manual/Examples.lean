@@ -22,28 +22,17 @@ file := "examples"
 open Kraken.X64 Kraken.X64.Stack AsmExtern
 ```
 
-Each example here is elaborated, proved and accepted by `@[asm_extern]` when this manual is
-built. The short ones are written with `asm_extern def`; SipHash-1-3 and FNV-1a are written out as
-separate declarations, each explained in turn.
-The first three are also among the repository's tests
+These examples go beyond the exclusive or of {ref "quickstart"}[Quick start]: a branch-free
+comparison, narrow argument and result types, 86 instructions of compiler output, and a loop over
+a Lean object. Each is elaborated, proved and accepted by `@[asm_extern]` when this manual is
+built. The short ones are written with {ref "asm-extern-def"}[the command form], `asm_extern def`;
+SipHash-1-3 and FNV-1a are written out as separate declarations, each explained in turn.
+{ref "specs"}[Writing specs and proofs] explains the spec and the proof tactic `asm_vcgen` in
+detail.
+The first two are also among the repository's tests
 ([`tests/AsmExternTests`](https://github.com/kim-em/asm_extern/tree/main/tests/AsmExternTests)),
 where the test executable calls the linked assembly and checks its results; SipHash-1-3 and
 FNV-1a have their own demo executables.
-
-# `double`: one instruction
-
-The smallest routine computes `x + x` with a single `leaq`, which adds `rdi` to itself and writes
-`rax`:
-
-```
-double:
-  leaq (%rdi,%rdi), %rax
-  ret
-```
-
-It is proved `by asm_vcgen`, which is explained in {ref "specs"}[Writing specs and proofs].
-The functional goal is `x.toBitVec + x.toBitVec = (double_prototype x).toBitVec`, which `simp`
-closes.
 
 # `umax`: a branch-free maximum
 
@@ -53,7 +42,7 @@ namespace Manual.Examples.Max
 
 This routine takes two arguments and has no branch.
 It copies `a` into `rax`, compares it with `b`, and conditionally moves `b` into `rax`.
-It is written with {ref "asm-extern-def"}[`asm_extern def`]:
+It is written with `asm_extern def`:
 
 ```lean -keep
 asm_extern def umax (a b : UInt64) : UInt64 := if a < b then b else a
@@ -71,8 +60,9 @@ In the repository the assembly lives in a file,
 `implemented_by include_asm "Max.S" at "umax"`; here it is inline, with the same instructions.
 
 After `cmpq`, the carry flag records whether `a - b` borrowed, that is whether `a < b` as
-unsigned numbers, and `cmovb` moves `b` exactly then. `asm_vcgen` rewrites Kraken's carry flag to
-that comparison, so the functional goal is
+unsigned numbers, and `cmovb` moves `b` exactly then. `asm_vcgen` runs the program
+symbolically, proves the calling convention, and rewrites Kraken's carry flag to that comparison,
+so the functional goal is
 `(if a.toBitVec < b.toBitVec then b.toBitVec else a.toBitVec) = (umax.prototype a b).toBitVec`,
 and `asm_vcgen` closes it with `simp`.
 
@@ -102,7 +92,9 @@ is_zero:
 
 `testl %edi, %edi` sets the zero flag from the low 32 bits only, and `sete %al` writes that flag
 to the low byte of `rax`, leaving the rest of `rax` alone.
-This meets the spec, because `Implements` does not constrain the upper bits of a narrow result.
+This meets the spec, because the spec statement `Implements` does not constrain the upper bits of
+a narrow result ({ref "specs"}[Writing specs and proofs] lists the signatures and how each type is
+passed).
 The argument hypothesis says only that the low 32 bits of `rdi` are `x`, and `asm_vcgen` rewrites
 those bits to `x.toBitVec`. Reading the low byte back after `sete` gives the byte `sete` wrote. The
 functional goal is `(x.toBitVec == 0#32) = isZero.prototype x`, which `asm_vcgen` closes with
@@ -121,7 +113,7 @@ tag := "siphash"
 namespace Manual.Examples.SipHash
 ```
 
-The first three examples are written by hand.
+The first two examples are written by hand.
 This one is the unedited assembly output of a C compiler.
 
 [SipHash](https://www.aumasson.jp/siphash/siphash.pdf) is a keyed hash by Aumasson and Bernstein.
@@ -444,9 +436,11 @@ theorem hashTake_succ (bs : List UInt8) (i : Nat) (h : i < bs.length) :
 ```
 
 The loop body, from `loop:` to `loop:` or to `done:`, is a lemma, `loop_body`, proved by running
-its instructions with `kstep`; the bounds goal of the byte load follows from the loop condition
-`rdx < rcx`. The routine's proof reads the object from the call precondition, runs the prologue,
-applies `tailrec_loop` with the invariant and the measure `bs.length - i`, and returns:
+its instructions with `kstep`, Kraken's symbolic execution ({ref "specs"}[Writing specs and
+proofs] walks through it on a small example); the bounds goal of the byte load follows from the
+loop condition `rdx < rcx`. The routine's proof reads the object from the call precondition, runs
+the prologue, applies `tailrec_loop` with the invariant and the measure `bs.length - i`, and
+returns:
 
 ```lean -show
 -- `kstep` logs every step it takes; the log is dropped.

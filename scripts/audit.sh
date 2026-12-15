@@ -139,7 +139,7 @@ if [ "$only" != "sources" ]; then
   test_mods="$(modules "$root" tests AsmExternTests)"
   # The examples: each is a library of this package whose source directory is examples/NAME.
   example_mods="$(example_modules "$root")"
-  ds_mods="$(modules "$root" tests/downstream Downstream Main.lean)"
+  ds_mods="$(modules "$root" tests/downstream MyLib Downstream Main.lean Checks.lean)"
   # Every module of this repository's lists is built (the executable roots are not default
   # targets); a fixture module of `--root` is built by its caller.
   build_targets() {
@@ -150,7 +150,7 @@ if [ "$only" != "sources" ]; then
   repo_mods="$(modules "$repo" . AsmExtern.lean AsmExtern AsmExternTools)
 $(modules "$repo" tests AsmExternTests)
 $(example_modules "$repo")"
-  repo_ds="$(modules "$repo" tests/downstream Downstream Main.lean)"
+  repo_ds="$(modules "$repo" tests/downstream MyLib Downstream Main.lean Checks.lean)"
   # shellcheck disable=SC2046
   (cd "$repo" && lake build asm_extern_audit $(build_targets "$lib_mods $test_mods $example_mods" "$repo_mods") \
     > /dev/null)

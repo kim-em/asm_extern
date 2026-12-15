@@ -7,7 +7,9 @@ import Lake
 open Lake DSL System
 
 /-! A downstream package using `asm_extern` exactly as a user would: one `module_data`
-declaration and the `asm_extern.o` native facet on its library. -/
+declaration and the `asm_extern.o` native facet on its libraries. `MyLib` and `Main` are the
+package of the manual's Quick start, which shows `MyLib/Xor.lean` and `Main.lean` from here;
+`Downstream` and `Checks` are further tests. -/
 
 package asm_extern_downstream where
   -- Share the parent package's dependency checkouts, so that Kraken is built only once.
@@ -18,13 +20,21 @@ require asm_extern from ".." / ".."
 
 module_data asm_extern.o : FilePath
 
+lean_lib MyLib where
+  globs := #[.submodules `MyLib]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
 lean_lib Downstream where
   globs := #[.submodules `Downstream]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
-@[default_target] lean_exe downstream where
+@[default_target] lean_exe my_exe where
   root := `Main
+
+@[default_target] lean_exe downstream where
+  root := `Checks
 
 /-! Executables with the names of `asm_extern`'s checkers. The facets resolve their checkers in
 the `asm_extern` package, and so do the scripts `asm_extern_imagecheck` and `asm_extern_replay`, so these

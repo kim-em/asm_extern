@@ -5,9 +5,11 @@ Authors: Kim Morrison
 -/
 import VersoManual
 import Manual.Imports
+import Manual.FileListing
 
 open Verso.Genre Manual
 open Verso.Genre.Manual.InlineLean
+open Manual.FileListing
 
 -- The longest lines are proofs copied from the tests.
 set_option verso.code.warnLineLength 100
@@ -19,8 +21,9 @@ file := "quick-start"
 %%%
 
 This chapter builds a small package, `MyLib`, with one verified routine: a 64-bit exclusive or.
-It follows [`tests/downstream`](https://github.com/kim-em/asm_extern/tree/main/tests/downstream),
-a complete example package that CI builds and runs on every change.
+Its two Lean files are taken from
+[`tests/downstream`](https://github.com/kim-em/asm_extern/tree/main/tests/downstream), a complete
+example package that CI builds and runs on every change.
 
 # What you need
 
@@ -36,7 +39,7 @@ a complete example package that CI builds and runs on every change.
 Add the dependency, declare the facet's data type, and add the facet to your library's native
 facets:
 
-```
+```fileListing "lakefile.lean"
 import Lake
 open Lake DSL System
 
@@ -47,6 +50,7 @@ require asm_extern from git "https://github.com/kim-em/asm_extern" @ "main"
 module_data asm_extern.o : FilePath
 
 lean_lib MyLib where
+  globs := #[.submodules `MyLib]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
@@ -57,76 +61,66 @@ lean_lib MyLib where
 The `asm_extern.o` facet assembles the routines that `@[asm_extern]` recorded, checks each object
 file against the proved program, and links the result into every executable that imports the
 module.
-Every module of a library with this facet must build.
+Every module of a library with this facet must build; `globs` makes the library's modules the
+files under `MyLib/`.
+
+Both the `module_data` line and the `nativeFacets` override are needed. Lake links into an
+executable the native facets of each library its modules belong to, and a dependency cannot add
+a facet to your library; `module_data` gives the facet's name its type in your lakefile, which
+cannot import code from `asm_extern`.
 
 Then run `lake update` to fetch `asm_extern` and Kraken.
 
 # The routine
 
+```lean -show
+namespace Manual.QuickStart
+```
+
 Create `MyLib/Xor.lean`:
 
-```
-module
-
-public import AsmExtern
-
+```leanFile "tests/downstream/MyLib/Xor.lean" (name := "MyLib/Xor.lean")
 open Kraken.X64 AsmExtern
-
-public section
 
 namespace MyLib
 
-/-- Exclusive or, running the assembly below. -/
-asm_extern def myXor (a b : UInt64) : UInt64 := a ^^^ b
-  implemented_by ⸨prog|
-xor_entry:
-  movq %rdi, %rax
-  xorq %rsi, %rax
-  ret⸩ at "xor_entry"
-  proof by asm_vcgen
-
-end MyLib
-```
-
-The command has three parts: the definition (`a ^^^ b`, what `myXor` means), the program
-(AT&T-syntax assembly, parsed into a Kraken `Program`) with the label it is entered at, and the
-proof that the procedure at that label implements the definition.
-`asm_vcgen` runs the program symbolically, proves the calling convention, and closes the
-remaining equation `rax = a ^^^ b`. {ref "specs"}[The next chapter] shows what it does step by
-step, and what the command adds: `myXor.prototype`, `myXor.prog`, the theorem `myXor.spec`, and
-`myXor` itself, marked `@[asm_extern myXor.spec]`.
-The same four declarations can be written out by hand:
-
-```lean -show
-namespace Manual.QuickStart
-open Kraken.X64 AsmExtern
-```
-
-```lean
+/-- Exclusive or: the prototype, which says what `myXor` computes. -/
 def xor_prototype (a b : UInt64) : UInt64 := a ^^^ b
 
+/-- The assembly. -/
 def xorProg : Program := ⸨prog|
 xor_entry:
   movq %rdi, %rax
   xorq %rsi, %rax
   ret⸩
 
+/-- The procedure at `xor_entry` implements the prototype. -/
 theorem xor_spec : Implements xorProg "xor_entry" xor_prototype := by asm_vcgen
 
+/-- Exclusive or, running the assembly above. -/
 @[asm_extern xor_spec] def myXor := xor_prototype
+
+end MyLib
+```
+
+The file has the four declarations of the {ref "intro"}[first example]:
+the prototype `xor_prototype` says what `myXor` means;
+`xorProg` is the program, AT&T-syntax assembly parsed into a Kraken `Program`;
+the theorem `xor_spec` says that the procedure at label `xor_entry` implements the prototype;
+and the attribute defines `myXor` as the prototype and binds the assembly as its compiled code.
+`asm_vcgen` runs the program symbolically, proves the calling convention, and closes the
+remaining equation `rax = a ^^^ b`. {ref "specs"}[Writing specs and proofs] shows what it does
+step by step.
+
+Then create a `Main.lean` that calls it:
+
+```leanFile "tests/downstream/Main.lean" (name := "Main.lean")
+def main : IO Unit :=
+  IO.println s!"{MyLib.myXor 0xF0 0xFF}"   -- prints 15
 ```
 
 ```lean -show
 end Manual.QuickStart
-```
-
-Then create a `Main.lean` that calls it:
-
-```
-import MyLib.Xor
-
-def main : IO Unit :=
-  IO.println s!"{MyLib.myXor 0xF0 0xFF}"   -- prints 15
 ```
 
 # Build and run
@@ -157,15 +151,64 @@ To keep the assembly in a `.s` file next to the Lean file, write
 `def xorProg : Program := include_asm "Xor.s"` instead, and make every module of the library
 depend on the directory of assembly files, so that editing a `.s` file rebuilds what uses it:
 
-```
+```fileListing "lakefile.lean"
 input_dir asm_sources where
   path := "MyLib"
   filter := .extension (.mem #["s", "S"])
 
 lean_lib MyLib where
+  globs := #[.submodules `MyLib]
   needs := #[asm_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 ```
 
 {ref "include-asm"}[`include_asm` versus inline assembly] says what the file may contain.
+
+# The command form
+%%%
+tag := "asm-extern-def"
+%%%
+
+```lean -show
+namespace Manual.QuickStart.Command
+open Kraken.X64 AsmExtern
+```
+
+`asm_extern def` writes the four declarations of a routine in one command:
+
+```lean
+asm_extern def addThree (x : UInt64) : UInt64 := x + 3
+  implemented_by ⸨prog|
+add_three:
+  leaq 3(%rdi), %rax
+  ret⸩ at "add_three"
+  proof by asm_vcgen
+```
+
+It adds `addThree.prototype`, defined by the body; `addThree.prog`, the program; the theorem
+`addThree.spec`, proved by the term after `proof`; and `addThree`, defined as
+`addThree.prototype` and marked `@[asm_extern addThree.spec]`:
+
+```lean
+example : addThree.prototype = fun x => x + 3 := rfl
+example : Implements addThree.prog "add_three" addThree.prototype := addThree.spec
+```
+
+The program may be any term of type `Program`, such as `include_asm "f.s"`. If it is a name, the
+command uses it as it is and adds no `addThree.prog`, so that lemmas about the named program
+apply to the spec's goal; a long proof with lemmas of its own is easier to write that way.
+
+The statement is `Implements` or, if the signature needs it (a `Float32`, `Float` or object
+argument or result, or arguments on the stack), `ImplementsFloat` with the signature's number of
+stack argument words. Two options after the entry label change it: `(stack := d)` sets the stack
+budget, and `(profile := float)` states `ImplementsFloat` for an integer signature, for a routine
+that uses its stack reservation. {ref "specs"}[Writing specs and proofs] explains both statements.
+
+The doc comment and attributes go to `addThree`, the visibility (`private`) to all four
+declarations. Nothing is checked by the command itself: the attribute checks everything it checks
+for the four declarations written out, and its errors are reported on `asm_extern def addThree`.
+
+```lean -show
+end Manual.QuickStart.Command
+```
