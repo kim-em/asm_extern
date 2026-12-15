@@ -87,7 +87,7 @@ lean_lib MyLib where
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 ```
 Executables then link the assembly of every module they import (a library with routines that
-omits the facet is diagnosed at the link, see "The missing-facet diagnosis"). The interpreter (`#eval`) cannot
+omits the facet is diagnosed before the link, see "The missing-facet diagnosis"). The interpreter (`#eval`) cannot
 call these functions unless the module is loaded as native code. Only x86-64 Linux (ELF) is
 supported.
 -/
@@ -557,8 +557,8 @@ module (`Module.oFacet` and `Module.oExportFacet`, the defaults, the same job an
 `AsmExtern.Attr`, which every module with routines imports, when Lake fetches it to compute the
 link of a module `R` (`Module.linkInfoExport`, `Module.linkInfoNoExport`), it first checks `R` and
 every module it imports: a module that imports `AsmExtern.Attr`, whose library's native facets omit
-`asm_extern.o` and has no `moreLinkObjs`, must define no routine (no `X._asm_manifest` in its
-`.olean` parts). Otherwise the link fails before the linker runs, with the lines to add to the
+`asm_extern.o` and has no `moreLinkObjs`, must define no routine (an `X._asm_manifest` in its
+`.olean` parts) that the C file of another linked module calls. Otherwise the link fails before the linker runs, with the lines to add to the
 lakefile. This is a diagnosis only: it can fail a build but accepts nothing, and the image check
 treats the two facets as the C objects they return. -/
 
@@ -612,13 +612,6 @@ def missingFacetMessage (root : Module) (bad : Array (Module × Array Lean.Name)
     let symText := symText ++ (if syms.size > 3 then ", …" else "") ++
       (if syms.size == 1 then " is" else " are")
     let has := if mine.size == 1 then "has" else "have"
-    -- The executable's root is a library of its own, which `lean_exe` declares.
-    if (lib.pkg.findLeanExe? lib.name).any (·.root.name == root.name) then
-      msgs := msgs.push s!"asm_extern: {mods} {has} `@[asm_extern]` routines, but it is the root \
-        of the executable `{lib.name}`, whose native facets do not include `asm_extern.o`, so \
-        {linked} would not link ({symText} undefined). Move the routines into a module of a \
-        library with the facet (see the manual's Quick start)."
-      continue
     let custom := (lib.nativeFacets true).map (·.name) != #[Module.oExportFacet] ||
       (lib.nativeFacets false).map (·.name) != #[Module.oFacet]
     let file := lib.pkg.relConfigFile
@@ -640,18 +633,37 @@ def missingFacetMessage (root : Module) (bad : Array (Module × Array Lean.Name)
 /-- The check of the link of `root` (see above). -/
 def missingFacetJob (root : Module) (shouldExport : Bool) : FetchM (Job Unit) := do
   let imps ← (← root.transImports.fetch).await
+  let linked := #[root] ++ imps
   let mut jobs := #[]
-  for m in #[root] ++ imps do
+  for m in linked do
     if (m.nativeFacets shouldExport).any (·.name == objFacet) then continue
     unless m.lib.moreLinkObjs.isEmpty do continue
     let mi ← (← m.transImports.fetch).await
     unless mi.any (·.name == `AsmExtern.Attr) do continue
     jobs := jobs.push <| (← m.elabArts.fetch).map (sync := true) (m, ·)
-  (Job.collectArray jobs).mapM fun arts => do
-    let mut bad := #[]
+  -- The C files of the linked modules, which the link compiles anyway.
+  let mut cJobs := #[]
+  for m in linked do
+    cJobs := cJobs.push (← m.c.fetch)
+  (Job.collectArray jobs).zipWith (·, ·) (Job.collectArray cJobs) |>.mapM fun (arts, cs) => do
+    let mut found := #[]
     for (m, a) in arts do
       let ds ← routinesOf a
-      unless ds.isEmpty do bad := bad.push (m, ds)
+      unless ds.isEmpty do found := found.push (m, ds)
+    if found.isEmpty then return
+    -- Only a routine that live code calls makes the link fail. The defining module's own C always
+    -- refers to it (its `___boxed` wrapper), which the linker discards when nothing uses it, as in
+    -- a document that only elaborates routines. So the evidence is a call from the C file of
+    -- another linked module. (A routine called only from its own module is not diagnosed here; its
+    -- link fails with the linker's undefined symbol.)
+    let texts : Array (Lean.Name × String) ← (linked.zip cs).mapM fun (m, c) => do
+      return (m.name, ← (IO.FS.readFile c : IO String))
+    let calledFrom (owner d : Lean.Name) :=
+      let sym := d.mangle "asm_extern_"
+      texts.any fun (n, (t : String)) => n != owner && (t.splitOn s!"{sym}(").length > 1
+    let bad := found.filterMap fun (m, ds) =>
+      let ds := ds.filter (calledFrom m.name)
+      if ds.isEmpty then none else some (m, ds)
     unless bad.isEmpty do error (missingFacetMessage root bad)
 
 /-- The facets `asm_extern.facetcheck` and `asm_extern.facetcheck.export` (see above). -/

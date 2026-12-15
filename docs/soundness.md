@@ -2266,8 +2266,12 @@ link. Nothing in such a library's build is this package's code, but its modules 
 memoized. When one is fetched for `AsmExtern.Attr` directly by the `linkInfoExport` or
 `linkInfoNoExport` facet of a module `R` (the innermost keys of Lake's call stack), it first checks
 `R` and every module `R` imports: each one that imports `AsmExtern.Attr`, has no `moreLinkObjs`,
-and whose library's native facets omit `asm_extern.o`, must have no routine (no `X._asm_manifest`
-in its `.olean` parts, read together with `readModuleDataParts`). Otherwise the job fails before
+and whose library's native facets omit `asm_extern.o`, must have no routine (an `X._asm_manifest`
+in its `.olean` parts, read together with `readModuleDataParts`) that the C file of another linked
+module calls. The defining module's own C always refers to the symbol, from the `___boxed` wrapper,
+which the linker discards when nothing uses it: the manual elaborates routines in a library without
+the facet and its executable links. A routine called only from its own module is therefore not
+diagnosed, and its link fails with the linker's undefined symbol as before. Otherwise the job fails before
 the link runs: "asm_extern: `M` has `@[asm_extern]` routines, but the library `L` (package `P`)
 does not build them: its `nativeFacets` do not include the facet `asm_extern.o`, so the executable
 `E` would not link (`S` is undefined). Add to lakefile.lean, …", followed by the `module_data` line
