@@ -41,7 +41,7 @@ theorem double_spec' : Implements double.prog "double" double.prototype := by
     intro x hx
     rw [hx]
 
-/-- The program is in the integer profile (checked by the kernel). -/
-theorem double_admits : IntProfile.admits double.prog "double" = true := by decide +kernel
+/-- The program is admitted by the profile (checked by the kernel). -/
+theorem double_admits : Profile.admits double.prog "double" = true := by decide +kernel
 
 end AsmExternTests.Double

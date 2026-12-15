@@ -14,13 +14,13 @@ public import AsmExtern.ObjCheck.Canon
 into offsets, raw bytes and instruction text. `parseInsn` reads one instruction's AT&T text, in
 LLVM's spelling, into the comparison representation `NInstr`. It accepts only the forms the emitter
 can produce and rejects everything else, including `(bad)`, `<unknown>` and every mnemonic outside
-the integer and float profiles (`xchg`, multi-byte `nop`s, packed and VEX forms, ...). Memory
-operands are read only where `float-v1` has them: the source of an SSE row or of a 32- or 64-bit
+the profile (`xchg`, multi-byte `nop`s, packed and VEX forms, ...). Memory
+operands are read only where the profile has them: the source of an SSE row or of a 32- or 64-bit
 `mov` into a register, either `disp(%rip)` or an indexed address `disp(%base,%index,scale)` with a
 base register (LLVM prints the displacement in decimal and omits a scale of 1), and `leaq
 disp(%rip), %reg`.
 
-For `float-v1` rows LLVM adds two kinds of comment: a lane comment (`# xmm1 = mem[0],zero,zero,zero`),
+For SSE rows LLVM adds two kinds of comment: a lane comment (`# xmm1 = mem[0],zero,zero,zero`),
 which is dropped, and the target of a RIP-relative operand (`# 0x3e <S+0x3e>`), on the same line or
 on a continuation line of its own, which is kept (`Decoded.target`) and checked against
 `next + disp` by the object check.
@@ -89,7 +89,7 @@ def parseTarget? (sym : String) (s : String) : Option Nat := do
   pure t
 
 /-- Read one instruction line, `   <hex offset>: <hex bytes> <padding>\t<text>`. With `sym`, the
-lane and RIP-target comments of `float-v1` rows are accepted (see above). -/
+lane and RIP-target comments of SSE rows are accepted (see above). -/
 def parseLine (line : String) (sym : Option String := none) : Except String Decoded := do
   let bad := s!"unexpected line in the disassembly: `{line}`"
   let some colon := line.toList.idxOf? ':' | throw bad
@@ -106,7 +106,7 @@ def parseLine (line : String) (sym : Option String := none) : Except String Deco
     let some b := parseHex? w | throw bad
     bytes := bytes ++ [b.toUInt8]
   if bytes.isEmpty then throw bad
-  -- Drop the `# imm = 0x…` comment that LLVM adds to large immediates and, for `float-v1` rows,
+  -- Drop the `# imm = 0x…` comment that LLVM adds to large immediates and, for SSE rows,
   -- the lane comment; keep a RIP target. Reject any other comment.
   let (text, target) ← match text.splitOn " # " with
     | [t] => pure (t, none)
@@ -129,7 +129,7 @@ def parseLine (line : String) (sym : Option String := none) : Except String Deco
 `S`. The non-empty lines must be exactly: the file header, the section header, the symbol header,
 then one line per instruction.
 
-With `limit = some m` (a `float-v1` routine with constants), the lane and RIP-target comments are
+With `limit = some m` (a routine with constants), the lane and RIP-target comments are
 accepted, a RIP-target continuation line (`   # 0x… <S+0x…>`) is attached to the instruction
 before it, and only the first `m` instructions (with their continuation lines) are read: LLVM
 decodes the constants after the code as instructions too, and those lines are ignored here (the
@@ -262,9 +262,9 @@ def immBits (w : Width) (v : Int) (full : Bool := false) : Except String Nat := 
       throw s!"immediate {v} is out of range for {w.bits} bits"
   return effBits w v
 
-/-! ## `float-v1` rows -/
+/-! ## SSE rows -/
 
-/-- The SSE/SSE2 scalar mnemonics of `float-v1`, as LLVM prints them. -/
+/-- The SSE/SSE2 scalar mnemonics of the profile, as LLVM prints them. -/
 def sseMnemonics : List String := [
   "movss", "movsd", "movaps", "movapd", "movq", "movd",
   "addss", "subss", "mulss", "divss", "sqrtss", "minss", "maxss",
@@ -280,7 +280,7 @@ def parseXmm? (s : String) : Option Nat := do
   guard (k < 16)
   pure k
 
-/-- A memory operand of a `float-v1` row: `disp(%rip)`, whose target is `next + disp` (`next` the
+/-- A memory operand of an SSE row: `disp(%rip)`, whose target is `next + disp` (`next` the
 offset of the next instruction), or an indexed address with a base register. -/
 def parseMemNX? (next : Nat) (s : String) : Option NX :=
   match (s.dropSuffix? "(%rip)").map (·.toString) with
@@ -294,20 +294,20 @@ def parseMemNX? (next : Nat) (s : String) : Option NX :=
     guard a.base.isSome
     pure (.mem a)
 
-/-- An operand of a `float-v1` row: an xmm register, a general-purpose register, or a memory
+/-- An operand of an SSE row: an xmm register, a general-purpose register, or a memory
 operand (`parseMemNX?`). -/
 def parseNX? (next : Nat) (s : String) : Option NX :=
   if let some k := parseXmm? s then some (.xmm k)
   else if let some r := parseReg? s then some (.gpr r)
   else parseMemNX? next s
 
-/-- A `float-v1` row, `mnem src, dst` (AT&T order), as `NInstr.sse mnem dst src`. -/
+/-- An SSE row, `mnem src, dst` (AT&T order), as `NInstr.sse mnem dst src`. -/
 def parseSse? (next : Nat) (mnem : String) (ops : List String) : Option NInstr := do
   guard (sseMnemonics.contains mnem)
   let [s, d] := ops | none
   pure (.sse mnem (← parseNX? next d) (← parseNX? next s))
 
-/-- Whether an instruction's text is a candidate `float-v1` row: an SSE mnemonic, and for `movq`
+/-- Whether an instruction's text is a candidate SSE row: an SSE mnemonic, and for `movq`
 (which is also the integer `mov` at 64 bits) an xmm operand. -/
 def isSseText (mnem : String) (opText : String) : Bool :=
   sseMnemonics.contains mnem && (mnem != "movq" || opText.contains "%xmm")
@@ -338,7 +338,7 @@ def parseInsn (sym : String) (text : String) (next : Nat := 0) : Except String N
   if isSseText mnem opText then
     let some n := parseSse? next mnem opStrs | throw badMsg
     return n
-  -- Loads into a general-purpose register, stores from one, and `leaq L(%rip)` (`float-v1`).
+  -- Loads into a general-purpose register, stores from one, and `leaq L(%rip)` (the profile).
   let movWidth? : Option Width := match mnem with
     | "movb" => some .W8 | "movw" => some .W16 | "movl" => some .W32 | "movq" => some .W64
     | _ => none
@@ -438,7 +438,7 @@ def NInstr.width? : NInstr → Option Width
   | .setcc .. => some .W8
   | .cld | .nop | .ret | .jcc .. | .jrcxz .. | .jmp .. | .sse .. => none
 
-/-- The mandatory prefix of a `float-v1` row, and whether it is a valid row at all: measured with
+/-- The mandatory prefix of an SSE row, and whether it is a valid row at all: measured with
 GNU `as` 2.41 and LLVM 15 (pinned in `tests/AsmExternTests/ObjCheck.lean`). `f3`: the `ss`
 rows, `movss`, `cvtss2sd`, `cvtsi2ss`, `cvttss2si`, and `movq` to xmm from xmm or memory
 (`f3 0f 7e`, also with an indexed source); `f2`: the `sd` rows, `movsd`, `cvtsd2ss`, `cvtsi2sd`, `cvttsd2si`; `66`: `movapd`,
@@ -460,7 +460,7 @@ def ssePrefix (op : String) (d s : NX) : Option (List UInt8) :=
     | _, _ => none
   else none
 
-/-- Whether a `float-v1` row has a 64-bit general-purpose operand (REX.W). The registers of an
+/-- Whether an SSE row has a 64-bit general-purpose operand (REX.W). The registers of an
 indexed memory operand are address registers, not operands, and do not count: their REX.X and
 REX.B bits are free. -/
 def sseWide (d s : NX) : Bool :=

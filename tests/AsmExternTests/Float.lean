@@ -11,7 +11,7 @@ import Kraken.X64.Parser
 public import AsmExtern
 
 
-/-! # `Float32` routines in the float profile (`docs/floats.md` §9)
+/-! # `Float32` routines
 
 `fabs` (`Float32.abs`) and `fmin` (`Float32.minimum`) work on the bits in integer registers and
 load the canonical NaN `0x7fc00000` from a constant after the code when the result is NaN; `fminOne`
@@ -51,12 +51,12 @@ fabs:
 
 open AsmExtern.FloatStep
 
-theorem fabs_admits : AsmExtern.FloatProfile.admits prog "fabs" = true := by decide +kernel
+theorem fabs_admits : AsmExtern.Profile.admits prog "fabs" = true := by decide +kernel
 
 def fabs_prototype (x : Float32) : Float32 := Float32.abs x
 
-theorem fabs_spec : ImplementsFloat prog "fabs" fabs_prototype := by
-  refine ImplementsFloat.intro (stack := 0) (spec := fun R ra => ?_)
+theorem fabs_spec : Implements prog "fabs" fabs_prototype := by
+  refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   sym => kstep; tactic =>
@@ -66,7 +66,7 @@ theorem fabs_spec : ImplementsFloat prog "fabs" fabs_prototype := by
     · simp (config := { zetaDelta := true })
     · exact Owned.intro hmem (Int.toBytes_length _ _)
     · rename_i h _
-      simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsIn, HoldsOut,
+      simp (config := { zetaDelta := true }) only [SysVFn.Spec, entryArgs, xmmOf, HoldsIn, HoldsOut,
         SysVSSE.decode, SysVSSE.encode, SysVSSE.width, List.map] at h ⊢
       simp only [AvxReg.base, get512_set512_self, low_replaceLow, Nat.shiftRight_zero, BitVec.ofNat_toNat] at h ⊢
       generalize t.zmms.get512 RegMm.mm0 = X at h ⊢
@@ -121,14 +121,14 @@ fmin:
 
 def prog : Program := fminCode ++ ([.byteArray ⟨#[0, 0, 0xc0, 0x7f]⟩] : Program)
 
-theorem fmin_admits : AsmExtern.FloatProfile.admits prog "fmin" = true := by decide +kernel
+theorem fmin_admits : AsmExtern.Profile.admits prog "fmin" = true := by decide +kernel
 
 open AsmExtern.FloatStep
 
 def fmin_prototype (x y : Float32) : Float32 := Float32.minimum x y
 
-theorem fmin_spec : ImplementsFloat prog "fmin" fmin_prototype := by
-  refine ImplementsFloat.intro (stack := 0) (spec := @fun L R ra => ?_)
+theorem fmin_spec : Implements prog "fmin" fmin_prototype := by
+  refine Implements.introConsts (stack := 0) (spec := @fun L R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   have hlab : (@Kraken.Labels.label! (Kraken.Executable.labels (Kraken.Layout.apply prog L.toLayout)) ".LCnan") =
@@ -164,7 +164,7 @@ theorem fmin_spec : ImplementsFloat prog "fmin" fmin_prototype := by
     · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
     · simp (config := { zetaDelta := true })
     · exact Owned.intro hmem (Int.toBytes_length _ _)
-    · simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsIn,
+    · simp (config := { zetaDelta := true }) only [SysVFn.Spec, entryArgs, xmmOf, HoldsIn,
         HoldsOut, SysVSSE.decode, SysVSSE.encode, SysVSSE.width, List.map] at h1 ⊢
       simp only [AvxReg.base, get512_set512_self, low_replaceLow, Nat.shiftRight_zero,
         BitVec.ofNat_toNat] at h1 ⊢
@@ -189,7 +189,7 @@ theorem fmin_spec : ImplementsFloat prog "fmin" fmin_prototype := by
       · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
       · simp (config := { zetaDelta := true })
       · exact Owned.intro hmem (Int.toBytes_length _ _)
-      · simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsIn,
+      · simp (config := { zetaDelta := true }) only [SysVFn.Spec, entryArgs, xmmOf, HoldsIn,
           HoldsOut, SysVSSE.decode, SysVSSE.encode, SysVSSE.width, List.map] at h1 h2 ⊢
         simp only [AvxReg.base, get512_set512_self, low_replaceLow, Nat.shiftRight_zero,
           BitVec.ofNat_toNat] at h1 h2 ⊢
@@ -210,7 +210,7 @@ theorem fmin_spec : ImplementsFloat prog "fmin" fmin_prototype := by
       · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
       · simp (config := { zetaDelta := true })
       · exact Owned.intro hmem (Int.toBytes_length _ _)
-      · simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsIn,
+      · simp (config := { zetaDelta := true }) only [SysVFn.Spec, entryArgs, xmmOf, HoldsIn,
           HoldsOut, SysVSSE.decode, SysVSSE.encode, SysVSSE.width, List.map] at h1 h2 ⊢
         simp only [AvxReg.base, get512_set512_self, low_replaceLow, Nat.shiftRight_zero,
           BitVec.ofNat_toNat] at h1 h2 ⊢
@@ -267,14 +267,14 @@ def prog : Program :=
   fminOneCode ++
     ([.byteArray ⟨#[0, 0, 0x80, 0x3f]⟩, .label ".LCnan", .byteArray ⟨#[0, 0, 0xc0, 0x7f]⟩] : Program)
 
-theorem fminOne_admits : AsmExtern.FloatProfile.admits prog "fminOne" = true := by decide +kernel
+theorem fminOne_admits : AsmExtern.Profile.admits prog "fminOne" = true := by decide +kernel
 
 open AsmExtern.FloatStep
 
 def fminOne_prototype (x : Float32) : Float32 := Float32.minimum x (Float32.ofBits 0x3f800000)
 
-theorem fminOne_spec : ImplementsFloat prog "fminOne" fminOne_prototype := by
-  refine ImplementsFloat.intro (stack := 0) (spec := @fun L R ra => ?_)
+theorem fminOne_spec : Implements prog "fminOne" fminOne_prototype := by
+  refine Implements.introConsts (stack := 0) (spec := @fun L R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   have h27 : prog[27]? = some (.label ".LCone") := rfl
@@ -327,7 +327,7 @@ theorem fminOne_spec : ImplementsFloat prog "fminOne" fminOne_prototype := by
     · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
     · simp (config := { zetaDelta := true })
     · exact Owned.intro hmem (Int.toBytes_length _ _)
-    · simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsIn,
+    · simp (config := { zetaDelta := true }) only [SysVFn.Spec, entryArgs, xmmOf, HoldsIn,
         HoldsOut, SysVSSE.decode, SysVSSE.encode, SysVSSE.width, List.map] at h1 ⊢
       simp (disch := decide) only [AvxReg.base, get512_set512_self, get512_set512_ne, low_replaceLow, Nat.shiftRight_zero,
         BitVec.ofNat_toNat] at h1 ⊢
@@ -351,7 +351,7 @@ theorem fminOne_spec : ImplementsFloat prog "fminOne" fminOne_prototype := by
       · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
       · simp (config := { zetaDelta := true })
       · exact Owned.intro hmem (Int.toBytes_length _ _)
-      · simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsIn,
+      · simp (config := { zetaDelta := true }) only [SysVFn.Spec, entryArgs, xmmOf, HoldsIn,
           HoldsOut, SysVSSE.decode, SysVSSE.encode, SysVSSE.width, List.map] at h1 h2 ⊢
         simp (disch := decide) only [AvxReg.base, get512_set512_self, get512_set512_ne, low_replaceLow, Nat.shiftRight_zero,
           BitVec.ofNat_toNat] at h1 h2 ⊢
@@ -369,7 +369,7 @@ theorem fminOne_spec : ImplementsFloat prog "fminOne" fminOne_prototype := by
       · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
       · simp (config := { zetaDelta := true })
       · exact Owned.intro hmem (Int.toBytes_length _ _)
-      · simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsIn,
+      · simp (config := { zetaDelta := true }) only [SysVFn.Spec, entryArgs, xmmOf, HoldsIn,
           HoldsOut, SysVSSE.decode, SysVSSE.encode, SysVSSE.width, List.map] at h1 h2 ⊢
         simp (disch := decide) only [AvxReg.base, get512_set512_self, get512_set512_ne, low_replaceLow, Nat.shiftRight_zero,
           BitVec.ofNat_toNat] at h1 h2 ⊢

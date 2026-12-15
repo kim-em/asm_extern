@@ -6,10 +6,8 @@ Authors: Kim Morrison
 module
 
 public import AsmExtern.Certificate
-public import AsmExtern.CertifiedFloat
 public import AsmExtern.Freeze
 public meta import AsmExtern.Certificate
-public meta import AsmExtern.CertifiedFloat
 public meta import AsmExtern.Emit
 public meta import AsmExtern.Freeze
 public meta import AsmExtern.Manifest
@@ -23,8 +21,8 @@ public meta import Lean.Compiler.NoncomputableAttr
 /-!
 # The freeze, the subset check and the certificate
 
-These are the steps of `@[asm_extern]` that produce the declarations the build stands on
-(`docs/soundness.md`, §5). For a spec `Implements prog entry f n` and a declaration `foo`:
+These are the steps of `@[asm_extern]` that produce the declarations the build stands on. For a
+spec `Implements prog entry f (stack := n) (stackArgs := k)` and a declaration `foo`:
 
 1. **Early check** (friendly, not trusted): report a constant in the computation of `prog` or
    `entry` that the kernel cannot unfold (`opaque`, `partial`, an axiom, or a body that is not
@@ -35,11 +33,11 @@ These are the steps of `@[asm_extern]` that produce the declarations the build s
 4. **Kernel equality**: `foo._asm_frozen : prog = lit ∧ entry = elit`, by `Eq.refl`. The kernel
    accepts it only if `prog` unfolds to `lit`, so a wrong value (from an override, or anything else)
    fails here.
-5. **Subset and layout**: `foo._asm_subset : IntProfile.admits lit elit = true` and
-   `foo._asm_layout : WellFormedLayout lit`, both by kernel evaluation.
-6. **Certificate**: `foo._asm_verified : Certified lit elit foo n`, or
-   `System.Platform.numBits = 64 → Certified lit elit foo n` for a signature with `USize` or
-   `ISize` (§2.4).
+5. **Subset and layout**: `foo._asm_subset : Profile.admits lit elit n k = true` and
+   `foo._asm_layout : layoutOk lit = true`, both by kernel evaluation.
+6. **Certificate**: `foo._asm_verified : Certified lit elit foo n k`, or
+   `System.Platform.numBits = 64 → Certified lit elit foo n k` for a signature with `USize` or
+   `ISize`, whose encoding is only checked at 64 bits.
 
 Every declaration is added with kernel checking forced on and synchronous (`Elab.async := false`,
 `debug.skipKernelTC := false`), and the attribute refuses to run when `debug.skipKernelTC` is set.
@@ -261,18 +259,6 @@ syntax (name := asmExternFreeze) "#asm_extern_freeze " ident : command
 
 /-! ## The certificate -/
 
-/-- The certificate's type, `@Certified α inst lit elit (foo) n`, or
-`@CertifiedFloat α inst lit elit (foo) n k` for the float profile, with `k` stack argument
-words; under the premise `System.Platform.numBits = 64` when `premised`
-(`Manifest.withPlatformPremise`). -/
-meta def certifiedType (α inst lit elit : Expr) (decl : Name) (stack : Nat) (float := false)
-    (stackArgs : Nat := 0) (premised := false) (level : Level := 1) : Expr :=
-  Manifest.withPlatformPremise premised <| if float then
-    mkAppN (mkConst ``CertifiedFloat [level])
-      #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
-  else
-    mkAppN (mkConst ``Certified [level]) #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack]
-
 /-- The certificate's value: `mk h`, or `fun h => mk h` when `premised`, where `h` is the
 premise `System.Platform.numBits = 64`. The spec is applied to `h` when `specPremised`. -/
 meta def underPremise (premised specPremised : Bool) (spec : Name)
@@ -282,15 +268,14 @@ meta def underPremise (premised specPremised : Bool) (spec : Name)
     let s := if specPremised then mkApp (mkConst spec) h else mkConst spec
     mkLambdaFVars #[h] (← mk s)
 
-/-- Steps 4–6: freeze `prog` and `entry`, check the subset and build the layout in the kernel,
-and add the certificate `decl._asm_verified : Certified lit elit decl stack` (for the float
-profile, `CertifiedFloat lit elit decl stack stackArgs`). The canonical type `α` and instance
-`inst` must be definitionally equal to the ones in `spec`'s type, `f` to `decl`, and the spec's
-budget and stack argument count to `stack` and `stackArgs`; the kernel checks all of this.
-When `premised`, the certificate is under the premise `System.Platform.numBits = 64`, and when
-`specPremised` the spec is too (it is then applied to the certificate's hypothesis).
+/-- Steps 4–6: freeze `prog` and `entry`, check the subset and the layout in the kernel, and add
+the certificate `decl._asm_verified : Certified lit elit decl stack stackArgs`. The canonical type
+`α` and instance `inst` must be definitionally equal to the ones in `spec`'s type, `f` to `decl`,
+and the spec's budget and stack argument count to `stack` and `stackArgs`; the kernel checks all
+of this. When `premised`, the certificate is under the premise `System.Platform.numBits = 64`, and
+when `specPremised` the spec is too (it is then applied to the certificate's hypothesis).
 Returns the certificate's name and the evaluated program. -/
-meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (float := false)
+meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat)
     (stackArgs : Nat := 0) (premised specPremised : Bool := false) (level : Level := 1) :
     MetaM (Name × Program) := do
   let frozen := decl ++ `_asm_frozen
@@ -298,26 +283,28 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (f
   let some (entryStr, elit) := fz.entry | throwError "asm_extern: internal error: no entry"
   let lit := fz.lit
   -- Subset: first in compiled code, for a located message, then in the kernel.
-  if float then
-    if let .error msg := Emit.admitProgram fz.value entryStr stack stackArgs then
-      throwError "asm_extern: the program is outside the float profile: {msg}"
-  else if let some msg := IntProfile.reject? fz.value entryStr then
-    throwError "asm_extern: {msg}"
-  let admitsName := if float then ``FloatProfile.admits else ``IntProfile.admits
-  let profileName := if float then "float" else "integer"
-  let admits := if float then
-      mkApp4 (mkConst admitsName) lit elit (mkRawNatLit stack) (mkRawNatLit stackArgs)
-    else mkApp2 (mkConst admitsName) lit elit
+  if let .error msg := Emit.admitProgram fz.value entryStr stack stackArgs then
+    throwError "asm_extern: the program is outside the profile: {msg}"
+  let rflTrue := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
+  let admits := mkApp4 (mkConst ``Profile.admits) lit elit (mkRawNatLit stack)
+    (mkRawNatLit stackArgs)
   let subsetType := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool) admits (mkConst ``Bool.true)
   let subsetName := decl ++ `_asm_subset
-  let subsetValue := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
   let subsetDecl : TheoremVal :=
-    { name := subsetName, levelParams := [], type := subsetType, value := subsetValue }
+    { name := subsetName, levelParams := [], type := subsetType, value := rflTrue }
   addCheckedDecl (.thmDecl subsetDecl)
-    m!"`{if float then "FloatProfile" else "IntProfile"}.admits <literal> \"{entryStr}\" = true`"
-    m!"the program is outside the {profileName} profile"
-  -- The float profile's layout is a Boolean the kernel evaluates (`floatLayoutOk`).
-  let rflTrue := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
+    m!"`Profile.admits <literal> \"{entryStr}\" = true`"
+    m!"the program is outside the profile"
+  -- The layout: a Boolean the kernel evaluates (`layoutOk`).
+  let layoutName := decl ++ `_asm_layout
+  let layoutType := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool)
+    (mkApp (mkConst ``layoutOk) lit) (mkConst ``Bool.true)
+  let layoutDecl : TheoremVal :=
+    { name := layoutName, levelParams := [], type := layoutType, value := rflTrue }
+  addCheckedDecl (.thmDecl layoutDecl)
+    m!"`layoutOk <literal> = true`"
+    m!"the program has a `word` directive, repeats a label, or is too long"
+  -- The certificate.
   let f := mkConst decl
   let stackE := mkRawNatLit stack
   let stackArgsE := mkRawNatLit stackArgs
@@ -325,55 +312,16 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat) (f
   let h1 ← mkAppM ``And.left #[h]
   let h2 ← mkAppM ``And.right #[h]
   let certName := decl ++ `_asm_verified
-  if float then
-    let layoutName := decl ++ `_asm_layout
-    let layoutType := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool)
-      (mkApp (mkConst ``floatLayoutOk) lit) (mkConst ``Bool.true)
-    let layoutDecl : TheoremVal :=
-      { name := layoutName, levelParams := [], type := layoutType, value := rflTrue }
-    addCheckedDecl (.thmDecl layoutDecl)
-      m!"`floatLayoutOk <literal> = true`"
-      m!"the program has a `word` directive, repeats a label, or is too long"
-    let motive ← withLocalDeclD `x (mkConst ``Program) fun x =>
-      withLocalDeclD `y (mkConst ``String) fun y =>
-        mkLambdaFVars #[x, y]
-          (mkAppN (mkConst ``ImplementsFloat [level]) #[α, inst, x, y, f, stackE, stackArgsE])
-    let heq ← mkCongr (← mkCongrArg motive h1) h2
-    let certType := certifiedType α inst lit elit decl stack (float := true) stackArgs premised
-      level
-    let certValue ← underPremise premised specPremised spec fun s => do
-      let impl ← mkEqMP heq s
-      return mkAppN (mkConst ``CertifiedFloat.mk [level])
-        #[α, inst, lit, elit, f, stackE, stackArgsE, impl, mkConst subsetName, mkConst layoutName]
-    let certDecl : TheoremVal :=
-      { name := certName, levelParams := [], type := certType, value := certValue }
-    addCheckedDecl (.thmDecl certDecl)
-      m!"the certificate `{certName}`" m!"the spec does not prove `CertifiedFloat` for the literal"
-    auditAxioms certName
-    return (certName, fz.value)
-  -- Layout.
-  let layoutName := decl ++ `_asm_layout
-  let wfType ← inferType (mkApp2 (mkConst ``mkLayoutOf) lit
-    (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)))
-  let layoutValue := mkApp2 (mkConst ``mkLayoutOf) lit
-    (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true))
-  let layoutDecl : DefinitionVal :=
-    { name := layoutName, levelParams := [], type := wfType, value := layoutValue,
-      hints := ReducibilityHints.opaque, safety := DefinitionSafety.safe }
-  addCheckedDecl (.defnDecl layoutDecl)
-    m!"the layout of the program" m!"the program has no well-formed layout"
-  modifyEnv (addNoncomputable · layoutName)
-  -- The certificate.
   let motive ← withLocalDeclD `x (mkConst ``Program) fun x =>
     withLocalDeclD `y (mkConst ``String) fun y =>
-      mkLambdaFVars #[x, y] (mkAppN (mkConst ``Implements [level]) #[α, inst, x, y, f, stackE])
+      mkLambdaFVars #[x, y]
+        (mkAppN (mkConst ``Implements [level]) #[α, inst, x, y, f, stackE, stackArgsE])
   let heq ← mkCongr (← mkCongrArg motive h1) h2
-  let certType := certifiedType α inst lit elit decl stack (premised := premised) (level := level)
+  let certType := Manifest.certifiedTypeOf α inst lit elit decl stack stackArgs premised level
   let certValue ← underPremise premised specPremised spec fun s => do
     let impl ← mkEqMP heq s
-    return mkAppN (mkConst ``Certified.mk [level]) #[α, inst, lit, elit, f, stackE, impl,
-      mkConst subsetName,
-      mkApp2 (mkConst ``Nonempty.intro [1]) wfType (mkConst layoutName)]
+    return mkAppN (mkConst ``Certified.mk [level])
+      #[α, inst, lit, elit, f, stackE, stackArgsE, impl, mkConst subsetName, mkConst layoutName]
   let certDecl : TheoremVal :=
     { name := certName, levelParams := [], type := certType, value := certValue }
   addCheckedDecl (.thmDecl certDecl)
@@ -387,11 +335,8 @@ meta def readCertificate (certName : Name) : MetaM (Program × String) := do
     | throwError "asm_extern: internal error: no certificate `{certName}`"
   let ty := Manifest.certifiedBody info.type
   let (lit, elit) ← match ty.getAppFn, ty.getAppArgs with
-    | .const n [_], #[_, _, lit, elit, _, _] =>
-      if n == ``Certified then pure (lit, elit)
-      else throwError "asm_extern: the type of `{certName}` is not a `Certified` statement"
     | .const n [_], #[_, _, lit, elit, _, _, _] =>
-      if n == ``CertifiedFloat then pure (lit, elit)
+      if n == ``Certified then pure (lit, elit)
       else throwError "asm_extern: the type of `{certName}` is not a `Certified` statement"
     | _, _ => throwError "asm_extern: the type of `{certName}` is not a `Certified` statement"
   let w ← match unreifyProgram lit with

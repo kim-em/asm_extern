@@ -210,8 +210,13 @@ meta def filterDirectives (file : String) (content : String) : Except String Str
         `{entry?.getD ""}`"
   return "\n".intercalate out.toList
 
-/-- The Kraken x64 program in `file.s` (relative to the current Lean file), read through the
-directive table above, with its provenance (`includedAsm`). -/
+/-- `include_asm "file.s"` is the Kraken x64 program in `file.s` (a path relative to the current
+Lean file), for use as the program of an `Implements` spec, as in
+`def prog : Program := include_asm "double.s"`. It reads compiler output in AT&T syntax: it drops the
+directives that do not change the code (`.globl`, `.type`, `.cfi_*`, alignment before the entry
+label, the `.size` trailer) and reports an error for any other directive. The file's digest is
+recorded, and the build refuses to link a routine whose file has changed since the module was
+elaborated. -/
 elab "include_asm " path:str : term => do
   let dir := (System.FilePath.mk (← getFileName)).parent.getD "."
   let file := dir / path.getString

@@ -9,13 +9,13 @@ The facts of `lean.h` and of the C ABI that asm_extern relies on, as static asse
 compiled by `tests/abi/run.sh` with the toolchain's C compiler (`leanc`, as Lake compiles Lean's
 C) against the toolchain's `lean.h`.
 
-Today these are the scalar types of the integer profile (`docs/soundness.md` §10, B7 and B9 of
+Today these are the scalar types that routines take and return (`docs/soundness.md` §10, B7 and B9 of
 §3.3) and the boxing conventions that the reader and the image check take for granted: the reader
 requires every routine's final signature to consist of unboxed scalars, and the image check
 compares each caller's prototype with the one derived from it, so a call through a closure or a
 partial application goes through the `_boxed` wrapper that Lean's C backend writes, which unboxes
 each argument and boxes the result with the primitives below. It also holds the layout of the
-borrowed objects that `float-v1` routines read (`docs/objects.md` §2): the offsets of the fields
+borrowed objects that routines read (`docs/objects.md` §2): the offsets of the fields
 in the footprint of each admitted object type. The header's bit-fields
 (`m_rc`, `m_cs_sz`, `m_other`, `m_tag`) are outside every footprint and nothing relies on them,
 beyond the header's size.
@@ -46,7 +46,7 @@ that assertion's message: so every assertion is compiled, and is not vacuous.
 ABI_ASSERT(1, CHAR_BIT == 8, "a byte is 8 bits");
 ABI_ASSERT(2, sizeof(void *) == 8, "pointers are 64 bits (LP64)");
 
-/* --- The scalar types of the integer profile (§10): width, and unsigned. --- */
+/* --- The scalar types (§10): width, and unsigned. --- */
 
 ABI_ASSERT(3, sizeof(uint8_t) == 1 && (uint8_t)-1 == 0xFFu, "uint8_t is unsigned 8-bit (UInt8, Bool)");
 ABI_ASSERT(4, sizeof(uint16_t) == 2 && (uint16_t)-1 == 0xFFFFu, "uint16_t is unsigned 16-bit (UInt16)");

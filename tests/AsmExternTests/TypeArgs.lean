@@ -14,7 +14,7 @@ A type argument `(α : Type)` is erased: Lean's C backend passes nothing for it,
 argument (`instSysVFnType`). The function's type is then in `Type 1`, so `SysVFn`, `Implements` and
 the certificates are universe polymorphic, and the certificate of such a routine is
 `Certified.{2}`. The routines here have a type argument first, between two integer arguments, in
-front of a structure that mentions it, and in the float profile. `Main` calls them. -/
+front of a structure that mentions it, and in the command form. `Main` calls them. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExtern
 
@@ -35,9 +35,9 @@ theorem tagged_spec : Implements incProg "inc" tagged_prototype := by asm_vcgen
 @[asm_extern tagged_spec] def tagged := tagged_prototype
 
 /-- The spec is about every type. -/
-example (r : UInt64) :
-    SysVFn.Spec tagged_prototype [r] (r + 1) ↔ ∀ α : Type, SysVFn.Spec (tagged_prototype α) [r]
-      (r + 1) := spec_type _ _ _
+example (a : ArgRegs) (s : MachineData) :
+    SysVFn.Spec tagged_prototype a s ↔ ∀ α : Type, SysVFn.Spec (tagged_prototype α) a s :=
+  spec_type _ _ _
 
 def addProg : Program := ⸨prog|
 add:
@@ -64,9 +64,9 @@ theorem bump_spec : Implements incProg "inc" bump_prototype := by asm_vcgen
 
 @[asm_extern bump_spec] def bump := bump_prototype
 
-/-- The float profile, in the command form. -/
+/-- The command form. -/
 asm_extern def taggedF (_α : Type) (x : UInt64) : UInt64 := x + 1
-  implemented_by incProg at "inc" (profile := float)
+  implemented_by incProg at "inc"
   proof by asm_vcgen
 
 end AsmExternTests.TypeArgs

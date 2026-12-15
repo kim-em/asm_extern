@@ -67,8 +67,11 @@ f:
   ret⸩
 
 /--
-error: asm_vcgen: symbolic execution left a side condition it could not prove, most likely from a memory access. asm_vcgen handles routines whose only memory accesses are the `ret` and, in the float profile, loads from the routine's constants and its object arguments. The side condition:
-  List UInt8
+error: asm_vcgen: the program is not admitted by the profile with stack budget 0 and 0 stack argument words
+
+Tactic `decide` proved that the proposition
+  Profile.admits storeProg "f" = true
+is false
 -/
 #guard_msgs (drop info, check all) in
 example : Implements storeProg "f" id_prototype := by asm_vcgen
@@ -102,7 +105,7 @@ error: asm_vcgen: the routine has a loop (a path reaches instruction 3 twice). a
 example : Implements loopProg "f" id_prototype := by asm_vcgen
 
 /--
-error: asm_vcgen: the entry label is not a label of the program, or the stack budget is above `maxStack`
+error: asm_vcgen: the entry label is not a label of the program, the stack budget is above `maxStack`, the number of stack arguments is above `maxStackArgs`, or the program has constants
 
 Tactic `decide` proved that the proposition
   "g" ∈ Kraken.Program.labels clobberProg
@@ -112,7 +115,7 @@ is false
 example : Implements clobberProg "g" id_prototype := by asm_vcgen
 
 /--
-error: asm_vcgen: the goal must be `Implements prog entry f` or `ImplementsFloat prog entry f`, but it is
+error: asm_vcgen: the goal must be `Implements prog entry f`, but it is
   1 + 1 = 2
 -/
 #guard_msgs in
@@ -130,7 +133,7 @@ def size_prototype (a : @& ByteArray) : UInt64 := a.size.toUInt64
 error: asm_vcgen: a routine with object arguments must have no stack budget and no stack arguments
 -/
 #guard_msgs in
-example : ImplementsFloat (stack := 16) sizeProg "size" size_prototype := by asm_vcgen
+example : Implements (stack := 16) sizeProg "size" size_prototype := by asm_vcgen
 
 /-! ## Objects with a type argument, before or after -/
 
@@ -138,10 +141,10 @@ def sizeT_prototype (_β : Type) (a : @& ByteArray) : UInt64 := a.size.toUInt64
 def sizeT'_prototype (a : @& ByteArray) (_β : Type) : UInt64 := a.size.toUInt64
 
 #guard_msgs (drop info, check all) in
-theorem sizeT_spec : ImplementsFloat sizeProg "size" sizeT_prototype := by asm_vcgen
+theorem sizeT_spec : Implements sizeProg "size" sizeT_prototype := by asm_vcgen
 
 #guard_msgs (drop info, check all) in
-theorem sizeT'_spec : ImplementsFloat sizeProg "size" sizeT'_prototype := by asm_vcgen
+theorem sizeT'_spec : Implements sizeProg "size" sizeT'_prototype := by asm_vcgen
 
 /-! ## Two-word comparisons and products
 
@@ -234,7 +237,7 @@ through:
   movq %xmm1, %rax
   ret⸩
 
-theorem through_spec : ImplementsFloat throughProg "through" through_prototype := by
+theorem through_spec : Implements throughProg "through" through_prototype := by
   asm_vcgen
 
 end AsmExternTests.VCGen

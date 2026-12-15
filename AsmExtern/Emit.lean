@@ -7,24 +7,22 @@ module
 
 public import Kraken.X64.Syntax
 public import AsmExtern.Subset
-public import AsmExtern.FloatProfile
+public import AsmExtern.Profile
 
 /-!
-# The emitter (`docs/soundness.md` §9.1)
+# The emitter
 
 `emit` prints a Kraken program as a GNU assembler source file defining the symbol `S`. It prints
-exactly the instruction forms of the integer profile `int-v1` (§6.2) and of the float profile
-`float-v1` (`docs/floats.md` §5–6), and only for programs that `FloatProfile.admits` (which every
-program that `IntProfile.admits` satisfies); anything else is an error. `@[asm_extern]` prints
-its certified literal with it, and the `asm_extern.o` facet assembles the result and runs the
-object check on it.
+exactly the instruction forms of the profile (`Profile.admits`), and only for programs it
+admits; anything else is an error. `@[asm_extern]` prints its certified literal with
+it, and the `asm_extern.o` facet assembles the result and runs the object check on it.
 
 The emitter is not meant to be trusted: the object check (`AsmExtern.ObjCheck`) decodes the
 assembled object and compares it with the certified literal, so an emitter fault is detected
 rather than linked. Its output layout is:
 
 ```
-# asm_extern emitter 2: `decl` in module `Mod`. Generated; do not edit.
+# asm_extern emitter 1: `decl` in module `Mod`. Generated; do not edit.
 	.section	.text.S,"ax",@progbits
 	.p2align	4
 	.globl	S
@@ -33,7 +31,7 @@ rather than linked. Its output layout is:
 S:
 .LS_0:
 	<instructions and labels>
-	<the constants (`float-v1`): their labels, and `.byte` lines>
+	<the constants: their labels, and `.byte` lines>
 .LS_end:
 	.size	S, .LS_end-S
 	.section	.note.GNU-stack,"",@progbits
@@ -51,12 +49,12 @@ public section
 namespace AsmExtern.Emit
 
 /-- Recorded in the manifest and the build trace. Bump it whenever the output changes. -/
-def emitterVersion : Nat := 2
+def emitterVersion : Nat := 1
 
 /-- The GNU property note that marks the routine's object as shadow-stack compatible
 (`docs/soundness.md` §9.5): one `NT_GNU_PROPERTY_TYPE_0` note, owner `GNU`, with the single
 property `GNU_PROPERTY_X86_FEATURE_1_AND` (`0xc0000002`) = `GNU_PROPERTY_X86_FEATURE_1_SHSTK` (2),
-padded to 8 bytes. An `int-v1` routine returns with one `ret` to the address in its return slot,
+padded to 8 bytes. A routine returns with one `ret` to the address in its return slot,
 which is what a shadow stack checks (the first-return theorem, `AsmExtern.Access`, and B13).
 IBT is not claimed: the routines have no `endbr64`. The object check requires exactly these 32
 bytes (`AsmExtern.ObjCheck.shstkNoteBytes`). -/
@@ -197,7 +195,7 @@ def opName {w} : Operation w → String
   | .jcc .. => "jcc" | .jrcxz .. => "jrcxz" | .jmp .. => "jmp" | .call .. => "call"
   | .ret => "ret" | .nop .. => "nop" | .nopalign .. => "nopalign" | .prefetch .. => "prefetch"
 
-/-- Accepts exactly the operations of §6.1's `IntProfile.op`, with a reason otherwise. -/
+/-- Accepts exactly the integer rows of `Profile.op`, with a reason otherwise. -/
 def admitOp {w} (o : Operation w) : Except String Unit :=
   match o with
   | .mov d (.imm (.int64 i)) => do
@@ -235,7 +233,7 @@ def admitOp {w} (o : Operation w) : Except String Unit :=
       need (wide w) "double shifts need a 16-, 32- or 64-bit operand"
       rmWr d; rd s; count w c
   | .bswap d => do wr d; need (w == .W32 || w == .W64) "`bswap` needs a 32- or 64-bit operand"
-  | .btc .. => throw "`btc` is not supported in the integer profile (the AMD APM leaves ZF undefined after it, but Kraken keeps ZF)"
+  | .btc .. => throw "`btc` is not supported (the AMD APM leaves ZF undefined after it, but Kraken keeps ZF)"
   | .cld | .jcc _ _ | .jrcxz _ | .ret => need (w == .W64) "this instruction takes no width"
   | .nop n => do
       need (n == 1) "only the one-byte `nop` is supported"
@@ -245,7 +243,7 @@ def admitOp {w} (o : Operation w) : Except String Unit :=
   | .jmp _ => throw "indirect jumps are not allowed"
   | .nopalign .. =>
       throw "alignment directives are not allowed inside a routine: GNU as may emit any number of padding bytes for them"
-  | .xchg .. => throw "`xchg` is outside the integer profile (its encoding does not determine its operand order)"
+  | .xchg .. => throw "`xchg` is not supported (its encoding does not determine its operand order)"
   | .push .. | .pop .. => throw s!"`{opName o}` accesses memory and moves `rsp`"
   | .call .. => throw "`call` is not allowed (leaf routines only)"
   | .movs .. | .stos .. | .prefetch .. => throw s!"`{opName o}` accesses memory"
@@ -254,30 +252,25 @@ def admitOp {w} (o : Operation w) : Except String Unit :=
   | .adcx .. | .adox .. | .mulx .. | .tzcnt .. | .lzcnt .. | .popcnt .. | .rorx .. | .shlx ..
   | .shrx .. | .sarx .. => throw s!"`{opName o}` is not in the x86-64-v1 baseline"
 
-def admitInstr : Instr → Except String Unit
-  | .regular .W64 _ o => admitOp o
-  | .regular .. => throw "only 64-bit addressing is supported"
-  | .avx .. => throw "vector instructions are not in the integer profile"
+/-! ## The SSE rows and the memory operands
 
-/-! ## The `float-v1` rows (`docs/floats.md` §5–6)
-
-These mirror `FloatProfile.sseOp` and `FloatProfile.regularOp`, with `t` the program's tail (its
+These mirror `Profile.sseOp` and `Profile.regularOp`, with `t` the program's tail (its
 constants). A memory source is a constant `L(%rip)` or an indexed address
 `disp(%base,%index,scale)` (indexed loads from read-only data, `docs/floats.md` §6.2), printed as
 written; `leaq L(%rip), %reg` takes the address of a tail label. -/
 
-/-- The `n`-byte constant `L(%rip)`: `FloatProfile.constOk`, with a reason. -/
+/-- The `n`-byte constant `L(%rip)`: `Profile.constOk`, with a reason. -/
 def constAddr (t : Program) (n : Nat) (a : AddrExpr) : Except String Unit :=
   match a with
   | ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩ =>
-    match FloatProfile.labelOffset t l with
+    match Profile.labelOffset t l with
     | some o =>
-      need (decide (o + n ≤ FloatProfile.dataSize t))
+      need (decide (o + n ≤ Profile.dataSize t))
         s!"the {n}-byte load at label `{l}` does not lie inside the constants"
     | none => throw s!"`{l}(%rip)` must name a label after the last instruction (a constant)"
   | _ => throw "a `%rip`-relative operand must be `L(%rip)`, with `L` a label after the last instruction (no index and no other displacement)"
 
-/-- An indexed address `disp(%base,%index,scale)`: `FloatProfile.indexedOk`, with a reason. -/
+/-- An indexed address `disp(%base,%index,scale)`: `Profile.indexedOk`, with a reason. -/
 def indexedAddr (a : AddrExpr) : Except String Unit := do
   match a.base with
   | some (.reg .rsp) => throw "`rsp` cannot be the base of a load (the stack is not data)"
@@ -288,43 +281,43 @@ def indexedAddr (a : AddrExpr) : Except String Unit := do
   | some ⟨.rsp, _⟩ => throw "`rsp` cannot be an index register"
   | _ => pure ()
   match a.disp with
-  | .int64 i => unless IntProfile.immFits .W64 i do throw s!"displacement {i.toInt} does not fit in 32 bits"
+  | .int64 i => unless Profile.immFits .W64 i do throw s!"displacement {i.toInt} does not fit in 32 bits"
   | _ => throw "the displacement of an indexed load must be an integer (no labels)"
-  need (FloatProfile.indexedOk a) "internal error: `FloatProfile.indexedOk` rejects an address the emitter admits"
+  need (Profile.indexedOk a) "internal error: `Profile.indexedOk` rejects an address the emitter admits"
 
-/-- A stack operand `disp(%rsp)` (`FloatProfile.stackDisp?`): its displacement, with a reason. -/
+/-- A stack operand `disp(%rsp)` (`Profile.stackDisp?`): its displacement, with a reason. -/
 def stackDisp (a : AddrExpr) : Except String Int := do
   match a.idx with
   | some _ => throw "a stack operand `disp(%rsp)` takes no index register"
   | none => pure ()
   match a.disp with
   | .int64 i =>
-    unless IntProfile.immFits .W64 i do throw s!"displacement {i.toInt} does not fit in 32 bits"
+    unless Profile.immFits .W64 i do throw s!"displacement {i.toInt} does not fit in 32 bits"
     pure i.toInt
   | _ => throw "the displacement of a stack operand must be an integer (no labels)"
 
 /-- An `n`-byte stack load `disp(%rsp)` inside the reservation `[rsp - stack, rsp)` or the stack
-arguments `[rsp + 8, rsp + 8 + 8 * args)`: `FloatProfile.stackRead`, with a reason. -/
+arguments `[rsp + 8, rsp + 8 + 8 * args)`: `Profile.stackRead`, with a reason. -/
 def stackLoad (stack args n : Nat) (a : AddrExpr) : Except String Unit := do
   let o ← stackDisp a
-  need (FloatProfile.inReserve stack n o || FloatProfile.inArgs args n o)
+  need (Profile.inReserve stack n o || Profile.inArgs args n o)
     s!"the {n}-byte stack load at {o}(%rsp) lies outside the reservation [rsp - {stack}, rsp) \
       and the stack arguments [rsp + 8, rsp + {8 + 8 * args})"
-  need (FloatProfile.stackRead stack args n a)
-    "internal error: `FloatProfile.stackRead` rejects a stack load the emitter admits"
+  need (Profile.stackRead stack args n a)
+    "internal error: `Profile.stackRead` rejects a stack load the emitter admits"
 
 /-- An `n`-byte stack store `disp(%rsp)` inside the reservation `[rsp - stack, rsp)`:
-`FloatProfile.stackWrite`, with a reason. -/
+`Profile.stackWrite`, with a reason. -/
 def stackStore (stack n : Nat) (a : AddrExpr) : Except String Unit := do
   let o ← stackDisp a
-  need (FloatProfile.inReserve stack n o)
+  need (Profile.inReserve stack n o)
     s!"the {n}-byte stack store at {o}(%rsp) lies outside the reservation [rsp - {stack}, rsp) \
       (the return address and the caller's frame are never written)"
-  need (FloatProfile.stackWrite stack n a)
-    "internal error: `FloatProfile.stackWrite` rejects a stack store the emitter admits"
+  need (Profile.stackWrite stack n a)
+    "internal error: `Profile.stackWrite` rejects a stack store the emitter admits"
 
 /-- An `n`-byte memory source: a constant `L(%rip)`, an indexed address, or a stack load
-(`FloatProfile.memOkS`), with a reason. -/
+(`Profile.memOkS`), with a reason. -/
 def memAddr (t : Program) (stack args n : Nat) (a : AddrExpr) : Except String Unit :=
   match a.base with
   | some .rip => constAddr t n a
@@ -332,7 +325,7 @@ def memAddr (t : Program) (stack args n : Nat) (a : AddrExpr) : Except String Un
   | _ => indexedAddr a
 
 def xr : AvxReg .W128 → Except String Unit
-  | .xmm r => need (FloatProfile.lowMm r) "`%xmm16`–`%xmm31` need an EVEX encoding (not in x86-64-v1)"
+  | .xmm r => need (Profile.lowMm r) "`%xmm16`–`%xmm31` need an EVEX encoding (not in x86-64-v1)"
 
 def xd : AvxRegOrMem .W128 → Except String Unit
   | .avx r => xr r
@@ -381,7 +374,7 @@ def avxName {w} : AvxOperation w → String
   | .vinserti64x4 .. => "vinserti64x4"
 
 /-- `movss`/`movsd` of `n` bytes: a load into an xmm register, or a store of an xmm register
-into the reservation (`FloatProfile.xstore`). -/
+into the reservation (`Profile.xstore`). -/
 def xmov (t : Program) (stack args n : Nat) (d s : AvxRegOrMem .W128) : Except String Unit :=
   match d with
   | .mem a => do
@@ -392,7 +385,7 @@ def xmov (t : Program) (stack args n : Nat) (d s : AvxRegOrMem .W128) : Except S
     | .mem _ => throw "the source of a store must be an xmm register"
   | .avx r => do xr r; xs t stack args n s
 
-/-- Accepts exactly the operations of `FloatProfile.sseOp t stack args`, with a reason
+/-- Accepts exactly the operations of `Profile.sseOp t stack args`, with a reason
 otherwise. -/
 def admitSse (t : Program) (stack args : Nat) (o : AvxOperation .W128) : Except String Unit :=
   match o with
@@ -413,17 +406,17 @@ def admitSse (t : Program) (stack args : Nat) (o : AvxOperation .W128) : Except 
   | .cvtsi2ss n d s | .cvtsi2sd n d s => do w3264 n; xr d; gs s
   | .cvttss2si n d s => do w3264 n; wr d; xs t stack args 4 s
   | .cvttsd2si n d s => do w3264 n; wr d; xs t stack args 8 s
-  | o => throw s!"`{avxName o}` is outside the float profile (only the SSE/SSE2 scalar rows are admitted)"
+  | o => throw s!"`{avxName o}` is outside the profile (only the SSE/SSE2 scalar rows are admitted)"
 
 /-- An instruction of a program whose tail (constants) is `t`, with stack budget `stack` and
-`args` stack argument words: `FloatProfile.instr t stack args`, with a reason. An integer
-instruction is `admitInstr`'s, and must not refer to a tail label. -/
-def admitInstrF (t : Program) (stack args : Nat) (i : Instr) : Except String Unit := do
+`args` stack argument words: `Profile.instr t stack args`, with a reason. An integer
+instruction is `admitOp`'s, and must not refer to a tail label. -/
+def admitInstr (t : Program) (stack args : Nat) (i : Instr) : Except String Unit := do
   match i with
   | .regular .W64 w o =>
     match o with
     | .lea d a =>
-      if FloatProfile.dataLabel t a then
+      if Profile.dataLabel t a then
         need (w == .W64) "`lea` of a constant's address must be 64-bit (`leaq`)"
         wr d
         return
@@ -444,11 +437,11 @@ def admitInstrF (t : Program) (stack args : Nat) (i : Instr) : Except String Uni
     | _ => pure ()
     admitOp o
     for l in Operation.usedLabels o do
-      if (FloatProfile.labelOffset t l).isSome then
+      if (Profile.labelOffset t l).isSome then
         throw s!"label `{l}` follows the last instruction, so jumping to it falls off the end of the routine"
   | .regular .. => throw "only 64-bit addressing is supported"
   | .avx .W64 .W128 o => admitSse t stack args o
-  | .avx .W64 _ o => throw s!"`{avxName o}` is outside the float profile (256- and 512-bit forms)"
+  | .avx .W64 _ o => throw s!"`{avxName o}` is outside the profile (256- and 512-bit forms)"
   | .avx .. => throw "only 64-bit addressing is supported"
 
 /-! ## Printing instructions -/
@@ -567,7 +560,7 @@ def gmText (lbl : Label → String) {n : Width} : RegOrMem n → Except String S
   | .reg r => pure (regText r)
   | .mem a => constText lbl a
 
-/-- The AT&T text of an admitted `float-v1` row (`admitSse` first): source first, as for the
+/-- The AT&T text of an admitted SSE row (`admitSse` first): source first, as for the
 integer rows, so `ucomiss a b` (Kraken's order, `a` first) prints `ucomiss b, a`. -/
 def sseText (lbl : Label → String) (o : AvxOperation .W128) : Except String String := do
   let xx (m : String) (d : AvxReg .W128) (s : AvxRegOrMem .W128) : Except String String := do
@@ -597,18 +590,11 @@ def sseText (lbl : Label → String) (o : AvxOperation .W128) : Except String St
   | .cvttsd2si _ d s => pure s!"cvttsd2si\t{← xmText lbl s}, {regText d}"
   | o => throw s!"`{avxName o}` is not emitted"
 
-/-- The text of an admitted integer instruction (checked with `admitInstr` first). -/
-def instrText (lbl : Label → String) (i : Instr) : Except String String := do
-  admitInstr i
-  match i with
-  | .regular _ _ o => opText lbl o
-  | .avx .. => throw "vector instructions are not in the integer profile"
-
 /-- The text of an instruction of a program whose tail is `t` (checked with
-`admitInstrF t stack args`). -/
-def instrTextF (t : Program) (stack args : Nat) (lbl : Label → String) (i : Instr) :
+`admitInstr t stack args`). -/
+def instrText (t : Program) (stack args : Nat) (lbl : Label → String) (i : Instr) :
     Except String String := do
-  admitInstrF t stack args i
+  admitInstr t stack args i
   match i with
   | .regular _ w (.lea d ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩) =>
       pure s!"lea{suffix w}\t{lbl l}(%rip), {regText d}"
@@ -648,11 +634,11 @@ comment. -/
 def commentSafe (s : String) : String :=
   String.map (fun c => if c.toNat < 0x20 || c.toNat > 0x7e then '?' else c) s
 
-/-- The label grammar, `IntProfile.labelOk`: `[A-Za-z_][A-Za-z0-9_]*` or `.L[A-Za-z0-9_]+`, in
-ASCII. It is part of `IntProfile.admits`, so the kernel checks it on the certified literal. The
+/-- The label grammar, `Profile.labelOk`: `[A-Za-z_][A-Za-z0-9_]*` or `.L[A-Za-z0-9_]+`, in
+ASCII. It is part of `Profile.admits`, so the kernel checks it on the certified literal. The
 emitter never prints a label string (it prints `.LS_k`), so here it is defence in depth: no label
 can carry a line break, a quote or a separator into the source, the record or a message. -/
-abbrev validLabel (s : String) : Bool := IntProfile.labelOk s
+abbrev validLabel (s : String) : Bool := Profile.labelOk s
 
 /-- The labels of `p` in order of definition, or an error for a duplicate. -/
 def labelNumbers (p : Program) : Except String (List (Label × Nat)) := do
@@ -663,10 +649,9 @@ def labelNumbers (p : Program) : Except String (List (Label × Nat)) := do
       acc := acc ++ [(l, acc.length)]
   return acc
 
-/-- Whole-program admission: `FloatProfile.admits p entry stack args` (`docs/floats.md` §5–6,
-`docs/stack.md`; for a program without data, vector instructions or stack operands it is
-`IntProfile.admits p entry`, §6.1), with a reason for the first clause that fails. The reasons come from `admitInstrF` and the checks below; the
-gate is `FloatProfile.admits` itself, so a disagreement between the two is an error, never an
+/-- Whole-program admission: `Profile.admits p entry stack args`, with a reason for the first
+clause that fails. The reasons come from `admitInstr` and the checks below; the
+gate is `Profile.admits` itself, so a disagreement between the two is an error, never an
 acceptance. -/
 def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat := 0) :
     Except String Unit := do
@@ -675,18 +660,18 @@ def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat :=
       throw s!"label `{commentSafe l}` is not of the form [A-Za-z_][A-Za-z0-9_]* or .L[A-Za-z0-9_]+"
   unless p.head? == some (.label entry) do
     throw s!"the entry label `{entry}` must be the first directive of the program"
-  let c := FloatProfile.code p
-  let t := FloatProfile.tail p
+  let c := Profile.code p
+  let t := Profile.tail p
   for (d, idx) in p.zipIdx do
     match d with
     | .instr i =>
-      (admitInstrF t stack args i).mapError (s!"directive {idx}: " ++ ·)
-      unless FloatProfile.instr t stack args i do
-        throw s!"directive {idx}: internal error: `FloatProfile.instr` rejects an instruction the emitter admits"
+      (admitInstr t stack args i).mapError (s!"directive {idx}: " ++ ·)
+      unless Profile.instr t stack args i do
+        throw s!"directive {idx}: internal error: `Profile.instr` rejects an instruction the emitter admits"
       if i matches .regular .. && !(i matches .regular _ _ (.lea _ ⟨some .rip, _, _⟩)) && !(i matches .regular _ _ (.mov _ (.regOrMem (.mem _))))
           && !(i matches .regular _ _ (.mov (.mem _) _)) then
-        unless IntProfile.instr i do
-          throw s!"directive {idx}: internal error: `IntProfile.instr` rejects an instruction the emitter admits"
+        unless Profile.intInstr i do
+          throw s!"directive {idx}: internal error: `Profile.intInstr` rejects an instruction the emitter admits"
     | .byteArray _ =>
       unless idx ≥ c.length do
         throw s!"directive {idx}: data must follow the last instruction (the routine's constants)"
@@ -697,13 +682,13 @@ def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat :=
   for l in Program.usedLabels p do
     unless l ∈ Kraken.Program.labels p do
       throw s!"the program refers to label `{l}`, which it does not define"
-  unless ((c.reverse.head?.map IntProfile.isRet).getD false) do
+  unless ((c.reverse.head?.map Profile.isRet).getD false) do
     throw "the program must end in `ret`"
-  unless FloatProfile.admits p entry stack args do
-    throw "internal error: `FloatProfile.admits` rejects a program the emitter admits"
+  unless Profile.admits p entry stack args do
+    throw "internal error: `Profile.admits` rejects a program the emitter admits"
 
 /-- Emit the source for `p` as the routine `sym`. `p` must be admitted (`admitProgram`, which is
-`FloatProfile.admits p entry stack args`). `decl` and `module` only appear in the header comment. -/
+`Profile.admits p entry stack args`). `decl` and `module` only appear in the header comment. -/
 def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
     (stack : Nat := 0) (args : Nat := 0) : Except String String := do
   unless validSymbol sym do throw s!"`{sym}` is not a valid symbol name"
@@ -717,7 +702,7 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
     `{commentSafe module}`. Generated; do not edit.\n"
   out := out ++ s!"\t.section\t.text.{sym},\"ax\",@progbits\n\t.p2align\t4\n\t.globl\t{sym}\n\
     \t.hidden\t{sym}\n\t.type\t{sym},@function\n{sym}:\n"
-  let t := FloatProfile.tail p
+  let t := Profile.tail p
   let mut idx := 0
   for d in p do
     match d with
@@ -726,7 +711,7 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
       -- Resolve the branch target first, so that an undefined label is an error.
       if let some l := branchLabel? i then
         let _ ← lname l
-      let text ← (instrTextF t stack args (fun l => (lname l).toOption.getD "") i).mapError
+      let text ← (instrText t stack args (fun l => (lname l).toOption.getD "") i).mapError
         (s!"directive {idx}: " ++ ·)
       out := out ++ s!"\t{text}\n"
     | .byteArray a => out := out ++ byteLines a.toList

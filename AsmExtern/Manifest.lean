@@ -9,16 +9,15 @@ public import Lean.Expr
 public import Lean.Data.Json
 public import AsmExtern.Spec
 public import AsmExtern.Certificate
-public import AsmExtern.CertifiedFloat
 public import AsmExtern.ABI.Object
 public import AsmExtern.Emit
 public import AsmExtern.ObjCheck.Json
 public import AsmExtern.Sha256
 
 /-!
-# The manifest (`docs/soundness.md` §8.1)
+# The manifest
 
-For every accepted `@[asm_extern spec] def foo`, the attribute stores one JSON document, version 4,
+For every accepted `@[asm_extern spec] def foo`, the attribute stores one JSON document, version 1,
 as the declaration `foo._asm_manifest : String`. It records the symbol, the literal program (as the
 constructor tree of `AsmExtern.ObjCheck.Json`), the expected signature and C prototype, the
 prototype, spec and certificate names, the `include_asm` inputs, and the emitted source.
@@ -31,11 +30,8 @@ by `AsmExtern.Classify` from `foo`'s type and assembled here (`canonFn`), by the
 attribute and for the reader; the reader also requires the manifest's signature to be the one that
 `Classify` computes.
 
-Version 2 (milestone 5c) records each parameter's kind (`scalar`, `enum`, `struct` or `erased`),
-the name of an enumeration or structure type, and the scalar row it is passed as. Version 3
-(milestone 8) adds the kind `object`: a borrowed Lean object (`docs/objects.md`), with the name of
-its type and the C type `lean_object*`. Version 4 (milestone 9) adds the kind `type`: an erased
-type argument `(α : Type)`.
+Each parameter records its kind (`scalar`, `enum`, `struct`, `erased`, `type` or `object`), the
+name of an enumeration, structure or object type, and the scalar row it is passed as.
 
 Decoding is strict: unknown fields, a different schema or version, and malformed values are errors.
 -/
@@ -47,8 +43,7 @@ public section
 namespace AsmExtern.Manifest
 
 /-- The scalar rows: the types that Lean's C backend passes as one C scalar (`docs/soundness.md`
-§10). `Float32` and `Float` are passed in SSE registers, and only the float profile admits them
-(`docs/floats.md` §7). -/
+§10). `Float32` and `Float` are passed in SSE registers. -/
 inductive Scalar
   | uint8 | uint16 | uint32 | uint64 | bool | usize | float32
   | float | int8 | int16 | int32 | int64 | isize | char
@@ -124,7 +119,7 @@ end Scalar
 * `type`: a type argument `(α : Type)`, for which nothing is passed;
 * `object`: a borrowed Lean object of one of the types of `objectTypes` (`docs/objects.md`),
   passed as a `lean_object*` in an INTEGER register (`ty` is `uint64`, the pointer's class). Only
-  a parameter, and only in the float profile. -/
+  a parameter. -/
 inductive Kind
   | scalar | enum | struct | erased | object | type
   deriving DecidableEq, Repr, Inhabited
@@ -234,31 +229,6 @@ def hasTypeArg (s : Signature) : Bool := s.params.any (·.kind == .type)
 The certificate's constants are applied at this level. -/
 def fnLevel (s : Signature) : Level := if s.hasTypeArg then 2 else 1
 
-/-- The function type `T₁ → … → Tₙ → R`, with the scalar types as constants. Only for a signature
-of `scalar` parameters and result; any other signature's type is built by
-`AsmExtern.Classify`. -/
-def fnType (s : Signature) : Expr :=
-  s.params.foldr (fun p acc => .forallE `x (mkConst p.ty.leanName) acc .default)
-    (mkConst s.result.leanName)
-
-/-- The canonical `SysVFn` instance for `fnType`: `instSysVFnArg` per parameter, around
-`instSysVFnRet`. Only for a signature of `scalar` parameters and result. -/
-def fnInst (s : Signature) : Expr := go s.params.toList
-where
-  go : List Param → Expr
-    | [] => mkApp2 (mkConst ``instSysVFnRet) (mkConst s.result.leanName) (mkConst s.result.inst)
-    | p :: ps =>
-      let rest : Signature := { params := ps.toArray, result := s.result }
-      mkAppN (mkConst ``instSysVFnArg [1])
-        #[mkConst p.ty.leanName, rest.fnType, mkConst p.ty.inst, go ps]
-
-/-- Whether the signature has a `Float32` or a `Float`, so that only the float profile admits
-it. -/
-def hasSSE (s : Signature) : Bool := s.result.isSSE || s.passed.any (·.ty.isSSE)
-
-/-- Whether the signature has an object parameter, so that only the float profile admits it. -/
-def hasObject (s : Signature) : Bool := s.params.any (·.kind == .object)
-
 /-- Whether the signature has a `USize` or an `ISize`. -/
 def hasPlatformWidth (s : Signature) : Bool :=
   s.result.isPlatformWidth || s.passed.any (·.ty.isPlatformWidth)
@@ -272,20 +242,6 @@ sixth and the SSE parameters after the eighth, each in one eight-byte word. -/
 def stackWords (s : Signature) : Nat :=
   let (nInt, nSSE) := s.counts
   (nInt - 6) + (nSSE - 8)
-
-/-- The canonical `SysVFnF` instance for `fnType` (`docs/floats.md` §2.2): `instSysVFnFArgSSE` or
-`instSysVFnFArgInt` per parameter, around `instSysVFnFRetInt` or `instSysVFnFRetSSE`. Only for a
-signature of `scalar` parameters and result. -/
-def fnInstF (s : Signature) : Expr := go s.params.toList
-where
-  go : List Param → Expr
-    | [] =>
-      mkApp2 (mkConst (if s.result.isSSE then ``instSysVFnFRetSSE else ``instSysVFnFRetInt))
-        (mkConst s.result.leanName) (mkConst s.result.inst)
-    | p :: ps =>
-      let rest : Signature := { params := ps.toArray, result := s.result }
-      mkAppN (mkConst (if p.ty.isSSE then ``instSysVFnFArgSSE else ``instSysVFnFArgInt) [1])
-        #[mkConst p.ty.leanName, rest.fnType, mkConst p.ty.inst, go ps]
 
 /-- The C prototype that Lean's C backend writes for the extern symbol `sym`: erased parameters
 have no C parameter. -/
@@ -315,71 +271,39 @@ structure Canon where
   inst : Expr
   deriving Inhabited
 
-/-- The canonical function type and calling-convention instance of a classified signature, for
-the integer profile (`SysVFn`) and the float profile (`SysVFnF`). A parameter on which the rest
-does not depend uses `instSysVFnArg` (`…FArgInt`, `…FArgSSE`, `…FArgObj`), one on which it does
-`instSysVFnPi` (`…FArgIntPi`, `…FArgSSEPi`, `…FArgObjPi`), and an erased one `instSysVFnProp`
-(`…FProp`). Object parameters exist only in the float profile. For a signature of `scalar` parameters and result this is `Signature.fnType` and
-`Signature.fnInst`/`fnInstF`, exactly. -/
-def canonFn (float : Bool) (params : List Canon) (result : Canon) : Expr × Expr :=
+/-- The canonical function type and calling-convention instance (`SysVFn`) of a classified
+signature. An integer, SSE or object parameter on which the rest does not depend uses
+`instSysVFnArgInt`, `instSysVFnArgSSE` or `instSysVFnArgObj`, one on which it does
+`instSysVFnArgIntPi`, `instSysVFnArgSSEPi` or `instSysVFnArgObjPi`; an erased one uses
+`instSysVFnProp`, and a type argument `instSysVFnType`. The result uses `instSysVFnRetInt` or
+`instSysVFnRetSSE`. -/
+def canonFn (params : List Canon) (result : Canon) : Expr × Expr :=
   match params with
   | [] =>
-    let ret := if float then
-        (if result.param.ty.isSSE then ``instSysVFnFRetSSE else ``instSysVFnFRetInt)
-      else ``instSysVFnRet
+    let ret := if result.param.ty.isSSE then ``instSysVFnRetSSE else ``instSysVFnRetInt
     (result.type, mkApp2 (mkConst ret) result.type result.inst)
   | p :: ps =>
-    let (bTy, bInst) := canonFn float ps result
+    let (bTy, bInst) := canonFn ps result
     -- The universe of the rest of the function type, at which its instances are applied.
     let u : Level := if ps.any (·.param.kind == .type) then 2 else 1
     let ty := Expr.forallE `x p.type bTy .default
     let lam (b : Expr) := Expr.lam `x p.type b .default
     if p.param.kind == .type then
-      (ty, mkApp2 (mkConst (if float then ``instSysVFnFType else ``instSysVFnType) [u])
-        (lam bTy) (lam bInst))
+      (ty, mkApp2 (mkConst ``instSysVFnType [u]) (lam bTy) (lam bInst))
     else if p.param.kind == .erased then
-      (ty, mkApp3 (mkConst (if float then ``instSysVFnFProp else ``instSysVFnProp) [u]) p.type
-        (lam bTy) (lam bInst))
+      (ty, mkApp3 (mkConst ``instSysVFnProp [u]) p.type (lam bTy) (lam bInst))
     else
-      let sse := float && p.param.ty.isSSE
+      let sse := p.param.ty.isSSE
       let obj := p.param.kind == .object
       if bTy.hasLooseBVar 0 || bInst.hasLooseBVar 0 then
-        let n := if !float then ``instSysVFnPi
-          else if obj then ``instSysVFnFArgObjPi
-          else if sse then ``instSysVFnFArgSSEPi else ``instSysVFnFArgIntPi
+        let n := if obj then ``instSysVFnArgObjPi
+          else if sse then ``instSysVFnArgSSEPi else ``instSysVFnArgIntPi
         (ty, mkApp4 (mkConst n [u]) p.type (lam bTy) p.inst (lam bInst))
       else
-        let n := if !float then ``instSysVFnArg
-          else if obj then ``instSysVFnFArgObj
-          else if sse then ``instSysVFnFArgSSE else ``instSysVFnFArgInt
+        let n := if obj then ``instSysVFnArgObj
+          else if sse then ``instSysVFnArgSSE else ``instSysVFnArgInt
         (ty, mkApp4 (mkConst n [u]) p.type (bTy.lowerLooseBVars 1 1) p.inst
           (bInst.lowerLooseBVars 1 1))
-
-/-- The canonical entries of a signature of `scalar` parameters and result. -/
-def Signature.scalarCanon (s : Signature) : List Canon × Canon :=
-  let c (p : Param) : Canon :=
-    { param := p, type := mkConst p.ty.leanName, inst := mkConst p.ty.inst }
-  (s.params.toList.map c, c s.resultParam)
-
-/-- The profile of a routine: chosen by its spec's statement (`Implements` or `ImplementsFloat`). -/
-inductive Profile
-  | int | float
-  deriving DecidableEq, Repr, Inhabited
-
-def Profile.name : Profile → String
-  | .int => "int-v1" | .float => "float-v1"
-
-def Profile.ofName? : String → Option Profile
-  | "int-v1" => some .int | "float-v1" => some .float | _ => none
-
-/-- The certificate structure of a profile. -/
-def Profile.certified : Profile → Name
-  | .int => ``Certified | .float => ``CertifiedFloat
-
-/-- The canonical calling-convention instance of a profile, built from the signature. -/
-def Profile.fnInst (p : Profile) (sig : Signature) : Expr :=
-  match p with
-  | .int => sig.fnInst | .float => sig.fnInstF
 
 /-- The premise of the certificate of a signature with `USize` or `ISize`
 (`docs/soundness.md` §2.4): `System.Platform.numBits = 64`, with `64` as `OfNat.ofNat` elaborates
@@ -398,27 +322,17 @@ def certifiedBody (ty : Expr) : Expr :=
   | .forallE _ a b _ => if a == platformPremise && !b.hasLooseBVars then b else ty
   | _ => ty
 
-/-- The type of the certificate `decl._asm_verified`: `@Certified α inst lit elit decl stack` for
-`int-v1`, `@CertifiedFloat α inst lit elit decl stack stackArgs` for `float-v1`, with the
-canonical `α` and `inst` (`canonFn`). The number of stack argument words `stackArgs` is the
-signature's (`Signature.stackWords`), and `level` the universe of `α` (`Signature.fnLevel`). When
-`premised` (the signature has `USize` or `ISize`, `Signature.hasPlatformWidth`), the statement is
-under the premise `System.Platform.numBits = 64` (`platformPremise`). -/
-def certifiedTypeOf (α inst : Expr) (lit : Expr) (entry : String) (decl : Name) (stack : Nat)
-    (profile : Profile := .int) (stackArgs : Nat := 0) (premised : Bool := false)
-    (level : Level := 1) : Expr :=
-  withPlatformPremise premised <| match profile with
-  | .int => mkAppN (mkConst profile.certified [level])
-    #[α, inst, lit, mkStrLit entry, mkConst decl, mkRawNatLit stack]
-  | .float => mkAppN (mkConst profile.certified [level])
-    #[α, inst, lit, mkStrLit entry, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
-
-/-- `certifiedTypeOf`, for a signature of `scalar` parameters and result, with `α` and `inst`
-built from the signature. -/
-def certifiedType (sig : Signature) (lit : Expr) (entry : String) (decl : Name) (stack : Nat)
-    (profile : Profile := .int) : Expr :=
-  certifiedTypeOf sig.fnType (profile.fnInst sig) lit entry decl stack profile sig.stackWords
-    sig.hasPlatformWidth
+/-- The type of the certificate `decl._asm_verified`:
+`@Certified α inst lit elit decl stack stackArgs`, with the canonical `α` and `inst`
+(`canonFn`). The number of stack argument words `stackArgs` is the signature's
+(`Signature.stackWords`), and `level` the universe of `α` (`Signature.fnLevel`). When `premised`
+(the signature has `USize` or `ISize`, `Signature.hasPlatformWidth`), the statement is under the
+premise `System.Platform.numBits = 64` (`platformPremise`). The attribute, the reader and the
+replay all build it here. -/
+def certifiedTypeOf (α inst : Expr) (lit : Expr) (elit : Expr) (decl : Name) (stack : Nat)
+    (stackArgs : Nat := 0) (premised : Bool := false) (level : Level := 1) : Expr :=
+  withPlatformPremise premised <| mkAppN (mkConst ``Certified [level])
+    #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
 
 /-- An `include_asm` file that contributed to the program: the module whose source contains the
 `include_asm`, the path as written there (relative to that module's source file), and the SHA-256
@@ -429,9 +343,8 @@ structure Input where
   sha256 : String
   deriving DecidableEq, Repr, Inhabited
 
-/-- One manifest, version 4. -/
+/-- One manifest, version 1. -/
 structure Manifest where
-  profile : Profile := .int
   module : Name
   decl : Name
   symbol : String
@@ -448,7 +361,7 @@ structure Manifest where
   sourceSha256 : String
 
 def schema : String := "asm_extern.manifest"
-def version : Nat := 4
+def version : Nat := 1
 def isa : String := "x86-64-v1"
 
 /-! ## Encoding -/
@@ -487,9 +400,9 @@ def Input.toJson (i : Input) : Json :=
 def Manifest.toJson (m : Manifest) : Except String Json := do
   return .mkObj [
     ("schema", schema), ("version", version), ("module", encName m.module),
-    ("decl", encName m.decl), ("symbol", m.symbol), ("profile", m.profile.name), ("isa", isa),
+    ("decl", encName m.decl), ("symbol", m.symbol), ("isa", isa),
     ("emitter", Emit.emitterVersion), ("stack", m.stack), ("entry", m.entry),
-    ("program", ← ObjCheck.Json.encProgram m.program), ("constants", Json.arr #[]),
+    ("program", ← ObjCheck.Json.encProgram m.program),
     ("signature", .mkObj [
       ("params", .arr (m.signature.params.map fun p =>
         .mkObj (paramFields p ++ [("borrow", Json.bool p.borrow)]))),
@@ -557,20 +470,15 @@ def Input.fromJson (j : Json) : Except String Input := do
            sha256 := ← str "sha256" (f "sha256") }
 
 def Manifest.fromJson (j : Json) : Except String Manifest := do
-  let f ← fields "the manifest" j ["schema", "version", "module", "decl", "symbol", "profile",
-    "isa", "emitter", "stack", "entry", "program", "constants", "signature", "prototype", "spec",
+  let f ← fields "the manifest" j ["schema", "version", "module", "decl", "symbol", "isa",
+    "emitter", "stack", "entry", "program", "signature", "prototype", "spec",
     "certificate", "inputs", "source", "sourceSha256"]
   unless (← str "schema" (f "schema")) == schema do throw s!"the schema is not `{schema}`"
   unless (← natField "version" (f "version")) == version do
     throw s!"unsupported manifest version (this reader knows version {version})"
-  let pname ← str "profile" (f "profile")
-  let some profile := Profile.ofName? pname
-    | throw s!"the profile `{pname}` is not `int-v1` or `float-v1`"
   unless (← str "isa" (f "isa")) == isa do throw s!"the ISA baseline is not `{isa}`"
   unless (← natField "emitter" (f "emitter")) == Emit.emitterVersion do
     throw s!"the emitter version is not {Emit.emitterVersion}"
-  unless (← arrField "constants" (f "constants")).isEmpty do
-    throw s!"`constants` must be empty in version {version}"
   let program ← ObjCheck.Json.decProgram (f "program")
   let s ← fields "the signature" (f "signature") ["params", "result", "cPrototype"]
   let params ← (← arrField "params" (s "params")).mapM fun p => do
@@ -583,13 +491,9 @@ def Manifest.fromJson (j : Json) : Except String Manifest := do
   if params.any (fun p => p.kind == .object && !p.borrow) then
     throw "an object parameter must be borrowed"
   let sig : Signature := { params, result := r.ty, resultKind := r.kind, resultType := r.type }
-  if profile == .int && sig.hasSSE then
-    throw "a signature with `Float32` or `Float` requires the profile `float-v1`"
-  if profile == .int && sig.hasObject then
-    throw "a signature with an object parameter requires the profile `float-v1`"
   let inputs ← (← arrField "inputs" (f "inputs")).mapM Input.fromJson
   return {
-    profile, module := ← decName (f "module"), decl := ← decName (f "decl"),
+    module := ← decName (f "module"), decl := ← decName (f "decl"),
     symbol := ← str "symbol" (f "symbol"), stack := ← natField "stack" (f "stack"),
     entry := ← str "entry" (f "entry"), program,
     signature := sig, cPrototype := ← str "cPrototype" (s "cPrototype"),

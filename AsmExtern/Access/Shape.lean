@@ -5,14 +5,14 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExtern.Access.Float.Rows
-public import AsmExtern.Access.FirstReturn
-public import AsmExtern.CertifiedFloat
+public import AsmExtern.Access.ReadRows
+public import AsmExtern.Access.Steps
+public import AsmExtern.Certificate
 
 /-!
-# The shape of a `float-v1` program
+# The shape of an admitted program
 
-From `FloatProfile.admits p entry = true`: `p = code p ++ tail p`; the entry label is the first
+From `Profile.admits p entry = true`: `p = code p ++ tail p`; the entry label is the first
 directive; `code p` ends with `ret` and contains only labels and admitted instructions, so no data;
 `tail p` contains only labels and data. In any well-formed layout, the data block `Consts p` starts
 at the address of the end of the code, and each tail label `L` with data offset `o` is at that
@@ -24,9 +24,8 @@ open Kraken.X64
 
 @[expose] public section
 
-namespace AsmExtern.FloatProfile
+namespace AsmExtern.Profile
 
-open IntProfile (isRet retD retI)
 
 /-! ### Lists -/
 
@@ -150,11 +149,11 @@ theorem shape_of_admits {p : Program} {entry : Kraken.Label} {S K : Nat}
     | cons d _ =>
       simp only [List.head?_cons] at hhead
       have : (d == .label entry) = true := hhead
-      simp [IntProfile.eq_of_beq_label this]
+      simp [Profile.eq_of_beq_label this]
   · generalize hc : (code p).reverse = r at hlast
     obtain _ | ⟨d, r⟩ := r
     · simp at hlast
-    · have hd : d = retD := IntProfile.eq_of_isRet (by simpa using hlast)
+    · have hd : d = retD := Profile.eq_of_isRet (by simpa using hlast)
       subst hd
       refine ⟨r.reverse, ?_⟩
       rw [← List.reverse_reverse (code p), hc]
@@ -221,7 +220,7 @@ theorem sizeBefore_tail (j : Nat) (hj : j ≤ (tail p).length) :
     have hpj : p[(code p).length + j]? = some (tail p)[j] := by
       rw [getElem?_tail]; simp
     have hd := isTail_of_mem_tail (List.getElem_mem hjl)
-    rw [← Nat.add_assoc, p.toExecutable.sizeBefore_succ (IntProfile.program_getElem? _ hpj),
+    rw [← Nat.add_assoc, p.toExecutable.sizeBefore_succ (Profile.program_getElem? _ hpj),
       ih (by omega), List.take_add_one, List.getElem?_eq_getElem hjl]
     simp only [Option.toList_some, List.map_append, List.map_cons, List.map_nil, List.sum_append,
       List.sum_cons, List.sum_nil, Nat.add_zero, Nat.add_assoc]
@@ -248,7 +247,7 @@ theorem dataSize_tail_lt : dataSize (tail p) < 2 ^ 64 := by
 theorem addrOf_dataIdx {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) :
     p.toExecutable.addrOf (dataIdx p) = p.toExecutable.addrOf (code p).length := by
   rw [dataIdx_eq hs]
-  refine (IntProfile.addrOf_eq_of_labels (Nat.le_add_right _ _) fun m h1 h2 => ?_).symm
+  refine (Profile.addrOf_eq_of_labels (Nat.le_add_right _ _) fun m h1 h2 => ?_).symm
   have hlt : m - (code p).length < (tail p).length := by
     have := List.findIdx_le_length (p := Directive.isData) (xs := tail p)
     unfold dataIdx at h2; omega
@@ -305,7 +304,7 @@ theorem constsOK {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) :
   ⟨labelsOK hs, Nat.le_of_lt dataSize_tail_lt⟩
 
 omit L in
-/-- A label that an `int-v1` instruction names (so not a tail label) is defined in the code. -/
+/-- A label that an integer instruction names (so not a tail label) is defined in the code. -/
 theorem code_label {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) {l : Kraken.Label}
     (hl : l ∈ p.usedLabels) (hn : labelOffset (tail p) l = none) :
     ∃ k, p.findIdx? (·.isLabel l) = some k ∧ k < (code p).length := by
@@ -326,4 +325,4 @@ theorem code_label {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) {
 
 end
 
-end AsmExtern.FloatProfile
+end AsmExtern.Profile

@@ -26,8 +26,8 @@ inc:
 
 theorem inc_spec : Implements prog "inc" inc_prototype := by asm_vcgen
 
-/-- The program is in the integer profile (checked by the kernel). -/
-theorem inc_admits : IntProfile.admits prog "inc" = true := by decide +kernel
+/-- The program is admitted by the profile (checked by the kernel). -/
+theorem inc_admits : Profile.admits prog "inc" = true := by decide +kernel
 
 @[asm_extern inc_spec] def inc := inc_prototype
 

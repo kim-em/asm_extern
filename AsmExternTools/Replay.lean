@@ -42,7 +42,7 @@ re-checks, in the kernel, the certificates that the reader's inventory `FILE` li
    into the base environment with `Environment.replay`, the kernel replay of the toolchain's
    `leanchecker`.
 5. On the resulting kernel environment, it walks each theorem's closure again (no precomputed
-   summaries), checks that the theorem states `AsmExtern.Certified` (or `CertifiedFloat`), possibly under
+   summaries), checks that the theorem states `AsmExtern.Certified`, possibly under
    the premise `System.Platform.numBits = 64` (`docs/soundness.md` §2.4), and requires that the only
    axioms are `propext`, `Classical.choice` and `Quot.sound`.
 6. With `--record FILE`, it writes a replay record: the inventory and its SHA-256, the
@@ -195,7 +195,7 @@ def readInventory (file : System.FilePath) (mod : Name) :
   let j ← IO.ofExcept <| Json.parse (← IO.FS.readFile file)
   let r : Except String _ := do
     unless (← j.getObjValAs? String "schema") == "asm_extern.inventory" &&
-      (← j.getObjValAs? Nat "version") == 2 do throw "not an inventory, version 2"
+      (← j.getObjValAs? Nat "version") == 1 do throw "not an inventory, version 1"
     let audited ← (← (← j.getObjVal? "records").getArr?).anyM fun r => do
       return (← decName (← r.getObjVal? "module")) == mod
     let certs ← (← (← j.getObjVal? "routines").getArr?).filterMapM fun r => do
@@ -320,10 +320,8 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
   for c in certs do
     match kenv.find? c with
     | some (.thmInfo t) =>
-      unless [some `AsmExtern.Certified, some `AsmExtern.CertifiedFloat].contains
-          (certifiedBody t.type).getAppFn.constName? do
-        IO.eprintln s!"asm_extern_replay: `{c}` does not state `AsmExtern.Certified` or \
-          `AsmExtern.CertifiedFloat`"
+      unless (certifiedBody t.type).getAppFn.constName? == some `AsmExtern.Certified do
+        IO.eprintln s!"asm_extern_replay: `{c}` does not state `AsmExtern.Certified`"
         failures := failures + 1
     | _ =>
       IO.eprintln s!"asm_extern_replay: `{c}` is not a theorem in the replayed environment"
@@ -363,7 +361,7 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
       ("modules", toJson toolchainModules)]
     let certJson := certs.map fun c => Json.mkObj [("name", toJson c.toString),
       ("typeHash", toJson (toString ((target.find? c).map (·.type.hash)).get!))]
-    let record := Json.mkObj [("schema", "asm_extern.replay"), ("version", 3),
+    let record := Json.mkObj [("schema", "asm_extern.replay"), ("version", 1),
       ("module", toJson mod.toString),
       ("inventory", Json.mkObj [("path", toJson invFile.toString), ("sha256", toJson invSha)]),
       ("pinned", toJson (pinnedModules.map (·.toString))),

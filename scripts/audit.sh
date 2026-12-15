@@ -19,8 +19,9 @@
 #
 # The source checks (sorry, native, override) scan every tracked file except Markdown (prose, which
 # discusses the rules), the manual's SubVerso records in manual/highlighted/ (JSON renderings of
-# files scanned here) and the audit's own files (this script, scripts/audit_sources.py, and the
-# negative fixtures in tests/audit/, which must contain what they test). In Lean files, comments
+# files scanned here), the recorded agent sessions in manual/transcripts/ (published verbatim) and
+# the audit's own files (this script, scripts/audit_sources.py, and the negative fixtures in
+# tests/audit/, which must contain what they test). In Lean files, comments
 # and literal text are skipped. The Lean checks (axioms, extern) need a built tree: `lake build`
 # here and in tests/downstream.
 #
@@ -98,7 +99,8 @@ if [ "$only" != "lean" ]; then
   if ! list_files | while read -r f; do
       is_audit_file "$f" && continue
       # Markdown is prose; manual/highlighted/ holds SubVerso's records of files scanned here.
-      case "$f" in *.md|manual/highlighted/*.json) continue ;; esac
+      # manual/transcripts/ holds recorded agent sessions, published verbatim.
+      case "$f" in *.md|manual/highlighted/*.json|manual/transcripts/*) continue ;; esac
       printf '%s\n' "$f"
     done | python3 -I "$repo/scripts/audit_sources.py" "$root" "${allow[@]}" \
       --library AsmExtern.lean --library AsmExtern/ --library AsmExternTools/; then

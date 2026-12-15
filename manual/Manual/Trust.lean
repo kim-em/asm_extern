@@ -94,7 +94,7 @@ For the strongest assurance, do all three in a fresh checkout, from a clean buil
 #asm_extern_info MyLib.myXor
 ```
 
-prints what the attribute recorded for `myXor`: its module, symbol, profile, signature and C
+prints what the attribute recorded for `myXor`: its module, symbol, ISA, signature and C
 prototype, stack budget and stack argument words, entry label, prototype, spec, certificate and
 `include_asm` inputs, and the assembly the build emits.
 It then reports the build level that the build directories show: _object-checked_ if the facet's

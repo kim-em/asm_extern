@@ -17,7 +17,7 @@ semantics, where `kstep` applies Kraken's `load_sep` and leaves its premises. Th
 them from the framed constants (`consts_frame`, `consts_slice`, `slice_length`), at default
 `maxHeartbeats` and `maxRecDepth`, and elaborates a term against the goal right after the first
 load. The routine computes `x * 3.0 + 0.5` on the bits, as x86 does (the result's NaN encoding is
-not canonicalized, so this is a `CallSpec` on the bits, not an `ImplementsFloat`). The profile
+not canonicalized, so this is a `CallSpec` on the bits, not an `Implements`). The profile
 facts are proved by the elaborator's `decide`. -/
 
 open Kraken (WellFormedLayout)
@@ -40,11 +40,11 @@ def prog : Program :=
   code ++ [.byteArray ⟨#[0, 0, 0, 0, 0, 0, 8, 0x40]⟩, .label ".LCh",
     .byteArray ⟨#[0, 0, 0, 0, 0, 0, 0xe0, 0x3f]⟩]
 
-theorem admits : FloatProfile.admits prog "fma3" = true := by decide
+theorem admits : Profile.admits prog "fma3" = true := by decide
 
-theorem code_length : (FloatProfile.code prog).length = 4 := by decide
+theorem code_length : (Profile.code prog).length = 4 := by decide
 
-theorem tail_length : (FloatProfile.tail prog).length = 4 := by decide
+theorem tail_length : (Profile.tail prog).length = 4 := by decide
 
 theorem dataBytes_length : (dataBytes prog).length = 16 := by decide
 
@@ -66,7 +66,7 @@ theorem spec [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) :
   have h4 := code_length
   rw [h4] at hc
   have h6 : prog.toExecutable.addrOf 6 = prog.toExecutable.addrOf 4 + 8 := by
-    have := FloatProfile.addrOf_tail (p := prog) 2 (by rw [tail_length]; decide)
+    have := Profile.addrOf_tail (p := prog) 2 (by rw [tail_length]; decide)
     rw [h4] at this
     exact this
   have hin1 : ((prog.toExecutable.addrOf 4).toBitVec -

@@ -42,8 +42,8 @@ cbrt:
   ret
 ⸩
 
-theorem cbrt_spec : AsmExtern.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype := by
-  refine ImplementsFloat.intro (stack := 0) (spec := fun R ra => ?_)
+theorem cbrt_spec : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := by
+  refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   sym => kstep; tactic =>
@@ -53,7 +53,7 @@ theorem cbrt_spec : AsmExtern.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype :=
     · simp (config := { zetaDelta := true })
     · exact Owned.intro hmem (Int.toBytes_length _ _)
     · rename_i h _
-      simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsIn,
+      simp (config := { zetaDelta := true }) only [SysVFn.Spec, entryArgs, xmmOf, HoldsIn,
         HoldsOut, SysVSSE.decode, SysVSSE.encode, SysVSSE.width, List.map] at h ⊢
       simp only [AvxReg.base, get512_set512_self, low_replaceLow, Nat.shiftRight_zero,
         BitVec.ofNat_toNat] at h ⊢

@@ -6,32 +6,34 @@ Authors: Kim Morrison
 module
 
 public import AsmExtern.Subset
-public import AsmExtern.ABI.Float
+public import AsmExtern.Spec
 
 /-!
-# The float profile `float-v1` (ISA baseline x86-64-v1)
+# The profile (ISA baseline x86-64-v1)
 
-`FloatProfile.admits p entry` is the subset check of `docs/floats.md` §5–6, a Boolean function
-the kernel evaluates on the frozen literal, like `IntProfile.admits` (`docs/soundness.md` §6).
+`Profile.admits p entry stack args` is the subset check. It is a Boolean function, and the
+attribute has the kernel evaluate it on the frozen literal
+(`foo._asm_subset : Profile.admits lit entry d k = true := Eq.refl true`), so its code is not
+trusted, only its meaning.
 
 An admitted program is `code ++ tail`:
-- `code` starts with the entry label, ends with `ret`, and contains only labels, `int-v1`
-  instructions (`IntProfile.instr`) and the SSE/SSE2 scalar rows of `sseOp`;
+- `code` starts with the entry label, ends with `ret`, and contains only labels, integer
+  instructions (`Profile.intInstr`) and the SSE/SSE2 scalar rows of `sseOp`;
 - `tail` contains only labels and `byteArray` directives: the routine's read-only constants,
   one contiguous block right after the code;
 - a memory operand is a source of an SSE row or of a `mov` to a register, and is
   either a constant `L(%rip)`, with `L` a label of the tail whose access span lies inside the data
   block (`constOk`), or an indexed address `disp(%base,%index,scale)` (`indexedOk`), whose value is
-  not known here: that its span lies in the data is proved with the routine (`docs/floats.md` §6.2);
+  not known here: that its span lies in the data is proved with the routine;
 - `lea L(%rip), %reg` with `L` a label of the tail (`dataLabel`) takes the address of the data;
-- with a stack budget `stack` and `args` stack argument words (`docs/stack.md`), a memory operand
+- with a stack budget `stack` and `args` stack argument words, a memory operand
   may also be `disp(%rsp)`: a load of `n` bytes inside the reservation `[rsp - stack, rsp)` or the
   stack arguments `[rsp + 8, rsp + 8 + 8 * args)` (`stackRead`), as a source wherever a load is
   admitted; or a store of `n` bytes
   inside the reservation (`stackWrite`), from a general-purpose register (`mov`, any width) or an
   xmm register (`movss`, `movsd`). `rsp` itself is still written only by `ret`, so these spans are
   fixed offsets from the entry `rsp`;
-- no other `int-v1` instruction refers to a tail label (so no jump goes past the last instruction);
+- no other integer instruction refers to a tail label (so no jump goes past the last instruction);
 - the program is closed, defines each label once, and its labels are assembler identifiers.
 -/
 
@@ -39,9 +41,8 @@ open Kraken.X64
 
 @[expose] public section
 
-namespace AsmExtern.FloatProfile
+namespace AsmExtern.Profile
 
-open IntProfile (isLabel isRet labelOk)
 
 /-- A directive of the tail: a label or a data directive. -/
 def isTail : Directive → Bool
@@ -80,12 +81,12 @@ def constOk (t : Program) (n : Nat) (a : AddrExpr) : Bool :=
 `rsp`, any scale (1, 2, 4 or 8), and an integer displacement that fits in 32 bits (signed). No
 `%rip`, no absolute address (a base is required) and no label. The address is computed from
 registers, so whether the access lies inside the data is not decided here: the proof of the
-routine shows it at the step that reads (`docs/floats.md` §6.2). -/
+routine shows it at the step that reads. -/
 def indexedOk (a : AddrExpr) : Bool :=
   match a with
   | ⟨some (.reg b), idx, .int64 d⟩ =>
     b != .rsp && (match idx with | none => true | some ⟨r, _⟩ => r != .rsp) &&
-      IntProfile.immFits .W64 d
+      Profile.immFits .W64 d
   | _ => false
 
 /-- A memory source of `n` bytes: a constant `L(%rip)` or an indexed address. -/
@@ -95,7 +96,7 @@ def memOk (t : Program) (n : Nat) (a : AddrExpr) : Bool := constOk t n a || inde
 displacement. -/
 def stackDisp? (a : AddrExpr) : Option Int :=
   match a with
-  | ⟨some (.reg .rsp), none, .int64 d⟩ => if IntProfile.immFits .W64 d then some d.toInt else none
+  | ⟨some (.reg .rsp), none, .int64 d⟩ => if Profile.immFits .W64 d then some d.toInt else none
   | _ => none
 
 /-- An `n`-byte access at `disp(%rsp)` inside the reservation `[rsp - stack, rsp)`. -/
@@ -154,23 +155,23 @@ def xstore (stack n : Nat) : AvxDst .W128 → AvxRegOrMem .W128 → Bool
 
 /-- A general-purpose source of width `n`: a readable register. -/
 def gsrc {n} : RegOrMem n → Bool
-  | .reg r => IntProfile.rd r
+  | .reg r => Profile.rd r
   | .mem _ => false
 
 /-- A general-purpose source of width `n`: a readable register, or an `n`-byte constant, indexed
 or stack load. -/
 def gsrcC (t : Program) (stack args : Nat) {n : Width} : RegOrMem n → Bool
-  | .reg r => IntProfile.rd r
+  | .reg r => Profile.rd r
   | .mem a => memOkS t stack args n.bytes a
 
 /-- A general-purpose destination of width `n`: a writable register (not `rsp`). -/
 def gdst {n} : RegOrMem n → Bool
-  | .reg r => IntProfile.wr r
+  | .reg r => Profile.wr r
   | .mem _ => false
 
 def w32or64 (n : Width) : Bool := n == .W32 || n == .W64
 
-/-- The admitted SSE/SSE2 scalar rows (`docs/floats.md` §5), at operation width `W128`. -/
+/-- The admitted SSE/SSE2 scalar rows, at operation width `W128`. -/
 def sseOp (t : Program) (stack args : Nat) : AvxOperation .W128 → Bool
   | .movss d s => (xdst d && xsrc t stack args 4 s) || xstore stack 4 d s
   | .movsd d s => (xdst d && xsrc t stack args 8 s) || xstore stack 8 d s
@@ -183,8 +184,8 @@ def sseOp (t : Program) (stack args : Nat) : AvxOperation .W128 → Bool
   | .addsd d s | .subsd d s | .mulsd d s | .divsd d s | .sqrtsd d s | .minsd d s | .maxsd d s
   | .cvtsd2ss d s | .ucomisd d s | .comisd d s => xmm d && xsrc t stack args 8 s
   | .cvtsi2ss n d s | .cvtsi2sd n d s => w32or64 n && xmm d && gsrc s
-  | .cvttss2si n d s => w32or64 n && IntProfile.wr d && xsrc t stack args 4 s
-  | .cvttsd2si n d s => w32or64 n && IntProfile.wr d && xsrc t stack args 8 s
+  | .cvttss2si n d s => w32or64 n && Profile.wr d && xsrc t stack args 4 s
+  | .cvttsd2si n d s => w32or64 n && Profile.wr d && xsrc t stack args 8 s
   | _ => false
 
 /-- A memory source that is neither a constant `L(%rip)` nor a stack load `disp(%rsp)`: an
@@ -219,25 +220,25 @@ def indexed (p : Program) : Bool :=
     | .instr i => instrIndexed i
     | _ => false
 
-/-- The `float-v1` integer rows that read data: `mov` of any width into a writable register from a
+/-- The integer rows that read data: `mov` of any width into a writable register from a
 constant, an indexed address or a stack load. -/
 def movLoad (t : Program) (stack args : Nat) (w : Width) (d : RegOrMem w) (a : AddrExpr) : Bool :=
   gdst d && (memOk t w.bytes a || stackRead stack args w.bytes a)
 
 /-- The integer store: `mov` of any width from a general-purpose register into the reservation. -/
 def movStore (stack : Nat) (w : Width) (a : AddrExpr) (s : Operand w) : Bool :=
-  stackWrite stack w.bytes a && (match s with | .regOrMem (.reg r) => IntProfile.rd r | _ => false)
+  stackWrite stack w.bytes a && (match s with | .regOrMem (.reg r) => Profile.rd r | _ => false)
 
-/-- An `int-v1` row that names no tail label (so no jump goes past the last instruction). -/
+/-- An integer row that names no tail label (so no jump goes past the last instruction). -/
 def intRow (t : Program) {w : Width} (o : Operation w) : Bool :=
-  IntProfile.instr (.regular .W64 w o) &&
+  Profile.intInstr (.regular .W64 w o) &&
     (Operation.usedLabels o).all fun l => (labelOffset t l).isNone
 
 /-- An admitted general-purpose instruction: `lea` of a tail label, a load into a register, or an
-`int-v1` row. -/
+integer row. -/
 def regularOp (t : Program) (stack args : Nat) {w : Width} (o : Operation w) : Bool :=
   match o with
-  | .lea d a => if dataLabel t a then w == .W64 && IntProfile.wr d else intRow t (.lea d a)
+  | .lea d a => if dataLabel t a then w == .W64 && Profile.wr d else intRow t (.lea d a)
   | .mov d (.regOrMem (.mem a)) => movLoad t stack args w d a
   | .mov (.mem a) s => movStore stack w a s
   | o => intRow t o
@@ -266,4 +267,4 @@ def admits (p : Program) (entry : Kraken.Label) (stack : Nat := 0) (args : Nat :
   ((Kraken.Program.labels p).Nodup &&
     (Kraken.Program.labels p).all labelOk)                        -- printable as identifiers
 
-end AsmExtern.FloatProfile
+end AsmExtern.Profile

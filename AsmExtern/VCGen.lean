@@ -18,8 +18,8 @@ public meta import Lean.Elab.Tactic.Grind.Main
 /-!
 # `asm_vcgen`: the calling convention, discharged once
 
-`asm_vcgen` proves the System V part of a goal `Implements prog entry f`, for a leaf routine that
-makes no memory access other than its `ret`, and leaves only the functional goal or goals.
+`asm_vcgen` proves the System V part of a goal `Implements prog entry f`, for a leaf routine, and
+leaves only the functional goal or goals.
 
 The steps are those of a proof by hand (`tests/AsmExternTests/Double.lean` keeps one):
 
@@ -34,7 +34,7 @@ The steps are those of a proof by hand (`tests/AsmExternTests/Double.lean` keeps
    value that an instruction writes to a register is named after it, `rax₁`, `rax₂`, …;
 3. on every path, the return address, `rsp`, the direction flag, the callee-saved registers and the
    caller's memory;
-4. the functional goal `SysVFn.Spec f (argRegs t) rax`: each argument is introduced under the name
+4. the functional goal `SysVFn.Spec f (entryArgs t) s`: each argument is introduced under the name
    of the prototype's binder, its register is replaced by it, and the goal becomes an equation in
    `BitVec`. The named values stay variables, each with its definition as a hypothesis
    (`hrax₁ : rax₁ = …`, put in the form of `kclean`), so that the goal and each definition are
@@ -42,8 +42,10 @@ The steps are those of a proof by hand (`tests/AsmExternTests/Double.lean` keeps
    computes), is substituted into its use. The machine state is cleared where the goal no longer
    mentions it.
 
-For a goal `ImplementsFloat prog entry f` (`docs/floats.md`), the steps are the same, with the
-routine's constants in the frame (`h_consts`), and with loads from memory. At an SSE load
+A routine with a `Float32` or `Float` argument or result, an object or stack argument, a stack
+budget, constants or a memory operand is started with `Implements.introConsts` (or
+`Implements.introArgs`, `Implements.introObj`), and the steps are the same, with the routine's
+constants in the frame (`h_consts`), and with loads from memory. At an SSE load
 (`movss`/`movsd`/`movd` from memory), where `kstep` stops, `asm_vcgen` rewrites it with
 `FloatStep.load_consts`, which reads the bytes at the load's offset from the start of the
 constants. At an integer `mov` from memory, `kstep` applies its own load lemma and stops at its
@@ -53,8 +55,8 @@ the load: `asm_vcgen` normalizes it to arithmetic on the registers that form the
 address, tries `omega` and `asm_omega`, and leaves it, tagged `bound`, if they do not close it. The
 functional goal of a `Float32` result is an equation on the low 32 bits of `xmm0`.
 
-With borrowed object arguments (`docs/objects.md`), the statement is started with
-`ImplementsFloat.introObj`, and each object's value is introduced under the binder's name with
+With borrowed object arguments, the statement is started with
+`Implements.introObj`, and each object's value is introduced under the binder's name with
 the facts that the call's precondition gives about the entry memory. A load from an object is
 read from the fact whose bytes hold its address, in the same way, and its bounds goal is tried
 with the branch conditions put in terms of the objects' fields.
@@ -682,6 +684,29 @@ meta def normAddr : TacticM Unit := do
     [AsmExtern.FloatStep.rip_base, AsmExtern.FloatStep.add_sub_base',
      AsmExtern.FloatStep.add_sub_base, BitVec.sub_self]))
 
+/-- The heartbeat budget (in thousands, as for `maxHeartbeats`) of each closing attempt. A goal
+that `simp` cannot close quickly is left to the user. -/
+meta def closeBudget : Nat := 5000
+
+/-- Run `tac` on `g` within `budget` thousand heartbeats. Returns whether it closed `g`; if not,
+the state is unchanged. -/
+meta def closesWithin (g : MVarId) (tac : TSyntax `tactic) (budget : Nat := closeBudget) :
+    TacticM Bool := do
+  let s ← saveState
+  setGoals [g]
+  let ok ← try
+      withCurrHeartbeats <|
+        withTheReader Core.Context (fun c => { c with maxHeartbeats := budget * 1000 }) <|
+          tryCatchRuntimeEx
+            (do Term.withoutErrToSorry (evalTactic tac); return (← getGoals).isEmpty)
+            (fun _ => return false)
+    catch _ => pure false
+  unless ok do s.restore
+  return ok
+
+/-- The heartbeat budget (in thousands) of each attempt at a bounds goal. -/
+meta def boundBudget : Nat := 2000
+
 /-- The bounds goal of a load, normalized: the offset of the address from the start of the
 constants, plus the access width, at most the number of data bytes. Tries `omega` and
 `asm_omega`; returns the goal if they do not close it. -/
@@ -715,24 +740,11 @@ meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) :
         let (_, g') ← (← g.assert `h_and (← inferType pf) pf).intro1P
         g := g'
       return g
-    unless (← closesWithin' g (← `(tactic| omega))) do
-      unless (← closesWithin' g (← `(tactic| asm_omega))) do
+    unless (← closesWithin g (← `(tactic| omega)) boundBudget) do
+      unless (← closesWithin g (← `(tactic| asm_omega)) boundBudget) do
         g.setTag `bound
         out := out ++ [g]
   return out
-where
-  closesWithin' (g : MVarId) (tac : TSyntax `tactic) : TacticM Bool := do
-    let s ← saveState
-    setGoals [g]
-    let ok ← try
-        withCurrHeartbeats <|
-          withTheReader Core.Context (fun c => { c with maxHeartbeats := 2000 * 1000 }) <|
-            tryCatchRuntimeEx
-              (do Term.withoutErrToSorry (evalTactic tac); return (← getGoals).isEmpty)
-              (fun _ => return false)
-      catch _ => pure false
-    unless ok do s.restore
-    return ok
 
 /-- The address `a` of a conjunct `Eq (bs.At a)`. -/
 meta def eqAtAddr? (atom : Expr) : Option Expr :=
@@ -1463,6 +1475,20 @@ meta partial def listElems (e : Expr) (acc : Array Expr := #[]) : MetaM (Array E
   else if e.isAppOfArity ``List.nil 1 then return acc
   else throwError "asm_vcgen: could not read the program as a list of directives{indentExpr e}"
 
+/-- Whether the program `prog` has no data directive, no vector instruction and no memory
+operand, read from its directives up to `whnfD`: such a routine reads only its return slot. -/
+meta def memoryFree (prog : Expr) : MetaM Bool := do
+  for d in ← listElems prog do
+    let d ← whnfD d
+    if d.isAppOf ``Kraken.Directive.byteArray || d.isAppOf ``Kraken.Directive.word then
+      return false
+    unless d.isAppOfArity ``Kraken.Directive.instr 3 do continue
+    let i ← whnfD (d.getArg! 2)
+    unless i.isAppOfArity ``Instr.regular 3 do return false
+    let op ← instantiateMVars (← whnfD (i.getArg! 2))
+    if (op.find? (·.isAppOf ``RegOrMem.mem)).isSome then return false
+  return true
+
 /-- The successors of directive `i`; `n` is the exit. -/
 meta def Ctl.succs (c : Ctl) (labels : Std.HashMap String Nat) (i n : Nat) : List Nat :=
   let lbl (l : String) := labels.getD l n
@@ -1836,25 +1862,6 @@ meta def exitStops (info : ProgInfo) (exits : Array (Expr × Option Nat)) : List
   let idx := exits.toList.filterMap (·.2)
   if exits.any (·.2.isNone) then idx ++ info.rets else idx
 
-
-/-- The heartbeat budget (in thousands, as for `maxHeartbeats`) of each closing attempt. A goal
-that `simp` cannot close quickly is left to the user. -/
-meta def closeBudget : Nat := 5000
-
-/-- Run `tac` on `g` within `closeBudget`. Returns whether it closed `g`; if not, the state is
-unchanged. -/
-meta def closesWithin (g : MVarId) (tac : TSyntax `tactic) : TacticM Bool := do
-  let s ← saveState
-  setGoals [g]
-  let ok ← try
-      withCurrHeartbeats <|
-        withTheReader Core.Context (fun c => { c with maxHeartbeats := closeBudget * 1000 }) <|
-          tryCatchRuntimeEx
-            (do Term.withoutErrToSorry (evalTactic tac); return (← getGoals).isEmpty)
-            (fun _ => return false)
-    catch _ => pure false
-  unless ok do s.restore
-  return ok
 
 /-- What `run` needs along the way. -/
 meta structure RunCtx where
@@ -2391,8 +2398,8 @@ meta def frame (g : MVarId) (stk : Option StackState := none)
   unless ty.isAppOf ``Eventually do
     throwError "asm_vcgen: symbolic execution left a side condition it could not prove, most \
       likely from a memory access. asm_vcgen handles routines whose only memory accesses are the \
-      `ret` and, in the float profile, loads from the routine's constants and its object \
-      arguments. The side condition:{indentExpr ty}"
+      `ret`, loads from the routine's constants, its object arguments and its stack arguments, \
+      and stores to its stack reservation. The side condition:{indentExpr ty}"
   let (hdf, hmem) := (mkIdent `h_df, mkIdent `h_mem)
   withMsg m!"symbolic execution stopped before the `ret`. asm_vcgen handles leaf routines that \
       Kraken's `kstep` runs to completion: no loops, calls, or memory accesses. The goal where \
@@ -2484,30 +2491,29 @@ meta def substProto (g : MVarId) (generalized : Bool) : MetaM MVarId := do
     let some h := (← getLCtx).findFromUserName? `_hproto | return g
     try Lean.Meta.subst g h.fvarId catch _ => return g
 
-/-- The functional goal of one path, with its argument names and types. -/
-meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
-    (counters : IO.Ref (Std.HashMap String Nat)) : TacticM (List MVarId) := do
-  setGoals [g]
-  let branchHyps ← g.withContext do
-    return (← getLCtx).foldl (init := #[]) fun acc d =>
-      if isBranchHypName d.userName then acc.push d.userName else acc
-  evalTactic (← `(tactic|
-    simp only [argRegs, spec_arg, spec_pi, spec_prop, spec_type, spec_ret]))
-  -- Equations of registers as equations of their bits.
-  evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
-    [← UInt64.toBitVec_inj, apply_ite UInt64.toBitVec, UInt64.toBitVec_add, UInt64.toBitVec_sub,
-     UInt64.toBitVec_mul, UInt64.toBitVec_and, UInt64.toBitVec_or, UInt64.toBitVec_xor,
-     UInt64.toBitVec_shiftLeft, UInt64.toBitVec_shiftRight, UInt64.lt_iff_toBitVec_lt,
-     UInt64.le_iff_toBitVec_le, UInt64.toBitVec_ofNat]))
-  if (← getGoals).isEmpty then return []
-  let (g, named) ← prepNamed (← getMainGoal) counters
-  -- The `let`s that nothing uses (the flags of the last instructions).
-  let g ← g.withContext do
-    let mut g := g
-    for d? in (← getLCtx).decls.toArray.reverse do
-      if let some d := d? then
-        if d.isLet then g ← g.tryClear d.fvarId
-    return g
+/-- An integer argument's hypothesis `hx : Holds r x`, as an equation: a structure is held as its
+field; a 64-bit type gives an equation for the register, and a narrower one an equation for its
+low bits. -/
+meta def intHolds (hx : Ident) : TacticM Unit := do
+    evalTactic (← `(tactic| try simp only [holds_subtype, holds_ofField] at $hx:ident))
+    evalTactic (← `(tactic| first
+      | rw [holds_uint64] at $hx:ident
+      | rw [holds_usize] at $hx:ident
+      | rw [holds_int64_eq] at $hx:ident
+      | rw [holds_isize] at $hx:ident
+      | simp only [holds_iff_setWidth, SysVScalar.width, SysVScalar.encode] at $hx:ident))
+
+/-- Whether `α` is passed in an xmm register (`Float32`, `Float`). -/
+meta def isSSE (α : Expr) : MetaM Bool := do
+  let lctx ← getLCtx
+  if α.hasAnyFVar fun v => !(lctx.contains v) then return false
+  unless ← isDefEq (← inferType α) (mkSort Level.one) do return false
+  return (← synthInstance? (mkApp (mkConst ``SysVSSE) α)).isSome
+
+/-- The rest of `functional`, for a routine without xmm registers, objects, stack arguments or
+constants. -/
+meta def functionalInt (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
+    (named : Array (Name × Name)) (branchHyps : Array Name) : TacticM (List MVarId) := do
   setGoals [g]
   evalTactic (← `(tactic| asm_vcgen_norm))
   -- A narrow read of a narrow write: `(r.setWidth 32).setWidth 16` is `r.setWidth 16`.
@@ -2536,13 +2542,7 @@ meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
     evalTactic (← `(tactic| intro $x:ident $hx:ident))
     -- A structure is held as its field; a 64-bit type gives an equation for the register, and a
     -- narrower one an equation for its low bits.
-    evalTactic (← `(tactic| try simp only [holds_subtype, holds_ofField] at $hx:ident))
-    evalTactic (← `(tactic| first
-      | rw [holds_uint64] at $hx:ident
-      | rw [holds_usize] at $hx:ident
-      | rw [holds_int64_eq] at $hx:ident
-      | rw [holds_isize] at $hx:ident
-      | simp only [holds_iff_setWidth, SysVScalar.width, SysVScalar.encode] at $hx:ident))
+    intHolds hx
     evalTactic (← `(tactic| try simp only [$hx:ident]))
     atNamed named fun h => do evalTactic (← `(tactic| try simp only [$hx:ident] at $h:ident))
     keep := keep.push n
@@ -2583,32 +2583,11 @@ meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
           g ← g.tryClear d.fvarId
     return [g]
 
-/-- The functional goal of one path of a float-profile routine (`ImplementsFloat`): the
-arguments introduced under their names, register reads put in the form `asm_vcgen_norm` gives,
-and the result's low bits of `xmm0` (or `rax`) on the left. -/
-meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
-    (counters : IO.Ref (Std.HashMap String Nat)) (objs : Array Name := #[]) :
-    TacticM (List MVarId) := do
-  setGoals [g]
-  evalTactic (← `(tactic|
-    simp only [SysVFnF.Spec, entryArgs, xmmOf, HoldsOut,
-      SysVSSE.encode, SysVSSE.width, List.map, argRegs, holds_iff_setWidth, SysVScalar.width,
-      SysVScalar.encode]))
-  -- Equations of registers as equations of their bits.
-  evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
-    [← UInt64.toBitVec_inj, apply_ite UInt64.toBitVec, UInt64.toBitVec_add, UInt64.toBitVec_sub,
-     UInt64.toBitVec_mul, UInt64.toBitVec_and, UInt64.toBitVec_or, UInt64.toBitVec_xor,
-     UInt64.toBitVec_shiftLeft, UInt64.toBitVec_shiftRight, UInt64.lt_iff_toBitVec_lt,
-     UInt64.le_iff_toBitVec_le, UInt64.toBitVec_ofNat]))
-  if (← getGoals).isEmpty then return []
-  let (g, named) ← prepNamed (← getMainGoal) counters
-  -- The `let`s that nothing uses (the flags of the last instructions).
-  let g ← g.withContext do
-    let mut g := g
-    for d? in (← getLCtx).decls.toArray.reverse do
-      if let some d := d? then
-        if d.isLet then g ← g.tryClear d.fvarId
-    return g
+
+/-- The rest of `functional`, for a routine with xmm registers, objects, stack arguments or
+constants. -/
+meta def functionalGeneral (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
+    (named : Array (Name × Name)) (objs : Array Name) : TacticM (List MVarId) := do
   setGoals [g]
   let mut hyps : Array Ident := #[]
   for (n, α, erased, _) in args do
@@ -2632,14 +2611,20 @@ meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
       continue
     let hx := mkIdent (n.appendBefore "h")
     evalTactic (← `(tactic| intro $x:ident $hx:ident))
-    if α.isConstOf ``UInt64 then
-      evalTactic (← `(tactic| first
-        | rw [holds_uint64] at $hx:ident
-        | simp only [BitVec.setWidth_eq, UInt64.toBitVec_inj] at $hx:ident))
-    else
-      evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only [Holds, HoldsIn,
-        SysVScalar.width, SysVScalar.encode, SysVSSE.width, SysVSSE.decode] at $hx:ident))
+    if (← (← getMainGoal).withContext do isSSE α) then
+      evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only [HoldsIn,
+        HoldsInW, SysVSSE.width, SysVSSE.decode] at $hx:ident))
+    else intHolds hx
     hyps := hyps.push hx
+  -- An integer result: its low bits, as equations of bits.
+  evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
+    [holds_subtype, holds_ofField, holds_iff_setWidth, SysVScalar.width, SysVScalar.encode]))
+  evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
+    [← UInt64.toBitVec_inj, apply_ite UInt64.toBitVec, UInt64.toBitVec_add, UInt64.toBitVec_sub,
+     UInt64.toBitVec_mul, UInt64.toBitVec_and, UInt64.toBitVec_or, UInt64.toBitVec_xor,
+     UInt64.toBitVec_shiftLeft, UInt64.toBitVec_shiftRight, UInt64.lt_iff_toBitVec_lt,
+     UInt64.le_iff_toBitVec_le, UInt64.toBitVec_ofNat]))
+  if (← getGoals).isEmpty then return []
   evalTactic (← `(tactic| simp (config := { zetaDelta := true, failIfUnchanged := false })
     (disch := decide) only
     [AvxReg.base, AsmExtern.FloatStep.get512_set512_self, AsmExtern.FloatStep.get512_set512_ne,
@@ -2681,11 +2666,47 @@ meta def functionalF (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
   g.setTag .anonymous
   return [g]
 
+/-- The functional goal of one path, with its argument names and types: the arguments introduced
+under their names, register reads put in the form `asm_vcgen_norm` gives, and the result's bits
+(of `rax`, or the low bits of `xmm0`) on the left. `general` is set for a routine with `Float32`
+or `Float` in its signature, object arguments, stack arguments or constants; the steps that only
+such a routine needs (reading xmm registers, objects) are taken only then. -/
+meta def functional (g : MVarId) (args : Array (Name × Expr × Bool × Bool))
+    (counters : IO.Ref (Std.HashMap String Nat)) (objs : Array Name := #[])
+    (general : Bool := false) : TacticM (List MVarId) := do
+  setGoals [g]
+  let branchHyps ← g.withContext do
+    return (← getLCtx).foldl (init := #[]) fun acc d =>
+      if isBranchHypName d.userName then acc.push d.userName else acc
+  if general then
+    evalTactic (← `(tactic|
+      simp only [SysVFn.Spec, entryArgs, xmmOf, HoldsOut, SysVSSE.encode, SysVSSE.width,
+        List.map, argRegs]))
+  else
+    evalTactic (← `(tactic|
+      simp only [entryArgs, argRegs, spec_arg, spec_pi, spec_prop, spec_type, spec_ret]))
+  -- Equations of registers as equations of their bits.
+  evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
+    [← UInt64.toBitVec_inj, apply_ite UInt64.toBitVec, UInt64.toBitVec_add, UInt64.toBitVec_sub,
+     UInt64.toBitVec_mul, UInt64.toBitVec_and, UInt64.toBitVec_or, UInt64.toBitVec_xor,
+     UInt64.toBitVec_shiftLeft, UInt64.toBitVec_shiftRight, UInt64.lt_iff_toBitVec_lt,
+     UInt64.le_iff_toBitVec_le, UInt64.toBitVec_ofNat]))
+  if (← getGoals).isEmpty then return []
+  let (g, named) ← prepNamed (← getMainGoal) counters
+  -- The `let`s that nothing uses (the flags of the last instructions).
+  let g ← g.withContext do
+    let mut g := g
+    for d? in (← getLCtx).decls.toArray.reverse do
+      if let some d := d? then
+        if d.isLet then g ← g.tryClear d.fvarId
+    return g
+  if general then functionalGeneral g args named objs else functionalInt g args named branchHyps
+
 /-- The bytes of the constants of `prog` and the index of its first data byte, as literals. -/
 meta def constLiterals (prog : Expr) : MetaM (Expr × Expr) := do
   -- The length of the code, one `cons` at a time: `reduce` on `List.length` recurses once per
   -- instruction, past the default `maxRecDepth` on a program of a few hundred.
-  let mut code ← mkAppM ``FloatProfile.code #[prog]
+  let mut code ← mkAppM ``Profile.code #[prog]
   let mut lenN := 0
   for _ in [0:1000000] do
     let c ← whnfD code
@@ -2800,15 +2821,15 @@ meta def tryClose (g : MVarId) (unfold : Array Ident) (enums : Array Name) :
 
 /-! ### Object arguments (`docs/objects.md`)
 
-`ImplementsFloat.introObj` gives a part of the entry memory that holds what the arguments require
-(`SysVFnF.Pre`): for each object argument, a value that the memory holds at its pointer. Each
+`Implements.introObj` gives a part of the entry memory that holds what the arguments require
+(`SysVFn.Pre`): for each object argument, a value that the memory holds at its pointer. Each
 value is introduced under the name of the prototype's binder `x`, with `h_x`, that the entry
 memory holds it, and the facts that this unfolds to: `h_x_mem₁`, `h_x_mem₂`, … for the bytes
 (`(Eq (bs.At a) ⋆ R_x₁) t.dmem`, …), from which loads are read, and `h_x_1`, `h_x_2`, … for the others
 (the bounds of the object's address, and, for an array, its words). In the functional goal, the
 argument is the same value, by `SysVObj.Lawful.unique`. -/
 
-/-- Split `h : SysVFnF.Pre α (entryArgs t) m`, unfolded to conjunctions of `∃ x, SysVObj.At p x m`,
+/-- Split `h : SysVFn.Pre α (entryArgs t) m`, unfolded to conjunctions of `∃ x, SysVObj.At p x m`,
 into the values, named in order by `names`, and their facts. -/
 meta partial def destructPre (g : MVarId) (h : FVarId) (names : List Name)
     (out : Array (Name × FVarId)) : MetaM (MVarId × List Name × Array (Name × FVarId)) :=
@@ -2888,12 +2909,12 @@ meta partial def destructObj (g : MVarId) (h : FVarId) (x : Name) (mems : Array 
   let n := Name.mkSimple s!"h_{x}_{k + 1}"
   return (← g.rename h n, mems, k + 1)
 
-/-- After `ImplementsFloat.introObj`: from the requirement `hpre` on a part `m'` of the entry
+/-- After `Implements.introObj`: from the requirement `hpre` on a part `m'` of the entry
 memory (`hpart : Part m' t.dmem`), the values of the object arguments `objs` and their facts.
 Returns the names of the facts about bytes, from which `intLoad` reads. -/
 meta def introObjects (objs : Array Name) (hpre hpart : Name) : TacticM (Array Name) := do
   let hpreId := mkIdent hpre
-  evalTactic (← `(tactic| simp only [SysVFnF.Pre, entryArgs, argRegs] at $hpreId:ident))
+  evalTactic (← `(tactic| simp only [SysVFn.Pre, entryArgs, argRegs] at $hpreId:ident))
   let g ← getMainGoal
   let (g, vals) ← g.withContext do
     let some h := (← getLCtx).findFromUserName? hpre
@@ -3102,7 +3123,7 @@ meta def blockMode (specs : Array BlockSpec) : TacticM Unit := do
         evalTactic (← `(tactic|
           (rw [AsmExtern.FloatStep.consts_at_code (p := $prog) (entry := $entryS) (S := 0) (K := 0)
               (by decide),
-            show (FloatProfile.code $prog).length = $len from rfl,
+            show (Profile.code $prog).length = $len from rfl,
             show dataBytes $prog = $bytes by rw [AsmExtern.FloatStep.dataBytes_eq_data]; rfl]
             at $h:ident)))
       let g ← getMainGoal
@@ -3155,7 +3176,8 @@ end AsmExtern.VCGen
 
 /-- `asm_vcgen` proves a goal `Implements prog entry f` up to its functional content.
 
-It applies `Implements.intro`, runs Kraken's `kstep` from the entry to the `ret`, splitting at
+It applies `Implements.intro` (or, for a routine with constants, stack memory or object
+arguments, `Implements.introConsts`, `introArgs` or `introObj`), runs Kraken's `kstep` from the entry to the `ret`, splitting at
 each branch, and discharges the calling convention on every path: the return address, `rsp`, the
 direction flag, the callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) and the caller's memory.
 It then introduces the prototype's arguments under the names of its binders, replaces each
@@ -3166,7 +3188,7 @@ branch are joined where they meet again, with the registers that differ as `if`s
 instructions compute are variables named after their register (`rax₁`, `r8₂`, …), each with its
 definition (`hrax₁ : rax₁ = …`); those used once are substituted.
 
-For `ImplementsFloat prog entry f`, the routine's constants are a hypothesis `h_consts` (their
+For a routine with constants or loads, the constants are a hypothesis `h_consts` (their
 bytes at the address after the code), and each load from memory reads its bytes from there. Its
 bounds goal (the offset of the address from the constants, plus the width, at most their length)
 is closed by `omega` when it can be, and otherwise left first, tagged `bound`. For a `Float32`
@@ -3182,11 +3204,11 @@ their bounds goals as for the constants. A field reads back as its value, a byte
 If `simp` (unfolding `f`), `simp_all` or `decide` closes an equation quickly, `asm_vcgen` closes
 it. Otherwise the equation is left for `grind`, `bv_omega` or a short `simp` proof.
 
-`asm_vcgen` handles leaf routines that make no memory access other than the `ret` and, for
-`ImplementsFloat`, loads from the routine's constants and its object arguments, with the stack
-budget of the goal (`Implements prog entry f` has budget `0`; `Implements (stack := n) …` is
-accepted for a routine that does not use its reservation). A goal `System.Platform.numBits = 64 → Implements …` (a
-`USize` or `ISize` spec, `docs/soundness.md` §2.4) has its premise introduced as `h_bits`.
+`asm_vcgen` handles leaf routines whose only memory accesses are the `ret`, loads from the
+routine's constants, its object arguments and its stack arguments, and stores to its stack
+reservation, with the stack budget and stack argument count of the goal. A goal
+`System.Platform.numBits = 64 → Implements …` (a `USize` or `ISize` spec) has its premise
+introduced as `h_bits`.
 
 On a goal `Block p start exits P Q`, `asm_vcgen` runs the block from `start` to its exits and
 leaves the postcondition at each, split and over the named values. `asm_vcgen using h₁, h₂, …`
@@ -3220,14 +3242,12 @@ elab_rules : tactic
         evalTactic (← `(tactic| intro $(mkIdent `h_bits):ident))
     let g ← getMainGoal
     let ty ← g.withContext do whnfR (← instantiateMVars (← g.getType))
-    let float := ty.isAppOfArity ``ImplementsFloat 7
-    unless ty.isAppOfArity ``Implements 6 || float do
-      throwError "asm_vcgen: the goal must be `Implements prog entry f` or \
-        `ImplementsFloat prog entry f`, but it is{indentExpr ty}"
+    unless ty.isAppOfArity ``Implements 7 do
+      throwError "asm_vcgen: the goal must be `Implements prog entry f`, but it is{indentExpr ty}"
     let f := ty.getArg! 4
     let args ← g.withContext <| argBinders f
     let (t, hdf, hmem) := (mkIdent `t, mkIdent `h_df, mkIdent `h_mem)
-    -- The stack budget and the number of stack argument words, of a float goal.
+    -- The stack budget and the number of stack argument words.
     let natArg (i : Nat) : TacticM Nat := do
       let e ← instantiateMVars (ty.getArg! i)
       let e ← if e.nat?.isSome || e.rawNatLit?.isSome then pure e else whnf e
@@ -3235,28 +3255,37 @@ elab_rules : tactic
         | throwError "asm_vcgen: the stack budget and the number of stack arguments must be \
             numerals, but one is{indentExpr e}"
       return n
-    let (d, k) ← if float then pure (← natArg 5, ← natArg 6) else pure (0, 0)
-    let stackMode := float && (d > 0 || k > 0)
+    let (d, k) := (← natArg 5, ← natArg 6)
     -- The object arguments (`docs/objects.md`).
-    let objArgs ← if float then g.withContext <| args.filterMapM fun (n, α, _, _) => do
+    -- A type that mentions an earlier argument (`Handle α`) is not an object type.
+    let objArgs ← g.withContext <| args.filterMapM fun (n, α, _, _) => do
+        let lctx ← getLCtx
+        if α.hasAnyFVar fun v => !(lctx.contains v) then return none
         unless ← isDefEq (← inferType α) (mkSort Level.one) do return none
         return if (← synthInstance? (mkApp (mkConst ``SysVObj) α)).isSome then some n else none
-      else pure #[]
+    -- A routine is in the general form when it has an SSE argument or result, an object or
+    -- stack argument, a stack budget, constants, or a memory operand; otherwise the frame is only
+    -- the caller's and the spec is about the argument registers and `rax` (`Implements.intro`).
+    let general ← g.withContext do
+      let inst ← instantiateMVars (ty.getArg! 1)
+      let sseOrObj := (inst.find? fun e => e.isConst && [``instSysVFnRetSSE, ``instSysVFnArgSSE,
+        ``instSysVFnArgSSEPi, ``instSysVFnArgObj, ``instSysVFnArgObjPi].contains e.constName!).isSome
+      pure (sseOrObj || k > 0 || d > 0 || !(← memoryFree (ty.getArg! 2)))
+    let stackMode := general && (d > 0 || k > 0)
     if !objArgs.isEmpty && stackMode then
       throwError "asm_vcgen: a routine with object arguments must have no stack budget and no \
         stack arguments"
     -- 1. The entry state.
-    withMsg (if float then m!"the entry label is not a label of the program, the stack budget \
-        is above `maxStack`, or the number of stack arguments is above `maxStackArgs`" else
-        m!"the entry label is not a label of the program, or the stack budget is above \
-        `maxStack`") do
-      if float && k > 0 then
-        evalTactic (← `(tactic| refine ImplementsFloat.introArgs
+    withMsg m!"the entry label is not a label of the program, the stack budget is above \
+        `maxStack`, the number of stack arguments is above `maxStackArgs`, or the program has \
+        constants" do
+      if k > 0 then
+        evalTactic (← `(tactic| refine Implements.introArgs
           (spec := @fun _ R ra $(mkIdent `sa):ident $(mkIdent `hsa):ident => ?_)))
-      else if float && !objArgs.isEmpty then
-        evalTactic (← `(tactic| refine ImplementsFloat.introObj (spec := @fun _ R ra => ?_)))
-      else if float then
-        evalTactic (← `(tactic| refine ImplementsFloat.intro (spec := @fun _ R ra => ?_)))
+      else if !objArgs.isEmpty then
+        evalTactic (← `(tactic| refine Implements.introObj (spec := @fun _ R ra => ?_)))
+      else if general then
+        evalTactic (← `(tactic| refine Implements.introConsts (spec := @fun _ R ra => ?_)))
       else
         evalTactic (← `(tactic| refine Implements.intro (spec := fun R ra => ?_)))
     -- The stack argument words, as variables `stk₁`, `stk₂`, ….
@@ -3285,7 +3314,7 @@ elab_rules : tactic
       objFacts ← introObjects objArgs `h_pre `h_part
     let mut stk : Option StackState := none
     let mut constsRw : Option (TSyntax `tactic) := none
-    if float then
+    if general then
       -- The constants, at a literal address, as the first conjunct of the memory.
       let g ← getMainGoal
       let (len, bytes) ← g.withContext <| constLiterals (ty.getArg! 2)
@@ -3296,17 +3325,17 @@ elab_rules : tactic
       let hc := mkIdent `h_consts
       let dS : Term := Syntax.mkNumLit (toString d)
       let kS : Term := Syntax.mkNumLit (toString k)
-      withMsg m!"the program is not admitted by the float profile with stack budget {d} and \
+      withMsg m!"the program is not admitted by the profile with stack budget {d} and \
           {k} stack argument words" do
         evalTactic (← `(tactic|
           have $hc:ident := AsmExtern.FloatStep.consts_frame
             (p := $prog) (entry := $entry) (S := $dS) (K := $kS) (by decide +kernel) $hmem:ident))
       let litRw ← `(tactic|
-        rw [show (FloatProfile.code $prog).length = $len from rfl,
+        rw [show (Profile.code $prog).length = $len from rfl,
           show dataBytes $prog = $bytes by
             rw [AsmExtern.FloatStep.dataBytes_eq_data]; rfl])
       evalTactic (← `(tactic|
-        rw [show (FloatProfile.code $prog).length = $len from rfl,
+        rw [show (Profile.code $prog).length = $len from rfl,
           show dataBytes $prog = $bytes by
             rw [AsmExtern.FloatStep.dataBytes_eq_data]; rfl] at $hc:ident))
       if stackMode then
@@ -3361,7 +3390,7 @@ elab_rules : tactic
       -- result (`SysVScalar.encode`) is definitional, and the kernel, checking it, would
       -- otherwise evaluate the prototype's application.
       let (g, hproto) ← generalizeProto g f
-      for g' in ← (if float then functionalF g args counters objArgs else functional g args counters) do
+      for g' in ← functional g args counters objArgs general do
         let g' ← substProto g' hproto
         out := out ++
           (← tryClose g' unfoldF (args.filterMap fun (n, _, _, e) => if e then some n else none))

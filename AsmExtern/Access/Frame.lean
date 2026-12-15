@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExtern.Access.Float
+public import AsmExtern.Access.FirstReturn
 import all Kraken.X64.Semantics
 import all Kraken.Mem
 import all Kraken.Effects
@@ -16,7 +16,7 @@ open Kraken.X64
 /-!
 # Locality of admitted float routines
 
-`docs/objects.md` §4. The first-return theorem (`FloatProfile.firstReturn`) is stated for an entry
+`docs/objects.md` §4. The first-return theorem (`Profile.firstReturn`) is stated for an entry
 memory that satisfies the call's precondition. With an object argument, that precondition names
 only the bytes the routine may read (the object's footprint), while the real memory also holds
 the rest of the object (its header, whose reference count other threads may change) and the rest
@@ -189,8 +189,8 @@ theorem all {e e' : Effects} (h : Sub X e e') {Q : MachineState → Prop}
 /-- The framed tree makes the same accesses as the tree, where the tree succeeds. -/
 theorem safeA {e e' : Effects} (h : Sub X e e') {Q : MachineState → Prop} (ha : e.All Q)
     {ok wok : Std.Rco Kraken.AddressBound → Prop} {P : MachineState → Prop}
-    (hs : FloatProfile.SafeA ok wok (fun st => P ⟨frame X st.data, st.pc⟩) e) :
-    FloatProfile.SafeA ok wok P e' := by
+    (hs : Profile.SafeA ok wok (fun st => P ⟨frame X st.data, st.pc⟩) e) :
+    Profile.SafeA ok wok P e' := by
   induction h with
   | done st => exact hs
   | read _ _ _ _ ih => exact ⟨hs.1, ih () ha hs.2⟩
@@ -339,14 +339,14 @@ theorem sub_op [Labels] [AddressSize] {X : Mem 64} {w : Width} (o : Operation w)
 
 /-- Every admitted SSE operation's tree is simulated by its framed tree. -/
 theorem sub_avxop [Labels] {X : Mem 64} {t : Program} {S K : Nat} (o : AvxOperation .W128)
-    (ho : FloatProfile.sseOp t S K o = true)
+    (ho : Profile.sseOp t S K o = true)
     (s : MachineData) (p : Std.Rco Int64) {ns nb : MachineData → Effects}
     (hn : ∀ s', Sub X (ns s') (nb (frame X s'))) :
     @AvxOperation.interp _ ⟨.W64⟩ _ o p s ns |> fun e =>
       Sub X e (@AvxOperation.interp _ ⟨.W64⟩ _ o p (frame X s) nb) := by
-  cases o <;> simp only [FloatProfile.sseOp, Bool.false_eq_true] at ho
+  cases o <;> simp only [Profile.sseOp, Bool.false_eq_true] at ho
   case movaps d src | movapd d src =>
-    cases d <;> cases src <;> simp [FloatProfile.xdst] at ho
+    cases d <;> cases src <;> simp [Profile.xdst] at ho
     exact hn _
   all_goals simp only [AvxOperation.interp, MachineData.movScalar, AvxRegOrMem.interpScalar,
     MachineData.sseScalar]
@@ -357,20 +357,20 @@ theorem sub_avxop [Labels] {X : Mem 64} {t : Program} {S K : Nat} (o : AvxOperat
 
 theorem sub_tree_regular [Labels] {X : Mem 64} {aw : Width} {w : Width}
     (o : Operation w) (s : MachineData) (p : Std.Rco Int64) :
-    Sub X (IntProfile.tree (.regular aw w o) s p) (IntProfile.tree (.regular aw w o) (frame X s) p) := by
-  unfold IntProfile.tree Instr.interp
+    Sub X (Profile.tree (.regular aw w o) s p) (Profile.tree (.regular aw w o) (frame X s) p) := by
+  unfold Profile.tree Instr.interp
   exact .exec _ _ _ fun _ =>
     @sub_op _ ⟨aw⟩ X _ o s p _ _ _ _ (fun s' => .done ⟨s', _⟩) (fun a s' => .done ⟨s', a⟩)
 
 theorem sub_tree [Labels] {X : Mem 64} {t : Program} {S K : Nat} {i : Instr}
-    (hi : FloatProfile.instr t S K i = true) (s : MachineData) (p : Std.Rco Int64) :
-    Sub X (IntProfile.tree i s p) (IntProfile.tree i (frame X s) p) := by
-  unfold IntProfile.tree Instr.interp
+    (hi : Profile.instr t S K i = true) (s : MachineData) (p : Std.Rco Int64) :
+    Sub X (Profile.tree i s p) (Profile.tree i (frame X s) p) := by
+  unfold Profile.tree Instr.interp
   refine .exec _ _ _ fun _ => ?_
   rcases i with ⟨aw, w, o⟩ | ⟨aw, w, o⟩
-  · cases aw <;> simp only [FloatProfile.instr] at hi <;> try cases hi
+  · cases aw <;> simp only [Profile.instr] at hi <;> try cases hi
     exact @sub_op _ ⟨.W64⟩ X _ o s p _ _ _ _ (fun s' => .done ⟨s', _⟩) (fun a s' => .done ⟨s', a⟩)
-  · cases aw <;> cases w <;> simp only [FloatProfile.instr] at hi <;> try cases hi
+  · cases aw <;> cases w <;> simp only [Profile.instr] at hi <;> try cases hi
     exact sub_avxop o hi s p (fun s' => .done ⟨s', _⟩)
 
 
@@ -398,7 +398,7 @@ theorem Sub.ret_inv {X : Mem 64} {sp1 : Std.Rco Int64} {sp2 : Std.Rco Kraken.Add
       cases h2
       congr; funext u; cases u; rw [hk1]; congr; funext u; cases u; exact hk2'
 
-open FloatProfile IntProfile in
+open Profile in
 /-- **Locality.** A `FirstReturnF` for the admitted program `p` from `st` gives one from `st` with
 the memory `X` added: same read and write spans, memory the framed memories, and the framed
 outcomes. -/
@@ -443,29 +443,29 @@ end AsmExtern.Frame
 
 namespace AsmExtern
 
-/-- **The first-return theorem in a larger memory**: `CertifiedFloat.firstReturn` for an entry
+/-- **The first-return theorem in a larger memory**: `Certified.firstReturn` for an entry
 state `t` (whose memory need hold only the call's footprint), transferred to `Frame.frame X t`,
 the same registers with any memory `X` added. Before its first `ret` the routine reads only what
 `readSpan` allows for the footprint memory `t.dmem` and writes only inside the reservation, and
 its outcomes are the outcomes of the run from `t` with `X` added. -/
-theorem CertifiedFloat.firstReturn_frame {α : Sort u} [SysVFnF α] {lit : Program}
+theorem Certified.firstReturn_frame {α : Sort u} [SysVFn α] {lit : Program}
     {entry : Kraken.Label} {f : α} {stack stackArgs : Nat}
-    (c : CertifiedFloat lit entry f stack stackArgs)
+    (c : Certified lit entry f stack stackArgs)
     [L : WellFormedLayout lit] (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr lit ra) (sa : List UInt64) (hsa : sa.length = stackArgs)
     (t : MachineData)
     (ht : SysV.Call stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
-      WithPre R (SysVFnF.Pre α (entryArgs t sa)))) ra t) (X : Mem 64) :
-    FloatProfile.FirstReturnF lit.toExecutable
-      (FloatProfile.readSpan lit t.dmem t.regs.rsp.toBitVec stack stackArgs)
-      (FloatProfile.InRes t.regs.rsp.toBitVec stack)
-      (fun m' => ∃ m, FloatProfile.Keep t.regs.rsp.toBitVec stack t.dmem m ∧ m' = X.union m)
+      WithPre R (SysVFn.Pre α (entryArgs t sa)))) ra t) (X : Mem 64) :
+    Profile.FirstReturnF lit.toExecutable
+      (Profile.readSpan lit t.dmem t.regs.rsp.toBitVec stack stackArgs)
+      (Profile.InRes t.regs.rsp.toBitVec stack)
+      (fun m' => ∃ m, Profile.Keep t.regs.rsp.toBitVec stack t.dmem m ∧ m' = X.union m)
       ra (Frame.frame X t) ht.1
-      (IntProfile.AtInstr lit (· = IntProfile.retI))
-      (IntProfile.AtInstr lit fun i =>
-        FloatProfile.instr (FloatProfile.tail lit) stack stackArgs i = true ∧ i ≠ IntProfile.retI)
+      (Profile.AtInstr lit (· = Profile.retI))
+      (Profile.AtInstr lit fun i =>
+        Profile.instr (Profile.tail lit) stack stackArgs i = true ∧ i ≠ Profile.retI)
       (fun st' => ∃ st : MachineState, (SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t
-          st.data ∧ SysVFnF.Spec f (entryArgs t sa) st.data) ∧
+          st.data ∧ SysVFn.Spec f (entryArgs t sa) st.data) ∧
         st' = ⟨Frame.frame X st.data, st.pc⟩)
       ⟨Frame.frame X t, L.start⟩ :=
   Frame.firstReturn_frame X (c.firstReturn R ra hra sa hsa t ht)

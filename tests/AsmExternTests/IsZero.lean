@@ -24,7 +24,7 @@ is_zero:
   ret⸩ at "is_zero"
   proof by asm_vcgen
 
-/-- The program is in the integer profile (checked by the kernel). -/
-theorem isZero_admits : IntProfile.admits isZero.prog "is_zero" = true := by decide +kernel
+/-- The program is admitted by the profile (checked by the kernel). -/
+theorem isZero_admits : Profile.admits isZero.prog "is_zero" = true := by decide +kernel
 
 end AsmExternTests.IsZero

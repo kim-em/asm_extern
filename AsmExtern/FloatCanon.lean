@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExtern.ABI.Float
+public import AsmExtern.Spec
 public import AsmExtern.FloatBridge
 
 /-!

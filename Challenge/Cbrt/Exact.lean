@@ -19,7 +19,7 @@ ships as `cbrtf` in glibc 2.41 and later. -/
 
 def cbrt_prototype : Float32 → Float32 := sorry
 def cbrt_prog : Program := sorry
-theorem cbrt_spec : AsmExtern.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype := sorry
+theorem cbrt_spec : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := sorry
 @[asm_extern cbrt_spec] def cbrt := cbrt_prototype
 
 /-- `cbrt` is the cube root, correctly rounded to nearest `Float32` with ties to even:

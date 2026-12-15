@@ -6,15 +6,15 @@ Authors: Kim Morrison
 module
 
 public import AsmExtern.Access.Defs
-public import AsmExtern.FloatProfile
+public import AsmExtern.Profile
 import all Kraken.Separation
 import all Kraken.Mem
 
 /-!
 # The float access rule: reads of the constants
 
-`docs/floats.md` §6.3. `SafeR ok P e` is `IntProfile.Safe P e` with reads allowed in spans that
-satisfy `ok`; writes and `nonmem_*` effects are still forbidden. For the float profile, `ok` is
+`docs/floats.md` §6.3. `SafeR ok P e` is `Profile.Safe P e` with reads allowed in spans that
+satisfy `ok`; writes and `nonmem_*` effects are still forbidden. In the profile, `ok` is
 `InConsts base n`: every address of the span is one of the `n` constant bytes at `base` (addresses
 modulo 2^64, so a span that `require_access` splits at 2^64 is covered piece by piece).
 
@@ -26,7 +26,7 @@ An indexed load (`disp(%base,%index,scale)`) reads at an address computed from r
 lemma (`load_inMem`) takes the step's `Effects.All` premise, which rules out `nonmem_load`: so
 every byte it reads is a key of data memory (`InMem`). `ReadOK` is the combined rule: a constant
 byte, or, in a program with an indexed load, a byte of the entry memory. With the empty frame
-(`R = emp` in `ImplementsFloat`), the entry memory is exactly the call's footprint, so the indexed
+(`R = emp` in `Implements`), the entry memory is exactly the call's footprint, so the indexed
 reads are inside it (`docs/floats.md` §6.3).
 -/
 
@@ -36,9 +36,8 @@ open Std.ExtHashMap
 
 @[expose] public section
 
-namespace AsmExtern.FloatProfile
+namespace AsmExtern.Profile
 
-open IntProfile (Safe)
 
 /-- `Safe` with reads allowed in `ok` spans; writes and `nonmem_*` are still forbidden. -/
 def SafeR {Data : Type} (ok : Std.Rco Kraken.AddressBound → Prop)
@@ -62,7 +61,7 @@ variable {Data : Type} {ok : Std.Rco Kraken.AddressBound → Prop}
     SafeR ok P (.require_read_access sp k) ↔ ok sp ∧ SafeR ok P (k ()) := .rfl
 
 /-- `Safe` (no data request at all) implies `SafeR`. -/
-theorem _root_.AsmExtern.IntProfile.Safe.safeR {e : Kraken.Effects Data} (h : Safe P e) :
+theorem _root_.AsmExtern.Profile.Safe.safeR {e : Kraken.Effects Data} (h : Safe P e) :
     SafeR ok P e := by
   induction e with
   | done => exact h
@@ -82,7 +81,7 @@ theorem SafeR.mono {Q : Kraken.MachineState Data → Prop} (hPQ : ∀ st, P st �
   | _ => trivial
 
 /-- Every successful leaf of a `SafeR` tree satisfies the predicate. -/
-theorem SafeR.leaves {e : Kraken.Effects Data} (h : SafeR ok P e) : IntProfile.Leaves P e := by
+theorem SafeR.leaves {e : Kraken.Effects Data} (h : SafeR ok P e) : Profile.Leaves P e := by
   induction e with
   | done => exact h
   | require_read_access _ k ih => exact ih () h.2
@@ -123,7 +122,7 @@ def InMem (m : Mem 64) (sp : Std.Rco Kraken.AddressBound) : Prop :=
 def InConsts (base : BitVec 64) (n : Nat) (sp : Std.Rco Kraken.AddressBound) : Prop :=
   ∀ a : Nat, sp.lower.val ≤ a → a < sp.upper.val → ∃ i < n, (base.toNat + i) % 2 ^ 64 = a
 
-/-- The reads `float-v1` allows (`docs/floats.md` §6.3): a constant byte, or, when `G` holds (the
+/-- The reads the profile allows (`docs/floats.md` §6.3): a constant byte, or, when `G` holds (the
 program reads through an indexed address), a byte of the memory `m`. -/
 def ReadOK (base : BitVec 64) (n : Nat) (G : Prop) (m : Mem 64)
     (sp : Std.Rco Kraken.AddressBound) : Prop :=
@@ -355,7 +354,7 @@ theorem load_const_eq [Labels] {t : Program} {base : BitVec 64} (hC : ConstsOK t
         (by cases w <;> decide)]
     · cases hc
 
-/-- **A memory source of `float-v1`**: a constant (`constOk`), whose read lies in the constants,
+/-- **A memory source of the profile**: a constant (`constOk`), whose read lies in the constants,
 or an indexed address (`indexedOk`), whose read lies in data memory when the step's outcomes all
 satisfy `Q`. -/
 theorem memOk_load [Labels] {t : Program} {base : BitVec 64} {G : Prop} (hC : ConstsOK t base)
@@ -395,4 +394,4 @@ theorem memOk_load [Labels] {t : Program} {base : BitVec 64} {G : Prop} (hC : Co
     simp only [RegOrMem.interp] at hall ⊢
     exact load_inMem (fun sp h => hok _ (.inr ⟨hG hb, h⟩)) hret hall
 
-end AsmExtern.FloatProfile
+end AsmExtern.Profile

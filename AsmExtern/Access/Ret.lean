@@ -25,7 +25,7 @@ open Kraken.X64.Stack
 
 @[expose] public section
 
-namespace AsmExtern.IntProfile
+namespace AsmExtern.Profile
 
 /-- An intact return cell loads as an *unsigned* integer whose low 64 bits are `ra`. -/
 theorem retCell_load (ra : Int64) (rsp : BitVec 64) (R : Mem 64 → Prop) (m : Mem 64)
@@ -88,4 +88,4 @@ theorem ret_of_call [Labels] (d : Nat) (R : Mem 64 → Prop) (ra : Int64) (s : M
           .done ⟨{ s with regs := s.regs.set64 .rsp (s.regs.get64 .rsp + 8) }, ra⟩)) :=
   ret_of_cell _ ra s h.1 h.2.2 p
 
-end AsmExtern.IntProfile
+end AsmExtern.Profile

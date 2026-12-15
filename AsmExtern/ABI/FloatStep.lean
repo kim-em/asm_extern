@@ -5,13 +5,13 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExtern.ABI.Float
-public import AsmExtern.Access.Float.Shape
+public import AsmExtern.Spec
+public import AsmExtern.Access.Shape
 public import Kraken.X64.Sep
 public import Kraken.Tactics
 
 /-!
-# Stepping through `float-v1` routines
+# Stepping through routines
 
 The lemmas a proof uses where `kstep` (Kraken's symbolic execution) leaves an SSE instruction:
 
@@ -162,7 +162,7 @@ theorem load_consts (s : MachineData) (addr base : BitVec 64) (w : Width)
       require_access require_read_access addr (UInt64.ofNat w.bytes) (fun _ =>
         ret (.ofInt w.bits (Int.ofBytes ((bs.drop (addr - base).toNat).take w.bytes))) s) := by
   subst hm
-  obtain ⟨R', hR'⟩ := FloatProfile.hasConsts_sub ⟨R, h_mem⟩ h_len _ _ h_in
+  obtain ⟨R', hR'⟩ := Profile.hasConsts_sub ⟨R, h_mem⟩ h_len _ _ h_in
   have ha : base + BitVec.ofNat 64 (addr - base).toNat = addr := by
     rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, BitVec.add_comm, BitVec.sub_add_cancel]
   rw [ha] at hR'
@@ -172,7 +172,7 @@ theorem consts_slice_ex {bs : List UInt8} {base : BitVec 64} {R : DataMem → Pr
     (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (h_len : bs.length ≤ 2 ^ 64) {addr : BitVec 64} {n : Nat}
     (h_in : (addr - base).toNat + n ≤ bs.length) :
     ∃ R' : DataMem → Prop, m =⋆ Eq (((bs.drop (addr - base).toNat).take n).At addr) ⋆ R' := by
-  obtain ⟨R', hR'⟩ := FloatProfile.hasConsts_sub ⟨R, h_mem⟩ h_len _ _ h_in
+  obtain ⟨R', hR'⟩ := Profile.hasConsts_sub ⟨R, h_mem⟩ h_len _ _ h_in
   have ha : base + BitVec.ofNat 64 (addr - base).toNat = addr := by
     rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, BitVec.add_comm, BitVec.sub_add_cancel]
   rw [ha] at hR'
@@ -246,21 +246,21 @@ theorem add_sub_base' (a b : BitVec 64) : a + b - a = b := by
   rw [BitVec.add_comm, BitVec.add_sub_cancel]
 
 /-- In an admitted program the constants start right after the last instruction: at the index
-`(FloatProfile.code p).length`, which is also the index of a tail label placed there, so the
+`(Profile.code p).length`, which is also the index of a tail label placed there, so the
 address `kstep` gives that label is the base of the constants. -/
 theorem consts_at_code {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
-    {S K : Nat} (h : FloatProfile.admits p entry S K = true) :
+    {S K : Nat} (h : Profile.admits p entry S K = true) :
     Consts p = Eq ((dataBytes p).At
-      (p.toExecutable.addrOf (FloatProfile.code p).length).toBitVec) := by
-  rw [consts_eq, FloatProfile.addrOf_dataIdx (FloatProfile.shape_of_admits h)]
+      (p.toExecutable.addrOf (Profile.code p).length).toBitVec) := by
+  rw [consts_eq, Profile.addrOf_dataIdx (Profile.shape_of_admits h)]
 
 /-- The constants as the first conjunct of the call's memory, for `load_consts`. -/
 theorem consts_frame {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
-    {S K : Nat} (h : FloatProfile.admits p entry S K = true) {d : Nat} {R : DataMem → Prop} {ra : Int64}
+    {S K : Nat} (h : Profile.admits p entry S K = true) {d : Nat} {R : DataMem → Prop} {ra : Int64}
     {t : MachineData}
     (hm : (RetCell ra t.regs.rsp.toBitVec ⋆ (Reserve d t.regs.rsp.toBitVec ⋆ (Consts p ⋆ R)))
       t.dmem) :
-    (Eq ((dataBytes p).At (p.toExecutable.addrOf (FloatProfile.code p).length).toBitVec) ⋆
+    (Eq ((dataBytes p).At (p.toExecutable.addrOf (Profile.code p).length).toBitVec) ⋆
       (RetCell ra t.regs.rsp.toBitVec ⋆ (Reserve d t.regs.rsp.toBitVec ⋆ R))) t.dmem := by
   rw [consts_at_code h] at hm
   rw [Std.ExtHashMap.sep_comm_l (Reserve _ _) (Eq _), Std.ExtHashMap.sep_comm_l (RetCell _ _) (Eq _)]
@@ -284,37 +284,37 @@ theorem toNat_setWidth_mul (x : BitVec 32) (k : Nat) (hk : k ≤ 8) :
 /-- The number of data bytes, in a form that `decide` evaluates (`ByteArray.toList` is defined by
 well-founded recursion, which `decide` does not unfold). -/
 theorem dataSize_eq_data (p : Program) :
-    FloatProfile.dataSize p = (p.flatMap fun
+    Profile.dataSize p = (p.flatMap fun
       | .byteArray a => a.data.toList
       | _ => []).length := by
-  rw [FloatProfile.dataSize, dataBytes_eq_data]
+  rw [Profile.dataSize, dataBytes_eq_data]
 
 /-- In an admitted program, the `n` bytes at the `j`-th directive of the tail (a label, say) are
 the bytes of the constants at its data offset, framed: the premise `h_mem` of a load of the
 constants. -/
 theorem tail_slice {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label} {S K : Nat}
-    (h : FloatProfile.admits p entry S K = true) {R : DataMem → Prop} {m : DataMem}
-    (hm : (Consts p ⋆ R) m) (j n : Nat) (hj : j ≤ (FloatProfile.tail p).length)
-    (hn : (((FloatProfile.tail p).take j).map unitSize).sum + n ≤ (dataBytes p).length) :
-    ∃ R', m =⋆ Eq ((((dataBytes p).drop (((FloatProfile.tail p).take j).map unitSize).sum).take
-      n).At (p.toExecutable.addrOf ((FloatProfile.code p).length + j)).toBitVec) ⋆ R' := by
+    (h : Profile.admits p entry S K = true) {R : DataMem → Prop} {m : DataMem}
+    (hm : (Consts p ⋆ R) m) (j n : Nat) (hj : j ≤ (Profile.tail p).length)
+    (hn : (((Profile.tail p).take j).map unitSize).sum + n ≤ (dataBytes p).length) :
+    ∃ R', m =⋆ Eq ((((dataBytes p).drop (((Profile.tail p).take j).map unitSize).sum).take
+      n).At (p.toExecutable.addrOf ((Profile.code p).length + j)).toBitVec) ⋆ R' := by
   rw [consts_at_code h] at hm
   have hlt : (dataBytes p).length < 2 ^ 64 := by
-    rw [FloatProfile.dataBytes_eq (FloatProfile.shape_of_admits h)]
-    exact FloatProfile.dataSize_tail_lt
+    rw [Profile.dataBytes_eq (Profile.shape_of_admits h)]
+    exact Profile.dataSize_tail_lt
   have hlen : (dataBytes p).length ≤ 2 ^ 64 := Nat.le_of_lt hlt
-  have ho : (((FloatProfile.tail p).take j).map unitSize).sum < 2 ^ 64 := by omega
-  rw [FloatProfile.addrOf_tail j hj]
-  have e : ((p.toExecutable.addrOf (FloatProfile.code p).length +
-      Int64.ofNat (((FloatProfile.tail p).take j).map unitSize).sum).toBitVec -
-      (p.toExecutable.addrOf (FloatProfile.code p).length).toBitVec).toNat =
-      (((FloatProfile.tail p).take j).map unitSize).sum := by
+  have ho : (((Profile.tail p).take j).map unitSize).sum < 2 ^ 64 := by omega
+  rw [Profile.addrOf_tail j hj]
+  have e : ((p.toExecutable.addrOf (Profile.code p).length +
+      Int64.ofNat (((Profile.tail p).take j).map unitSize).sum).toBitVec -
+      (p.toExecutable.addrOf (Profile.code p).length).toBitVec).toNat =
+      (((Profile.tail p).take j).map unitSize).sum := by
     rw [Int64.toBitVec_add, add_sub_base', Int64.toBitVec_ofNat', BitVec.toNat_ofNat,
       Nat.mod_eq_of_lt ho]
   obtain ⟨R', hR'⟩ := consts_slice_ex
-    (base := (p.toExecutable.addrOf (FloatProfile.code p).length).toBitVec)
-    (R := R) (m := m) hm hlen (addr := (p.toExecutable.addrOf (FloatProfile.code p).length +
-      Int64.ofNat (((FloatProfile.tail p).take j).map unitSize).sum).toBitVec) (n := n)
+    (base := (p.toExecutable.addrOf (Profile.code p).length).toBitVec)
+    (R := R) (m := m) hm hlen (addr := (p.toExecutable.addrOf (Profile.code p).length +
+      Int64.ofNat (((Profile.tail p).take j).map unitSize).sum).toBitVec) (n := n)
     (by rw [e]; exact hn)
   rw [e] at hR'
   exact ⟨R', hR'⟩

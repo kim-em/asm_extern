@@ -45,12 +45,11 @@ for a `module`). The request carries no digests. The reader:
    - classifies `X`'s type (`AsmExtern.Classify`, the attribute's code) and requires the
      manifest's signature to be the result;
    - requires `X._asm_verified` to be a theorem whose type is equal (`Expr.eqv`) to the type
-     rebuilt from the manifest and the classification, `@Certified α inst lit elit X n`
-     (`@CertifiedFloat α inst lit elit X n k` for the profile `float-v1`, with `k` the
-     signature's stack argument words, `Signature.stackWords`), with the canonical `α` and
+     rebuilt from the manifest and the classification, `@Certified α inst lit elit X n k`, with
+     `k` the signature's stack argument words (`Signature.stackWords`), with the canonical `α` and
      `inst` (`Manifest.certifiedTypeOf`) and `lit = reifyProgram` of the manifest's program,
      under the premise `System.Platform.numBits = 64` exactly when the signature has `USize` or
-     `ISize` (`docs/soundness.md` §2.4);
+     `ISize`;
    - walks the certificate's dependency closure in the imported environment (no precomputed
      summaries) and requires that its only axioms are `propext`, `Classical.choice` and
      `Quot.sound`;
@@ -109,7 +108,7 @@ structure Request where
   configuration : String
   modules : Array ModuleReq
 
-def requestVersion : Nat := 2
+def requestVersion : Nat := 1
 
 def Request.fromJson (j : Json) : Except String Request := do
   let f ← Manifest.fields "the request" j
@@ -318,21 +317,19 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   unless unborrowed cls.sig == unborrowed m.signature do
     fail s!"the manifest of `{x}` records the signature `{m.signature.text}`, but the type of \
       `{x}` gives `{cls.sig.text}`"
-  let (α, inst) := cls.fn (m.profile == .float)
+  let (α, inst) := cls.fn
   -- The certificate, and its type against the manifest.
   let some (.thmInfo cert) := env.find? cname
     | fail s!"the certificate `{cname}` is not a theorem"
   unless cert.levelParams.isEmpty do fail s!"the certificate `{cname}` is universe polymorphic"
   let expectedType :=
-    Manifest.certifiedTypeOf α inst (reifyProgram m.program) m.entry x m.stack m.profile
+    Manifest.certifiedTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) x m.stack
       cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
   let body := Manifest.certifiedBody cert.type
   unless cert.type == expectedType do
     let where_ := match body.getAppFn, body.getAppArgs with
-      | .const n [_], #[_, _, lit, _, _, _] | .const n [_], #[_, _, lit, _, _, _, _] =>
-        if n != m.profile.certified then
-          s!"it states `{n}`, but the manifest's profile `{m.profile.name}` needs \
-            `{m.profile.certified}`"
+      | .const n [_], #[_, _, lit, _, _, _, _] =>
+        if n != ``Certified then s!"it states `{n}`, not `AsmExtern.Certified`"
         else match unreifyProgram lit with
         | .ok p =>
           if decide (p = m.program) then
@@ -345,7 +342,7 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
             else "its signature, entry, declaration, stack budget or stack argument count"
           else s!"directive {firstDifference p m.program}"
         | .error e => s!"the literal is not canonical: {e}"
-      | _, _ => "it does not state `AsmExtern.Certified` or `AsmExtern.CertifiedFloat`"
+      | _, _ => "it does not state `AsmExtern.Certified`"
     fail s!"the certificate type of `{x}` does not match its manifest ({where_})"
   -- The literal the object check compares with: the certificate's, decoded.
   let lit := body.getAppArgs[2]!
@@ -416,11 +413,9 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   unless cPrototype == m.cPrototype do
     fail s!"the manifest of `{x}` records the C prototype `{m.cPrototype}`, but its final \
       signature gives `{cPrototype}`"
-  let float := m.profile == .float
   let expected : ObjCheck.Json.Expected :=
-    { symbol := sym, entry := m.entry, program := program,
-      stack := if float then m.stack else 0,
-      stackArgs := if float then cls.sig.stackWords else 0 }
+    { symbol := sym, entry := m.entry, program := program, stack := m.stack,
+      stackArgs := cls.sig.stackWords }
   return { module := mod, decl := x, symbol := sym, certificate := cname,
            typeHash := cert.type.hash, expected, manifest := m, cPrototype }
 
@@ -546,7 +541,7 @@ def run (reqFile : System.FilePath) (out : System.FilePath) : ExceptT String IO 
       inventory := inventory.push <| Json.mkObj [("module", Manifest.encName mod),
         ("decl", Manifest.encName r.decl), ("symbol", r.symbol),
         ("certificate", Manifest.encName r.certificate), ("typeHash", toString r.typeHash)]
-  let inv := Json.mkObj [("schema", "asm_extern.inventory"), ("version", (2 : Nat)),
+  let inv := Json.mkObj [("schema", "asm_extern.inventory"), ("version", (1 : Nat)),
     ("library", req.library), ("configuration", req.configuration),
     ("records", .arr records), ("routines", .arr inventory),
     ("imports", .arr (digests.map fun (m, f, d) =>

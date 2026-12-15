@@ -30,7 +30,7 @@ reference for the duration of the call. A `ByteArray` is a `lean_sarray_object`:
 the size into `rcx` and loops over `rdx = 0, 1, …`, loading each byte with
 `movb 24(%rdi,%rdx), %r9b`.
 
-The spec is `ImplementsFloat prog "fnv1a" fnv1a_prototype`. Its precondition says that the
+The spec is `Implements prog "fnv1a" fnv1a_prototype`. Its precondition says that the
 caller's memory holds a `ByteArray` at `rdi`, as a read-only fact `leanByteArray p bs` that names
 the size field and the bytes and nothing else of the object; its postcondition is that `rax` is
 `fnv1a_prototype` of the array that the memory holds there. The proof is a loop invariant, with
@@ -40,7 +40,7 @@ condition `rdx < rcx`.
 
 The object's header, with its reference count, is not in the precondition, so the routine cannot
 be proved if it reads it (`tests/AsmExternTests/Objects.lean` has such regressions). For a real
-call, whose memory is the whole process, `CertifiedFloat.firstReturn_frame` shows that the run
+call, whose memory is the whole process, `Certified.firstReturn_frame` shows that the run
 reads only what a run in the object's footprint would read.
 
 ## Running it

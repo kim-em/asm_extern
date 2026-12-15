@@ -22,9 +22,8 @@ with the program as the constructor tree of `docs/soundness.md` §8.1 (each node
  "program": [["Kraken.Directive.label", {"str": "double"}], …]}
 ```
 
-This version covers the constructors that can occur in an integer-profile routine, plus `xchg`
-and `nopalign` so that the checker, not the decoder, reports them, and those of a `float-v1`
-routine (`docs/floats.md` §5–7): the admitted SSE/SSE2 scalar operations as
+This version covers the constructors that can occur in an admitted routine, plus `xchg` and
+`nopalign` so that the checker, not the decoder, reports them: the integer instructions, the admitted SSE/SSE2 scalar operations as
 `["Instr.avx", aw, ["AvxWidth.W128"], ["AvxOperation.<k>", ["AvxWidth.W128"], args…]]`, with
 `["AvxReg.xmm", ["RegMm.mm<n>"]]` and `["AvxRegOrMem.avx" | "AvxRegOrMem.mem", …]` operands, and
 data as `["Kraken.Directive.byteArray", [{"u8": "n"}, …]]`. Every other constructor is a decoding
@@ -199,7 +198,7 @@ def encXM : AvxRegOrMem .W128 → Json
   | .avx r => enc "AvxRegOrMem.avx" [encX r]
   | .mem a => enc "AvxRegOrMem.mem" [encAddr a]
 
-/-- The operations of `float-v1` (`FloatProfile.sseOp`); every other one is an error. -/
+/-- The vector operations of the profile (`Profile.sseOp`); every other one is an error. -/
 def encAvxOp (o : AvxOperation .W128) : Except String Json := do
   let op (k : String) (args : List Json) := pure (enc s!"AvxOperation.{k}" (encAW .W128 :: args))
   match o with
@@ -225,7 +224,7 @@ def encAvxOp (o : AvxOperation .W128) : Except String Json := do
   | .cvtsi2sd n d s => op "cvtsi2sd" [encW n, encX d, encRM s]
   | .cvttss2si n d s => op "cvttss2si" [encW n, encReg d, encXM s]
   | .cvttsd2si n d s => op "cvttsd2si" [encW n, encReg d, encXM s]
-  | _ => throw "this vector operation is not representable in a record (it is outside `float-v1`)"
+  | _ => throw "this vector operation is not representable in a record (it is outside the profile)"
 
 def encDirective : Directive → Except String Json
   | .label l => pure (enc "Kraken.Directive.label" [leaf "str" l])
@@ -439,7 +438,7 @@ def decAvxOp (j : Json) : Except String (AvxOperation .W128) := do
   | "cvtsi2sd", [n, d, s] => do let n ← decW n; return .cvtsi2sd n (← decX d) (← decRM n s)
   | "cvttss2si", [n, d, s] => do let n ← decW n; return .cvttss2si n (← decReg n d) (← decXM s)
   | "cvttsd2si", [n, d, s] => do let n ← decW n; return .cvttsd2si n (← decReg n d) (← decXM s)
-  | _, _ => bad "a `float-v1` vector operation" j
+  | _, _ => bad "a vector operation of the profile" j
 
 def decU8 (j : Json) : Except String UInt8 := do
   let n ← decNat (← unleaf "u8" j)
@@ -477,7 +476,7 @@ structure Expected where
   entry : String
   program : Program
   /-- The stack budget and the number of stack argument words under which the literal is
-  admitted (`FloatProfile.admits`, `docs/stack.md`); `0` for an `int-v1` routine. Optional in
+  admitted (`Profile.admits`); `0` for a routine without stack memory. Optional in
   the record, `0` when absent. -/
   stack : Nat := 0
   stackArgs : Nat := 0

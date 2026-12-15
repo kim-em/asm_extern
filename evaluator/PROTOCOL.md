@@ -20,7 +20,7 @@ is published with the results. The protocol below is fixed before any run.
   not modified.
 - **Compiler and flags:** the C compiler of the reference machine (`gcc`, version recorded by
   `baseline.sh`), `-O3 -march=x86-64 -std=gnu11`: ISA level x86-64-v1, the level of the float
-  profile `float-v1` that the agent's routine is restricted to. No link-time optimization.
+  profile that the agent's routine is restricted to. No link-time optimization.
 - **Call boundary:** both routines are called the same way, as `float f(float)` with the System V
   calling convention, by a direct call from the benchmark's object to a symbol in a separate
   object (the baseline's `cbrtf.o`, or the routine's object-checked aggregate from `lake build

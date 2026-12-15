@@ -41,13 +41,13 @@ def table : List UInt32 := [0x3f800000, 0x40000000, 0x3f000000, 0xbf800000]
 
 def pick_prototype (i : UInt32) : Float32 := Float32.ofBits (table[(i &&& 3).toNat]!)
 
-theorem pick_admits : FloatProfile.admits prog "pick" = true := by decide +kernel
+theorem pick_admits : Profile.admits prog "pick" = true := by decide +kernel
 
 /-- The number of data bytes, by `decide` after `FloatStep.dataSize_eq_data`. -/
-example : FloatProfile.dataSize prog = 16 := by
+example : Profile.dataSize prog = 16 := by
   rw [AsmExtern.FloatStep.dataSize_eq_data]; decide
 
-theorem pick_spec : ImplementsFloat prog "pick" pick_prototype := by
+theorem pick_spec : Implements prog "pick" pick_prototype := by
   asm_vcgen
   simp only [pick_prototype, F32.toBits_ofBits, toNat_setWidth_mul _ _ (by decide : 4 ≤ 8),
     BitVec.toNat_and, UInt32.toNat_and, UInt32.toNat_toBitVec, BitVec.toNat_ofNat,
@@ -75,9 +75,9 @@ nib:
 
 def nib_prototype (i : UInt32) : UInt32 := [10, 20, 30, 40][(i &&& 3).toNat]!
 
-theorem nib_admits : FloatProfile.admits prog "nib" = true := by decide +kernel
+theorem nib_admits : Profile.admits prog "nib" = true := by decide +kernel
 
-theorem nib_spec : ImplementsFloat prog "nib" nib_prototype := by
+theorem nib_spec : Implements prog "nib" nib_prototype := by
   asm_vcgen
   simp only [nib_prototype, BitVec.toNat_add, toNat_setWidth_mul _ _ (by decide : 4 ≤ 8),
     BitVec.toNat_and, UInt32.toNat_and, UInt32.toNat_toBitVec, BitVec.toNat_ofNat,
@@ -103,9 +103,9 @@ one:
 
 def one_prototype (_ : Float32) : Float32 := Float32.ofBits 0x3f800000
 
-theorem one_admits : FloatProfile.admits prog "one" = true := by decide +kernel
+theorem one_admits : Profile.admits prog "one" = true := by decide +kernel
 
-theorem one_spec : ImplementsFloat prog "one" one_prototype := by
+theorem one_spec : Implements prog "one" one_prototype := by
   asm_vcgen
   simp only [one_prototype, F32.toBits_ofBits]
   decide
@@ -127,7 +127,7 @@ pick:
 .LT:
 ⸩ ++ ([.byteArray ⟨#[0, 0, 0x80, 0x3f, 0, 0, 0, 0x40, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf]⟩] : Program)
 
-theorem admits : FloatProfile.admits prog "pick" = true := by decide +kernel
+theorem admits : Profile.admits prog "pick" = true := by decide +kernel
 
 /--
 error: omega could not prove the goal:
@@ -161,7 +161,7 @@ hi : BitVec.setWidth 32 t.regs.rdi.toBitVec = i.toBitVec
     (Pick.pick_prototype i).toBits.toBitVec
 -/
 #guard_msgs (drop info, check all) in
-example : ImplementsFloat prog "pick" Pick.pick_prototype := by
+example : Implements prog "pick" Pick.pick_prototype := by
   asm_vcgen
   case bound => omega
 

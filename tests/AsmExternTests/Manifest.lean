@@ -13,9 +13,9 @@ import all AsmExternTests.USizeRoutines
 public import AsmExternTests.TypeArgs
 import all AsmExternTests.TypeArgs
 
-/-! # The manifest and its digests (`docs/soundness.md` §8.1) -/
+/-! # The manifest and its digests -/
 
-open Lean AsmExtern AsmExtern.Manifest
+open Lean Meta AsmExtern AsmExtern.Manifest AsmExtern.Classify
 
 namespace AsmExternTests.Manifest
 
@@ -44,6 +44,15 @@ def umaxManifest : MetaM Manifest.Manifest := do
   | .ok m => return m
   | .error e => throwError e
 
+/-- The certificate type rebuilt from the manifest `m` and the classification of its declaration's
+type, as the reader rebuilds it. -/
+def rebuilt (m : Manifest.Manifest) : MetaM Expr := do
+  let some (.defnInfo d) := (← getEnv).find? m.decl | throwError "no declaration"
+  let cls ← classify d.type
+  let (α, inst) := cls.fn
+  return certifiedTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) m.decl m.stack
+    cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
+
 run_meta do
   let m ← umaxManifest
   unless m.decl == `AsmExternTests.Max.umax && m.module == `AsmExternTests.Max &&
@@ -58,14 +67,14 @@ run_meta do
     throwError "unexpected manifest fields"
   -- The certificate's type is the one rebuilt from the manifest, exactly.
   let some cert := (← getEnv).find? m.certificate | throwError "no certificate"
-  unless cert.type == certifiedType m.signature (reifyProgram m.program) m.entry m.decl m.stack do
+  unless cert.type == (← rebuilt m) do
     throwError "the certificate's type is not the one rebuilt from the manifest"
   -- Encoding and decoding are inverse.
   let some t := (m.render).toOption | throwError "cannot render"
   let some m' := (Manifest.parse t).toOption | throwError "cannot parse"
   unless m'.render.toOption == m.render.toOption do throwError "the manifest does not round-trip"
 
-/-! ## The premise of a `USize` certificate (`docs/soundness.md` §2.4)
+/-! ## The premise of a `USize` certificate
 
 A routine with `USize` in its signature has the certificate
 `System.Platform.numBits = 64 → Certified …`, whether its spec has the premise (`usizeAdd`) or
@@ -85,7 +94,7 @@ run_meta do
     let m ← manifestOf decl
     let some cert := (← getEnv).find? m.certificate | throwError "no certificate"
     unless m.signature.hasPlatformWidth == premised do throwError "{decl}: hasPlatformWidth"
-    unless cert.type == certifiedType m.signature (reifyProgram m.program) m.entry m.decl m.stack do
+    unless cert.type == (← rebuilt m) do
       throwError "{decl}: the certificate's type is not the one rebuilt from the manifest"
     unless (certifiedBody cert.type != cert.type) == premised do
       throwError "{decl}: the certificate's premise"
@@ -123,12 +132,12 @@ def edited (f : Json → Json) : MetaM (Except String Manifest.Manifest) := do
 run_meta do
   let r ← edited (·.setObjVal! "extra" (0 : Nat))
   unless r matches .error "unknown field `extra` in the manifest" do throwError "extra field"
-  let r ← edited (·.setObjVal! "version" (1 : Nat))
+  let r ← edited (·.setObjVal! "version" (2 : Nat))
   unless r matches .error _ do throwError "a different version was accepted"
-  let r ← edited (·.setObjVal! "constants" (Json.arr #[(1 : Nat)]))
-  unless r matches .error "`constants` must be empty in version 4" do throwError "constants"
-  let r ← edited (·.setObjVal! "profile" "int-v2")
-  unless r matches .error _ do throwError "a different profile was accepted"
+  let r ← edited (·.setObjVal! "constants" (Json.arr #[]))
+  unless r matches .error "unknown field `constants` in the manifest" do throwError "constants"
+  let r ← edited (·.setObjVal! "profile" "int-v1")
+  unless r matches .error "unknown field `profile` in the manifest" do throwError "profile"
 
 -- A private name is recorded component by component, so it reads back exactly.
 #guard (Manifest.decName (Manifest.encName (.num `_private.M 0 ++ `foo))).toOption ==

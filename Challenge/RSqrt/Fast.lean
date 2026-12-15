@@ -13,7 +13,7 @@ Implement `rsqrt`, an approximation to `x ↦ 1/√x` on `Float32`, in x86-64 as
 
 def rsqrt_prototype : Float32 → Float32 := sorry
 def rsqrt_prog : Program := sorry
-theorem rsqrt_spec : AsmExtern.ImplementsFloat rsqrt_prog "rsqrt" rsqrt_prototype := sorry
+theorem rsqrt_spec : AsmExtern.Implements rsqrt_prog "rsqrt" rsqrt_prototype := sorry
 @[asm_extern rsqrt_spec] def rsqrt := rsqrt_prototype
 
 /-- On positive normal inputs, the output is positive and finite, with relative error at most

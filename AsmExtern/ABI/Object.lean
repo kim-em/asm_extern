@@ -5,8 +5,8 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExtern.ABI.Float
-public import AsmExtern.Access.Float.Defs
+public import AsmExtern.Spec
+public import AsmExtern.Access.Reads
 import all Kraken.Separation
 import all Kraken.Mem
 import all Kraken.X64.Semantics
@@ -47,7 +47,7 @@ read the object, so the model is a read-only permission, not owned memory:
   `String` `leanString p x m`, and for `Array UInt8`, `Array UInt32`, `Array UInt64` and
   `Array Float` `leanArray p x.toList m`.
 
-An object argument contributes to both parts of `SysVFnF`: `Pre` asks that the caller's frame
+An object argument contributes to both parts of `SysVFn`: `Pre` asks that the caller's frame
 holds some value of the type at the pointer, and `Spec` holds for every value the entry memory
 holds there.
 -/
@@ -166,28 +166,28 @@ instance instSysVObjArrayFloat : SysVObj (Array Float) := ⟨fun p a => leanArra
 /-- A borrowed object argument: the pointer in the next general-purpose argument register, or,
 when none is left, the next stack word. The caller's frame holds an object at it (`Pre`), and the
 result is `f` applied to the value the entry memory holds there (`Spec`). -/
-instance instSysVFnFArgObj {α : Type} {β : Sort u} [SysVObj α] [SysVFnF β] : SysVFnF (α → β) :=
+instance instSysVFnArgObj {α : Type} {β : Sort u} [SysVObj α] [SysVFn β] : SysVFn (α → β) :=
   ⟨fun f a s => match a.gpr, a.stk with
-    | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFnF.Spec (f x) { a with gpr := rs } s
-    | [], w :: ws => ∀ x : α, SysVObj.At w.toBitVec x a.mem → SysVFnF.Spec (f x) { a with stk := ws } s
+    | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFn.Spec (f x) { a with gpr := rs } s
+    | [], w :: ws => ∀ x : α, SysVObj.At w.toBitVec x a.mem → SysVFn.Spec (f x) { a with stk := ws } s
     | [], [] => False,
    fun a m => match a.gpr, a.stk with
-    | r :: rs, _ => (∃ x : α, SysVObj.At r.toBitVec x m) ∧ SysVFnF.Pre β { a with gpr := rs } m
-    | [], w :: ws => (∃ x : α, SysVObj.At w.toBitVec x m) ∧ SysVFnF.Pre β { a with stk := ws } m
+    | r :: rs, _ => (∃ x : α, SysVObj.At r.toBitVec x m) ∧ SysVFn.Pre β { a with gpr := rs } m
+    | [], w :: ws => (∃ x : α, SysVObj.At w.toBitVec x m) ∧ SysVFn.Pre β { a with stk := ws } m
     | [], [] => True⟩
 
-/-- A borrowed object argument on which the rest of the type depends: as `instSysVFnFArgObj`. -/
-instance (priority := low) instSysVFnFArgObjPi {α : Type} {β : α → Sort u} [SysVObj α]
-    [∀ x, SysVFnF (β x)] : SysVFnF ((x : α) → β x) :=
+/-- A borrowed object argument on which the rest of the type depends: as `instSysVFnArgObj`. -/
+instance (priority := low) instSysVFnArgObjPi {α : Type} {β : α → Sort u} [SysVObj α]
+    [∀ x, SysVFn (β x)] : SysVFn ((x : α) → β x) :=
   ⟨fun f a s => match a.gpr, a.stk with
-    | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFnF.Spec (f x) { a with gpr := rs } s
-    | [], w :: ws => ∀ x : α, SysVObj.At w.toBitVec x a.mem → SysVFnF.Spec (f x) { a with stk := ws } s
+    | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFn.Spec (f x) { a with gpr := rs } s
+    | [], w :: ws => ∀ x : α, SysVObj.At w.toBitVec x a.mem → SysVFn.Spec (f x) { a with stk := ws } s
     | [], [] => False,
    fun a m => match a.gpr, a.stk with
     | r :: rs, _ => (∃ x : α, SysVObj.At r.toBitVec x m) ∧
-        ∀ x : α, SysVObj.At r.toBitVec x m → SysVFnF.Pre (β x) { a with gpr := rs } m
+        ∀ x : α, SysVObj.At r.toBitVec x m → SysVFn.Pre (β x) { a with gpr := rs } m
     | [], w :: ws => (∃ x : α, SysVObj.At w.toBitVec x m) ∧
-        ∀ x : α, SysVObj.At w.toBitVec x m → SysVFnF.Pre (β x) { a with stk := ws } m
+        ∀ x : α, SysVObj.At w.toBitVec x m → SysVFn.Pre (β x) { a with stk := ws } m
     | [], [] => True⟩
 
 /-! ### Lemmas -/
@@ -224,7 +224,7 @@ theorem Readable.of_sep_right {bs : List UInt8} {a : BitVec 64} {m : Mem 64}
 theorem Readable.slice {bs : List UInt8} {a : BitVec 64} {m : Mem 64} (h : Readable bs a m)
     (hbs : bs.length ≤ 2 ^ 64) (o k : Nat) (hk : o + k ≤ bs.length) :
     Readable ((bs.drop o).take k) (a + .ofNat 64 o) m :=
-  FloatProfile.hasConsts_sub h hbs o k hk
+  Profile.hasConsts_sub h hbs o k hk
 
 /-- The bytes of a `Readable` fact, at one address. -/
 theorem Readable.get? {bs : List UInt8} {a : BitVec 64} {m : Mem 64} (h : Readable bs a m)
@@ -465,7 +465,7 @@ theorem leanArray.unique {α : Type} [SysVBoxed α] (L : SysVBoxed.Lawful α) {p
   intro i hi hi'
   exact L.unique (hvb i (by omega) hi) (hwb i (by omega) hi')
 
-/-- What the arguments require of the caller's frame (`SysVFnF.Pre`) holds in a part of the entry
+/-- What the arguments require of the caller's frame (`SysVFn.Pre`) holds in a part of the entry
 memory. -/
 theorem SysV.Call.pre {d : Nat} {C S R P : Mem 64 → Prop} {ra : Int64} {t : MachineData}
     (h : SysV.Call d (C ⋆ (S ⋆ WithPre R P)) ra t) : ∃ m', P m' ∧ Part m' t.dmem := by
@@ -476,7 +476,7 @@ theorem SysV.Call.pre {d : Nat} {C S R P : Mem 64 → Prop} {ra : Int64} {t : Ma
   exact ⟨m4, h4.2, p4.trans (p3.trans (p2.trans p1))⟩
 
 /-- What a proof needs of an object representation: a larger memory also holds it, and it
-determines the value. `asm_vcgen` uses it to carry the objects of `SysVFnF.Pre` to the entry
+determines the value. `asm_vcgen` uses it to carry the objects of `SysVFn.Pre` to the entry
 memory and to identify each argument with the value that memory holds. -/
 class SysVObj.Lawful (α : Type) [SysVObj α] : Prop where
   part : ∀ {p : BitVec 64} {x : α} {m m' : Mem 64}, SysVObj.At p x m' → Part m' m →
@@ -520,26 +520,26 @@ instance : SysVObj.Lawful (Array UInt64) :=
   SysVObj.lawful_array (fun _ _ => rfl) SysVBoxed.lawfulUInt64
 instance : SysVObj.Lawful (Array Float) := SysVObj.lawful_array (fun _ _ => rfl) SysVBoxed.lawfulFloat
 
-/-- `ImplementsFloat` for a routine with object arguments and no stack arguments: the frame is
+/-- `Implements` for a routine with object arguments and no stack arguments: the frame is
 `Consts prog ⋆ R`, and a part of the entry memory holds what the arguments require
-(`SysVFnF.Pre`). This is the form `asm_vcgen` starts from. -/
-theorem ImplementsFloat.introObj {α : Sort u} [SysVFnF α] {prog : Program} {entry : Kraken.Label}
+(`SysVFn.Pre`). This is the form `asm_vcgen` starts from. -/
+theorem Implements.introObj {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label}
     {f : α} {stack : Nat} (hd : stack ≤ maxStack := by decide)
     (h : entry ∈ Kraken.Program.labels prog := by decide)
     (spec : ∀ [Kraken.WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64),
       CallSpec prog entry ra
         (fun t => SysV.Call stack (Consts prog ⋆ R) ra t ∧
-          ∃ m', SysVFnF.Pre α (entryArgs t) m' ∧ Part m' t.dmem)
-        (fun t s => SysV.Ret stack (Consts prog ⋆ R) ra t s ∧ SysVFnF.Spec f (entryArgs t) s) h) :
-    ImplementsFloat prog entry f stack 0 :=
-  ImplementsFloat.introPre hd (Nat.zero_le _) h fun R ra sa hsa t ht => by
+          ∃ m', SysVFn.Pre α (entryArgs t) m' ∧ Part m' t.dmem)
+        (fun t s => SysV.Ret stack (Consts prog ⋆ R) ra t s ∧ SysVFn.Spec f (entryArgs t) s) h) :
+    Implements prog entry f stack 0 :=
+  Implements.introPre hd (Nat.zero_le _) h fun R ra sa hsa t ht => by
     obtain rfl := List.eq_nil_of_length_eq_zero hsa
     have hpre := SysV.Call.pre ht
     simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at ht ⊢
     exact eventually_weaken _ _ _ _ (fun _ hst => ⟨hst.1, SysV.Ret.frame_mono (fun _ =>
       Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ (h : WithPre R _ _) => h.1)) hst.2.1,
         hst.2.2⟩)
-      (spec (WithPre R (SysVFnF.Pre α (entryArgs t))) ra t ⟨ht, hpre⟩)
+      (spec (WithPre R (SysVFn.Pre α (entryArgs t))) ra t ⟨ht, hpre⟩)
 
 /-! ### Byte registers
 

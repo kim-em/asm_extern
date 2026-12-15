@@ -23,7 +23,7 @@ set_option asm_extern.info.buildLevel false
 info: asm_extern: AsmExternTests.Max.umax
   module:      AsmExternTests.Max
   symbol:      asm_extern_AsmExternTests_Max_umax
-  profile:     int-v1 (ISA baseline x86-64-v1)
+  ISA:         x86-64-v1
   signature:   UInt64 → UInt64 → UInt64
   C prototype: uint64_t asm_extern_AsmExternTests_Max_umax(uint64_t, uint64_t);
   stack:       0 bytes, 0 stack argument words
@@ -32,9 +32,9 @@ info: asm_extern: AsmExternTests.Max.umax
   spec:        AsmExternTests.Max.umax.spec
   certificate: AsmExternTests.Max.umax._asm_verified
   input:       Max.S (read by AsmExternTests.Max), SHA-256 d930c31b2ec99e350ffc283456260412e228d2fd7ce12a60fa8c753b552ad842
-  source:      SHA-256 b899931a80a1ab08207a024b9d1aaa495b7501e06991d368a2fe52e2a0f77bf0
+  source:      SHA-256 e8b10791eb87842b3481ca4a835c47a512af31df239248f48baa9b6856c625ce
 
-# asm_extern emitter 2: `AsmExternTests.Max.umax` in module `AsmExternTests.Max`. Generated; do not edit.
+# asm_extern emitter 1: `AsmExternTests.Max.umax` in module `AsmExternTests.Max`. Generated; do not edit.
 	.section	.text.asm_extern_AsmExternTests_Max_umax,"ax",@progbits
 	.p2align	4
 	.globl	asm_extern_AsmExternTests_Max_umax
@@ -67,7 +67,7 @@ asm_extern_AsmExternTests_Max_umax:
 info: asm_extern: AsmExternTests.Objects.sizeSum
   module:      AsmExternTests.Objects
   symbol:      asm_extern_AsmExternTests_Objects_sizeSum
-  profile:     float-v1 (ISA baseline x86-64-v1)
+  ISA:         x86-64-v1
   signature:   @& ByteArray → @& ByteArray → UInt64
   C prototype: uint64_t asm_extern_AsmExternTests_Objects_sizeSum(lean_object*, lean_object*);
   stack:       0 bytes, 0 stack argument words
@@ -76,9 +76,9 @@ info: asm_extern: AsmExternTests.Objects.sizeSum
   spec:        AsmExternTests.Objects.sizeSum_spec
   certificate: AsmExternTests.Objects.sizeSum._asm_verified
   inputs:      none
-  source:      SHA-256 12e3061ac736b2fc555882abc7c15be689af47f2246d370d60f810e5b8b277c5
+  source:      SHA-256 202cca2d084d62c9f4c36f0a5e41b27bd96963a10cd00ebd9d6cfe8b2af40f3b
 
-# asm_extern emitter 2: `AsmExternTests.Objects.sizeSum` in module `AsmExternTests.Objects`. Generated; do not edit.
+# asm_extern emitter 1: `AsmExternTests.Objects.sizeSum` in module `AsmExternTests.Objects`. Generated; do not edit.
 	.section	.text.asm_extern_AsmExternTests_Objects_sizeSum,"ax",@progbits
 	.p2align	4
 	.globl	asm_extern_AsmExternTests_Objects_sizeSum

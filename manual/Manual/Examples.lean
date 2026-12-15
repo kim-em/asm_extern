@@ -518,8 +518,8 @@ theorem loop_body [WellFormedLayout prog] (s : MachineData) (bs : List UInt8) (i
 ```lean
 -- `kstep` logs every step it takes; the log is dropped.
 #guard_msgs (drop info) in
-theorem fnv1a_spec : ImplementsFloat prog "fnv1a" fnv1a_prototype := by
-  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+theorem fnv1a_spec : Implements prog "fnv1a" fnv1a_prototype := by
+  refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
   obtain rfl := List.eq_nil_of_length_eq_zero hsa
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]

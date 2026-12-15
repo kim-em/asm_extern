@@ -6,7 +6,7 @@ Authors: Kim Morrison
 module
 
 public import AsmExtern.Attr
-public import AsmExtern.ABI.Float
+public import AsmExtern.Spec
 public meta import AsmExtern.Classify
 public meta import Lean.Elab.Command
 public meta import Lean.Elab.DeclModifiers
@@ -36,12 +36,8 @@ The program may be any term of type `Program`, such as `include_asm "double.s"`.
 identifier, it is used as it is and no `foo.prog` is added, so that lemmas stated about a named
 program apply to the spec's goal.
 
-The statement is `Implements` (the integer profile `int-v1`) or `ImplementsFloat` (the float
-profile `float-v1`, `docs/floats.md`). The profile is the float one if the signature needs it (a
-`Float32`, `Float` or object argument or result, or arguments passed on the stack), and the
-integer one otherwise; `(profile := float)` selects the float profile for an integer signature (for
-example, for a routine that spills to its stack reservation). The number of stack argument words
-is the signature's. `(stack := d)` sets the stack budget, which is `0` by default.
+The statement is `Implements`, with the number of stack argument words of the signature.
+`(stack := d)` sets the stack budget, which is `0` by default.
 
 The command only writes declarations: everything is checked by the attribute, exactly as for the
 long form. Errors in the body, the program and the proof are reported where they occur; the
@@ -55,9 +51,8 @@ public section
 
 namespace AsmExtern.Command
 
-/-- An option of `asm_extern def`: `(stack := d)`, the stack budget in bytes, or
-`(profile := int)` or `(profile := float)`. -/
-syntax asmExternOpt := "(" ident " := " (num <|> ident) ")"
+/-- An option of `asm_extern def`: `(stack := d)`, the stack budget in bytes. -/
+syntax asmExternOpt := "(" ident " := " num ")"
 
 /-- The body of `asm_extern def`: a term, ended by `implemented_by`. The keywords of the command
 are not reserved (`implemented_by` is also the name of an attribute), so the body is parsed with
@@ -66,17 +61,15 @@ meta def asmExternBody : Parser.Parser := Parser.withForbidden "implemented_by" 
 
 /-- `asm_extern def foo binders : type := body implemented_by prog at "entry" proof p` defines
 `foo` as `body`, implemented by the routine at label `entry` of `prog`, with the proof `p` of the
-spec (`AsmExtern.Implements` or `AsmExtern.ImplementsFloat`). It adds `foo.prototype` (the
-body), `foo.prog` (unless `prog` is an identifier) and `foo.spec`, and marks `foo` with
-`@[asm_extern foo.spec]`. Options, after the entry label: `(stack := d)` for the stack budget, and
-`(profile := float)` for the float profile where the signature does not already need it. -/
+spec (`AsmExtern.Implements`). It adds `foo.prototype` (the body), `foo.prog` (unless `prog` is
+an identifier) and `foo.spec`, and marks `foo` with `@[asm_extern foo.spec]`. The option
+`(stack := d)`, after the entry label, sets the stack budget. -/
 syntax (name := asmExternDef) declModifiers "asm_extern " "def " declId optDeclSig " := " asmExternBody
   &" implemented_by " term " at " str (ppSpace asmExternOpt)* ppSpace &"proof " term : command
 
-/-- The options: the stack budget and the profile, if given (`true` for the float profile). -/
-meta def readOpts (opts : Array Syntax) : CommandElabM (Nat × Option Bool) := do
+/-- The options: the stack budget, if given. -/
+meta def readOpts (opts : Array Syntax) : CommandElabM Nat := do
   let mut stack : Option Nat := none
-  let mut profile : Option Bool := none
   for o in opts do
     match o[1].getId with
     | `stack =>
@@ -84,14 +77,8 @@ meta def readOpts (opts : Array Syntax) : CommandElabM (Nat × Option Bool) := d
       let some d := o[3].isNatLit? |
         throwErrorAt o[3] "asm_extern def: the stack budget is a numeral"
       stack := some d
-    | `profile =>
-      if profile.isSome then throwErrorAt o "asm_extern def: `profile` is given twice"
-      match o[3].getId with
-      | `int => profile := some false
-      | `float => profile := some true
-      | _ => throwErrorAt o[3] "asm_extern def: the profile is `int` or `float`"
-    | _ => throwErrorAt o[1] "asm_extern def: the options are `stack` and `profile`"
-  return (stack.getD 0, profile)
+    | _ => throwErrorAt o[1] "asm_extern def: the only option is `stack`"
+  return stack.getD 0
 
 @[command_elab asmExternDef] meta def elabAsmExternDef : CommandElab := fun stx => do
   let mods := stx[0]
@@ -112,7 +99,7 @@ meta def readOpts (opts : Array Syntax) : CommandElabM (Nat × Option Bool) := d
   for i in [4, 5, 6] do
     unless mods[i].isNone do
       throwErrorAt mods[i] "asm_extern def: this modifier is not supported"
-  let (stack, profile?) ← readOpts opts
+  let stack ← readOpts opts
   let id := declId[0]
   let n := id.getId
   let aux (s : String) : Ident := mkIdentFrom id (n ++ Name.mkSimple s)
@@ -126,12 +113,11 @@ meta def readOpts (opts : Array Syntax) : CommandElabM (Nat × Option Bool) := d
   let body : Term := ⟨body⟩
   elabCommand (← `(command| $auxMods:declModifiers def $protoDeclId:declId $sig:optDeclSig :=
     $body))
-  -- The prototype's type decides the profile and the number of stack argument words.
+  -- The prototype's type decides the number of stack argument words.
   let protoName ← liftCoreM <| realizeGlobalConstNoOverload protoId
   let protoTy := (← getConstInfo protoName).type
   let cls ← withRef head <| liftTermElabM <| Classify.classify protoTy
   let s := cls.sig
-  let float := profile?.getD (s.hasSSE || s.hasObject || s.counts.1 > 6)
   -- The program: an identifier as it is, any other term as `foo.prog`.
   let progId ← if progStx.isIdent then pure (⟨progStx⟩ : Ident) else
     let progId := aux "prog"
@@ -143,11 +129,8 @@ meta def readOpts (opts : Array Syntax) : CommandElabM (Nat × Option Bool) := d
     pure progId
   let entry : StrLit := ⟨entry⟩
   let stmt ← withRef clause do
-    if float then
-      `(AsmExtern.ImplementsFloat $progId $entry $protoId (stack := $(quote stack))
-        (stackArgs := $(quote s.stackWords)))
-    else
-      `(AsmExtern.Implements $progId $entry $protoId (stack := $(quote stack)))
+    `(AsmExtern.Implements $progId $entry $protoId (stack := $(quote stack))
+      (stackArgs := $(quote s.stackWords)))
   let specId := aux "spec"
   let specDeclId : TSyntax ``Parser.Command.declId := ⟨mkNode ``Parser.Command.declId
     #[specId, mkNullNode]⟩

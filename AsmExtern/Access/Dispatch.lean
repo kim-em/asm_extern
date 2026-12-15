@@ -10,7 +10,7 @@ public import AsmExtern.Access.Rows
 /-!
 # The dispatcher: from `admits` to the per-row lemmas
 
-`op_stepOK` and `instr_stepOK` send each instruction that `IntProfile.instr` accepts either to
+`op_stepOK` and `instr_stepOK` send each instruction that `Profile.intInstr` accepts either to
 `ret` or to its row's `StepOK` lemma, with the operand premises taken from the check itself.
 `shape_of_admits` extracts the facts about the whole program that the first-return theorem uses:
 the entry label is the first directive, every directive is a label or an admitted instruction,
@@ -23,7 +23,7 @@ open Kraken.X64
 
 @[expose] public section
 
-namespace AsmExtern.IntProfile
+namespace AsmExtern.Profile
 
 /-- The one admitted form of `ret`. -/
 abbrev retI : Instr := .regular .W64 .W64 .ret
@@ -105,132 +105,26 @@ abbrev retD : Directive := .instr retI
 theorem eq_of_isRet {d : Directive} (h : isRet d = true) : d = retD := by
   unfold isRet at h; split at h <;> simp_all
 
-theorem last_ret {p : Program}
-    (h : ((p.reverse.dropWhile isLabel).head?.map isRet).getD false = true) :
-    ∃ L : Nat, p[L]? = some retD ∧ ∀ m : Nat, L < m → ∀ d, p[m]? = some d → isLabel d = true := by
-  have hsplit := List.takeWhile_append_dropWhile (p := isLabel) (l := p.reverse)
-  generalize htw : p.reverse.takeWhile isLabel = tw at hsplit
-  generalize hdw : p.reverse.dropWhile isLabel = dw at hsplit h
-  obtain _ | ⟨d, rest⟩ := dw
-  · simp at h
-  have hd : d = retD := eq_of_isRet (by simpa using h)
-  subst hd
-  have hlen : p.length = tw.length + 1 + rest.length := by
-    have := congrArg List.length hsplit; simp at this; omega
-  refine ⟨p.length - 1 - tw.length, ?_, ?_⟩
-  · have h1 : p.reverse[tw.length]? = some retD := by rw [← hsplit]; simp
-    rw [List.getElem?_reverse (by omega)] at h1
-    exact h1
-  · intro m hm d hd
-    have hm' : m < p.length := by
-      rcases Nat.lt_or_ge m p.length with h | h
-      · exact h
-      · rw [List.getElem?_eq_none h] at hd; cases hd
-    have h1 : p.reverse[p.length - 1 - m]? = some d := by
-      rw [List.getElem?_reverse (by omega), show p.length - 1 - (p.length - 1 - m) = m by omega]
-      exact hd
-    rw [← hsplit, List.getElem?_append_left (by omega)] at h1
-    have hmem : d ∈ tw := List.mem_of_getElem? h1
-    rw [← htw] at hmem
-    exact List.all_eq_true.mp List.all_takeWhile _ hmem
-
-theorem mem_labels {p : Program} {l : Kraken.Label} (h : (.label l : Directive) ∈ p) :
-    l ∈ Kraken.Program.labels p :=
-  List.mem_filterMap.mpr ⟨.label l, h, rfl⟩
-
-/-- A label defined after the last instruction is a trailing label. -/
-theorem mem_trailingLabels {p : Program} {L : Nat} (hL : p[L]? = some retD)
-    (htrail : ∀ m : Nat, L < m → ∀ d, p[m]? = some d → isLabel d = true)
-    {k : Nat} (hk : L < k) {l : Kraken.Label} (hkl : p[k]? = some (.label l)) :
-    l ∈ trailingLabels p := by
-  have hLlen : L < p.length := (List.getElem?_eq_some_iff.mp hL).1
-  have hdecomp : p = p.take L ++ retD :: p.drop (L + 1) := by
-    conv => lhs; rw [← List.take_append_drop L p]
-    rw [List.drop_eq_getElem_cons hLlen, (List.getElem?_eq_some_iff.mp hL).2]
-  have hrev : p.reverse = (p.drop (L + 1)).reverse ++ retD :: (p.take L).reverse := by
-    conv => lhs; rw [hdecomp]
-    simp
-  have hall : ∀ a ∈ (p.drop (L + 1)).reverse, isLabel a = true := by
-    intro a ha
-    rw [List.mem_reverse] at ha
-    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ha
-    rw [List.getElem_drop]
-    exact htrail _ (by omega) _ (List.getElem?_eq_getElem _)
-  unfold trailingLabels
-  rw [hrev, List.takeWhile_append_of_pos hall, List.takeWhile_cons_of_neg (by simp [isLabel]),
-    List.append_nil]
-  apply mem_labels
-  rw [List.mem_reverse]
-  have : (p.drop (L + 1))[k - (L + 1)]? = some (.label l) := by
-    rw [List.getElem?_drop, show L + 1 + (k - (L + 1)) = k by omega]; exact hkl
-  exact List.mem_of_getElem? this
-
-/-- Every label an admitted program refers to is defined before its last instruction. -/
-theorem used_before_last {p : Program} {L : Nat} (hL : p[L]? = some retD)
-    (htrail : ∀ m : Nat, L < m → ∀ d, p[m]? = some d → isLabel d = true)
-    (ht : (trailingLabels p).all (· ∉ p.usedLabels) = true)
-    (hc : p.usedLabels.all (· ∈ Kraken.Program.labels p) = true)
-    {l : Kraken.Label} (hl : l ∈ p.usedLabels) :
-    ∃ k, p.findIdx? (·.isLabel l) = some k ∧ k < L := by
-  have hlab : l ∈ Kraken.Program.labels p := by simpa using List.all_eq_true.mp hc l hl
-  obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp (show (p.findIdx? (·.isLabel l)).isSome by
-    obtain ⟨d, hd, hdl⟩ := List.mem_filterMap.mp hlab
-    cases d <;> simp_all [List.findIdx?_isSome])
-  refine ⟨k, hk, ?_⟩
-  obtain ⟨hklen, hkl, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hk
-  have hkl' : p[k]? = some (.label l) := by
-    rw [List.getElem?_eq_getElem hklen]; simpa using hkl
-  rcases Nat.lt_trichotomy k L with h | rfl | h
-  · exact h
-  · rw [hL] at hkl'; cases hkl'
-  · have := List.all_eq_true.mp ht l (mem_trailingLabels hL htrail h hkl')
-    simp [hl] at this
-
 /-- Every admitted instruction is `ret` or satisfies its row's `StepOK` lemma. -/
-theorem instr_stepOK [Labels] {i : Instr} (h : instr i = true) : i = retI ∨ StepOK i := by
+theorem instr_stepOK [Labels] {i : Instr} (h : intInstr i = true) : i = retI ∨ StepOK i := by
   rcases i with ⟨aw, w, o⟩ | ⟨aw, w, o⟩
-  · cases aw <;> simp only [instr] at h <;> try cases h
+  · cases aw <;> simp only [intInstr] at h <;> try cases h
     rcases op_stepOK o h with ⟨rfl, rfl⟩ | h
     · exact .inl rfl
     · exact .inr h
-  · simp [instr] at h
+  · simp [intInstr] at h
 
 /-- The closed form of §7 for every admitted instruction other than `ret`. -/
-theorem quiet_of_instr [Labels] {i : Instr} (h : instr i = true) (hi : i ≠ retI)
+theorem quiet_of_instr [Labels] {i : Instr} (h : intInstr i = true) (hi : i ≠ retI)
     (s : MachineData) (p : Std.Rco Int64) : Quiet s (tree i s p) :=
   ((instr_stepOK h).resolve_left hi).quiet s p
 
 /-- The continuation form of §7 for every admitted instruction other than `ret`. -/
-theorem quietK_of_instr [Labels] {i : Instr} (h : instr i = true) (hi : i ≠ retI) : QuietK i :=
+theorem quietK_of_instr [Labels] {i : Instr} (h : intInstr i = true) (hi : i ≠ retI) : QuietK i :=
   ((instr_stepOK h).resolve_left hi).quietK
 
 theorem eq_of_beq_label {d : Directive} {e : Kraken.Label} (h : (d == .label e) = true) :
     d = .label e := by
   cases d <;> simp_all [BEq.beq, Kraken.instBEqDirective.beq]
 
-theorem of_directive {d : Directive} (h : directive d = true) :
-    (∃ l, d = .label l) ∨ ∃ i, d = .instr i ∧ instr i = true := by
-  cases d <;> simp_all [directive]
-
-/-- The facts about an admitted program that the first-return theorem uses. -/
-theorem shape_of_admits {p : Program} {entry : Kraken.Label} (h : admits p entry = true) :
-    p[0]? = some (.label entry) ∧
-    (∀ (k : Nat) d, p[k]? = some d → (∃ l, d = .label l) ∨ ∃ i, d = .instr i ∧ instr i = true) ∧
-    ∃ L : Nat, p[L]? = some retD ∧
-      (∀ m : Nat, L < m → ∀ d, p[m]? = some d → isLabel d = true) ∧
-      ∀ l ∈ p.usedLabels, ∃ k, p.findIdx? (·.isLabel l) = some k ∧ k < L := by
-  simp only [admits, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨hhead, hlast⟩, htrail⟩, hdirs⟩, hclosed⟩, -⟩ := h
-  refine ⟨?_, ?_, ?_⟩
-  · cases p with
-    | nil => simp at hhead
-    | cons d _ =>
-      simp only [List.head?_cons] at hhead
-      have : (d == .label entry) = true := hhead
-      simp [eq_of_beq_label this]
-  · intro k d hd
-    exact of_directive (List.all_eq_true.mp hdirs d (List.mem_of_getElem? hd))
-  · obtain ⟨L, hL, hafter⟩ := last_ret hlast
-    exact ⟨L, hL, hafter, fun l hl => used_before_last hL hafter htrail hclosed hl⟩
-
-end AsmExtern.IntProfile
+end AsmExtern.Profile

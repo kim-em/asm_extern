@@ -69,7 +69,7 @@ def branchesWrong : Program :=
   (List.replicate 200 (.instr (.regular .W64 .W64 (.nop 1)))) ++
   ⸨prog| far: jne l2; ret; l2: ret; tail:⸩
 
-/-! ### `float-v1` programs (`docs/floats.md` §5–6) -/
+/-! ### Programs with SSE rows and constants -/
 
 /-- The constant `0x7fc00000` (little-endian), at label `LC`. -/
 def nanConst : Program := [.label "LC", .byteArray ⟨#[0, 0, 192, 127]⟩]
@@ -85,7 +85,7 @@ nan:
   movss LC(%rip), %xmm0
   ret⸩ ++ nanConst
 
-/-- Every admitted `float-v1` row, with high registers, both widths and constant operands. The
+/-- Every admitted SSE row, with high registers, both widths and constant operands. The
 object check of its emitted object pins the mandatory prefixes and REX.W rule (`ssePrefix`). -/
 def floatForms : Program := ⸨prog|
 f:
@@ -448,9 +448,9 @@ def runCases (c : Ctx) : IO Unit := do
   caseEmit c "trailing_byte" nopRet (.reject "the object has 3 instructions, but the literal has 2")
     (edit := replace "\tret\n" "\tret\n\t.byte\t0x90\n")
   -- `xchg`: not emitted, not in a literal, and not accepted in an object.
-  caseEmitRejects c "xchg_emit" xchgProg "`xchg` is outside the integer profile"
+  caseEmitRejects c "xchg_emit" xchgProg "`xchg` is not supported"
   caseSource c "xchg_literal" "\txchgl\t%eax, %ecx\n\tret\n" xchgProg
-    (.reject "`xchg` is outside the integer profile")
+    (.reject "`xchg` is not supported")
   caseSource c "xchg_object" "\txchgl\t%eax, %ecx\n\tret\n" nopRet
     (.reject "instruction 1 decodes as `xchgl %ecx, %eax`: `xchgl %ecx, %eax` is not a form the emitter produces")
   -- Alignment: not emitted, not in a literal, and padding in an object is extra instructions.
@@ -588,16 +588,16 @@ def runCases (c : Ctx) : IO Unit := do
     (lit := undefinedLabel)
   caseEmitRejects c "undefined_label_emit" undefinedLabel "refers to label `nowhere`"
   caseEmitRejects c "entry_not_first" entryNotFirst "must be the first directive"
-  caseEmitRejects c "btc" btcProg "`btc` is not supported in the integer profile"
+  caseEmitRejects c "btc" btcProg "`btc` is not supported"
   caseEmitRejects c "memory_operand" addMem "memory operands are not allowed"
   caseEmitRejects c "rsp_write" rspWrite "`rsp` may not be written"
   caseSource c "btc_literal" "\tbtcq\t$5, %rax\n\tret\n" btcProg
-    (.reject "`btc` is not supported in the integer profile")
+    (.reject "`btc` is not supported")
   -- Q16: a `%cl` count at 32 bits is admitted.
   caseEmit c "shl_cl_32" shlCl32 .accept
   caseSource c "shl_cl_32_literal" "\tshll\t%cl, %eax\n\tret\n" shlCl32 .accept
 
-/-- `float-v1`: the emitter, the object check and the record on SSE rows and constants. -/
+/-- SSE rows: the emitter, the object check and the record on SSE rows and constants. -/
 def floatCases (c : Ctx) : IO Unit := do
   caseEmit c "float_fmin" fminLike .accept
   caseEmit c "float_forms" floatForms .accept
@@ -630,7 +630,7 @@ def floatCases (c : Ctx) : IO Unit := do
   -- `66 0f d6`, the other `movq xmm, xmm` encoding, is not the one the emitter produces.
   caseSource c "float_movq_66d6" "\t.byte\t0x66, 0x0f, 0xd6, 0xc8\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
     (⸨prog| f: movq %xmm1, %xmm0; ret⸩ ++ nanConst) (.reject "instruction 1")
-  -- The emitter (and the literal check) reject what `float-v1` does not admit.
+  -- The emitter (and the literal check) reject what the profile does not admit.
   caseEmitRejects c "float_store" (⸨prog| f: movss %xmm0, LC(%rip); ret⸩ ++ nanConst)
     "stores are not allowed"
   caseEmitRejects c "float_movd_store" (⸨prog| f: movd %xmm0, (%rdi); ret⸩ ++ nanConst)
@@ -690,7 +690,7 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "float_jump_to_const" (⸨prog| f: jmp LC; ret⸩ ++ nanConst)
     "label `LC` follows the last instruction"
   caseEmitRejects c "float_addps" (⸨prog| f: addps %xmm1, %xmm0; ret⸩)
-    "`addps` is outside the float profile"
+    "`addps` is outside the profile"
   caseEmitRejects c "float_xmm16"
     [.label "f", .instr (.avx .W64 .W128 (.addss (.xmm .mm16) (.avx (.xmm .mm0)))), retI]
     "need an EVEX encoding"
@@ -736,7 +736,7 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "idx_lea_32" (⸨prog| f: leal T(%rip), %eax; ret⸩ ++ table) "must be 64-bit"
   caseEmitRejects c "idx_rsp_dest" (⸨prog| f: movq (%rax), %rsp; ret⸩ ++ table)
     "`rsp` may not be written"
-  -- `Emit.admitInstrF` agrees with `FloatProfile.instr` (the subset check) on these instructions.
+  -- `Emit.admitInstr` agrees with `Profile.instr` (the subset check) on these instructions.
   let progs : List Program := [fminLike, floatForms, loadA,
     ⸨prog| f: movss %xmm0, LC(%rip); movd %xmm0, (%rdi); movss (%rdi), %xmm0; movss f(%rip), %xmm0;
       addps %xmm1, %xmm0; movaps LC(%rip), %xmm0; jmp LC; movd %xmm0, %esp; cvttss2si %xmm0, %rsp;
@@ -759,18 +759,18 @@ def floatCases (c : Ctx) : IO Unit := do
   let mut n := 0
   let mut bad := []
   for p in progs do
-    let t := FloatProfile.tail p
+    let t := Profile.tail p
     for d in p do
       if let .instr i := d then
         for (stack, args) in [(0, 0), (8, 1), (16, 2), (128, 16)] do
           n := n + 1
-          unless (Emit.admitInstrF t stack args i).isOk == FloatProfile.instr t stack args i do
+          unless (Emit.admitInstr t stack args i).isOk == Profile.instr t stack args i do
             bad := bad ++ [s!"{reprStr i} (stack {stack}, args {args})"]
-  report c s!"admitInstrF agrees with FloatProfile.instr ({n} instruction and budget pairs)"
+  report c s!"admitInstr agrees with Profile.instr ({n} instruction and budget pairs)"
     bad.isEmpty s!"{bad}"
   for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("all_forms", allForms),
       ("branches", branches), ("indexed", indexedForms), ("int_table", intTable)] do
-    report c s!"FloatProfile admits {name}" (FloatProfile.admits p (entryOf p)) "rejected"
+    report c s!"Profile admits {name}" (Profile.admits p (entryOf p)) "rejected"
   -- The record round-trips SSE rows and data.
   for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("indexed", indexedForms)] do
     let e : Expected := ⟨"asm_extern_x", entryOf p, p, 0, 0⟩
@@ -779,7 +779,7 @@ def floatCases (c : Ctx) : IO Unit := do
       let e' ← Json.Expected.fromJson (← Lean.Json.parse j.compress)
       pure (decide (e'.program = e.program))
     report c s!"json round trip {name}" (r.toOption == some true) (match r with | .error m => m | _ => "differs")
-  -- The listing grammar: lane comments and RIP targets, only for `float-v1` listings.
+  -- The listing grammar: lane comments and RIP targets, only for listings with SSE rows or constants.
   let hdr := "x.o:\tfile format elf64-x86-64\n\nDisassembly of section .text.S:\n\n0000000000000000 <S>:\n"
   let lane := "       0: f3 0f 10 05 01 00 00 00      \tmovss\t1(%rip), %xmm0        # xmm0 = mem[0],zero,zero,zero\n                                                                        # 0x9 <S+0x9>\n       8: c3                           \tretq\n       9: 00 00                        \taddb\t%al, (%rax)\n"
   let ok (name out : String) (limit : Option Nat) (expect : Bool) :=
@@ -813,8 +813,8 @@ def listingCases (c : Ctx) : IO Unit := do
   tgt "start with offset" "0x0 <S+0x0>" none
   tgt "leading zero" "0x020 <S+0x20>" none
 
-/-- `Emit.admitInstr` agrees with `IntProfile.instr` (the subset check of §6.1) on every
-instruction of the test programs, admitted or not. -/
+/-- `Emit.admitInstr` agrees with `Profile.instr` (the subset check) on every instruction of the
+integer test programs, admitted or not. -/
 def admissionCases (c : Ctx) : IO Unit := do
   let progs : List Program := [allForms, branches, xchgProg, alignProg, shlCl32, memLoad,
     rspWrite, ⸨prog| f: addb $300, %al; shlq $64, %rax; movb %ah, %al; popcntq %rdi, %rax;
@@ -823,13 +823,14 @@ def admissionCases (c : Ctx) : IO Unit := do
   let mut n := 0
   let mut bad := []
   for p in progs do
+    let t := Profile.tail p
     for d in p do
       if let .instr i := d then
         n := n + 1
-        unless (Emit.admitInstr i).isOk == IntProfile.instr i do bad := bad ++ [reprStr i]
-  report c s!"admitInstr agrees with IntProfile.instr ({n} instructions)" bad.isEmpty s!"{bad}"
+        unless (Emit.admitInstr t 0 0 i).isOk == Profile.instr t 0 0 i do bad := bad ++ [reprStr i]
+  report c s!"admitInstr agrees with Profile.instr ({n} instructions)" bad.isEmpty s!"{bad}"
   for (name, p) in [("all_forms", allForms), ("branches", branches)] ++ boundaryPrograms do
-    report c s!"admits {name}" (IntProfile.admits p (entryOf p)) "IntProfile.admits rejects it"
+    report c s!"admits {name}" (Profile.admits p (entryOf p)) "Profile.admits rejects it"
 
 /-- The expected-object record round-trips through JSON. -/
 def jsonCases (c : Ctx) : IO Unit := do

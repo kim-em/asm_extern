@@ -5,34 +5,32 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExtern.Layout
-public import AsmExtern.NonVacuity
-public import AsmExtern.Subset
-public import AsmExtern.Access.FirstReturn
+public import AsmExtern.Profile
 
 /-!
 # The certificate
 
-For `@[asm_extern spec] def foo := P`, the attribute adds one theorem
+For `@[asm_extern spec] def foo := P` with `spec : Implements prog entry foo (stack := n)
+(stackArgs := k)`, the attribute adds one theorem
 
 ```
-theorem foo._asm_verified : AsmExtern.Certified lit elit foo n
+theorem foo._asm_verified : AsmExtern.Certified lit elit foo n k
 ```
 
 where `lit` is the frozen literal of the program (`AsmExtern.reifyProgram`), `elit` the entry
-label as a string literal, and `n` the stack budget as a raw numeral. Its type mentions nothing
-else: the program is a literal, not a constant whose meaning depends on other declarations. It is
-everything the build relies on, about the literal.
+label as a string literal, `n` the stack budget and `k` the number of stack argument words of
+`foo`'s signature, as raw numerals. Its type mentions nothing else: the program is a literal, not
+a constant whose meaning depends on other declarations. It is everything the build relies on,
+about the literal.
 
-`Certified.exists_run` shows that a certificate is not vacuous: it yields an actual run of the
-model from an entry state to the postcondition. `Certified.firstReturn` is the first-return
-theorem (`AsmExtern.IntProfile.firstReturn`) for a certified literal.
+The layout field is a Boolean the kernel evaluates (`layoutOk`), from which `mkLayout` builds a
+well-formed layout in which the constants start at `2^32`. The non-vacuity theorem
+(`Implements.exists_run`) uses that layout, and `Certified.firstReturn` is the first-return
+theorem for a certified literal.
 -/
 
 open Kraken (WellFormedLayout)
 open Kraken.X64
-open Kraken.X64.Stack
-open Std.ExtHashMap
 
 universe u
 
@@ -40,55 +38,120 @@ universe u
 
 namespace AsmExtern
 
-/-- The three facts `mkLayout` needs, as one Boolean that the kernel evaluates on a literal. -/
+/-- The number of instructions of `p`. -/
+def instrCount (p : Program) : Nat := (p.filter fun d => d matches .instr _).length
+
+/-- The facts `mkLayout` needs: no `word` directive, the program and its data shorter than
+`2^32` (so the layout below does not wrap), and unique labels. -/
 def layoutOk (p : Program) : Bool :=
-  (p.all fun d => !Directive.isData d) && decide (p.length < 2 ^ 64) &&
+  (p.all fun d => !(d matches .word _ _)) &&
+    decide (p.length + (dataBytes p).length < 2 ^ 32) &&
     decide (Kraken.Program.labels p).Nodup
 
-/-- A well-formed layout for a program that passes `layoutOk`. The attribute adds
-`foo._asm_layout : WellFormedLayout lit := mkLayoutOf lit (Eq.refl true)`. -/
-@[instance_reducible] def mkLayoutOf (p : Program) (h : layoutOk p = true) : WellFormedLayout p :=
-  have h' := h
-  mkLayout p (by simp only [layoutOk, Bool.and_eq_true] at h'; exact h'.1.1)
-    (by simp only [layoutOk, Bool.and_eq_true, decide_eq_true_eq] at h'; exact h'.1.2)
-    (by simp only [layoutOk, Bool.and_eq_true, decide_eq_true_eq] at h'; exact h'.2)
-
-/-- Everything the build relies on, about the literal program `lit`: it implements `f` under
-System V with stack budget `stack`, it is in the integer profile, and it has a well-formed
-layout (so `implements` is not vacuous). -/
+/-- Everything the build relies on, about the literal program `lit`: it implements `f` with stack
+budget `stack` and `stackArgs` stack argument words, it is admitted by the profile, and it has a
+well-formed layout (`mkLayout`), so `implements` is not vacuous. -/
 structure Certified {α : Sort u} [SysVFn α] (lit : Program) (entry : Kraken.Label) (f : α)
-    (stack : Nat) : Prop where
-  implements : Implements lit entry f stack
-  subset : IntProfile.admits lit entry = true
-  layout : Nonempty (WellFormedLayout lit)
+    (stack stackArgs : Nat) : Prop where
+  implements : Implements lit entry f stack stackArgs
+  subset : Profile.admits lit entry stack stackArgs = true
+  layout : layoutOk lit = true
 
-/-- **A certificate is about an execution.** For every return address, a certified program has a
-well-formed layout and an entry state satisfying the call precondition, from which every execution
-reaches the return address in a state satisfying the postcondition. -/
-theorem Certified.exists_run {α : Sort u} [SysVFn α] {lit : Program} {entry : Kraken.Label} {f : α}
-    {d : Nat} (c : Certified lit entry f d) (ra : Int64) :
-    ∃ (_ : WellFormedLayout lit) (hm : entry ∈ Kraken.Program.labels lit) (t : MachineData),
-      SysV.Call d emp ra t ∧
-      Eventually (step1 lit.toExecutable)
-        (fun st => st.pc = ra ∧ SysV.Ret d emp ra t st.data ∧
-          SysVFn.Spec f (argRegs t) st.data.regs.rax)
-        ⟨t, (lit.toExecutable.labels.label? entry).get (Kraken.label?_isSome_of_mem hm)⟩ :=
-  let ⟨L⟩ := c.layout
-  let ⟨hm, t, ht, he⟩ := c.implements.exists_run L ra
-  ⟨L, hm, t, ht, he⟩
+end AsmExtern
 
-/-- **The first-return theorem, for a certificate.** See `AsmExtern.IntProfile.firstReturn`:
-for every well-formed layout, return address outside the program's span, and entry state meeting
-the call precondition, every execution runs to the first `ret`, and the state right after it
-satisfies the postcondition. -/
-theorem Certified.firstReturn {α : Sort u} [SysVFn α] {lit : Program} {entry : Kraken.Label} {f : α}
-    {d : Nat} (c : Certified lit entry f d) [L : WellFormedLayout lit] (R : Mem 64 → Prop)
-    (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra) (t : MachineData)
-    (ht : SysV.Call d R ra t) :
-    IntProfile.FirstReturn lit.toExecutable ra t ht.1 (IntProfile.AtInstr lit (· = IntProfile.retI))
-      (IntProfile.AtInstr lit fun i => IntProfile.instr i = true ∧ i ≠ IntProfile.retI)
-      (fun st => SysV.Ret d R ra t st.data ∧ SysVFn.Spec f (argRegs t) st.data.regs.rax)
-      ⟨t, L.start⟩ :=
-  IntProfile.firstReturn c.subset c.implements R ra hra t ht
+namespace AsmExtern
+
+/-! ### The layout `mkLayout` -/
+
+/-- The size of a directive when every instruction is one byte long. -/
+def unitSize : Directive → Nat
+  | .instr _ => 1
+  | .label _ => 0
+  | .byteArray a => a.size
+  | .word b _ => b
+
+/-- The number of bytes before the first data directive, when every instruction is one byte. -/
+def codeSize (p : Program) : Nat := ((p.take (dataIdx p)).map unitSize).sum
+
+/-- One-byte instructions, placed so that the first data directive is at `2^32`. -/
+@[reducible] def unitLayout (p : Program) : Kraken.Layout p where
+  start := Int64.ofNat (2 ^ 32) - Int64.ofNat (codeSize p)
+  instrSize _ := 1
+  instrSize_pos _ := Nat.one_pos
+
+theorem ByteArray.length_toList (a : ByteArray) : a.toList.length = a.size := by
+  suffices ∀ i r, (ByteArray.toList.loop a i r).length = r.length + (a.size - i) by
+    simpa [ByteArray.toList] using this 0 []
+  intro i r
+  fun_induction ByteArray.toList.loop a i r with
+  | case1 i r h ih => rw [ih]; simp; omega
+  | case2 i r h => simp; omega
+
+theorem unitLayout_size (p : Program) (i : Nat) (hi : i < p.length) :
+    (unitLayout p).size i = unitSize p[i] := by
+  unfold Kraken.Layout.size
+  rw [List.getElem?_eq_getElem hi]
+  cases p[i] <;> rfl
+
+theorem unitLayout_map_size (p : Program) :
+    (p.toExecutable (l := unitLayout p)).program.map (·.size) = p.map unitSize := by
+  apply List.ext_getElem (by simp [Kraken.Layout.apply])
+  intro i h1 h2
+  simp only [Kraken.Layout.apply, List.getElem_map, List.getElem_mapIdx]
+  exact unitLayout_size p i (by simpa using h2)
+
+theorem unitLayout_sizeBefore (p : Program) (n : Nat) :
+    (p.toExecutable (l := unitLayout p)).sizeBefore n = ((p.take n).map unitSize).sum := by
+  unfold Kraken.Executable.sizeBefore
+  rw [List.map_take, unitLayout_map_size, ← List.map_take]
+
+/-- In `unitLayout`, the data starts at `2^32`. -/
+theorem unitLayout_addrOf_dataIdx (p : Program) :
+    (p.toExecutable (l := unitLayout p)).addrOf (dataIdx p) = Int64.ofNat (2 ^ 32) := by
+  unfold Kraken.Executable.addrOf
+  rw [unitLayout_sizeBefore]
+  show Int64.ofNat (2 ^ 32) - Int64.ofNat (codeSize p) + Int64.ofNat (codeSize p) = _
+  exact Int64.sub_add_cancel _ _
+
+private theorem sum_unitSize_le (p : Program) (h : ∀ d ∈ p, !(d matches .word _ _) = true) :
+    (p.map unitSize).sum ≤ p.length + (dataBytes p).length := by
+  induction p with
+  | nil => simp
+  | cons d p ih =>
+    have ih := ih fun d hd => h d (List.mem_cons_of_mem _ hd)
+    have hd := h d List.mem_cons_self
+    have hc : dataBytes (d :: p) = (match (generalizing := false) d with | .byteArray a => a.data.toList | _ => []) ++
+        dataBytes p := rfl
+    rw [hc, List.length_append, List.map_cons, List.sum_cons, List.length_cons]
+    cases d with
+    | instr => simp only [unitSize, List.length_nil]; omega
+    | label => simp only [unitSize, List.length_nil]; omega
+    | byteArray a => simp only [unitSize, Array.length_toList, ByteArray.size_data]; omega
+    | word => simp at hd
+
+/-- With one-byte instructions and no `word` directive, the size is at most the number of
+directives plus the number of data bytes (`size_unitLayout_le`, with data). -/
+theorem size_unitLayout_le (p : Program) (h : ∀ d ∈ p, !(d matches .word _ _) = true) :
+    Kraken.Program.size p (layout := unitLayout p) ≤ p.length + (dataBytes p).length := by
+  rw [← Kraken.Program.map_size_toExecutable_eq, unitLayout_map_size]
+  exact sum_unitSize_le p h
+
+/-- A well-formed layout for `p`, from `layoutOk`: one-byte instructions, and the data at
+`2^32` (`unitLayout_addrOf_dataIdx`). -/
+@[instance_reducible] def mkLayout (p : Program) (h : layoutOk p = true) :
+    WellFormedLayout p :=
+  have h' := h
+  { unitLayout p with
+    no_overflow := by
+      simp only [layoutOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h'
+      exact Nat.lt_of_le_of_lt (size_unitLayout_le p h'.1.1) (by omega)
+    unique_labels := by
+      simp only [layoutOk, Bool.and_eq_true, decide_eq_true_eq] at h'
+      exact h'.2 }
+
+theorem mkLayout_addrOf_dataIdx (p : Program) (h : layoutOk p = true) :
+    (p.toExecutable (l := (mkLayout p h).toLayout)).addrOf (dataIdx p) =
+      Int64.ofNat (2 ^ 32) :=
+  unitLayout_addrOf_dataIdx p
 
 end AsmExtern

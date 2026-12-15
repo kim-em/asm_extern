@@ -27,9 +27,11 @@ public section
 namespace AsmExternTests.Stack
 
 /-- `Inc.prog` computes `Inc.inc_prototype` with any reservation: it never touches the stack
-before its `ret`. -/
-theorem inc_with (d : Nat) : ImplementsWith d Inc.prog "inc" Inc.inc_prototype := by
-  refine ⟨by decide, fun R ra => ?_⟩
+before its `ret`. This is the premise of `Implements.intro`, for every budget. -/
+theorem inc_with (d : Nat) [WellFormedLayout Inc.prog] (R : Mem 64 → Prop) (ra : Int64) :
+    CallSpec Inc.prog "inc" ra (fun t => SysV.Call d R ra t)
+      (fun t s => SysV.Ret d R ra t s ∧ SysVFn.Spec Inc.inc_prototype (entryArgs t) s)
+      (by decide) := by
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   sym => kstep; tactic =>
@@ -45,16 +47,17 @@ theorem inc_with (d : Nat) : ImplementsWith d Inc.prog "inc" Inc.inc_prototype :
 -- The budget defaults to `0`, and is set by name.
 example (p : Program) (f : UInt64 → UInt64) : Implements p "f" f = Implements p "f" f 0 := rfl
 example (p : Program) (f : UInt64 → UInt64) :
-    Implements (stack := 64) p "f" f = (64 ≤ maxStack ∧ ImplementsWith 64 p "f" f) := rfl
+    Implements (stack := 64) p "f" f =
+      (64 ≤ maxStack ∧ 0 ≤ maxStackArgs ∧ ImplementsWith 64 0 p "f" f) := rfl
 
 theorem inc_spec64 : Implements (stack := 64) Inc.prog "inc" Inc.inc_prototype :=
-  Implements.intro (spec := (inc_with 64).2)
+  Implements.intro (spec := inc_with 64)
 
 @[asm_extern inc_spec64] def inc64 := Inc.inc_prototype
 
 -- A raw literal is also a numeral.
 theorem inc_spec128 : Implements Inc.prog "inc" Inc.inc_prototype (nat_lit 128) :=
-  ⟨by decide, inc_with _⟩
+  Implements.intro (spec := inc_with _)
 
 @[asm_extern inc_spec128] def inc128 := Inc.inc_prototype
 
@@ -77,13 +80,13 @@ theorem call_unsat {R : Mem 64 → Prop} {ra : Int64} {t : MachineData} :
 
 /-- So `ImplementsWith (2^64)` holds for a function that the program does not compute. -/
 theorem vacuous_spec :
-    ImplementsWith (2 ^ 64) Inc.prog "inc" (fun x : UInt64 => x + 2) :=
-  ⟨by decide, fun _ _ t ht => (call_unsat ht).elim⟩
+    ImplementsWith (2 ^ 64) 0 Inc.prog "inc" (fun x : UInt64 => x + 2) :=
+  ⟨by decide, fun _ _ _ _ t ht => (call_unsat ht).elim⟩
 
 -- Fixture 1a: only `Implements` is accepted.
 /--
-error: asm_extern: `AsmExternTests.Stack.vacuous_spec` must state `AsmExtern.Implements prog entry f (stack := d)` or `AsmExtern.ImplementsFloat prog entry f (stack := d)`, but its type is
-  ImplementsWith (2 ^ 64) Inc.prog "inc" fun x => x + 2
+error: asm_extern: `AsmExternTests.Stack.vacuous_spec` must state `AsmExtern.Implements prog entry f (stack := d)`, but its type is
+  ImplementsWith (2 ^ 64) 0 Inc.prog "inc" fun x => x + 2
 -/
 #guard_msgs in
 @[asm_extern vacuous_spec] def plusTwo (x : UInt64) : UInt64 := x + 2
@@ -98,13 +101,13 @@ is false
 -/
 #guard_msgs in
 theorem inc_spec200 : Implements (stack := 200) Inc.prog "inc" Inc.inc_prototype :=
-  Implements.intro (spec := (inc_with 200).2)
+  Implements.intro (spec := inc_with 200)
 
 -- Fixture 1c: the budget must be a numeral.
 def n : Nat := 64
 
 theorem inc_spec_n : Implements (stack := n) Inc.prog "inc" Inc.inc_prototype :=
-  ⟨by decide, inc_with _⟩
+  Implements.intro (spec := inc_with _)
 
 /--
 error: asm_extern: the stack budget in `AsmExternTests.Stack.inc_spec_n` must be a numeral, but it is
@@ -119,7 +122,7 @@ section
 local instance zeroInst : OfNat Nat 64 := ⟨0⟩
 
 theorem inc_spec_zero : Implements (stack := 64) Inc.prog "inc" Inc.inc_prototype :=
-  ⟨by decide, inc_with _⟩
+  Implements.intro (spec := inc_with _)
 end
 
 /--
@@ -141,14 +144,11 @@ error: asm_extern: the stack budget in `AsmExternTests.Stack.big_spec` is 200 by
 
 /-! ## Non-vacuity
 
-Each accepted example in this file and `Inc` yields an actual run of the model, through the layout `mkLayout` builds from
-three facts checked by `decide`. -/
+Each accepted example in this file and `Inc` yields an actual run of the model, through the layout
+`mkLayout` builds from `layoutOk`, checked by `decide`. -/
 
-example (ra : Int64) := Implements.exists_run Inc.inc_spec (mkLayout _ (by decide) (by decide)
-  (by decide)) ra
-example (ra : Int64) := Implements.exists_run inc_spec64 (mkLayout _ (by decide) (by decide)
-  (by decide)) ra
-example (ra : Int64) := Implements.exists_run inc_spec128 (mkLayout _ (by decide) (by decide)
-  (by decide)) ra
+example (ra : Int64) := Implements.exists_run Inc.inc_spec (by decide) ra
+example (ra : Int64) := Implements.exists_run inc_spec64 (by decide) ra
+example (ra : Int64) := Implements.exists_run inc_spec128 (by decide) ra
 
 end AsmExternTests.Stack
