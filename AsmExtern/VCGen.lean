@@ -2965,6 +2965,8 @@ meta def blockPost (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
     for d? in (← getLCtx).decls.toArray.reverse do
       if let some d := d? then
         if d.isLet then g ← g.tryClear d.fvarId
+        -- A `Bool` that nothing mentions (a flag that a later step overwrote).
+        else if (← whnfR d.type).isConstOf ``Bool then g ← g.tryClear d.fvarId
     return g
   setGoals [g]
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
@@ -2975,9 +2977,14 @@ meta def blockPost (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
   let mut out := #[]
   for g in ← getGoals do
     setGoals [g]
+    -- The bytes read from objects, as their elements.
+    objNorm
+    if (← getGoals).isEmpty then continue
     evalTactic (← `(tactic| asm_vcgen_norm))
     if (← getGoals).isEmpty then continue
-    atNamed named fun h => do evalTactic (← `(tactic| asm_vcgen_norm at $h:ident))
+    atNamed named fun h => do
+      objNorm (← `(Lean.Parser.Tactic.location| at $h:ident))
+      evalTactic (← `(tactic| asm_vcgen_norm at $h:ident))
     if (← getGoals).isEmpty then continue
     normBranchHyps
     if (← getGoals).isEmpty then continue
