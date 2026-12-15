@@ -170,12 +170,12 @@ theorem sum_unitSize_tail {t : Program} (ht : ∀ d ∈ t, isTail d = true) :
     have ih := ih fun d hd => ht d (List.mem_cons_of_mem _ hd)
     have hd := ht d List.mem_cons_self
     have hc : dataBytes (d :: t) = (match (generalizing := false) d with
-        | .byteArray a => a.toList | _ => []) ++ dataBytes t := rfl
+        | .byteArray a => a.data.toList | _ => []) ++ dataBytes t := rfl
     unfold dataSize at ih ⊢
     rw [hc, List.length_append, List.map_cons, List.sum_cons, ih]
     cases d with
     | label => simp [unitSize]
-    | byteArray a => simp [unitSize, ByteArray.length_toList]
+    | byteArray a => simp [unitSize]
     | instr => simp [isTail] at hd
     | word => simp [isTail] at hd
 

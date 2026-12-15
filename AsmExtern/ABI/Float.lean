@@ -171,10 +171,12 @@ instance instSysVFnFType {β : Type → Sort u} [∀ α, SysVFnF (β α)] :
     SysVFnF ((α : Type) → β α) :=
   ⟨fun f a s => ∀ α : Type, SysVFnF.Spec (f α) a s, fun a m => ∀ α : Type, SysVFnF.Pre (β α) a m⟩
 
-/-- The bytes of the program's data directives, in order. -/
+/-- The bytes of the program's data directives, in order. (`a.data.toList` is `a.toList`,
+`FloatStep.dataBytes_eq_toList`; it is used here because `ByteArray.toList` is defined by
+well-founded recursion, which neither `decide` nor `whnf` unfolds.) -/
 def dataBytes (p : Program) : List UInt8 :=
   p.flatMap fun
-    | .byteArray a => a.toList
+    | .byteArray a => a.data.toList
     | _ => []
 
 /-- The index of the first data directive (`p.length` if there is none). -/

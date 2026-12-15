@@ -114,13 +114,13 @@ private theorem sum_unitSize_le (p : Program) (h : ∀ d ∈ p, !(d matches .wor
   | cons d p ih =>
     have ih := ih fun d hd => h d (List.mem_cons_of_mem _ hd)
     have hd := h d List.mem_cons_self
-    have hc : dataBytes (d :: p) = (match (generalizing := false) d with | .byteArray a => a.toList | _ => []) ++
+    have hc : dataBytes (d :: p) = (match (generalizing := false) d with | .byteArray a => a.data.toList | _ => []) ++
         dataBytes p := rfl
     rw [hc, List.length_append, List.map_cons, List.sum_cons, List.length_cons]
     cases d with
     | instr => simp only [unitSize, List.length_nil]; omega
     | label => simp only [unitSize, List.length_nil]; omega
-    | byteArray a => simp only [unitSize, ByteArray.length_toList]; omega
+    | byteArray a => simp only [unitSize, Array.length_toList, ByteArray.size_data]; omega
     | word => simp at hd
 
 /-- With one-byte instructions and no `word` directive, the size is at most the number of
