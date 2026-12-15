@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import FloatReal.Encoding
+public import MathlibFloat.AsmExtern.Encoding
 
 /-!
 # `X86Float.round` is `Real.toNearest`
@@ -42,7 +42,8 @@ theorem absValue_infEnc_sub_one (hM : 2 ≤ F.mantissaBitsWithoutImplicit) :
   congr 1
   unfold Format.infEnc
   have : (2 ^ F.exponentBits - 1 - 1) * 2 ^ F.mantissaBitsWithoutImplicit +
-      2 ^ F.mantissaBitsWithoutImplicit = (2 ^ F.exponentBits - 1) * 2 ^ F.mantissaBitsWithoutImplicit := by
+      2 ^ F.mantissaBitsWithoutImplicit =
+        (2 ^ F.exponentBits - 1) * 2 ^ F.mantissaBitsWithoutImplicit := by
     rw [← Nat.succ_mul]; congr 1; lia
   lia
 
@@ -86,12 +87,6 @@ theorem toNat_encode_zero (s : Bool) :
   rw [Value.zero, encode, toNat_ofFields s (Nat.two_pow_pos _) (Nat.two_pow_pos _)]
   simp
 
-theorem toNearest_zero : Real.toNearest F 0 = 0 := by
-  have h1 := Format.one_le_infEnc (F := F)
-  have h := Real.toNearest_toReal (F := F) (n := 0) (Nat.two_pow_pos _)
-    ((Format.isFinite_iff_lt_infEnc (Nat.two_pow_pos _)).2 (by lia)) (Nat.two_pow_pos _).ne
-  rwa [Format.toReal_of_lt_infEnc (by lia), Format.absValue_zero] at h
-
 /-- **Rounding to nearest, ties to even, is `Real.toNearest`.** hardwarefloat's rounding of a
 rational number to the format `x86 F` gives the encoding `MathlibFloat` gives to it as a real
 number. -/
@@ -102,7 +97,7 @@ theorem toNat_encode_round (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (q : ℚ) 
   have hI := Format.infEnc_lt (F := F)
   by_cases hq0 : q = 0
   · subst hq0
-    rw [round_zero, Rat.cast_zero, toNearest_zero, toNat_encode_zero]
+    rw [round_zero, Rat.cast_zero, Real.toNearest_zero, toNat_encode_zero]
     rfl
   have hsign := R.sign q hq0
   have hvalid := R.valid q
@@ -144,7 +139,8 @@ theorem toNat_encode_round (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (q : ℚ) 
     have hσ : (if decide (q < 0) = true then (-1 : ℝ) else 1) = if (q : ℝ) < 0 then -1 else 1 := by
       simp only [decide_eq_true_eq, Rat.cast_lt_zero]
     have hrR : (r : ℝ) =
-        (if (q : ℝ) < 0 then -1 else 1) * F.absValue (be * 2 ^ F.mantissaBitsWithoutImplicit + m) := by
+        (if (q : ℝ) < 0 then -1 else 1) *
+          F.absValue (be * 2 ^ F.mantissaBitsWithoutImplicit + m) := by
       rw [hr', rat_finite _ hbe' hm, hσ]
     have hdist : ∀ k < F.infEnc,
         |(((valueOf (decide (q < 0)) k : Value (x86 F)).rat - q : ℚ) : ℝ)| =

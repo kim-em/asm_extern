@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import FloatReal.Float32
+public import MathlibFloat.AsmExtern.Float32
 
 /-!
 # `Float` and `X86Float.F64` over the reals
@@ -83,7 +83,8 @@ theorem toBits_eq_of_toNat64 {x : Float} {c : BitVec 64} (hx : x = Float.ofBits 
     {n : UInt64} (hc : c.toNat = n.toNat) (hn : n = 0 ∨ n = 0x8000000000000000) : x.toBits = n :=
   UInt64.toNat_inj.1 (toBits_of_toNat64 hx hc (by rcases hn with rfl | rfl <;> decide))
 
-theorem toReal_of_toBits64 {x : Float} {n : UInt64} (h : x.toBits = n) (hn : n = 0 ∨ n = 0x8000000000000000) :
+theorem toReal_of_toBits64 {x : Float} {n : UInt64} (h : x.toBits = n)
+    (hn : n = 0 ∨ n = 0x8000000000000000) :
     x.toReal = 0 :=
   toReal_of_toNat64 (by rcases hn with rfl | rfl <;> rw [h] <;> decide)
 
@@ -194,7 +195,9 @@ theorem add_eq_toNearestFloat (hx : x.IsFinite) (hy : y.IsFinite) (h : x.toReal 
 
 /-- An exact zero sum is `-0` if both operands are `-0`, and `+0` otherwise. -/
 theorem toBits_add_of_eq_zero (hx : x.IsFinite) (hy : y.IsFinite) (h : x.toReal + y.toReal = 0) :
-    (x + y).toBits = if x.toBits = 0x8000000000000000 ∧ y.toBits = 0x8000000000000000 then 0x8000000000000000 else 0 := by
+    (x + y).toBits =
+      if x.toBits = 0x8000000000000000 ∧ y.toBits = 0x8000000000000000 then 0x8000000000000000
+      else 0 := by
   have hc : (X86Float.F64.add x.toBits.toBitVec y.toBits.toBitVec).toNat =
       if x.toBits.toNat = 2 ^ 63 ∧ y.toBits.toNat = 2 ^ 63 then 2 ^ 63 else 0 :=
     toNat_add_of_eq_zero (isFinite_bits64 hx) (isFinite_bits64 hy) h
@@ -231,7 +234,8 @@ theorem sub_eq_toNearestFloat (hx : x.IsFinite) (hy : y.IsFinite) (h : x.toReal 
 
 /-- An exact zero difference is `-0` if `x` is `-0` and `y` is `+0`, and `+0` otherwise. -/
 theorem toBits_sub_of_eq_zero (hx : x.IsFinite) (hy : y.IsFinite) (h : x.toReal - y.toReal = 0) :
-    (x - y).toBits = if x.toBits = 0x8000000000000000 ∧ y.toBits = 0 then 0x8000000000000000 else 0 := by
+    (x - y).toBits =
+      if x.toBits = 0x8000000000000000 ∧ y.toBits = 0 then 0x8000000000000000 else 0 := by
   have hc : (X86Float.F64.sub x.toBits.toBitVec y.toBits.toBitVec).toNat =
       if x.toBits.toNat = 2 ^ 63 ∧ y.toBits.toNat = 0 then 2 ^ 63 else 0 :=
     toNat_sub_of_eq_zero (isFinite_bits64 hx) (isFinite_bits64 hy) h
@@ -337,7 +341,8 @@ operands' signs. -/
 theorem toBits_div_zero (hx : x.IsFinite) (hy : y.IsFinite) (hy0 : y.toReal = 0)
     (h : x.toReal ≠ 0) :
     (x / y).toBits =
-      if x.toBits.toBitVec.msb != y.toBits.toBitVec.msb then 0xfff0000000000000 else 0x7ff0000000000000 := by
+      if x.toBits.toBitVec.msb != y.toBits.toBitVec.msb then 0xfff0000000000000
+      else 0x7ff0000000000000 := by
   have hc : (X86Float.F64.div x.toBits.toBitVec y.toBits.toBitVec).toNat =
       (if x.toBits.toBitVec.msb != y.toBits.toBitVec.msb then 2 ^ 63 else 0) +
         Format.binary64.infEnc := by

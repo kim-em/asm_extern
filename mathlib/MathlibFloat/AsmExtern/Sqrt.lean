@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import FloatReal.Round
+public import MathlibFloat.AsmExtern.Round
 public import X86Float.Theory.SqrtNoTie
 public import Mathlib.Analysis.Real.Sqrt
 
@@ -185,7 +185,7 @@ theorem toNat_sqrtPos (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (x86 
     Real.toNearest_of_nonneg (Real.sqrt_nonneg _)
   rw [Real.toNearestAbs_of_le_of_lt hn1 (hAn ▸ hlo) (hAn1 ▸ hhi), hAn, hAn1] at hR
   rw [hL]
-  show (encode (round (x86 F) .nearestEven _).1).toNat = _
+  change (encode (round (x86 F) .nearestEven _).1).toNat = _
   rw [toNat_encode_round hM, hC, hR]
   have hmid : (0 : ℝ) < ((M : ℝ) * 2 ^ Q + ((M : ℝ) + 1) * 2 ^ Q) / 2 := by positivity
   have hnt' := hnt Q (Or.inl (by rw [← hQdef, ← hEdef]))

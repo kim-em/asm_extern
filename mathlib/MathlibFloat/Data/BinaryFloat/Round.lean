@@ -282,6 +282,11 @@ theorem _root_.Real.toNearest_of_neg {r : ℝ} (hr : r < 0) :
       2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) + Real.toNearestAbs F (-r) := by
   simp [Real.toNearest, hr]
 
+@[simp]
+theorem _root_.Real.toNearest_zero : Real.toNearest F 0 = 0 := by
+  rw [Real.toNearest_of_nonneg le_rfl, ← absValue_zero (F := F),
+    Real.toNearestAbs_absValue (by have := one_le_infEnc (F := F); lia)]
+
 theorem sign_toNearest (r : ℝ) :
     F.sign (Real.toNearest F r) = if r < 0 then 1 else 0 := by
   unfold Real.toNearest

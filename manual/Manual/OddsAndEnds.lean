@@ -201,7 +201,7 @@ Out of range, or for a NaN, `cvttss2si` gives `0x80000000`, while {name}`Float32
 ({name}`FloatBridge.F32.toInt32_ofBits_of_none`). And `cvtss2sd` and `cvtsd2ss` are not
 bridged, because {name}`Float32.toFloat` and {name}`Float.toFloat32` are `opaque` in core.
 
-Over the reals, the package `floatreal/` (library `FloatReal`, which needs Mathlib) states the
+Over the reals, the package `mathlib/` (library `MathlibFloat`, which needs Mathlib) states the
 same operations, for finite operands, as `Real.toNearestFloat32` of the exact result (round to
 nearest, ties to even, overflowing to infinity), and the `Float` forms with
 `Real.toNearestFloat`. For example `AsmExtern.FloatReal.Float32.add_eq_toNearestFloat32` says

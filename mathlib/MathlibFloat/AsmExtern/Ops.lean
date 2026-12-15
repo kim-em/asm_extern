@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import FloatReal.Sqrt
+public import MathlibFloat.AsmExtern.Sqrt
 public import X86Float.Theory.ClassTables
 public import X86Float.Theory.ToInt
 
@@ -278,7 +278,7 @@ theorem toNat_ofInt (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (n : ℤ) :
   by_cases hn : n = 0
   · subst hn
     simp only [Spec.ofInt, Int.cast_zero]
-    rw [toNat_finite_zero, toNearest_zero]
+    rw [toNat_finite_zero, Real.toNearest_zero]
     rfl
   · rw [Spec.ofInt, toNat_finite hM _ (by exact_mod_cast hn)]
     simp

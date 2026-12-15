@@ -57,7 +57,8 @@ theorem rat_finite (s : Bool) {be m : ℕ} (hbe : be < 2 ^ F.exponentBits)
     simp only [ite_true, Rat.cast_mul, hs, Rat.cast_natCast, Rat.cast_zpow, Rat.cast_ofNat]
     norm_num
   · have hmax : ((max be 1 : ℕ) : ℤ) = be := by lia
-    simp only [h, ite_false, Rat.cast_mul, hs, Rat.cast_natCast, Rat.cast_zpow, Rat.cast_ofNat, hmax]
+    simp only [h, ite_false, Rat.cast_mul, hs, Rat.cast_natCast, Rat.cast_zpow, Rat.cast_ofNat,
+      hmax]
     push_cast
     ring
 
@@ -127,7 +128,8 @@ theorem rat_decode {a : Bits (x86 F)} (ha : a.isFinite = true) :
 def valueOf (s : Bool) (k : ℕ) : Value (x86 F) :=
   .finite s (F.biasedExp k) (F.trailingSig k)
 
-theorem valid_valueOf (s : Bool) {k : ℕ} (hk : k < F.infEnc) : (valueOf s k : Value (x86 F)).Valid := by
+theorem valid_valueOf (s : Bool) {k : ℕ} (hk : k < F.infEnc) :
+    (valueOf s k : Value (x86 F)).Valid := by
   have h₁ := (Format.isFinite_iff_lt_infEnc (F := F) (hk.trans Format.infEnc_lt)).2 hk
   have h₂ := Format.biasedExp_lt (F := F) k
   refine ⟨?_, ?_⟩
