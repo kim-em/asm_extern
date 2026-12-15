@@ -14,31 +14,25 @@ public import AsmExternTests.Max
 
 /-! # The first-return theorem, applied to the examples
 
-Each example program is admitted by the integer profile (checked by the kernel, in the example's
-own module), so its `Implements` proof yields the first-return theorem for it. -/
+Each example program is admitted by the profile (checked by the kernel, in the example's own
+module), so its `Implements` proof yields the first-return theorem for it. -/
 
 open Kraken (WellFormedLayout)
-open Kraken.X64 AsmExtern AsmExtern.IntProfile
+open Kraken.X64 AsmExtern AsmExtern.Profile
 
 namespace AsmExternTests.Access
 
 example [L : WellFormedLayout Double.double.prog] (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr Double.double.prog ra) (t : MachineData)
-    (ht : SysV.Call 0 R ra t) :
-    FirstReturn Double.double.prog.toExecutable ra t ht.1 (AtInstr Double.double.prog (· = retI))
-      (AtInstr Double.double.prog fun i => instr i = true ∧ i ≠ retI)
-      (fun st => SysV.Ret 0 R ra t st.data ∧
-        SysVFn.Spec Double.double.prototype (argRegs t) st.data.regs.rax) ⟨t, L.start⟩ :=
-  firstReturn Double.double_admits Double.double.spec R ra hra t ht
+    (ht : SysV.Call 0 (Consts Double.double.prog ⋆ (StackArgs [] t.regs.rsp.toBitVec ⋆
+      WithPre R (SysVFn.Pre (UInt64 → UInt64) (entryArgs t)))) ra t) :=
+  firstReturn Double.double_admits Double.double.spec R ra hra [] rfl t ht
 
 example [L : WellFormedLayout Max.umax.prog] (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr Max.umax.prog ra) (t : MachineData)
-    (ht : SysV.Call 0 R ra t) :
-    FirstReturn Max.umax.prog.toExecutable ra t ht.1 (AtInstr Max.umax.prog (· = retI))
-      (AtInstr Max.umax.prog fun i => instr i = true ∧ i ≠ retI)
-      (fun st => SysV.Ret 0 R ra t st.data ∧
-        SysVFn.Spec Max.umax.prototype (argRegs t) st.data.regs.rax) ⟨t, L.start⟩ :=
-  firstReturn Max.umax_admits Max.umax.spec R ra hra t ht
+    (ht : SysV.Call 0 (Consts Max.umax.prog ⋆ (StackArgs [] t.regs.rsp.toBitVec ⋆
+      WithPre R (SysVFn.Pre (UInt64 → UInt64 → UInt64) (entryArgs t)))) ra t) :=
+  firstReturn Max.umax_admits Max.umax.spec R ra hra [] rfl t ht
 
 /-- Branches, an early `ret`, a full-width immediate, a 32-bit `%cl` shift (Q16) and a trailing
 label are admitted. -/
@@ -77,28 +71,28 @@ f:
 
 theorem btc_rejected : admits btcProg "f" = false := by decide +kernel
 
-/-- A memory operand is rejected. -/
-def loads : Program := ⸨prog|
+/-- A store outside the reservation is rejected. -/
+def stores : Program := ⸨prog|
 f:
-  movq (%rdi), %rax
+  movq %rax, (%rdi)
   ret⸩
 
-theorem loads_rejected : admits loads "f" = false := by decide +kernel
+theorem stores_rejected : admits stores "f" = false := by decide +kernel
 
 /-! The main theorems use only the standard axioms. -/
-/-- info: 'AsmExtern.IntProfile.firstReturn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'AsmExtern.Profile.firstReturn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms firstReturn
 
-/-- info: 'AsmExtern.IntProfile.firstReturn_of_eventually' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'AsmExtern.Profile.firstReturn_of_eventually' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms firstReturn_of_eventually
 
-/-- info: 'AsmExtern.IntProfile.instr_stepOK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'AsmExtern.Profile.instr_stepOK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms instr_stepOK
 
-/-- info: 'AsmExtern.IntProfile.ret_of_call' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'AsmExtern.Profile.ret_of_call' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms ret_of_call
 
-/-- info: 'AsmExtern.IntProfile.step_outside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'AsmExtern.Profile.step_outside' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms step_outside
 
 end AsmExternTests.Access

@@ -36,7 +36,7 @@ and for the result, how Lean's C backend passes it:
 
 It builds the canonical type and instance of each (`Manifest.Canon`): the scalar's constant and
 instance; `SysVScalar.enum E w E.ctorIdx`; `SysVScalar.ofField proj` with the field's canonical
-instance; the `SysVObj` instance of an object type. `Manifest.canonFn` assembles them into the function type and the `SysVFn` or `SysVFnF`
+instance; the `SysVObj` instance of an object type. `Manifest.canonFn` assembles them into the function type and the `SysVFn`
 instance. The attribute and the reader run this same code, on the declaration's type, so the
 certificate's type is checked against the declaration, not against the manifest.
 
@@ -59,9 +59,9 @@ def supported : String :=
   "UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, \
   enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, \
   type arguments `(α : Type)`, \
-  Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, \
+  Float32 and Float, and borrowed `@& ByteArray`, `@& FloatArray`, \
   `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` \
-  arguments (with `ImplementsFloat`)"
+  arguments"
 
 /-- A classified declaration type: the expected signature, the binder names, and the canonical
 entries (with earlier parameters as loose bound variables). -/
@@ -71,9 +71,9 @@ structure Classified where
   params : List Canon
   result : Canon
 
-/-- The canonical function type and instance (`canonFn`), for the integer or float profile. -/
-def Classified.fn (c : Classified) (float : Bool) : Expr × Expr :=
-  canonFn float c.params c.result
+/-- The canonical function type and instance (`canonFn`). -/
+def Classified.fn (c : Classified) : Expr × Expr :=
+  canonFn c.params c.result
 
 /-- Heads of monadic types that unfold (by `whnfR`) to function types. -/
 def monadHeads : List Name := [``IO, ``BaseIO, ``EIO, ``ST, ``EST]

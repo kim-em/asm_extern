@@ -41,8 +41,8 @@ usize_xor:
 
 theorem xor_spec : Implements xorProg "usize_xor" xor_prototype := by asm_vcgen
 
-/-- The program is in the integer profile (checked by the kernel). -/
-theorem xor_admits : IntProfile.admits xorProg "usize_xor" = true := by decide +kernel
+/-- The program is admitted by the profile (checked by the kernel). -/
+theorem xor_admits : Profile.admits xorProg "usize_xor" = true := by decide +kernel
 
 @[asm_extern xor_spec] def usizeXor := xor_prototype
 

@@ -31,11 +31,9 @@ theorem foo_spec : AsmExtern.Implements prog "foo" foo_prototype := ...
 @[asm_extern foo_spec] def foo := foo_prototype
 ```
 
-In the order of `docs/soundness.md` §12, it checks that:
-1. `foo_spec` is a theorem (not an axiom) stating `Implements prog entry f` (or
-   `Implements (stack := d) prog entry f`), for the integer profile `int-v1`, or
-   `ImplementsFloat prog entry f` (with `(stack := d)` and `(stackArgs := k)`), for the float
-   profile `float-v1` (`docs/floats.md`, `docs/stack.md`), optionally under the premise
+It checks that:
+1. `foo_spec` is a theorem (not an axiom) stating `Implements prog entry f`, with
+   `(stack := d)` and `(stackArgs := k)` where they are not `0`, optionally under the premise
    `System.Platform.numBits = 64`, which is accepted only for a signature with `USize` or `ISize`;
 2. the stack budget is a numeral `d ≤ maxStack`, and the number of stack argument words a
    numeral `k`, which must be the signature's (`Signature.stackWords`: the integer arguments
@@ -44,28 +42,24 @@ In the order of `docs/soundness.md` §12, it checks that:
 4. `foo_spec` depends only on `propext`, `Classical.choice` and `Quot.sound`;
 5. `foo` is defined as a constant `P` (the *prototype*, up to eta), whose type is supported
    (`AsmExtern.Classify`: the scalar types `UInt8`…`UInt64`, `Bool`, `USize`, `Int8`…`Int64`,
-   `ISize` and `Char`, enumerations, structures with one relevant field, erased `Prop`
-   arguments, and `Float32` and `Float` in the float profile; at least one argument that is not
-   erased, since a nullary extern is declared as a C variable; in the integer profile at most six
-   integer arguments, which are all passed in registers; in the float profile any further
-   arguments are passed on the stack; `USize` and `ISize` only when the elaborating Lean reports
-   `System.Platform.numBits = 64`, `docs/soundness.md` §2.4); the spec's type and
+   `ISize` and `Char`, `Float32` and `Float`, enumerations, structures with one relevant field,
+   erased `Prop` and type arguments, and borrowed objects; at least one argument that is not
+   erased, since a nullary extern is declared as a C variable; `USize` and `ISize` only when the
+   elaborating Lean reports `System.Platform.numBits = 64`); the spec's type and
    calling-convention instance are the canonical ones for `foo`'s type, and `f` is definitionally
    equal to `foo`;
 6. neither `foo` nor `P` has a compiler override visible here: `@[implemented_by]`, `@[extern]`,
    `@[export]`, or a `@[csimp]` lemma whose left-hand side it is. This is hygiene, not part of the
-   guarantee (`docs/soundness.md` §1, §12): a module compiled later can still add one.
+   guarantee: a module compiled later can still add one.
 
 It then freezes the program to a literal and adds, with forced kernel checking
 (`AsmExtern.Certify`), `foo._asm_frozen`, `foo._asm_subset`, `foo._asm_layout` and the
-certificate `foo._asm_verified : Certified <literal> "<entry>" foo d` (`CertifiedFloat` for the
-float profile, whose `foo._asm_layout` is `floatLayoutOk <literal> = true`), whose axioms are
+certificate `foo._asm_verified : Certified <literal> "<entry>" foo d k`, whose axioms are
 audited. For a signature with `USize` or `ISize` the certificate is
-`System.Platform.numBits = 64 → Certified …`, whether or not the spec has the premise
-(`docs/soundness.md` §2.4). It
-checks the compiler's lowering of `foo` against the expected signature (`docs/soundness.md` §10,
-part 1), decodes the literal back from the certificate's type, prints it with the emitter
-(`AsmExtern.Emit.emit`), and stores the manifest (`AsmExtern.Manifest`) as
+`System.Platform.numBits = 64 → Certified …`, whether or not the spec has the premise. It
+checks the compiler's lowering of `foo` against the expected signature, decodes the literal back
+from the certificate's type, prints it with the emitter (`AsmExtern.Emit.emit`), and stores the
+manifest (`AsmExtern.Manifest`) as
 `foo._asm_manifest : String`. Finally it marks `foo` as `@[extern "asm_extern_<foo>"]`.
 
 The Lake facet `asm_extern.o` does not read anything out of the `.olean` itself: the reader
@@ -80,7 +74,26 @@ public section
 
 namespace AsmExtern
 
-/-- Syntax for `@[asm_extern spec]`. -/
+/-- `@[asm_extern foo_spec] def foo := foo_prototype` makes the compiled code of `foo` the
+assembly routine that `foo_spec` proves correct, while the kernel still sees `foo = foo_prototype`.
+
+`foo_spec` must be a theorem `Implements prog "entry" foo_prototype` (optionally with
+`(stack := d)`, and `(stackArgs := k)` when the signature passes arguments on the stack), proved
+without `sorry` and using only the standard axioms. The attribute checks that the signature is
+supported and that the program is in the profile, freezes `prog`, and emits its object code into
+the build, where it is linked as the symbol Lean calls for `foo`.
+
+```
+def foo_prototype (x : UInt64) : UInt64 := x + x
+def prog : Program := ⸨prog|
+foo:
+  leaq (%rdi,%rdi), %rax
+  ret⸩
+theorem foo_spec : Implements prog "foo" foo_prototype := by asm_vcgen
+@[asm_extern foo_spec] def foo := foo_prototype
+```
+
+See the manual: https://kim-em.github.io/asm_extern/ -/
 syntax (name := asm_extern) "asm_extern " ident : attr
 
 /-- The names of the manifests (`foo._asm_manifest`) added in each module, for in-Lean tools. The
@@ -316,30 +329,21 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     throwError "asm_extern: `{spec}` must not be universe polymorphic"
   unless ← isProp thm.type do
     throwError "asm_extern: `{spec}` must be a theorem"
-  -- The statement selects the profile: `Implements` is `int-v1`, `ImplementsFloat` `float-v1`.
   let stmt := (← instantiateMVars thm.type).consumeMData
-  -- An optional premise `System.Platform.numBits = 64 → …` (`docs/soundness.md` §2.4).
+  -- An optional premise `System.Platform.numBits = 64 → …`.
   let (specPremised, stmt) ← match stmt with
     | .forallE _ a b _ =>
       if !b.hasLooseBVars && (← isDefEq a Manifest.platformPremise) then
         pure (true, b.consumeMData)
       else pure (false, stmt)
     | _ => pure (false, stmt)
-  let (float, α, inst, prog, entry, f, stack, stackArgs?) ← match stmt.getAppFn,
-      stmt.getAppArgs with
-    | .const n [_], #[α, inst, prog, entry, f, stack] =>
-      if n == ``Implements then pure (false, α, inst, prog, entry, f, stack, none)
-      else throwError "asm_extern: `{spec}` must state \
-        `AsmExtern.Implements prog entry f (stack := d)` or \
-        `AsmExtern.ImplementsFloat prog entry f (stack := d)`, but its type is{indentExpr thm.type}"
+  let (α, inst, prog, entry, f, stack, stackArgs) ← match stmt.getAppFn, stmt.getAppArgs with
     | .const n [_], #[α, inst, prog, entry, f, stack, stackArgs] =>
-      if n == ``ImplementsFloat then pure (true, α, inst, prog, entry, f, stack, some stackArgs)
+      if n == ``Implements then pure (α, inst, prog, entry, f, stack, stackArgs)
       else throwError "asm_extern: `{spec}` must state \
-        `AsmExtern.Implements prog entry f (stack := d)` or \
-        `AsmExtern.ImplementsFloat prog entry f (stack := d)`, but its type is{indentExpr thm.type}"
+        `AsmExtern.Implements prog entry f (stack := d)`, but its type is{indentExpr thm.type}"
     | _, _ => throwError "asm_extern: `{spec}` must state \
-        `AsmExtern.Implements prog entry f (stack := d)` or \
-        `AsmExtern.ImplementsFloat prog entry f (stack := d)`, but its type is{indentExpr thm.type}"
+        `AsmExtern.Implements prog entry f (stack := d)`, but its type is{indentExpr thm.type}"
   let d ← stackBudget spec stack
   unless d ≤ maxStack do
     throwError "asm_extern: the stack budget in `{spec}` is {d} bytes, but at most {maxStack} \
@@ -359,23 +363,8 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
         Lean's C backend declares a nullary extern as a variable, not a function."
     throwError "asm_extern: `{decl}` takes only `Prop` arguments, which are erased, so its C \
       function has no parameters. Nullary functions are not supported."
-  if !float && sig.hasSSE then
-    throwError "asm_extern: `{decl}` has `Float32` or `Float` in its signature, which the integer \
-      profile does not support: state the spec as \
-      `AsmExtern.ImplementsFloat prog entry f (stack := d)`"
-  if !float && sig.hasObject then
-    throwError "asm_extern: `{decl}` has an object argument, which the integer profile does not \
-      support: state the spec as `AsmExtern.ImplementsFloat prog entry f (stack := d)`"
-  let (nInt, _) := sig.counts
-  if !float && nInt > 6 then
-    throwError "asm_extern: `{decl}` takes {nInt} integer arguments; the integer profile passes \
-      at most 6, in registers. Further arguments are passed on the stack, which only the float \
-      profile reads: state the spec as \
-      `AsmExtern.ImplementsFloat prog entry f (stackArgs := {sig.stackWords})`"
-  let k ← match stackArgs? with
-    | some e => stackArgCount spec e
-    | none => pure 0
-  if float && k != sig.stackWords then
+  let k ← stackArgCount spec stackArgs
+  if k != sig.stackWords then
     throwError "asm_extern: `{decl}` passes {sig.stackWords} argument words on the stack (the \
       integer arguments after the sixth and the `Float32` and `Float` ones after the eighth), but \
       `{spec}` states `(stackArgs := {k})`"
@@ -390,7 +379,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   unless ← isDefEq protoInfo.type info.type do
     throwError "asm_extern: the prototype `{proto}` of `{decl}` has type{indentExpr protoInfo.type}\n\
       but `{decl}` has type{indentExpr info.type}"
-  let (canonTy, canonical) := cls.fn float
+  let (canonTy, canonical) := cls.fn
   unless ← isDefEq α info.type do
     throwError "asm_extern: `{spec}` is about a function of type{indentExpr α}\n\
       but `{decl}` has type{indentExpr info.type}"
@@ -411,7 +400,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     throwError "asm_extern: (testing) `dropPremise` needs a spec without the premise"
   let envBefore ← getEnv
   -- The freeze, the subset, the layout and the certificate, all checked by the kernel.
-  let (cert, v) ← certify decl spec canonTy canonical prog entry d (float := float) k
+  let (cert, v) ← certify decl spec canonTy canonical prog entry d k
     (premised := sig.hasPlatformWidth && !dropPremise) (specPremised := specPremised)
     (level := sig.fnLevel)
   -- Emit from the literal in the certificate's type, decoded syntactically; the evaluated value
@@ -452,7 +441,6 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     | .error e => throwError "asm_extern: {e}"
   let mfault := asm_extern.testing.manifestFault.get opts
   let manifest : Manifest.Manifest := {
-    profile := if float then .float else .int,
     module := if mfault == "module" then `Other.Module else module,
     decl := if mfault == "decl" then decl ++ `other else decl,
     symbol := if mfault == "symbol" then sym ++ "_other" else sym,

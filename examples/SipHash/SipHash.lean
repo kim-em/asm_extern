@@ -160,8 +160,8 @@ theorem siphash13_spec : Implements prog "siphash13" siphash13_prototype := by
     UInt64.toBitVec_shiftLeft, UInt64.toBitVec_ofNat]
   grind -lia -linarith
 
-/-- The program is in the integer profile (also checked by `@[asm_extern]`). -/
-theorem siphash13_admits : IntProfile.admits prog "siphash13" = true := by decide +kernel
+/-- The program is admitted by the profile (also checked by `@[asm_extern]`). -/
+theorem siphash13_admits : Profile.admits prog "siphash13" = true := by decide +kernel
 
 /-! ## The binding -/
 

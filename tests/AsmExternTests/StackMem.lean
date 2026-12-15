@@ -12,8 +12,7 @@ public import AsmExtern
 `mix` spills three of its arguments to the red zone and reloads them, at widths 8 and 4.
 `wsum` takes eight `UInt64` arguments, the last two on the stack. Both are proved by
 `asm_vcgen`. `xspill` spills through `movsd`/`movss` and reloads into integer registers. All
-three are written with `asm_extern def`: `wsum`'s signature puts it in the float profile, and
-`mix` and `xspill` ask for it with `(profile := float)`. -/
+three are written with `asm_extern def`. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExtern
 
@@ -21,7 +20,7 @@ public section
 
 namespace AsmExternTests.StackMem
 
--- An integer signature, in the float profile for its stack memory.
+-- An integer signature, with stack memory.
 asm_extern def mix (a b c : UInt64) : UInt64 := a * b + (a - b) + (c.toUInt32.toUInt64)
   implemented_by ⸨prog|
 mix:
@@ -37,13 +36,13 @@ mix:
   addq %rsi, %rax
   addq %rcx, %rax
   ret
-⸩ at "mix" (stack := 24) (profile := float)
+⸩ at "mix" (stack := 24)
   proof by
     asm_vcgen
     simp [mix.prototype]
     ac_rfl
 
--- Eight integer arguments: the float profile, with two stack argument words.
+-- Eight integer arguments: two stack argument words.
 asm_extern def wsum (a0 a1 a2 a3 a4 a5 a6 a7 : UInt64) : UInt64 :=
     a0 + 2 * a1 + 3 * a2 + 4 * a3 + 5 * a4 + 6 * a5 + 7 * a6 + 8 * a7
   implemented_by ⸨prog|
@@ -86,15 +85,15 @@ xspill:
   addq %rcx, %rax
   addq %rdx, %rax
   ret
-⸩ at "xspill" (stack := 20) (profile := float)
+⸩ at "xspill" (stack := 20)
   proof by
     asm_vcgen
     simp [xspill.prototype]
     ac_rfl
 
 -- The statements that `asm_extern def` wrote.
-example : ImplementsFloat (stack := 24) mix.prog "mix" mix.prototype := mix.spec
-example : ImplementsFloat (stackArgs := 2) wsum.prog "wsum" wsum.prototype := wsum.spec
+example : Implements (stack := 24) mix.prog "mix" mix.prototype := mix.spec
+example : Implements (stackArgs := 2) wsum.prog "wsum" wsum.prototype := wsum.spec
 
 end AsmExternTests.StackMem
 
@@ -103,7 +102,7 @@ end AsmExternTests.StackMem
 namespace AsmExternTests.StackMem
 
 /-- The same routine, stated with one stack argument word more than its signature passes. -/
-theorem wsum_spec3 : ImplementsFloat (stackArgs := 3) wsum.prog "wsum" wsum.prototype := by
+theorem wsum_spec3 : Implements (stackArgs := 3) wsum.prog "wsum" wsum.prototype := by
   asm_vcgen
 
 /--
@@ -116,54 +115,54 @@ error: asm_extern: `AsmExternTests.StackMem.wsum3` passes 2 argument words on th
 def retStore : Program := ⸨prog| f: movq %rdi, (%rsp); movq %rdi, %rax; ret⸩
 
 /--
-error: asm_vcgen: the program is not admitted by the float profile with stack budget 8 and 0 stack argument words
+error: asm_vcgen: the program is not admitted by the profile with stack budget 8 and 0 stack argument words
 
 Tactic `decide` proved that the proposition
-  FloatProfile.admits retStore "f" 8 = true
+  Profile.admits retStore "f" 8 = true
 is false
 -/
 #guard_msgs (drop info, check all) in
-example : ImplementsFloat (stack := 8) retStore "f" (fun (a : UInt64) => a) := by asm_vcgen
+example : Implements (stack := 8) retStore "f" (fun (a : UInt64) => a) := by asm_vcgen
 
 /-- A store below the reservation. -/
 def deepStore : Program := ⸨prog| f: movq %rdi, -16(%rsp); movq %rdi, %rax; ret⸩
 
 /--
-error: asm_vcgen: the program is not admitted by the float profile with stack budget 8 and 0 stack argument words
+error: asm_vcgen: the program is not admitted by the profile with stack budget 8 and 0 stack argument words
 
 Tactic `decide` proved that the proposition
-  FloatProfile.admits deepStore "f" 8 = true
+  Profile.admits deepStore "f" 8 = true
 is false
 -/
 #guard_msgs (drop info, check all) in
-example : ImplementsFloat (stack := 8) deepStore "f" (fun (a : UInt64) => a) := by asm_vcgen
+example : Implements (stack := 8) deepStore "f" (fun (a : UInt64) => a) := by asm_vcgen
 
 /-- A store to a stack argument word. -/
 def argStore : Program := ⸨prog| f: movq %rdi, 8(%rsp); movq %rdi, %rax; ret⸩
 
 /--
-error: asm_vcgen: the program is not admitted by the float profile with stack budget 8 and 1 stack argument words
+error: asm_vcgen: the program is not admitted by the profile with stack budget 8 and 1 stack argument words
 
 Tactic `decide` proved that the proposition
-  FloatProfile.admits argStore "f" 8 1 = true
+  Profile.admits argStore "f" 8 1 = true
 is false
 -/
 #guard_msgs (drop info, check all) in
-example : ImplementsFloat (stack := 8) (stackArgs := 1) argStore "f"
+example : Implements (stack := 8) (stackArgs := 1) argStore "f"
     (fun (a _ _ _ _ _ _ : UInt64) => a) := by asm_vcgen
 
 /-- A write to `rsp`. -/
 def subRsp : Program := ⸨prog| f: subq $8, %rsp; movq %rdi, %rax; ret⸩
 
 /--
-error: asm_vcgen: the program is not admitted by the float profile with stack budget 8 and 0 stack argument words
+error: asm_vcgen: the program is not admitted by the profile with stack budget 8 and 0 stack argument words
 
 Tactic `decide` proved that the proposition
-  FloatProfile.admits subRsp "f" 8 = true
+  Profile.admits subRsp "f" 8 = true
 is false
 -/
 #guard_msgs (drop info, check all) in
-example : ImplementsFloat (stack := 8) subRsp "f" (fun (a : UInt64) => a) := by asm_vcgen
+example : Implements (stack := 8) subRsp "f" (fun (a : UInt64) => a) := by asm_vcgen
 
 /-- The emitter's reasons for the same programs, which `@[asm_extern]` reports. -/
 def reason (p : Program) (stack args : Nat) : String :=

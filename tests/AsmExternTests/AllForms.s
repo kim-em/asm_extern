@@ -2,7 +2,7 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
 # Authors: Kim Morrison
 #
-# Every instruction form of the integer profile, at several widths. The object-check tests read
+# Every integer instruction form of the profile, at several widths. The object-check tests read
 # this file twice: through Kraken's parser (`include_asm`), as the literal, and directly, as the
 # body of a hand-written routine. Labels are `.L` labels, so the object has no other symbol.
 .Lf:

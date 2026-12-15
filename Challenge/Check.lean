@@ -237,19 +237,18 @@ def checkRoutine (env : Environment) (r : Routine) : CheckM (Program × String) 
     | .error e => throw s!"the manifest of `{r.decl}` cannot be read: {e}"
   let symbol := r.decl.mangle "asm_extern_"
   unless m.decl == r.decl && m.prototype == r.prototype && m.spec == r.spec &&
-      m.entry == r.entry && m.symbol == symbol && m.certificate == r.decl ++ `_asm_verified &&
-      m.profile == .float do
+      m.entry == r.entry && m.symbol == symbol && m.certificate == r.decl ++ `_asm_verified do
     throw s!"`@[asm_extern]` registered `{m.decl}` with prototype `{m.prototype}`, spec \
-      `{m.spec}`, entry \"{m.entry}\", symbol `{m.symbol}` and profile {m.profile.name}; expected \
-      `{r.decl}`, `{r.prototype}`, `{r.spec}`, \"{r.entry}\", `{symbol}` and float-v1"
+      `{m.spec}`, entry \"{m.entry}\" and symbol `{m.symbol}`; expected \
+      `{r.decl}`, `{r.prototype}`, `{r.spec}`, \"{r.entry}\" and `{symbol}`"
   -- The extern registration that callers use.
   unless getExternNameFor env `c r.decl == some symbol do
     throw s!"`{r.decl}` is not implemented by the symbol `{symbol}`"
-  -- The certificate: `CertifiedFloat lit "entry" decl stack stackArgs`.
+  -- The certificate: `Certified lit "entry" decl stack stackArgs`.
   let some (.thmInfo cert) := env.find? m.certificate
     | throw s!"the certificate `{m.certificate}` is not a theorem"
   let args := cert.type.getAppArgs
-  unless cert.type.isAppOfArity ``CertifiedFloat 7 && args[3]! == mkStrLit r.entry &&
+  unless cert.type.isAppOfArity ``Certified 7 && args[3]! == mkStrLit r.entry &&
       args[4]! == mkConst r.decl do
     throw s!"the certificate `{m.certificate}` is not about `{r.decl}` with entry \"{r.entry}\""
   let lit := args[2]!
@@ -261,9 +260,9 @@ def checkRoutine (env : Environment) (r : Routine) : CheckM (Program × String) 
   -- The spec is about the program constant, the entry and the prototype.
   let some spec := env.find? r.spec | throw s!"unknown spec `{r.spec}`"
   let sargs := spec.type.getAppArgs
-  unless spec.type.isAppOfArity ``ImplementsFloat 7 && sargs[2]! == mkConst r.prog &&
+  unless spec.type.isAppOfArity ``Implements 7 && sargs[2]! == mkConst r.prog &&
       sargs[3]! == mkStrLit r.entry && sargs[4]! == mkConst r.prototype do
-    throw s!"`{r.spec}` does not state `ImplementsFloat {r.prog} \"{r.entry}\" {r.prototype}`"
+    throw s!"`{r.spec}` does not state `Implements {r.prog} \"{r.entry}\" {r.prototype}`"
   -- The kernel: the program constant is the certified literal.
   match Kernel.isDefEq env {} (mkConst r.prog) lit with
   | .ok true => pure ()

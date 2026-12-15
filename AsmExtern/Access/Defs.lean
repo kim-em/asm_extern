@@ -34,7 +34,7 @@ open Kraken.X64
 
 @[expose] public section
 
-namespace AsmExtern.IntProfile
+namespace AsmExtern.Profile
 
 /-- No data-memory request and no `nonmem` effect anywhere in the tree (failures are vacuous). -/
 def NoData {Data : Type} : Kraken.Effects Data → Prop
@@ -138,7 +138,7 @@ def StepOK [Labels] (i : Instr) : Prop :=
 /-- The closed tree of a `StepOK` instruction issues no data request, and every successful leaf
 is a `Next` state. -/
 theorem StepOK.safe_tree [Labels] {i : Instr} (h : StepOK i) (s : MachineData) (p : Std.Rco Int64) :
-    Safe (Next i s p) (IntProfile.tree i s p) :=
+    Safe (Next i s p) (Profile.tree i s p) :=
   h s p _ _ _ (fun _ h1 h2 => ⟨h1, h2, .inl rfl⟩) (fun l hl _ h1 h2 => ⟨h1, h2, .inr ⟨l, hl, rfl⟩⟩)
 
 theorem StepOK.quiet [Labels] {i : Instr} (h : StepOK i) (s : MachineData) (p : Std.Rco Int64) :
@@ -193,4 +193,4 @@ theorem safe_ite {c : Prop} [Decidable c] {a b : Kraken.Effects Data} :
 
 end
 
-end AsmExtern.IntProfile
+end AsmExtern.Profile

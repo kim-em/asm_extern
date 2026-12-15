@@ -18,7 +18,7 @@ UTF-8. -/
 def utf8hash_prototype (b : @& ByteArray) : UInt64 :=
   Utf8.loop b.data.toList 0x100000001b3 0 0xcbf29ce484222325
 
-theorem utf8hash_spec : ImplementsFloat utf8Prog "utf8hash" utf8hash_prototype := by
+theorem utf8hash_spec : Implements utf8Prog "utf8hash" utf8hash_prototype := by
   asm_vcgen using loop_blk b.data.toList R_b₂
   -- The precondition of the loop: the bytes, the index `0`, and the size bounded by the address.
   all_goals first
@@ -27,8 +27,8 @@ theorem utf8hash_spec : ImplementsFloat utf8Prog "utf8hash" utf8hash_prototype :
     | (have : t.regs.rdi.toBitVec.toNat ≠ 0 := fun h => h_b_1 (BitVec.eq_of_toNat_eq h)
        omega)
 
-/-- The program is in the float profile (also checked by `@[asm_extern]`). -/
-theorem utf8hash_admits : FloatProfile.admits utf8Prog "utf8hash" = true := by decide +kernel
+/-- The program is admitted by the profile (also checked by `@[asm_extern]`). -/
+theorem utf8hash_admits : Profile.admits utf8Prog "utf8hash" = true := by decide +kernel
 
 /-! ## The binding -/
 

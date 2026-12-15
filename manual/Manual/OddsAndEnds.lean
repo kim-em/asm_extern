@@ -159,7 +159,7 @@ theorem below_iff (r c : BitVec 32) : ((decide (r < c) || r - c == 0#32) = true)
   simp only [Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq]
   bv_omega
 
-theorem fadd_spec : ImplementsFloat faddProg "fadd" (fun x y : Float32 => x + y) := by
+theorem fadd_spec : Implements faddProg "fadd" (fun x y : Float32 => x + y) := by
   asm_vcgen
   subst hd hx hy
   simp (disch := decide) only [BitVec.setWidth_setWidth_of_le]

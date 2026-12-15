@@ -30,7 +30,7 @@ theorem count_interp_congr [Kraken.Labels] (i j : Int64)
 
 /-! ## Instruction-level congruence
 
-For every operation of the integer profile with an immediate operand, two immediates with the same
+For every operation of the profile with an immediate operand, two immediates with the same
 effective bits give the same semantics. These are the positions that the object check compares by
 effective bits (`Canon.lean`). -/
 

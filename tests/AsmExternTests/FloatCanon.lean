@@ -61,7 +61,7 @@ fadd:
 
 def fadd_prototype (x y : Float32) : Float32 := x + y
 
-theorem fadd_spec : ImplementsFloat faddProg "fadd" fadd_prototype := by
+theorem fadd_spec : Implements faddProg "fadd" fadd_prototype := by
   asm_vcgen
   subst hd hx hy
   simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fadd_prototype]
@@ -84,7 +84,7 @@ fmul64:
 
 def fmul_prototype (x y : Float) : Float := x * y
 
-theorem fmul_spec : ImplementsFloat fmulProg "fmul64" fmul_prototype := by
+theorem fmul_spec : Implements fmulProg "fmul64" fmul_prototype := by
   asm_vcgen
   subst hd hx hy
   simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fmul_prototype]
@@ -93,7 +93,7 @@ theorem fmul_spec : ImplementsFloat fmulProg "fmul64" fmul_prototype := by
 
 /-- `fabs`, with `asm_vcgen` and the library. -/
 theorem fabs_spec :
-    ImplementsFloat Float.Fabs.prog "fabs" Float.Fabs.fabs_prototype := by
+    Implements Float.Fabs.prog "fabs" Float.Fabs.fabs_prototype := by
   asm_vcgen
   subst hv hx
   simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, Float.Fabs.fabs_prototype]
@@ -111,7 +111,7 @@ theorem absBits_eq (b : BitVec 32) :
     absBits b = (Float32.ofBits (.ofBitVec b)).abs.toBits.toBitVec := by
   rw [absBits, ← F32.toBits_ofBits_ofBitVec, F32.ofBits_and_abs]
 
-theorem fabsBits_spec : ImplementsFloat Float.Fabs.prog "fabs" fabsBits_prototype := by
+theorem fabsBits_spec : Implements Float.Fabs.prog "fabs" fabsBits_prototype := by
   asm_vcgen
   subst hv hx
   simp (disch := decide) only [BitVec.setWidth_setWidth_of_le, fabsBits_prototype]

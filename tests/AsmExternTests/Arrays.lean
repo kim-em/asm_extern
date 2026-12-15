@@ -58,7 +58,7 @@ done:
   ret
 ⸩
 
-theorem sumBoxed_admits : FloatProfile.admits sumBoxedProg "sumBoxed" = true := by decide +kernel
+theorem sumBoxed_admits : Profile.admits sumBoxedProg "sumBoxed" = true := by decide +kernel
 
 theorem ofBytes_word (v : UInt64) :
     BitVec.ofInt 64 (Int.ofBytes (Int.toBytes 8 v.toNat)) = v.toBitVec := by
@@ -166,9 +166,9 @@ so that the word `w` of an element `x` has `w >>> 1 = val x`. -/
 theorem sumBoxed_impl {α : Type} [SysVBoxed α] [SysVObj (Array α)]
     (hAt : ∀ p (a : Array α) m, SysVObj.At p a m → leanArray p a.toList m) (L : SysVBoxed.Lawful α)
     (val : α → UInt64) (hval : ∀ w x m, SysVBoxed.Boxed w x m → w >>> 1 = val x) :
-    ImplementsFloat sumBoxedProg "sumBoxed"
+    Implements sumBoxedProg "sumBoxed"
       (fun a : @& Array α => a.foldl (fun n x => n + val x) 0) := by
-  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+  refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
   obtain rfl := List.eq_nil_of_length_eq_zero hsa
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
@@ -272,11 +272,11 @@ theorem boxedScalar_shift {w : UInt64} {x : Nat} (h : boxedScalar w x) :
   rw [UInt64.toNat_shiftRight, h, Nat.shiftRight_eq_div_pow, UInt64.toNat_ofNat', e]
   omega
 
-theorem sumU8_spec : ImplementsFloat sumBoxedProg "sumBoxed" sumU8_prototype :=
+theorem sumU8_spec : Implements sumBoxedProg "sumBoxed" sumU8_prototype :=
   sumBoxed_impl (fun _ _ _ h => h) SysVBoxed.lawfulUInt8 UInt8.toUInt64 fun _ x _ h => by
     rw [boxedScalar_shift h]; exact UInt64.toNat_inj.mp (by simp)
 
-theorem sumU32_spec : ImplementsFloat sumBoxedProg "sumBoxed" sumU32_prototype :=
+theorem sumU32_spec : Implements sumBoxedProg "sumBoxed" sumU32_prototype :=
   sumBoxed_impl (fun _ _ _ h => h) SysVBoxed.lawfulUInt32 UInt32.toUInt64 fun _ x _ h => by
     rw [boxedScalar_shift h]; exact UInt64.toNat_inj.mp (by simp)
 
@@ -303,7 +303,7 @@ done:
   ret
 ⸩
 
-theorem sumU64_admits : FloatProfile.admits sumU64Prog "sumU64" = true := by decide +kernel
+theorem sumU64_admits : Profile.admits sumU64Prog "sumU64" = true := by decide +kernel
 
 /-- The address `8(%r9)`, for `r9` the word `b`. -/
 theorem box_addr (b : BitVec 64) :
@@ -398,8 +398,8 @@ def sumU64_prototype (a : @& Array UInt64) : UInt64 := a.foldl (· + ·) 0
 
 /-- The routine computes `sumU64_prototype`: each element word points to a box holding the
 element, and the box is read at offset 8 only. -/
-theorem sumU64_spec : ImplementsFloat sumU64Prog "sumU64" sumU64_prototype := by
-  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+theorem sumU64_spec : Implements sumU64Prog "sumU64" sumU64_prototype := by
+  refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
   obtain rfl := List.eq_nil_of_length_eq_zero hsa
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
@@ -667,8 +667,8 @@ theorem xorTake_succ (xs : List Float) (i : Nat) (h : i < xs.length) :
 
 /-- The routine computes `xorF_prototype`. Each box holds some binary64 encoding of its element
 (`instSysVBoxedFloat`), any NaN pattern among them, and the routine canonicalizes it. -/
-theorem xorF_spec : ImplementsFloat xorFProg "xorF" xorF_prototype := by
-  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+theorem xorF_spec : Implements xorFProg "xorF" xorF_prototype := by
+  refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
   obtain rfl := List.eq_nil_of_length_eq_zero hsa
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
@@ -763,7 +763,7 @@ theorem xorF_spec : ImplementsFloat xorFProg "xorF" xorF_prototype := by
       show s.regs.rax = _
       rw [hrax, xorF_prototype, ← Array.foldl_toList, hxa, xorTake, List.take_length]
 
-theorem xorF_admits : FloatProfile.admits xorFProg "xorF" = true := by decide +kernel
+theorem xorF_admits : Profile.admits xorFProg "xorF" = true := by decide +kernel
 
 @[asm_extern xorF_spec] def xorF := xorF_prototype
 
@@ -848,19 +848,19 @@ readBoxRc:
   ret
 ⸩
 
-theorem readBoxRc_admits : FloatProfile.admits readBoxRc "readBoxRc" = true := by decide +kernel
+theorem readBoxRc_admits : Profile.admits readBoxRc "readBoxRc" = true := by decide +kernel
 
-theorem readBoxRc_not (f : Array UInt64 → UInt64) : ¬ ImplementsFloat readBoxRc "readBoxRc" f := by
+theorem readBoxRc_not (f : Array UInt64 → UInt64) : ¬ Implements readBoxRc "readBoxRc" f := by
   intro h
-  letI := mkFloatLayout readBoxRc (by decide)
-  obtain ⟨hm, hev⟩ := ImplementsFloat.eventually_obj (#[0] : Array UInt64) leanArray_box
+  letI := mkLayout readBoxRc (by decide)
+  obtain ⟨hm, hev⟩ := Implements.eventually_obj (#[0] : Array UInt64) leanArray_box
     boxMem_above h (by decide) 0
   generalize hpc' : Option.get _ _ = pc at hev
   have : pc = readBoxRc.toExecutable.addrOf 1 := by
     rw [← hpc']
     simp only [Kraken.label?_eq_some_addrOf (show readBoxRc.findIdx? (·.isLabel "readBoxRc") = some 0
       from rfl), Option.get_some]
-    exact IntProfile.addrOf_eq_of_labels (Nat.le_succ 0) fun m h1 h2 => by
+    exact Profile.addrOf_eq_of_labels (Nat.le_succ 0) fun m h1 h2 => by
       obtain rfl : m = 0 := by omega
       exact ⟨_, rfl⟩
   subst this
@@ -868,10 +868,10 @@ theorem readBoxRc_not (f : Array UInt64 → UInt64) : ¬ ImplementsFloat readBox
   | done _ hq => exact absurd hq.1 (by decide)
   | step _ mid hstep hrest =>
     unfold step1 at hstep
-    rw [IntProfile.step_eq_tree (k := 1) rfl] at hstep
+    rw [Profile.step_eq_tree (k := 1) rfl] at hstep
     letI : Kraken.Labels := readBoxRc.toExecutable.labels
     letI : AddressSize := ⟨.W64⟩
-    simp [IntProfile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+    simp [Profile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
       MachineData.load, Kraken.require_access, Kraken.Effects.All] at hstep
     generalize hA : AddrExpr.interp (⸨mem| 24(%rdi) ⸩ : AddrExpr) _ _ = A at hstep
     obtain rfl : A = objAddr + 24 := by rw [← hA]; rfl
@@ -885,8 +885,8 @@ theorem readBoxRc_not (f : Array UInt64 → UInt64) : ¬ ImplementsFloat readBox
     rcases eventually_cases (hrest _ hstep) with hq | ⟨mid2, hstep2, -⟩
     · exact absurd hq.1 (by decide)
     · unfold step1 at hstep2
-      rw [IntProfile.step_eq_tree (k := 2) rfl] at hstep2
-      simp [IntProfile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+      rw [Profile.step_eq_tree (k := 2) rfl] at hstep2
+      simp [Profile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
         MachineData.load, Kraken.require_access] at hstep2
       generalize hA2 : AddrExpr.interp (⸨mem| (%rax) ⸩ : AddrExpr) _ _ = A at hstep2
       obtain rfl : A = boxPtr := by rw [← hA2]; rfl
@@ -909,17 +909,17 @@ readPastA:
   ret
 ⸩
 
-theorem readPastA_admits : FloatProfile.admits readPastA "readPastA" = true := by decide +kernel
+theorem readPastA_admits : Profile.admits readPastA "readPastA" = true := by decide +kernel
 
 theorem readPastA_not (f : Array UInt64 → UInt64) :
-    ¬ ImplementsFloat readPastA "readPastA" f := by
+    ¬ Implements readPastA "readPastA" f := by
   intro h
   obtain ⟨mid, hstep⟩ := Objects.first_step (#[] : Array UInt64) leanArray_empty
     emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
-  letI := mkFloatLayout readPastA (by decide)
+  letI := mkLayout readPastA (by decide)
   letI : Kraken.Labels := readPastA.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
-  simp [IntProfile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+  simp [Profile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, Kraken.require_access] at hstep
   generalize hA : AddrExpr.interp (⸨mem| 24(%rdi) ⸩ : AddrExpr) _ _ = A at hstep
   obtain rfl : A = objAddr + 24 := by rw [← hA]; rfl

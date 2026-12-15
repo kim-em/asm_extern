@@ -11,7 +11,7 @@ public import AsmExtern.Access.Defs
 # The access rule, row by row
 
 One `StepOK` lemma per admitted non-`ret` row of `docs/soundness.md` §6.2, under exactly the
-operand premises that `IntProfile.admits` imposes. Each says: the instruction issues no data
+operand premises that `Profile.admits` imposes. Each says: the instruction issues no data
 request, keeps `rsp` and data memory, and continues at `next` or at a label it names. `ret` is
 treated separately (`AsmExtern.Access.Ret`).
 
@@ -81,7 +81,7 @@ a disagreement, and is removed from the profile.
 **Removed: `btc`** (BTC, SDM 2A 3-114 to 3-115; APM 3 pp. 128-129 and F-1 p. 685; Kraken
 771-786). The SDM says ZF is unaffected; the APM's flag table for BTC, and Table F-1, mark ZF
 undefined. Kraken keeps ZF (`zf := s.status.zf`), so a proof could rely on a value that AMD
-processors need not produce. No operand restriction avoids it, so `int-v1` rejects `btc`
+processors need not produce. No operand restriction avoids it, so the profile rejects `btc`
 (fixtures in `tests/AsmExternTests/Subset.lean`, `Access.lean` and `ObjCheck.lean`). The
 register forms issue no data request, and `stepOK_btc` below stays for when Kraken makes ZF
 nondeterministic and the row returns. Everything else in the old row agrees with both manuals:
@@ -121,7 +121,7 @@ open Kraken.X64
 
 @[expose] public section
 
-namespace AsmExtern.IntProfile
+namespace AsmExtern.Profile
 
 /-! ### Operand premises -/
 
@@ -454,7 +454,7 @@ theorem stepOK_bswap [Labels] {w} (d : Reg w) (hd : wr d = true) :
   cases w <;> simp [Instr.interp, Operation.interp, MachineData.setReg, hn, rsp_set d hd]
 
 /-- `btc` with a register destination and a register or immediate bit index: the register form,
-which has no memory access. `int-v1` rejects `btc` (its ZF disagrees with the APM, see the
+which has no memory access. the profile rejects `btc` (its ZF disagrees with the APM, see the
 citations above); this lemma is here for when it returns. -/
 theorem stepOK_btc [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = true)
     (ho : NoMem o) : StepOK (.regular .W64 w (.btc d o)) := by
@@ -464,7 +464,7 @@ theorem stepOK_btc [Labels] {w} (d : RegOrMem w) (o : Operand w) (hd : rmWr d = 
   simp [Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp, MachineData.set,
     MachineData.setReg, hn, rsp_set r hr]
 
-/-- `xchg` with two writable registers. `int-v1` rejects `xchg` (§6.2, Q17); this lemma is here
+/-- `xchg` with two writable registers. the profile rejects `xchg` (§6.2, Q17); this lemma is here
 for when it returns. -/
 theorem stepOK_xchg [Labels] {w} (d : RegOrMem w) (x : Reg w) (hd : rmWr d = true)
     (hx : wr x = true) : StepOK (.regular .W64 w (.xchg d x)) := by
@@ -508,4 +508,4 @@ theorem stepOK_jmp [Labels] {w} (l : Kraken.Label) :
   exact hj l (by simp [Instr.usedLabels, Operation.usedLabels, RelRegOrMem.usedLabels,
     ConstExpr.usedLabels]) s rfl rfl
 
-end AsmExtern.IntProfile
+end AsmExtern.Profile

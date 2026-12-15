@@ -5,7 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExtern.Access.Float.Defs
+public import AsmExtern.Access.Reads
 import all Kraken.Separation
 import all Kraken.Mem
 
@@ -32,7 +32,7 @@ open Std.ExtHashMap
 
 @[expose] public section
 
-namespace AsmExtern.FloatProfile
+namespace AsmExtern.Profile
 
 /-- `SafeR` with writes allowed in `wok` spans; `nonmem_*` effects are still forbidden. -/
 def SafeA {Data : Type} (ok wok : Std.Rco Kraken.AddressBound → Prop)
@@ -91,7 +91,7 @@ theorem SafeA.ok_mono {ok' wok' : Std.Rco Kraken.AddressBound → Prop}
   | _ => trivial
 
 /-- Every successful leaf of a `SafeA` tree satisfies the predicate. -/
-theorem SafeA.leaves {e : Kraken.Effects Data} (h : SafeA ok wok P e) : IntProfile.Leaves P e := by
+theorem SafeA.leaves {e : Kraken.Effects Data} (h : SafeA ok wok P e) : Profile.Leaves P e := by
   induction e with
   | done => exact h
   | require_read_access _ k ih => exact ih () h.2
@@ -163,7 +163,7 @@ def InRes (r : BitVec 64) (S : Nat) (sp : Std.Rco Kraken.AddressBound) : Prop :=
 def InArgs (r : BitVec 64) (K : Nat) (sp : Std.Rco Kraken.AddressBound) : Prop :=
   InConsts (r + 8) (8 * K) sp
 
-/-- The reads of `float-v1` with stack memory: those of `ReadOK`, and the reservation and the
+/-- The reads of the profile with stack memory: those of `ReadOK`, and the reservation and the
 stack arguments. -/
 def ReadOKS (base : BitVec 64) (n : Nat) (G : Prop) (m : Mem 64) (r : BitVec 64) (S K : Nat)
     (sp : Std.Rco Kraken.AddressBound) : Prop :=
@@ -399,4 +399,4 @@ theorem memOkS_load [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : Bi
     exact ⟨i, by rw [width_bytes_toNat] at hi; exact hi, hx⟩
   · have hm : memOk t w.bytes a = true := by simpa [memOkS, hst] using hc
     exact memOk_load hC hm hG s hs.consts p ret P Q (fun _ h => .inl h) hret hall
-end AsmExtern.FloatProfile
+end AsmExtern.Profile

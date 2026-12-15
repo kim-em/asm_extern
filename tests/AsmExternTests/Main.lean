@@ -145,7 +145,6 @@ unsafe def main : IO UInt32 := do
   check "succ 0xFFFFFFFFFFFFFFFF" (Command.succ 0xFFFFFFFFFFFFFFFF) 0
   check "ident 0x8000000000000001" (Command.ident 0x8000000000000001) 0x8000000000000001
   check "first 7" (Command.first 7 (ByteArray.mk #[1, 2])) 7
-  check "identF 9" (Command.identF 9) 9
   check "stackMix" (Signatures.stackMix 1 2 3 4 5 6 0 0 0 0 0 0 0 0 1.5 (2^64 - 1) 255) 254
   let objFailures ← AsmExternTests.ObjCheck.run
   failures.modify (· + objFailures)

@@ -158,8 +158,8 @@ theorem loop_body [WellFormedLayout prog] (s : MachineData) (bs : List UInt8) (i
 `tailrec_loop` with the invariant `rax = hashTake bs i`, and the epilogue returns. The value of
 the argument is read from the entry memory, and the memory holds at most one `ByteArray` at `rdi`
 (`leanByteArray.unique`). -/
-theorem fnv1a_spec : ImplementsFloat prog "fnv1a" fnv1a_prototype := by
-  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+theorem fnv1a_spec : Implements prog "fnv1a" fnv1a_prototype := by
+  refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
   obtain rfl := List.eq_nil_of_length_eq_zero hsa
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
@@ -242,8 +242,8 @@ theorem fnv1a_spec : ImplementsFloat prog "fnv1a" fnv1a_prototype := by
       show s.regs.rax = _
       rw [hrax, fnv1a_prototype, ← Array.foldl_toList, hxb, hashTake, List.take_length]
 
-/-- The program is in the float profile (also checked by `@[asm_extern]`). -/
-theorem fnv1a_admits : FloatProfile.admits prog "fnv1a" = true := by decide +kernel
+/-- The program is admitted by the profile (also checked by `@[asm_extern]`). -/
+theorem fnv1a_admits : Profile.admits prog "fnv1a" = true := by decide +kernel
 
 end FNV1a
 

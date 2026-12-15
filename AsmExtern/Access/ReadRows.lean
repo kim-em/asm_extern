@@ -5,13 +5,13 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExtern.Access.Float.Stack
+public import AsmExtern.Access.Stack
 public import AsmExtern.Access.Rows
 
 /-!
 # The float access rule, row by row
 
-One `StepOKA` lemma per admitted row of `FloatProfile` that is not an `int-v1` row: the SSE/SSE2
+One `StepOKA` lemma per admitted row of `Profile` that is not an integer row: the SSE/SSE2
 scalar rows of `sseOp`, the integer load `mov` (`movLoad`) and `lea` of a tail label
 (`dataLabel`), each under exactly the operand premises that the profile imposes
 (`docs/floats.md` §5–6). Each says: in a state whose memory holds the constants, if every
@@ -27,7 +27,7 @@ open Kraken.X64
 
 @[expose] public section
 
-namespace AsmExtern.FloatProfile
+namespace AsmExtern.Profile
 
 /-- The `docs/floats.md` §6.3 form of a row that never jumps and does not write: in a state
 meeting `Env` (the constants of the tail `t` at `base`, `rsp` the entry `rsp` `r`, and the
@@ -67,10 +67,10 @@ theorem StepOKA.safe_tree [Labels] {t : Program} {base : BitVec 64} {G : Prop} {
     {S K : Nat} {i : Instr}
     (h : StepOKA t base G r S K i) (hC : ConstsOK t base) (hG : instrIndexed i = true → G)
     (s : MachineData) (p : Std.Rco Int64) (hs : Env t base r S K s)
-    (Q : MachineState → Prop) (hall : (IntProfile.tree i s p).All Q) :
+    (Q : MachineState → Prop) (hall : (Profile.tree i s p).All Q) :
     SafeR (ReadOKS base (dataSize t) G s.dmem r S K)
       (fun st => Q st ∧ st.data.regs.rsp = s.regs.rsp ∧ st.data.dmem = s.dmem ∧ st.pc = p.upper)
-      (IntProfile.tree i s p) :=
+      (Profile.tree i s p) :=
   h hC hG s p _ _ _ Q hs (fun _ h1 h2 hq => ⟨hq, h1, h2, rfl⟩) hall
 
 /-- The closed tree of a `StepOKW` instruction: writes only inside the reservation, and every
@@ -80,11 +80,11 @@ theorem StepOKW.safe_tree [Labels] {r : BitVec 64} {S K : Nat} {i : Instr}
     (h : StepOKW r S K i) (ok : Std.Rco Kraken.AddressBound → Prop) (hS : S ≤ maxStack)
     (s : MachineData) (p : Std.Rco Int64) (hr : s.regs.rsp.toBitVec = r)
     (hs : HasStack r S K s.dmem) (Q : MachineState → Prop)
-    (hall : (IntProfile.tree i s p).All Q) :
+    (hall : (Profile.tree i s p).All Q) :
     SafeA ok (InRes r S)
       (fun st => Q st ∧ st.data.regs.rsp = s.regs.rsp ∧ Keep r S s.dmem st.data.dmem ∧
         st.pc = p.upper)
-      (IntProfile.tree i s p) :=
+      (Profile.tree i s p) :=
   h s p _ _ ok _ Q hS hr hs (fun _ h1 h2 hq => ⟨hq, h1, h2, rfl⟩) hall
 
 section
@@ -202,19 +202,19 @@ theorem stepOKA_ucomisd {a b} (h : xsrc t S K 8 b = true) :
 theorem stepOKA_comisd {a b} (h : xsrc t S K 8 b = true) :
     StepOKA t base G r S K (.avx .W64 .W128 (.comisd a b)) := by scalar_row .W64
 
-theorem stepOKA_cvttss2si {n d s} (hd : IntProfile.wr d = true) (h : xsrc t S K 4 s = true) :
+theorem stepOKA_cvttss2si {n d s} (hd : Profile.wr d = true) (h : xsrc t S K 4 s = true) :
     StepOKA t base G r S K (.avx .W64 .W128 (.cvttss2si n d s)) := by
   intro hC hG s0 p next jmp P Q hs hn hall
   simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
   exact interpScalar_ok (w := .W32) hC h hG s0 hs p _ P Q (fun _ =>
-    hn _ (IntProfile.setReg_rsp _ _ hd _) rfl) hall
+    hn _ (Profile.setReg_rsp _ _ hd _) rfl) hall
 
-theorem stepOKA_cvttsd2si {n d s} (hd : IntProfile.wr d = true) (h : xsrc t S K 8 s = true) :
+theorem stepOKA_cvttsd2si {n d s} (hd : Profile.wr d = true) (h : xsrc t S K 8 s = true) :
     StepOKA t base G r S K (.avx .W64 .W128 (.cvttsd2si n d s)) := by
   intro hC hG s0 p next jmp P Q hs hn hall
   simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
   exact interpScalar_ok (w := .W64) hC h hG s0 hs p _ P Q (fun _ =>
-    hn _ (IntProfile.setReg_rsp _ _ hd _) rfl) hall
+    hn _ (Profile.setReg_rsp _ _ hd _) rfl) hall
 
 
 /-- `movss`/`movsd` into an xmm register, from an xmm register, a constant or an indexed load. -/
@@ -296,7 +296,7 @@ theorem stepOKA_movOut {n d s} (hd : gdst d = true) :
   | reg r =>
     simp only [Instr.interp, AvxOperation.interp, MachineData.set, safeR_exec,
       Kraken.Effects.All] at hall ⊢
-    exact hn _ (IntProfile.setReg_rsp _ _ hd _) rfl hall
+    exact hn _ (Profile.setReg_rsp _ _ hd _) rfl hall
 
 theorem stepOKA_cvtsi2ss {n d s} (h : gsrc s = true) :
     StepOKA t base G r S K (.avx .W64 .W128 (.cvtsi2ss n d s)) := by
@@ -326,7 +326,7 @@ theorem stepOKA_movLoad {w d a} (h : movLoad t S K w d a = true) :
     simp only [Instr.interp, Operation.interp, Operand.interp, safeR_exec,
       Kraken.Effects.All] at hall ⊢
     exact memOkS_load hC hm hG s0 hs p _ P Q
-      (fun _ h => hn _ (IntProfile.setReg_rsp _ _ hd _) rfl h) hall
+      (fun _ h => hn _ (Profile.setReg_rsp _ _ hd _) rfl h) hall
 
 /-- A store of `w` bytes into the reservation: the span lies in `InRes`, and the continuation
 sees memory changed only inside the reservation. -/
@@ -393,11 +393,11 @@ theorem stepOKW_movsd {d s} (h : xstore S 8 d s = true) :
   exact movScalar_store_ok (n := .W64) h s0 p next ok P Q hS hr hs hn hall
 
 /-- `lea L(%rip), %reg`: computes an address, accesses nothing, and continues. -/
-theorem stepOKA_lea {w} {d : Reg w} {a : AddrExpr} (hd : IntProfile.wr d = true) :
+theorem stepOKA_lea {w} {d : Reg w} {a : AddrExpr} (hd : Profile.wr d = true) :
     StepOKA t base G r S K (.regular .W64 w (.lea d a)) := by
   intro _ _ s0 p next jmp P Q _ hn hall
   simp only [Instr.interp, Operation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
-  exact hn _ (IntProfile.setReg_rsp _ _ hd _) rfl hall
+  exact hn _ (Profile.setReg_rsp _ _ hd _) rfl hall
 
 /-! ### The dispatcher for the SSE rows -/
 
@@ -445,4 +445,4 @@ theorem sseOp_stepOKA {o : AvxOperation .W128} (h : sseOp t S K o = true) :
 
 end
 
-end AsmExtern.FloatProfile
+end AsmExtern.Profile

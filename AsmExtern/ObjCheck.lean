@@ -17,9 +17,9 @@ public import AsmExtern.ObjCheck.Objdump
 
 `checkObject e obj` decides whether the relocatable object `obj` is exactly the routine `e.symbol`
 whose code is the literal program `e.program`. The literal must be an admitted program
-(`FloatProfile.admits`, `docs/floats.md` §5–6, which includes every `IntProfile.admits` program,
+(`Profile.admits`, `docs/floats.md` §5–6, which includes every `Profile.admits` program,
 §6.1: entry label first, final `ret`, no reference to a trailing label, closed, unique labels,
-every instruction in `int-v1` or a `float-v1` row, constants only after the code); this is
+every instruction an integer row or an SSE row, constants only after the code); this is
 checked first. It runs `llvm-readobj` and `llvm-objdump` (LLVM 15,
 the LLVM MC disassembler, independent of GNU `as`), and requires:
 
@@ -33,7 +33,7 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
   `NInstr`, equals the literal's instruction with its labels resolved in that layout, and that its
   prefixes, read from the raw bytes, are exactly the ones its form needs (`checkEncoding`: no
   address-size override, so every `lea` has 64-bit addressing, and `nop` is the byte `90`).
-6. for a `float-v1` literal with constants (`docs/floats.md` §6.4): only the first `m` decoded
+6. for a literal with constants (`docs/floats.md` §6.4): only the first `m` decoded
   instructions are read (`m` the literal's instruction count; LLVM decodes the constants as
   instructions too), they must tile `[0, c)`, and the section's bytes `[c, size)`, from
   `llvm-readobj` and not from the decoder, must be exactly the literal's data bytes. A
@@ -41,7 +41,7 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
   target `next + disp`, which must be the layout address of its label, and agree with LLVM's
   `# 0x… <S+0x…>` annotation. An indexed memory operand compares exactly (base, index, scale,
   displacement). Programs with SSE rows, constants, or RIP-relative or indexed integer loads are
-  read with the `float-v1` listing grammar.
+  read with the listing grammar for SSE rows.
 
 In the build, its input is the certified literal: the reader `asm_extern_read` takes it from the
 certificate's type, and the `asm_extern.o` facet runs the check (`asm_extern_objcheck`) on each
@@ -156,7 +156,7 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
   for (i, k) in instrIdx.zipIdx do
     let d := decoded[k]!
     let some (.instr j) := p[i]? | fail sym "internal error: not an instruction"
-    let jText := display ((Emit.instrText id j).toOption.getD (reprStr j))
+    let jText := display ((Emit.instrText (Profile.tail p) e.stack e.stackArgs id j).toOption.getD (reprStr j))
     let expected ← match canonInstr addr j with
       | .ok n => pure n
       | .error m => fail sym s!"instruction {k + 1} of the literal (`{jText}`) is not supported: {m}"

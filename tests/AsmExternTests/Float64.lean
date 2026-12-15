@@ -11,7 +11,7 @@ import Kraken.X64.Parser
 public import AsmExtern
 
 
-/-! # `Float` routines in the float profile (`docs/floats.md` §3.3)
+/-! # `Float` routines
 
 `fabs64` is `Float.abs`: it clears the sign bit in an integer register, and returns the canonical
 NaN `0x7ff8000000000000` when the result is a NaN. The proof uses the bit-level facts of
@@ -42,12 +42,12 @@ fabs64:
 
 open AsmExtern.FloatStep
 
-theorem fabs_admits : AsmExtern.FloatProfile.admits prog "fabs64" = true := by decide +kernel
+theorem fabs_admits : AsmExtern.Profile.admits prog "fabs64" = true := by decide +kernel
 
 def fabs_prototype (x : Float) : Float := Float.abs x
 
-theorem fabs_spec : ImplementsFloat prog "fabs64" fabs_prototype := by
-  refine ImplementsFloat.intro (stack := 0) (spec := fun R ra => ?_)
+theorem fabs_spec : Implements prog "fabs64" fabs_prototype := by
+  refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   sym => kstep; tactic =>
@@ -57,7 +57,7 @@ theorem fabs_spec : ImplementsFloat prog "fabs64" fabs_prototype := by
     · simp (config := { zetaDelta := true })
     · exact Owned.intro hmem (Int.toBytes_length _ _)
     · rename_i h _
-      simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, xmmOf, HoldsIn, HoldsOut,
+      simp (config := { zetaDelta := true }) only [SysVFn.Spec, entryArgs, xmmOf, HoldsIn, HoldsOut,
         SysVSSE.decode, SysVSSE.encode, SysVSSE.width, List.map] at h ⊢
       simp only [AvxReg.base, get512_set512_self, low_replaceLow64, Nat.shiftRight_zero,
         BitVec.ofNat_toNat] at h ⊢

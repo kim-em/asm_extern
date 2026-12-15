@@ -1,4 +1,4 @@
-# asm_extern emitter 2: `double` in module `Demo.Double`. Generated; do not edit.
+# asm_extern emitter 1: `double` in module `Demo.Double`. Generated; do not edit.
 	.section	.text.asm_extern_double,"ax",@progbits
 	.p2align	4
 	.globl	asm_extern_double

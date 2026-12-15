@@ -87,7 +87,7 @@ def scanRoutines (dir : System.FilePath) :
   let inv ← readJson "the reader's inventory" (dir / "inventory.json")
   let records ← lift "the reader's inventory" do
     unless (← inv.getObjValAs? String "schema") == "asm_extern.inventory" &&
-      (← inv.getObjValAs? Nat "version") == 2 do throw "not an inventory, version 2"
+      (← inv.getObjValAs? Nat "version") == 1 do throw "not an inventory, version 1"
     (← inv.getObjVal? "records").getArr?
   let mut out := #[]
   let mut digests := #[]

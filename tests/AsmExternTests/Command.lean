@@ -56,30 +56,19 @@ example : Implements (stack := 8) idProg "ident" ident.prototype := ident.spec
 #guard_msgs in
 #eval show Lean.CoreM _ from return (← Lean.getEnv).contains `AsmExternTests.Command.ident.prog
 
--- A borrowed object puts the routine in the float profile.
+-- A borrowed object argument.
 set_option linter.unusedVariables false in
 asm_extern def first (x : UInt64) (b : @& ByteArray) : UInt64 := x
   implemented_by idProg at "ident"
   proof by asm_vcgen
 
-example : ImplementsFloat idProg "ident" first.prototype := first.spec
-
--- So does `(profile := float)`, for an integer signature.
-asm_extern def identF (x : UInt64) : UInt64 := x
-  implemented_by idProg at "ident" (profile := float)
-  proof by asm_vcgen
-
-example : ImplementsFloat idProg "ident" identF.prototype := identF.spec
+example : Implements idProg "ident" first.prototype := first.spec
 
 /-! ## Errors -/
 
-/-- error: asm_extern def: the profile is `int` or `float` -/
-#guard_msgs in
-asm_extern def bad₁ (x : UInt64) : UInt64 := x
-  implemented_by idProg at "ident" (profile := wide)
-  proof by asm_vcgen
-
-/-- error: asm_extern def: the options are `stack` and `profile` -/
+/--
+error: asm_extern def: the only option is `stack`
+-/
 #guard_msgs in
 asm_extern def bad₂ (x : UInt64) : UInt64 := x
   implemented_by idProg at "ident" (stackArgs := 1)
@@ -107,7 +96,7 @@ unsafe asm_extern def bad₅ (x : UInt64) : UInt64 := x
 /--
 error: asm_extern: unsupported type for argument `x`
   Nat
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, type arguments `(α : Type)`, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments (with `ImplementsFloat`).
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, type arguments `(α : Type)`, Float32 and Float, and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments.
 -/
 #guard_msgs in
 asm_extern def bad₆ (x : Nat) : Nat := x

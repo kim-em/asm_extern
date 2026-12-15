@@ -473,7 +473,7 @@ macro "utf8_close" : tactic => `(tactic| (
          simp_all [UInt32.lt_iff_toNat_lt, UInt32.le_iff_toNat_le, Utf8.toUInt64_toUInt32] <;>
          omega)))
 
-theorem utf8_admits : FloatProfile.admits utf8Prog "utf8hash" = true := by decide +kernel
+theorem utf8_admits : Profile.admits utf8Prog "utf8hash" = true := by decide +kernel
 
 theorem mix_blk [Kraken.WellFormedLayout utf8Prog] :
     Block utf8Prog ".Lmix" [".Lloop"] (fun _ => True)

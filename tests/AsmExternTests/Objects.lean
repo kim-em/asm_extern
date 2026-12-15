@@ -22,7 +22,7 @@ import all Kraken.Mem
   reference count in the header), `readCross` (eight bytes from offset 12, across the end of
   `m_size`) and `readPast` (the first data byte of an empty array) passes the subset check, and
   no specification can be proved for it: from the entry state of
-  `ImplementsFloat.eventually_obj` its first load leaves the memory. `readPastF` is the same
+  `Implements.eventually_obj` its first load leaves the memory. `readPastF` is the same
   for a `FloatArray`: its first element.
 * `xorBits`, a loop over the elements of a borrowed `FloatArray`, proved with a loop invariant.
   An element may be stored as any binary64 encoding of its value, so the routine canonicalizes
@@ -65,11 +65,11 @@ theorem size_of_bytes (n : Nat) (_hn : n < 2 ^ 64) :
 
 /-- `sizeSum` adds the two size fields. `asm_vcgen` reads each from its own `leanByteArray` fact;
 nothing relates the two pointers. -/
-theorem sizeSum_spec : ImplementsFloat sizeSumProg "sizeSum" sizeSum_prototype := by asm_vcgen
+theorem sizeSum_spec : Implements sizeSumProg "sizeSum" sizeSum_prototype := by asm_vcgen
 
 /-- The same, by hand: the steps `asm_vcgen` takes. -/
-theorem sizeSum_spec_by_hand : ImplementsFloat sizeSumProg "sizeSum" sizeSum_prototype := by
-  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+theorem sizeSum_spec_by_hand : Implements sizeSumProg "sizeSum" sizeSum_prototype := by
+  refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
   obtain rfl := List.eq_nil_of_length_eq_zero hsa
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
@@ -113,7 +113,7 @@ theorem sizeSum_spec_by_hand : ImplementsFloat sizeSumProg "sizeSum" sizeSum_pro
     simp [sizeSum_prototype, ByteArray.size, ← Array.length_toList, hxa, hyb, BitVec.add_comm]
     rfl
 
-theorem sizeSum_admits : FloatProfile.admits sizeSumProg "sizeSum" = true := by decide +kernel
+theorem sizeSum_admits : Profile.admits sizeSumProg "sizeSum" = true := by decide +kernel
 
 /-- The sum of the sizes of two byte arrays, which may be the same array. -/
 @[asm_extern sizeSum_spec] def sizeSum := sizeSum_prototype
@@ -136,7 +136,7 @@ theorem loadInt_none {m : Mem 64} {a : BitVec 64} {n i : Nat} (hi : i < n)
   · rfl
   · exact List.mem_map.mpr ⟨i, List.mem_range.mpr hi, h⟩
 
-theorem objEntryState_get?_none (p : Program) (hl : floatLayoutOk p = true) (d k : Nat)
+theorem objEntryState_get?_none (p : Program) (hl : layoutOk p = true) (d k : Nat)
     (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64) (a : BitVec 64)
     (h1 : 2 ^ 33 ≤ a.toNat) (h2 : a.toNat < 2 ^ 33 + 8 ∨ 2 ^ 33 + 16 ≤ a.toNat) :
     (objEntryState p d k ra).dmem.get? a = none := by
@@ -144,14 +144,14 @@ theorem objEntryState_get?_none (p : Program) (hl : floatLayoutOk p = true) (d k
   refine Std.ExtHashMap.getElem?_eq_none fun ha => ?_
   simp only [objEntryState, Std.ExtHashMap.union_eq, Std.ExtHashMap.mem_union_iff] at ha
   rcases ha with ha | ha
-  · have := floatEntryState_lt p hl d k hd hk ra a ha
+  · have := entryState_lt p hl d k hd hk ra a ha
     omega
   · simp only [emptyObjMem, objAddr, mem_At_iff, Int.toBytes_length] at ha
     obtain ⟨i, hi, rfl⟩ := ha
     bv_omega
 
 /-- A byte outside the object memory `O`, below `2^33 + 2^32`, is not in the entry state. -/
-theorem objEntryState_get?_none_of (p : Program) (hl : floatLayoutOk p = true) (d k : Nat)
+theorem objEntryState_get?_none_of (p : Program) (hl : layoutOk p = true) (d k : Nat)
     (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64) {O : Mem 64} (a : BitVec 64)
     (h1 : 2 ^ 33 ≤ a.toNat) (hO : a ∉ O) :
     (objEntryState p d k ra O).dmem.get? a = none := by
@@ -159,30 +159,30 @@ theorem objEntryState_get?_none_of (p : Program) (hl : floatLayoutOk p = true) (
   refine Std.ExtHashMap.getElem?_eq_none fun ha => ?_
   simp only [objEntryState, Std.ExtHashMap.union_eq, Std.ExtHashMap.mem_union_iff] at ha
   rcases ha with ha | ha
-  · have := floatEntryState_lt p hl d k hd hk ra a ha
+  · have := entryState_lt p hl d k hd hk ra a ha
     omega
   · exact hO ha
 
 /-- The first step of a routine whose label is its first directive and whose first instruction
-follows, from the entry state of `ImplementsFloat.eventually_obj` (with return address 0), for
+follows, from the entry state of `Implements.eventually_obj` (with return address 0), for
 an object type with a value `x0` whose footprint at `objAddr` is `O`. -/
-theorem first_step {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α) {O : Mem 64}
+theorem first_step {α β : Type} [SysVObj α] [SysVFn β] (x0 : α) {O : Mem 64}
     (hx0 : SysVObj.At objAddr x0 O) (hO : ObjMemAbove O) {prog : Program} {entry : Kraken.Label}
-    {f : α → β} (h : ImplementsFloat prog entry f) (hl : floatLayoutOk prog = true)
+    {f : α → β} (h : Implements prog entry f) (hl : layoutOk prog = true)
     (hk : prog.findIdx? (·.isLabel entry) = some 0) (lb : Kraken.Label)
     (h0 : prog[0]? = some (.label lb)) {i : Instr} (h1 : prog[1]? = some (.instr i))
-    (hpc : (@Kraken.Program.toExecutable _ _ prog (mkFloatLayout prog hl).toLayout).addrOf 1 ≠ 0)
-    (hpre : ∀ a m, SysVFnF.Pre β a m := by intros; trivial) :
-    letI := mkFloatLayout prog hl
-    ∃ mid, (@IntProfile.tree prog.toExecutable.labels i (objEntryState prog 0 0 0 O)
+    (hpc : (@Kraken.Program.toExecutable _ _ prog (mkLayout prog hl).toLayout).addrOf 1 ≠ 0)
+    (hpre : ∀ a m, SysVFn.Pre β a m := by intros; trivial) :
+    letI := mkLayout prog hl
+    ∃ mid, (@Profile.tree prog.toExecutable.labels i (objEntryState prog 0 0 0 O)
       ⟨prog.toExecutable.addrOf 1, prog.toExecutable.addrOf 2⟩).All mid := by
-  letI := mkFloatLayout prog hl
-  obtain ⟨hm, hev⟩ := ImplementsFloat.eventually_obj x0 hx0 hO h hl 0 hpre
+  letI := mkLayout prog hl
+  obtain ⟨hm, hev⟩ := Implements.eventually_obj x0 hx0 hO h hl 0 hpre
   generalize hpc' : Option.get _ _ = pc at hev
   have : pc = prog.toExecutable.addrOf 1 := by
     rw [← hpc']
     simp only [Kraken.label?_eq_some_addrOf hk, Option.get_some]
-    exact IntProfile.addrOf_eq_of_labels (Nat.le_succ 0) fun m h1 h2 => by
+    exact Profile.addrOf_eq_of_labels (Nat.le_succ 0) fun m h1 h2 => by
       obtain rfl : m = 0 := by omega
       exact ⟨lb, h0⟩
   subst this
@@ -190,7 +190,7 @@ theorem first_step {α β : Type} [SysVObj α] [SysVFnF β] (x0 : α) {O : Mem 6
   | done _ hq => exact absurd hq.1 hpc
   | step _ mid hstep _ =>
     unfold step1 at hstep
-    rw [IntProfile.step_eq_tree h1] at hstep
+    rw [Profile.step_eq_tree h1] at hstep
     exact ⟨mid, hstep⟩
 
 /-- Reads the reference count, at offset 0 of the object. -/
@@ -215,18 +215,18 @@ readPast:
   ret
 ⸩
 
-theorem readRc_admits : FloatProfile.admits readRc "readRc" = true := by decide +kernel
-theorem readCross_admits : FloatProfile.admits readCross "readCross" = true := by decide +kernel
-theorem readPast_admits : FloatProfile.admits readPast "readPast" = true := by decide +kernel
+theorem readRc_admits : Profile.admits readRc "readRc" = true := by decide +kernel
+theorem readCross_admits : Profile.admits readCross "readCross" = true := by decide +kernel
+theorem readPast_admits : Profile.admits readPast "readPast" = true := by decide +kernel
 
-theorem readRc_not (f : ByteArray → UInt32) : ¬ ImplementsFloat readRc "readRc" f := by
+theorem readRc_not (f : ByteArray → UInt32) : ¬ Implements readRc "readRc" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
     first_step ByteArray.empty leanByteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
-  letI := mkFloatLayout readRc (by decide)
+  letI := mkLayout readRc (by decide)
   letI : Kraken.Labels := readRc.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
-  simp [IntProfile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+  simp [Profile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, Kraken.require_access] at hstep
   generalize hA : AddrExpr.interp (⸨mem| (%rdi) ⸩ : AddrExpr) _ _ = A at hstep
   obtain rfl : A = objAddr := by rw [← hA]; rfl
@@ -236,14 +236,14 @@ theorem readRc_not (f : ByteArray → UInt32) : ¬ ImplementsFloat readRc "readR
   simp only [hn] at hstep
   split at hstep <;> exact hstep
 
-theorem readCross_not (f : ByteArray → UInt64) : ¬ ImplementsFloat readCross "readCross" f := by
+theorem readCross_not (f : ByteArray → UInt64) : ¬ Implements readCross "readCross" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
     first_step ByteArray.empty leanByteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
-  letI := mkFloatLayout readCross (by decide)
+  letI := mkLayout readCross (by decide)
   letI : Kraken.Labels := readCross.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
-  simp [IntProfile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+  simp [Profile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, Kraken.require_access] at hstep
   generalize hA : AddrExpr.interp (⸨mem| 12(%rdi) ⸩ : AddrExpr) _ _ = A at hstep
   obtain rfl : A = objAddr + 12 := by rw [← hA]; rfl
@@ -253,14 +253,14 @@ theorem readCross_not (f : ByteArray → UInt64) : ¬ ImplementsFloat readCross 
   simp only [hn] at hstep
   split at hstep <;> exact hstep
 
-theorem readPast_not (f : ByteArray → UInt8) : ¬ ImplementsFloat readPast "readPast" f := by
+theorem readPast_not (f : ByteArray → UInt8) : ¬ Implements readPast "readPast" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
     first_step ByteArray.empty leanByteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
-  letI := mkFloatLayout readPast (by decide)
+  letI := mkLayout readPast (by decide)
   letI : Kraken.Labels := readPast.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
-  simp [IntProfile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+  simp [Profile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, Kraken.require_access] at hstep
   generalize hA : AddrExpr.interp (⸨mem| 24(%rdi) ⸩ : AddrExpr) _ _ = A at hstep
   obtain rfl : A = objAddr + 24 := by rw [← hA]; rfl
@@ -277,17 +277,17 @@ readPastF:
   ret
 ⸩
 
-theorem readPastF_admits : FloatProfile.admits readPastF "readPastF" = true := by decide +kernel
+theorem readPastF_admits : Profile.admits readPastF "readPastF" = true := by decide +kernel
 
 theorem readPastF_not (f : FloatArray → UInt64) :
-    ¬ ImplementsFloat readPastF "readPastF" f := by
+    ¬ Implements readPastF "readPastF" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
     first_step (⟨#[]⟩ : FloatArray) leanFloatArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
-  letI := mkFloatLayout readPastF (by decide)
+  letI := mkLayout readPastF (by decide)
   letI : Kraken.Labels := readPastF.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
-  simp [IntProfile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+  simp [Profile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, Kraken.require_access] at hstep
   generalize hA : AddrExpr.interp (⸨mem| 24(%rdi) ⸩ : AddrExpr) _ _ = A at hstep
   obtain rfl : A = objAddr + 24 := by rw [← hA]; rfl
@@ -461,8 +461,8 @@ theorem xorTake_succ (xs : List Float) (i : Nat) (h : i < xs.length) :
 /-- The routine computes `xorBits_prototype`, with the invariant `rax = xorTake xs i`. The
 elements are stored as words `ws` with `ws.map Float.ofBits = xs` (`leanFloatArray`), any NaN
 encoding among them, and `(Float.ofBits w).toBits` is `F64.canon w`, which the routine computes. -/
-theorem xorBits_spec : ImplementsFloat xorBitsProg "xorBits" xorBits_prototype := by
-  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+theorem xorBits_spec : Implements xorBitsProg "xorBits" xorBits_prototype := by
+  refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
   obtain rfl := List.eq_nil_of_length_eq_zero hsa
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
@@ -556,7 +556,7 @@ theorem xorBits_spec : ImplementsFloat xorBitsProg "xorBits" xorBits_prototype :
       show s.regs.rax = _
       rw [hrax, xorBits_prototype, ← Array.foldl_toList, hxa, xorTake, List.take_length]
 
-theorem xorBits_admits : FloatProfile.admits xorBitsProg "xorBits" = true := by decide +kernel
+theorem xorBits_admits : Profile.admits xorBitsProg "xorBits" = true := by decide +kernel
 
 @[asm_extern xorBits_spec] def xorBits := xorBits_prototype
 
@@ -591,7 +591,7 @@ done:
   ret
 ⸩
 
-theorem leadBytes_admits : FloatProfile.admits leadBytesProg "leadBytes" = true := by decide +kernel
+theorem leadBytes_admits : Profile.admits leadBytesProg "leadBytes" = true := by decide +kernel
 
 theorem leadBytes_loop_body [WellFormedLayout leadBytesProg] (s : MachineData) (bs : List UInt8)
     (i : Nat) {R0 : Mem 64 → Prop} (h : s.dmem =⋆ Eq (bs.At (s.regs.rdi.toBitVec + 32)) ⋆ R0)
@@ -696,8 +696,8 @@ theorem leadTake_succ (bs : List UInt8) (i : Nat) (h : i < bs.length) :
   simp only [leadTake, List.take_add_one, List.getElem?_eq_getElem h, Option.toList_some,
     List.foldl_append, List.foldl_cons, List.foldl_nil]
 
-theorem leadBytes_spec : ImplementsFloat leadBytesProg "leadBytes" leadBytes_prototype := by
-  refine ImplementsFloat.introPre (by decide) (by decide) (by decide) ?_
+theorem leadBytes_spec : Implements leadBytesProg "leadBytes" leadBytes_prototype := by
+  refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
   obtain rfl := List.eq_nil_of_length_eq_zero hsa
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
@@ -803,9 +803,9 @@ byteSize:
   ret
 ⸩
 
-theorem byteSize_admits : FloatProfile.admits byteSizeProg "byteSize" = true := by decide +kernel
+theorem byteSize_admits : Profile.admits byteSizeProg "byteSize" = true := by decide +kernel
 
-theorem byteSize_spec : ImplementsFloat byteSizeProg "byteSize" byteSize_prototype := by
+theorem byteSize_spec : Implements byteSizeProg "byteSize" byteSize_prototype := by
   asm_vcgen
 
 def length64_prototype (s : @& String) : UInt64 := s.length.toUInt64
@@ -816,9 +816,9 @@ length64:
   ret
 ⸩
 
-theorem length64_admits : FloatProfile.admits length64Prog "length64" = true := by decide +kernel
+theorem length64_admits : Profile.admits length64Prog "length64" = true := by decide +kernel
 
-theorem length64_spec : ImplementsFloat length64Prog "length64" length64_prototype := by
+theorem length64_spec : Implements length64Prog "length64" length64_prototype := by
   asm_vcgen
 
 /-- Reads the byte after the last one of a `String` that may be empty: its NUL terminator, which
@@ -829,16 +829,16 @@ readNul:
   ret
 ⸩
 
-theorem readNul_admits : FloatProfile.admits readNul "readNul" = true := by decide +kernel
+theorem readNul_admits : Profile.admits readNul "readNul" = true := by decide +kernel
 
-theorem readNul_not (f : String → UInt8) : ¬ ImplementsFloat readNul "readNul" f := by
+theorem readNul_not (f : String → UInt8) : ¬ Implements readNul "readNul" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
     first_step "" leanString_empty emptyStringMem_above h (by decide) rfl _ rfl rfl (by decide)
-  letI := mkFloatLayout readNul (by decide)
+  letI := mkLayout readNul (by decide)
   letI : Kraken.Labels := readNul.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
-  simp [IntProfile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+  simp [Profile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
     MachineData.load, Kraken.require_access] at hstep
   generalize hA : AddrExpr.interp (⸨mem| 32(%rdi) ⸩ : AddrExpr) _ _ = A at hstep
   obtain rfl : A = objAddr + 32 := by rw [← hA]; rfl
@@ -875,9 +875,9 @@ done:
   ret
 ⸩
 
-theorem byteAt_admits : FloatProfile.admits byteAtProg "byteAt" = true := by decide +kernel
+theorem byteAt_admits : Profile.admits byteAtProg "byteAt" = true := by decide +kernel
 
-theorem byteAt_spec : ImplementsFloat byteAtProg "byteAt" byteAt_prototype := by
+theorem byteAt_spec : Implements byteAtProg "byteAt" byteAt_prototype := by
   asm_vcgen
   by_cases h0 : i.toNat < a.size
   · have h1 : i.toBitVec < BitVec.ofNat 64 a.size := by
@@ -898,9 +898,9 @@ sizeXmm:
   ret
 ⸩
 
-theorem sizeXmm_admits : FloatProfile.admits sizeXmmProg "sizeXmm" = true := by decide +kernel
+theorem sizeXmm_admits : Profile.admits sizeXmmProg "sizeXmm" = true := by decide +kernel
 
-theorem sizeXmm_spec : ImplementsFloat sizeXmmProg "sizeXmm" sizeXmm_prototype := by
+theorem sizeXmm_spec : Implements sizeXmmProg "sizeXmm" sizeXmm_prototype := by
   asm_vcgen
 
 @[asm_extern byteAt_spec] def byteAt := byteAt_prototype

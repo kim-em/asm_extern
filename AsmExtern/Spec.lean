@@ -7,6 +7,8 @@ module
 
 public import Kraken.X64.OmniSemantics
 public import Kraken.X64.SysV
+import all Kraken.Separation
+import all Kraken.Mem
 
 /-!
 # What it means for a Kraken program to implement a Lean function
@@ -14,27 +16,55 @@ public import Kraken.X64.SysV
 `Implements prog entry f` states that the procedure at label `entry` of the x64 program `prog`,
 called under the System V AMD64 convention, computes the Lean function `f` (with the types Lean's
 C backend uses for `@[extern]` functions). `Implements (stack := d) prog entry f` does the same
-for a procedure that uses `d` bytes of stack below the return-address slot. The budget is part of
-the statement, and is at most `maxStack = 128` (the psABI red zone).
+for a procedure that uses `d` bytes of stack below the return-address slot, and
+`(stackArgs := k)` gives the number of argument words passed on the stack. Both are part of the
+statement: the budget is at most `maxStack = 128` (the psABI red zone), and `k` at most
+`maxStackArgs = 16`.
 
 The statement quantifies over every layout of `prog` (so it holds wherever the assembler and
 linker place the code), every return address, and every frame `R` of memory the caller owns. Since
-`R` is arbitrary, the procedure may touch only its return slot and its stack reservation: it is a
-pure function of its argument registers. `AsmExtern.NonVacuity` shows that the precondition is
-satisfiable for every budget `d ≤ 128`. So, for a program that has a well-formed layout (for
-example one built by `AsmExtern.mkLayout`), a proof of `Implements` is about at least one
-execution (`Implements.exists_run`). A program with no well-formed layout, such as one that
-defines a label twice, still satisfies `Implements` vacuously; the attribute rejects such programs,
-since its certificate (`AsmExtern.Certified`) includes a layout of the frozen program.
+`R` is arbitrary, the procedure may touch only its return slot, its stack reservation, its own
+read-only data and stack arguments, and the objects its arguments point to: it is a function of
+its arguments. `AsmExtern.NonVacuity` shows that the precondition is satisfiable, so, for a program
+with a well-formed layout, a proof of `Implements` is about at least one execution
+(`Implements.exists_run`). A program with no well-formed layout, such as one that defines a label
+twice, still satisfies `Implements` vacuously; the attribute rejects such programs, since its
+certificate (`AsmExtern.Certified`) includes a layout check of the frozen program.
 
-The integer-profile argument and result types are `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool`
-and `USize`, all of which Lean passes unboxed in general-purpose registers; the signed integers,
-`Char`, enumerations and single-field structures are added in the same way by their `SysVScalar`
-instances below (`docs/soundness.md` §10.1). Arguments narrower than 64 bits only
-determine the low bits of their register, and the result only needs to be in the low bits of
-`rax`, as in the psABI. The `@[asm_extern]` attribute accepts `USize` only where
-`System.Platform.numBits = 64`, and a spec may be stated under that premise; the certificate of a
-`USize` or `ISize` signature always is (`docs/soundness.md` §2.4).
+* **Integer arguments and results** (`SysVScalar`). `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Bool`
+  and `USize`, the signed integers, `Char`, enumerations and single-field structures are passed
+  in the low bits of a general-purpose register. Arguments narrower
+  than 64 bits only determine the low bits of their register, and an integer result only needs to
+  be in the low bits of `rax`, as in the psABI. The `@[asm_extern]` attribute accepts `USize` only
+  where `System.Platform.numBits = 64`, and a spec may be stated under that premise; the
+  certificate of a `USize` or `ISize` signature always is.
+* **Floating-point arguments and results** (`SysVSSE`). `Float32` is passed in
+  the low 32 bits of an xmm register (C `float`), `Float` in the low 64 bits (C `double`), and
+  nothing is assumed about the other bits. The INTEGER arguments (`rdi, rsi, rdx, rcx, r8, r9`)
+  and the SSE arguments (`xmm0`–`xmm7`) are counted independently, as in the psABI. A `Float32`
+  or `Float` result is in the low bits of `xmm0`. Every bit pattern denotes a Lean value
+  (`SysVSSE.decode`; for `Float32`, every NaN encoding denotes Lean's one NaN), so an argument may
+  be any NaN. A result must be exactly the encoding of the value (`SysVSSE.encode`: `toBits`, so a
+  NaN result is exactly `0x7fc00000` for `Float32` and `0x7ff8000000000000` for `Float`).
+* **Constants.** The program may end with read-only data (`byteArray` directives after its last
+  instruction). Its bytes, at their laid-out addresses, are part of the precondition
+  (`Consts prog`), framed like the caller's memory: they must be unchanged on return. For a
+  program without data, `Consts prog` is the empty memory (`consts_eq_emp`).
+* **Stack arguments**. An argument for which no register of its class is left
+  is passed on the stack, in the eightbyte `rsp + 8 + 8i` for the `i`-th such argument, as in the
+  psABI. `Implements (stackArgs := k)` quantifies over the `k` words there (`StackArgs`), which
+  are part of the precondition and, like the constants, must be unchanged on return.
+* **Borrowed objects**. An `@&` object argument is a pointer. What the
+  signature requires of the caller's memory is `SysVFn.Pre`: for each object argument, the object
+  in its readable footprint. It holds of the caller's frame `R` at entry (so the object is apart
+  from the reservation, the return slot, the constants and the stack arguments), and since it does
+  not separate, two object arguments may be the same object. The value of an object argument is
+  read from the entry memory (`ArgRegs.mem`). For a signature without object arguments, `Pre` is
+  `True`.
+
+For a routine with integer arguments and result only, no data and no stack arguments, the
+statement reduces to the simple form that `Implements.intro` takes: the frame is `R`, and the
+spec is about the argument registers and `rax` (`spec_arg`, `spec_ret`).
 
 Trusted: Kraken's x64 semantics, and that a real call meets `SysV.Call`, including that the
 `d ≤ 128` bytes below `rsp` (the red zone) are usable by the callee.
@@ -67,7 +97,7 @@ instance instSysVScalarUSize : SysVScalar USize := ⟨64, fun u => u.toUInt64.to
 
 /-! ### Signed integers and `Char`
 
-Lean passes each of these as its single field (`docs/soundness.md` §10): `Int8`–`Int64` as their
+Lean passes each of these as its single field: `Int8`–`Int64` as their
 two's-complement bits, `ISize` as a `size_t`, and `Char` as its scalar value, a `uint32_t`. -/
 
 instance instSysVScalarInt8 : SysVScalar Int8 := ⟨8, Int8.toBitVec⟩
@@ -106,98 +136,361 @@ instance instSysVScalarSubtype {τ : Type} {p : τ → Prop} [SysVScalar τ] :
 def Holds {α : Type} [SysVScalar α] (r : UInt64) (v : α) : Prop :=
   r.toBitVec.setWidth (SysVScalar.width α) = SysVScalar.encode v
 
-/-- `Spec f args r`: given argument registers `args`, the return register `r` holds `f` applied to
-the values those registers encode. -/
-class SysVFn (α : Sort u) where
-  Spec : α → List UInt64 → UInt64 → Prop
+/-- A Lean type passed in the low `width` bits of an xmm register. `decode` gives the value every
+pattern denotes (it is total, so an argument premise is never empty); `encode` gives the one
+pattern a result must have. -/
+class SysVSSE (α : Type) where
+  width : Nat
+  decode : BitVec width → α
+  encode : α → BitVec width
 
-instance (priority := low) instSysVFnRet {α : Type} [SysVScalar α] : SysVFn α :=
-  ⟨fun v _ r => Holds r v⟩
+/-- Lean passes `Float32` as C `float`: any NaN encoding denotes `Float32`'s NaN, and a result
+must be `toBits`, so a NaN result is exactly `0x7fc00000`. -/
+instance instSysVSSEFloat32 : SysVSSE Float32 :=
+  ⟨32, fun b => Float32.ofBits (UInt32.ofBitVec b), fun x => x.toBits.toBitVec⟩
 
-instance instSysVFnArg {α : Type} {β : Sort u} [SysVScalar α] [SysVFn β] : SysVFn (α → β) :=
-  ⟨fun f args r => match args with
-    | [] => False
-    | a :: as => ∀ x : α, Holds a x → SysVFn.Spec (f x) as r⟩
+/-- Lean passes `Float` as C `double`, in the low 64 bits: any NaN encoding denotes `Float`'s
+NaN, and a result must be `toBits`, so a NaN result is exactly `0x7ff8000000000000`. -/
+instance instSysVSSEFloat : SysVSSE Float :=
+  ⟨64, fun b => Float.ofBits (UInt64.ofBitVec b), fun x => x.toBits.toBitVec⟩
 
-/-- An argument on which the rest of the type depends, for example through a later `Prop`
-argument: as `instSysVFnArg`. -/
-instance (priority := low) instSysVFnPi {α : Type} {β : α → Sort u} [SysVScalar α]
-    [∀ x, SysVFn (β x)] : SysVFn ((x : α) → β x) :=
-  ⟨fun f args r => match args with
-    | [] => False
-    | a :: as => ∀ x : α, Holds a x → SysVFn.Spec (f x) as r⟩
+/-- The xmm register `v` (its low 128 bits) holds an argument denoting `x`. -/
+def HoldsIn {α : Type} [SysVSSE α] (v : BitVec 128) (x : α) : Prop :=
+  SysVSSE.decode (v.setWidth (SysVSSE.width α)) = x
 
-/-- A `Prop` argument is erased: Lean's C backend passes nothing for it, so it consumes no
-register. The spec holds under every proof of it, so the routine may assume it. -/
-instance instSysVFnProp {P : Prop} {β : P → Sort u} [∀ h, SysVFn (β h)] :
-    SysVFn ((h : P) → β h) :=
-  ⟨fun f args r => ∀ h : P, SysVFn.Spec (f h) args r⟩
+/-- The xmm register `v` holds exactly the encoding of the result `x`. -/
+def HoldsOut {α : Type} [SysVSSE α] (v : BitVec 128) (x : α) : Prop :=
+  v.setWidth (SysVSSE.width α) = SysVSSE.encode x
 
-/-- A type argument is erased as a `Prop` argument is: Lean's C backend passes nothing for it.
-The spec holds at every type. The function's type is then in `Type 1`, which is why `SysVFn`,
-`Implements` and the certificates are universe polymorphic. -/
-instance instSysVFnType {β : Type → Sort u} [∀ α, SysVFn (β α)] :
-    SysVFn ((α : Type) → β α) :=
-  ⟨fun f args r => ∀ α : Type, SysVFn.Spec (f α) args r⟩
+/-- The arguments at entry: the INTEGER and SSE registers not yet consumed, and the stack
+argument words not yet consumed. An argument takes the next register of its class, or, when none
+is left, the next stack word. -/
+structure ArgRegs where
+  gpr : List UInt64
+  xmm : List (BitVec 128)
+  stk : List UInt64 := []
+  /-- The memory at entry, from which an object argument's value is read. -/
+  mem : Mem 64 := ∅
 
 /-- The integer argument registers, in order. -/
 def argRegs (t : MachineData) : List UInt64 :=
   [t.regs.rdi, t.regs.rsi, t.regs.rdx, t.regs.rcx, t.regs.r8, t.regs.r9]
 
-/-- The largest stack budget of the supported (leaf, red-zone) profile. -/
+/-- The low 128 bits of `xmm r`. -/
+def xmmOf (t : MachineData) (r : RegMm) : BitVec 128 := (t.zmms.get512 r).setWidth 128
+
+/-- The arguments of an entry state, in psABI order: the argument registers, and the stack
+argument words `sa` (from `rsp + 8` up). It is a `simp` lemma, so that `simp` reads an argument's
+register through `spec_arg`. -/
+@[simp] def entryArgs (t : MachineData) (sa : List UInt64 := []) : ArgRegs :=
+  ⟨argRegs t, [.mm0, .mm1, .mm2, .mm3, .mm4, .mm5, .mm6, .mm7].map (xmmOf t), sa, t.dmem⟩
+
+/-- `Spec f args s`: given the argument registers `args`, the final state `s` holds `f` applied
+to the values they denote. `Pre args m`: the caller's memory `m` holds what the arguments point
+to (for each borrowed object argument, the object); for a signature without
+object arguments it is `True`. -/
+class SysVFn (α : Sort u) where
+  Spec : α → ArgRegs → MachineData → Prop
+  Pre : ArgRegs → Mem 64 → Prop := fun _ _ => True
+
+instance (priority := low) instSysVFnRetInt {α : Type} [SysVScalar α] : SysVFn α :=
+  ⟨fun v _ s => Holds s.regs.rax v, fun _ _ => True⟩
+
+instance (priority := low) instSysVFnRetSSE {α : Type} [SysVSSE α] : SysVFn α :=
+  ⟨fun v _ s => HoldsOut (xmmOf s .mm0) v, fun _ _ => True⟩
+
+/-- The stack word `w` holds an SSE argument denoting `x`: its low bits, as in a register. -/
+def HoldsInW {α : Type} [SysVSSE α] (w : UInt64) (x : α) : Prop :=
+  HoldsIn (w.toBitVec.setWidth 128) x
+
+/-- An INTEGER argument: the next general-purpose argument register, or, when none is left, the
+next stack word. -/
+instance instSysVFnArgInt {α : Type} {β : Sort u} [SysVScalar α] [SysVFn β] : SysVFn (α → β) :=
+  ⟨fun f a s => match a.gpr, a.stk with
+    | r :: rs, _ => ∀ x : α, Holds r x → SysVFn.Spec (f x) { a with gpr := rs } s
+    | [], w :: ws => ∀ x : α, Holds w x → SysVFn.Spec (f x) { a with stk := ws } s
+    | [], [] => False,
+   fun a m => match a.gpr, a.stk with
+    | _ :: rs, _ => SysVFn.Pre β { a with gpr := rs } m
+    | [], _ :: ws => SysVFn.Pre β { a with stk := ws } m
+    | [], [] => True⟩
+
+/-- An SSE argument: the next xmm argument register, or, when none is left, the next stack word
+(its low 4 or 8 bytes). -/
+instance instSysVFnArgSSE {α : Type} {β : Sort u} [SysVSSE α] [SysVFn β] : SysVFn (α → β) :=
+  ⟨fun f a s => match a.xmm, a.stk with
+    | v :: vs, _ => ∀ x : α, HoldsIn v x → SysVFn.Spec (f x) { a with xmm := vs } s
+    | [], w :: ws => ∀ x : α, HoldsInW w x → SysVFn.Spec (f x) { a with stk := ws } s
+    | [], [] => False,
+   fun a m => match a.xmm, a.stk with
+    | _ :: vs, _ => SysVFn.Pre β { a with xmm := vs } m
+    | [], _ :: ws => SysVFn.Pre β { a with stk := ws } m
+    | [], [] => True⟩
+
+/-- An INTEGER argument on which the rest of the type depends (through a later `Prop` argument,
+say): as `instSysVFnArgInt`. -/
+instance (priority := low) instSysVFnArgIntPi {α : Type} {β : α → Sort u} [SysVScalar α]
+    [∀ x, SysVFn (β x)] : SysVFn ((x : α) → β x) :=
+  ⟨fun f a s => match a.gpr, a.stk with
+    | r :: rs, _ => ∀ x : α, Holds r x → SysVFn.Spec (f x) { a with gpr := rs } s
+    | [], w :: ws => ∀ x : α, Holds w x → SysVFn.Spec (f x) { a with stk := ws } s
+    | [], [] => False,
+   fun a m => match a.gpr, a.stk with
+    | r :: rs, _ => ∀ x : α, Holds r x → SysVFn.Pre (β x) { a with gpr := rs } m
+    | [], w :: ws => ∀ x : α, Holds w x → SysVFn.Pre (β x) { a with stk := ws } m
+    | [], [] => True⟩
+
+/-- An SSE argument on which the rest of the type depends: as `instSysVFnArgSSE`. -/
+instance (priority := low) instSysVFnArgSSEPi {α : Type} {β : α → Sort u} [SysVSSE α]
+    [∀ x, SysVFn (β x)] : SysVFn ((x : α) → β x) :=
+  ⟨fun f a s => match a.xmm, a.stk with
+    | v :: vs, _ => ∀ x : α, HoldsIn v x → SysVFn.Spec (f x) { a with xmm := vs } s
+    | [], w :: ws => ∀ x : α, HoldsInW w x → SysVFn.Spec (f x) { a with stk := ws } s
+    | [], [] => False,
+   fun a m => match a.xmm, a.stk with
+    | v :: vs, _ => ∀ x : α, HoldsIn v x → SysVFn.Pre (β x) { a with xmm := vs } m
+    | [], w :: ws => ∀ x : α, HoldsInW w x → SysVFn.Pre (β x) { a with stk := ws } m
+    | [], [] => True⟩
+
+/-- A `Prop` argument is erased and consumes no register, as for `instSysVFnProp`. -/
+instance instSysVFnProp {P : Prop} {β : P → Sort u} [∀ h, SysVFn (β h)] :
+    SysVFn ((h : P) → β h) :=
+  ⟨fun f a s => ∀ h : P, SysVFn.Spec (f h) a s, fun a m => ∀ h : P, SysVFn.Pre (β h) a m⟩
+
+/-- A type argument is erased and consumes no register, as for `instSysVFnType`. -/
+instance instSysVFnType {β : Type → Sort u} [∀ α, SysVFn (β α)] :
+    SysVFn ((α : Type) → β α) :=
+  ⟨fun f a s => ∀ α : Type, SysVFn.Spec (f α) a s, fun a m => ∀ α : Type, SysVFn.Pre (β α) a m⟩
+
+/-- The bytes of the program's data directives, in order. (`a.data.toList` is `a.toList`,
+`FloatStep.dataBytes_eq_toList`; it is used here because `ByteArray.toList` is defined by
+well-founded recursion, which neither `decide` nor `whnf` unfolds.) -/
+def dataBytes (p : Program) : List UInt8 :=
+  p.flatMap fun
+    | .byteArray a => a.data.toList
+    | _ => []
+
+/-- Directives that occupy bytes without being instructions. -/
+def Directive.isData : Directive → Bool
+  | .byteArray _ | .word _ _ => true
+  | _ => false
+
+/-- The index of the first data directive (`p.length` if there is none). -/
+def dataIdx (p : Program) : Nat := p.findIdx Directive.isData
+
+/-- The routine's read-only data at its laid-out address: the data bytes, starting where the first
+data directive is placed. (The profile puts all data after the last instruction, so it is one
+contiguous block; with no data it is the empty memory.) -/
+def Consts (p : Program) [WellFormedLayout p] : Mem 64 → Prop :=
+  fun m => m = (dataBytes p).At (p.toExecutable.addrOf (dataIdx p)).toBitVec
+
+/-- The bytes of the stack argument words `sa`: each word in 8 bytes, little-endian. -/
+def stackBytes (sa : List UInt64) : List UInt8 :=
+  sa.flatMap fun w => Int.toBytes 8 w.toBitVec.toInt
+
+/-- The stack arguments: the words `sa` in the eightbytes `[rsp + 8, rsp + 8 + 8 * sa.length)`,
+directly above the return-address slot at `rsp`. -/
+def StackArgs (sa : List UInt64) (rsp : BitVec 64) : Mem 64 → Prop :=
+  Eq ((stackBytes sa).At (rsp + 8))
+
+/-- The largest stack budget: the psABI red zone. -/
 def maxStack : Nat := 128
 
-/-- The procedure at `entry` in `prog`, called under System V with exactly `d` bytes of
-reservation below the return-address slot, computes `f`.
+/-- The largest number of stack argument words the statement admits. -/
+def maxStackArgs : Nat := 16
 
-This is the core statement, with no bound on `d`. For a `d` close to `2^64` the reservation
+/-- The caller's frame `R`, which also holds what the arguments require (`SysVFn.Pre`): the
+same memory satisfies both, so the requirement does not separate from the frame. -/
+def WithPre (R P : Mem 64 → Prop) : Mem 64 → Prop := fun m => R m ∧ P m
+
+/-- The procedure at `entry` in `prog`, called under System V with exactly `d` bytes of
+reservation below the return-address slot and `k` argument words on the stack above it, computes
+`f`.
+
+This is the core statement, with no bound on `d` or `k`. For a `d` close to `2^64` the reservation
 overlaps the return slot, so the precondition is unsatisfiable and the statement is vacuous. The
-attribute therefore only accepts `Implements`, which bounds `d`. -/
-def ImplementsWith {α : Sort u} [SysVFn α] (d : Nat) (prog : Program) (entry : Kraken.Label)
-    (f : α) : Prop :=
+attribute therefore only accepts `Implements`, which bounds both. -/
+def ImplementsWith {α : Sort u} [SysVFn α] (d k : Nat) (prog : Program)
+    (entry : Kraken.Label) (f : α) : Prop :=
   ∃ h : entry ∈ Kraken.Program.labels prog,
-    ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64),
+    ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64), sa.length = k →
       CallSpec prog entry ra
-        (fun t => SysV.Call d R ra t)
-        (fun t s => SysV.Ret d R ra t s ∧ SysVFn.Spec f (argRegs t) s.regs.rax) h
+        (fun t => SysV.Call d (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
+          WithPre R (SysVFn.Pre α (entryArgs t sa)))) ra t)
+        (fun t s => SysV.Ret d (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t s ∧
+          SysVFn.Spec f (entryArgs t sa) s) h
 
 /-- The procedure at `entry` in `prog` implements `f` under System V, using at most
-`stack ≤ 128` bytes below the return-address slot.
+`stack ≤ 128` bytes below the return-address slot, with `stackArgs ≤ 16` argument words on the
+stack above it (the arguments for which no register of their class is left).
 
-The budget is the last explicit argument, with default `0`: `Implements prog "f" f` has no
-reservation, and `Implements (stack := 64) prog "f" f` reserves 64 bytes. -/
+Both are named arguments with default `0`: `Implements prog "f" f` has no reservation and no
+stack arguments, and `Implements (stack := 64) prog "f" f` reserves 64 bytes. The statement
+constrains the final state only; that every step before the return accesses only what the
+profile allows is `Certified.firstReturn`, for an admitted program.
+
+Prove it with `asm_vcgen`, and give it to `@[asm_extern]` to use the routine as the compiled code
+of `f`. -/
 def Implements {α : Sort u} [SysVFn α] (prog : Program) (entry : Kraken.Label) (f : α)
-    (stack : Nat := 0) : Prop :=
-  stack ≤ maxStack ∧ ImplementsWith stack prog entry f
+    (stack : Nat := 0) (stackArgs : Nat := 0) : Prop :=
+  stack ≤ maxStack ∧ stackArgs ≤ maxStackArgs ∧ ImplementsWith stack stackArgs prog entry f
 
+@[simp] theorem stackBytes_nil : stackBytes [] = [] := rfl
+
+@[simp] theorem stackBytes_cons (w : UInt64) (sa : List UInt64) :
+    stackBytes (w :: sa) = Int.toBytes 8 w.toBitVec.toInt ++ stackBytes sa := rfl
+
+@[simp] theorem stackBytes_length (sa : List UInt64) : (stackBytes sa).length = 8 * sa.length := by
+  induction sa with
+  | nil => rfl
+  | cons w sa ih => simp [Int.toBytes_length, ih]; omega
+
+/-- No stack arguments: the empty memory. -/
+theorem eq_nil_At (a : BitVec 64) : Eq (([] : List UInt8).At a) = Std.ExtHashMap.emp := by
+  funext m
+  simp only [List.At, Std.ExtHashMap.emp, List.mapIdx_nil, Std.ExtHashMap.ofList_nil]
+  exact propext ⟨fun h => h.symm, fun h => h.symm⟩
+
+theorem stackArgs_nil (rsp : BitVec 64) : StackArgs [] rsp = Std.ExtHashMap.emp := by
+  rw [StackArgs, stackBytes_nil, eq_nil_At]
+
+/-- `Implements`, in full: the specification for every frame `R` that also holds what the
+arguments require (`SysVFn.Pre`, the borrowed objects), and every list `sa`
+of `k` words at `[rsp + 8, rsp + 8 + 8k)`. -/
+theorem Implements.introPre {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label}
+    {f : α} {stack stackArgs : Nat} (hd : stack ≤ maxStack := by decide)
+    (hk : stackArgs ≤ maxStackArgs := by decide)
+    (h : entry ∈ Kraken.Program.labels prog := by decide)
+    (spec : ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64),
+      sa.length = stackArgs →
+      CallSpec prog entry ra
+        (fun t => SysV.Call stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
+          WithPre R (SysVFn.Pre α (entryArgs t sa)))) ra t)
+        (fun t s => SysV.Ret stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t s ∧
+          SysVFn.Spec f (entryArgs t sa) s) h) :
+    Implements prog entry f stack stackArgs :=
+  ⟨hd, hk, h, spec⟩
+
+/-- The return condition is monotone in the frame. -/
+theorem SysV.Ret.frame_mono {d : Nat} {F G : Mem 64 → Prop} (hFG : ∀ m, F m → G m) {ra : Int64}
+    {t s : MachineData} (h : SysV.Ret d F ra t s) : SysV.Ret d G ra t s :=
+  ⟨h.1, h.2.1, h.2.2.1, Std.ExtHashMap.sep_mono (fun _ h => h)
+    (fun _ => Std.ExtHashMap.sep_mono (fun _ h => h) hFG) h.2.2.2⟩
+
+/-- `Implements`, for `k` stack argument words: the specification for every list `sa` of `k`
+words at `[rsp + 8, rsp + 8 + 8k)`, and every frame `R`. This form does not use what the
+arguments require of memory, so it is the form for a signature without object arguments; it
+implies the full one (`introPre`) by taking for `R` the frame together with that requirement. -/
+theorem Implements.introArgs {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label}
+    {f : α} {stack stackArgs : Nat} (hd : stack ≤ maxStack := by decide)
+    (hk : stackArgs ≤ maxStackArgs := by decide)
+    (h : entry ∈ Kraken.Program.labels prog := by decide)
+    (spec : ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64),
+      sa.length = stackArgs →
+      CallSpec prog entry ra
+        (fun t => SysV.Call stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t)
+        (fun t s => SysV.Ret stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t s ∧
+          SysVFn.Spec f (entryArgs t sa) s) h) :
+    Implements prog entry f stack stackArgs :=
+  Implements.introPre hd hk h fun R ra sa hsa t ht =>
+    eventually_weaken _ _ _ _ (fun _ hst => ⟨hst.1, SysV.Ret.frame_mono (fun _ =>
+      Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ => Std.ExtHashMap.sep_mono (fun _ h => h)
+        fun _ (h : WithPre R _ _) => h.1)) hst.2.1, hst.2.2⟩)
+      (spec (WithPre R (SysVFn.Pre α (entryArgs t sa))) ra sa hsa t ht)
+
+/-- `Implements`, for a routine without stack arguments: the frame is `Consts prog ⋆ R`. -/
+theorem Implements.introConsts {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label}
+    {f : α} {stack : Nat} (hd : stack ≤ maxStack := by decide)
+    (h : entry ∈ Kraken.Program.labels prog := by decide)
+    (spec : ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64),
+      CallSpec prog entry ra
+        (fun t => SysV.Call stack (Consts prog ⋆ R) ra t)
+        (fun t s => SysV.Ret stack (Consts prog ⋆ R) ra t s ∧ SysVFn.Spec f (entryArgs t) s) h) :
+    Implements prog entry f stack 0 :=
+  Implements.introArgs hd (Nat.zero_le _) h fun R ra sa hsa => by
+    obtain rfl := List.eq_nil_of_length_eq_zero hsa
+    simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
+    exact spec R ra
+
+
+/-! ### The integer-only case
+
+For a program without data, `Consts prog` is the empty memory; for a signature without object
+arguments, `SysVFn.Pre` is `True`; and an integer argument or result is read from the argument
+registers and `rax`. `Implements.intro` is the statement in that form. -/
+
+/-- A program without data has no constants: `Consts` is the empty memory. -/
+theorem consts_eq_emp {p : Program} [WellFormedLayout p] (h : dataBytes p = []) :
+    Consts p = Std.ExtHashMap.emp := by
+  funext m
+  simp only [Consts, h]
+  rw [@eq_comm _ m]
+  exact congrFun (eq_nil_At _) m
+
+@[simp] theorem withPre_true (R : Mem 64 → Prop) : WithPre R (fun _ => True) = R := by
+  funext m; simp [WithPre]
+
+/-- `Implements` for a routine without data and without stack arguments: the frame is the
+caller's `R`. For a signature of integer arguments and result, `simp` with `entryArgs` and
+`argRegs` puts the spec in terms of the argument registers and `rax` (`spec_arg`, `spec_ret`).
+The data check `dataBytes prog = []` is by `decide`, as are the bound and the entry label. -/
 theorem Implements.intro {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label} {f : α}
     {stack : Nat} (hd : stack ≤ maxStack := by decide)
     (h : entry ∈ Kraken.Program.labels prog := by decide)
+    (hc : dataBytes prog = [] := by decide)
     (spec : ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64),
       CallSpec prog entry ra (fun t => SysV.Call stack R ra t)
-        (fun t s => SysV.Ret stack R ra t s ∧ SysVFn.Spec f (argRegs t) s.regs.rax) h) :
+        (fun t s => SysV.Ret stack R ra t s ∧ SysVFn.Spec f (entryArgs t) s) h) :
     Implements prog entry f stack :=
-  ⟨hd, h, spec⟩
+  Implements.introConsts hd h fun R ra => by
+    rw [consts_eq_emp hc, Std.ExtHashMap.emp_sep]
+    exact spec R ra
 
-@[simp] theorem spec_ret {α : Type} [SysVScalar α] (v : α) (args : List UInt64) (r : UInt64) :
-    @SysVFn.Spec α instSysVFnRet v args r ↔ Holds r v := .rfl
+@[simp] theorem spec_ret {α : Type} [SysVScalar α] (v : α) (a : ArgRegs) (s : MachineData) :
+    @SysVFn.Spec α instSysVFnRetInt v a s ↔ Holds s.regs.rax v := .rfl
 
-@[simp] theorem spec_arg {α : Type} {β : Sort u} [SysVScalar α] [SysVFn β] (f : α → β) (a : UInt64)
-    (as : List UInt64) (r : UInt64) :
-    SysVFn.Spec f (a :: as) r ↔ ∀ x : α, Holds a x → SysVFn.Spec (f x) as r := .rfl
+@[simp] theorem spec_ret_sse {α : Type} [SysVSSE α] (v : α) (a : ArgRegs) (s : MachineData) :
+    @SysVFn.Spec α instSysVFnRetSSE v a s ↔ HoldsOut (xmmOf s .mm0) v := .rfl
+
+@[simp] theorem spec_arg {α : Type} {β : Sort u} [SysVScalar α] [SysVFn β] (f : α → β)
+    (r : UInt64) (rs : List UInt64) (xs : List (BitVec 128)) (stk : List UInt64) (m : Mem 64)
+    (s : MachineData) :
+    SysVFn.Spec f ⟨r :: rs, xs, stk, m⟩ s ↔ ∀ x : α, Holds r x → SysVFn.Spec (f x) ⟨rs, xs, stk, m⟩ s :=
+  .rfl
 
 @[simp] theorem spec_pi {α : Type} {β : α → Sort u} [SysVScalar α] [∀ x, SysVFn (β x)]
-    (f : (x : α) → β x) (a : UInt64) (as : List UInt64) (r : UInt64) :
-    @SysVFn.Spec _ instSysVFnPi f (a :: as) r ↔ ∀ x : α, Holds a x → SysVFn.Spec (f x) as r :=
+    (f : (x : α) → β x) (r : UInt64) (rs : List UInt64) (xs : List (BitVec 128))
+    (stk : List UInt64) (m : Mem 64) (s : MachineData) :
+    @SysVFn.Spec _ instSysVFnArgIntPi f ⟨r :: rs, xs, stk, m⟩ s ↔
+      ∀ x : α, Holds r x → SysVFn.Spec (f x) ⟨rs, xs, stk, m⟩ s :=
   .rfl
 
 @[simp] theorem spec_prop {P : Prop} {β : P → Sort u} [∀ h, SysVFn (β h)] (f : (h : P) → β h)
-    (args : List UInt64) (r : UInt64) :
-    SysVFn.Spec f args r ↔ ∀ h : P, SysVFn.Spec (f h) args r := .rfl
+    (a : ArgRegs) (s : MachineData) :
+    SysVFn.Spec f a s ↔ ∀ h : P, SysVFn.Spec (f h) a s := .rfl
 
 @[simp] theorem spec_type {β : Type → Sort u} [∀ α, SysVFn (β α)] (f : (α : Type) → β α)
-    (args : List UInt64) (r : UInt64) :
-    SysVFn.Spec f args r ↔ ∀ α : Type, SysVFn.Spec (f α) args r := .rfl
+    (a : ArgRegs) (s : MachineData) :
+    SysVFn.Spec f a s ↔ ∀ α : Type, SysVFn.Spec (f α) a s := .rfl
+
+@[simp] theorem pre_ret {α : Type} [SysVScalar α] (a : ArgRegs) (m : Mem 64) :
+    @SysVFn.Pre α instSysVFnRetInt a m ↔ True := .rfl
+
+@[simp] theorem pre_ret_sse {α : Type} [SysVSSE α] (a : ArgRegs) (m : Mem 64) :
+    @SysVFn.Pre α instSysVFnRetSSE a m ↔ True := .rfl
+
+@[simp] theorem pre_arg {α : Type} {β : Sort u} [SysVScalar α] [SysVFn β] (r : UInt64)
+    (rs : List UInt64) (xs : List (BitVec 128)) (stk : List UInt64) (am m : Mem 64) :
+    SysVFn.Pre (α → β) ⟨r :: rs, xs, stk, am⟩ m ↔ SysVFn.Pre β ⟨rs, xs, stk, am⟩ m := .rfl
+
+@[simp] theorem pre_prop {P : Prop} {β : P → Sort u} [∀ h, SysVFn (β h)] (a : ArgRegs)
+    (m : Mem 64) :
+    SysVFn.Pre ((h : P) → β h) a m ↔ ∀ h : P, SysVFn.Pre (β h) a m := .rfl
+
+@[simp] theorem pre_type {β : Type → Sort u} [∀ α, SysVFn (β α)] (a : ArgRegs) (m : Mem 64) :
+    SysVFn.Pre ((α : Type) → β α) a m ↔ ∀ α : Type, SysVFn.Pre (β α) a m := .rfl
+
+/-! ### Integer arguments and results -/
 
 @[simp] theorem holds_uint64 (r x : UInt64) : Holds r x ↔ r = x := by
   simp [Holds, SysVScalar.width, SysVScalar.encode, UInt64.toBitVec_inj]
@@ -258,7 +551,7 @@ theorem usize_toUInt64_inj (u v : USize) (h : u.toUInt64 = v.toUInt64) : u = v :
   simpa [USize.toNat_toUInt64] using this
 
 /-! Under `System.Platform.numBits = 64`, the premise of a `USize` certificate, `USize` arithmetic
-wraps at 64 bits, so it commutes with the encoding (`docs/soundness.md` §2.4). -/
+wraps at 64 bits, so it commutes with the encoding. -/
 
 theorem usize_toUInt64_add (h : System.Platform.numBits = 64) (x y : USize) :
     (x + y).toUInt64 = x.toUInt64 + y.toUInt64 := by

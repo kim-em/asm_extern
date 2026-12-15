@@ -346,7 +346,7 @@ library_facet asm_extern.read (lib : LeanLib) : FilePath := do
     for (m, audit, a) in arts do
       modules := modules.push <| Lean.Json.mkObj [("module", encodeName m.name),
         ("isModule", a.isModule), ("audit", audit), ("parts", Lean.Json.arr (← partsOf m a))]
-    let req := Lean.Json.mkObj [("schema", "asm_extern.read-request"), ("version", (2 : Nat)),
+    let req := Lean.Json.mkObj [("schema", "asm_extern.read-request"), ("version", (1 : Nat)),
       ("library", lib.name.toString), ("sysroot", sysroot.toString), ("configuration", config),
       ("modules", Lean.Json.arr modules)]
     IO.FS.createDirAll dir
@@ -386,7 +386,7 @@ def checkRecords (mod : Module) (inv : Lean.Json) (bytes : ByteArray) :
   let parse : Except String (Array String × Array RoutineRecord) := do
     -- The inventory's entry for this module.
     unless (← inv.getObjValAs? String "schema") == "asm_extern.inventory" &&
-        (← inv.getObjValAs? Nat "version") == 2 do throw "the inventory is not version 2"
+        (← inv.getObjValAs? Nat "version") == 1 do throw "the inventory is not version 1"
     let entries ← (← inv.getObjVal? "records").getArr?
     let mine ← entries.filterM fun e => return (← decodeName (← e.getObjVal? "module")) == mod.name
     let #[entry] := mine | throw "the inventory does not list the module exactly once"
@@ -946,7 +946,7 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
         ("isModule", a.isModule), ("audit", audit), ("parts", Lean.Json.arr (← partsOf m a))]
     let scan := dir / "scan"
     IO.FS.createDirAll scan
-    let req := Lean.Json.mkObj [("schema", "asm_extern.read-request"), ("version", (2 : Nat)),
+    let req := Lean.Json.mkObj [("schema", "asm_extern.read-request"), ("version", (1 : Nat)),
       ("library", s!"image {t.name}"), ("sysroot", lean.sysroot.toString),
       ("configuration", s!"image {t.name}"), ("modules", Lean.Json.arr modules)]
     IO.FS.writeFile (scan / "request.json") (req.pretty ++ "\n")

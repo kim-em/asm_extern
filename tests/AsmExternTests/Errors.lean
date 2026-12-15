@@ -46,7 +46,7 @@ def incNat_prototype (x : Nat) : Nat := x + 1
 /--
 error: asm_extern: unsupported type for argument `x`
   Nat
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, type arguments `(α : Type)`, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments (with `ImplementsFloat`).
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, type arguments `(α : Type)`, Float32 and Float, and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments.
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def incNat := incNat_prototype
@@ -140,7 +140,7 @@ def option_prototype (x : Option UInt64) : UInt64 := x.getD 0
 /--
 error: asm_extern: unsupported type for argument `x`
   Option UInt64
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, type arguments `(α : Type)`, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments (with `ImplementsFloat`).
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, type arguments `(α : Type)`, Float32 and Float, and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments.
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def option := option_prototype
@@ -153,7 +153,7 @@ def pair_prototype (p : Pair) : UInt64 := p.a + p.b
 /--
 error: asm_extern: unsupported type for argument `p`
   Pair
-Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, type arguments `(α : Type)`, Float32 and Float (with `ImplementsFloat`), and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments (with `ImplementsFloat`).
+Supported: UInt8, UInt16, UInt32, UInt64, Bool, USize, Int8, Int16, Int32, Int64, ISize, Char, enumerations, structures with one relevant field (such as `Subtype`), `Prop` arguments, type arguments `(α : Type)`, Float32 and Float, and borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8`, `@& Array UInt32`, `@& Array UInt64` and `@& Array Float` arguments.
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def pair := pair_prototype
@@ -240,7 +240,7 @@ theorem xor_specTrue : True → Implements USizeRoutines.xorProg "usize_xor"
     USizeRoutines.xor_prototype :=
   fun _ => USizeRoutines.xor_spec
 /--
-error: asm_extern: `AsmExternTests.Errors.xor_specTrue` must state `AsmExtern.Implements prog entry f (stack := d)` or `AsmExtern.ImplementsFloat prog entry f (stack := d)`, but its type is
+error: asm_extern: `AsmExternTests.Errors.xor_specTrue` must state `AsmExtern.Implements prog entry f (stack := d)`, but its type is
   True → Implements USizeRoutines.xorProg "usize_xor" USizeRoutines.xor_prototype
 -/
 #guard_msgs in
@@ -257,7 +257,7 @@ set_option asm_extern.testing.assume32Bit true in
 -- Too many arguments for the argument registers.
 def sum7_prototype (a b c d e f g : UInt64) : UInt64 := a + b + c + d + e + f + g
 /--
-error: asm_extern: `AsmExternTests.Errors.sum7` takes 7 integer arguments; the integer profile passes at most 6, in registers. Further arguments are passed on the stack, which only the float profile reads: state the spec as `AsmExtern.ImplementsFloat prog entry f (stackArgs := 1)`
+error: asm_extern: `AsmExternTests.Errors.sum7` passes 1 argument words on the stack (the integer arguments after the sixth and the `Float32` and `Float` ones after the eighth), but `AsmExternTests.Inc.inc_spec` states `(stackArgs := 0)`
 -/
 #guard_msgs in
 @[asm_extern Inc.inc_spec] def sum7 := sum7_prototype
@@ -314,7 +314,7 @@ theorem trivial_spec : True := trivial
 
 -- A theorem about something else.
 /--
-error: asm_extern: `AsmExternTests.Errors.trivial_spec` must state `AsmExtern.Implements prog entry f (stack := d)` or `AsmExtern.ImplementsFloat prog entry f (stack := d)`, but its type is
+error: asm_extern: `AsmExternTests.Errors.trivial_spec` must state `AsmExtern.Implements prog entry f (stack := d)`, but its type is
   True
 -/
 #guard_msgs in
@@ -338,11 +338,11 @@ axiom axiom_spec : Implements Inc.prog "inc" Inc.inc_prototype
 @[asm_extern axiom_spec] def inc4 := Inc.inc_prototype
 
 /-- A calling-convention instance that says nothing about the result. -/
-abbrev bogus : SysVFn (UInt64 → UInt64) := ⟨fun _ _ _ => True⟩
+abbrev bogus : SysVFn (UInt64 → UInt64) := ⟨fun _ _ _ => True, fun _ _ => True⟩
 
 /-- With that instance, `Implements` says nothing about the result, so it has a clean proof. -/
-theorem bogus_spec : @Implements _ bogus Inc.prog "inc" Inc.inc_prototype 0 := by
-  refine ⟨by decide, by decide, fun R ra => ?_⟩
+theorem bogus_spec : @Implements _ bogus Inc.prog "inc" Inc.inc_prototype 0 0 := by
+  refine @Implements.intro _ bogus _ _ _ _ (by decide) (by decide) (by decide) fun R ra => ?_
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   sym => kstep; tactic =>

@@ -202,11 +202,9 @@ The program may be any term of type {name}`Program`, such as `include_asm "f.s"`
 the command uses it as it is and adds no {name}`addThree.prog`, so that lemmas about the named program
 apply to the spec's goal; a long proof with lemmas of its own is easier to write that way.
 
-The statement is {name}`Implements` or, if the signature needs it (a {name}`Float32`,
-{name}`Float` or object argument or result, or arguments on the stack), {name}`ImplementsFloat` with the signature's number of
-stack argument words. Two options after the entry label change it: `(stack := d)` sets the stack
-budget, and `(profile := float)` states {name}`ImplementsFloat` for an integer signature, for a routine
-that uses its stack reservation. {ref "specs"}[Writing specs and proofs] explains both statements.
+The statement is {name}`Implements`, with the signature's number of stack argument words. The
+option `(stack := d)` after the entry label sets the stack budget, for a routine that uses its
+stack reservation. {ref "specs"}[Writing specs and proofs] explains the statement.
 
 The doc comment and attributes go to {name}`addThree`, the visibility (`private`) to all four
 declarations. Nothing is checked by the command itself: the attribute checks everything it checks

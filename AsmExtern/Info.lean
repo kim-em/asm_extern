@@ -15,10 +15,10 @@ public meta import Lean.Util.Path
 # `#asm_extern_info foo`
 
 Prints the manifest that `@[asm_extern]` recorded for `foo` (`AsmExtern.Manifest`): the
-module, the symbol, the profile and ISA baseline, the expected signature and C prototype, the
+module, the symbol, the ISA baseline, the expected signature and C prototype, the
 stack budget and stack argument words, the entry label, the prototype, the spec and the
 certificate, the `include_asm` inputs, and the emitted assembly with its SHA-256. It then reports
-the build level that the build directories show for the routine (`docs/soundness.md` §1):
+the build level that the build directories show for the routine:
 
 * *object-checked*: the facet's evidence for the symbol exists in the defining module's build
   directory (`<build>/asm_extern/<module>/<symbol>.evidence.json`), the emitted source there has
@@ -153,14 +153,14 @@ meta def buildLevel (m : Manifest.Manifest) : IO (Array String) := do
 /-- The report, without the build level. -/
 meta def describe (m : Manifest.Manifest) : Array String := Id.run do
   let sig := m.signature
-  let stackArgs := if m.profile == .float then sig.stackWords else 0
+  let stackArgs := sig.stackWords
   let param (p : Manifest.Param) := (if p.borrow then "@& " else "") ++ p.leanText
   let sigText := " → ".intercalate ((sig.params.map param).toList ++ [sig.resultParam.leanText])
   let mut out := #[
     s!"asm_extern: {m.decl}",
     s!"  module:      {m.module}",
     s!"  symbol:      {m.symbol}",
-    s!"  profile:     {m.profile.name} (ISA baseline {Manifest.isa})",
+    s!"  ISA:         {Manifest.isa}",
     s!"  signature:   {sigText}",
     s!"  C prototype: {m.cPrototype}",
     s!"  stack:       {m.stack} bytes, {stackArgs} stack argument words",

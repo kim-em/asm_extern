@@ -23,7 +23,7 @@ profile, and differs from it exactly here:
 - **Widthless forms** (`ret`, `jcc`, `jmp`, `jrcxz`, `cld`, `nop`) carry no width: the profile fixes
   their width index to `W64`.
 - **Branch targets** are offsets in the section, under the physical layout.
-- **`float-v1` rows** (`docs/floats.md` §5) are `NInstr.sse op d s`: the AT&T mnemonic (`movd`
+- **SSE rows** (`docs/floats.md` §5) are `NInstr.sse op d s`: the AT&T mnemonic (`movd`
   or `movq` for `movIn`/`movOut` by width, and the `cvtsi2ss`/`cvtsi2sd` mnemonic without its
   suffix), the destination and the source in Kraken's order, each an xmm register, a
   general-purpose register at its width, or a constant `L(%rip)` given by its target: the offset
@@ -33,7 +33,7 @@ profile, and differs from it exactly here:
   bits.
 
 - **Indexed loads** (`docs/floats.md` §6.2): an indexed source `disp(%base,%index,scale)` of a
-  `float-v1` row is `NX.mem` with its `NAddr` (base, index, scale in bytes, displacement), compared
+  SSE row is `NX.mem` with its `NAddr` (base, index, scale in bytes, displacement), compared
   exactly. A 32- or 64-bit `mov` from memory into a register is `NInstr.load w d s`, with `s` a
   constant (`NX.rip`, by target) or an indexed address (`NX.mem`).
 - **Stack slots** (`docs/stack.md`): `disp(%rsp)` is `NX.mem` with base `rsp`, compared exactly.
@@ -86,7 +86,7 @@ inductive UnOp | inc | dec | neg | not | mul | imul1 | div | idiv
 inductive ShOp | shl | shr | sar | rol | ror | rcl | rcr
   deriving DecidableEq, Repr
 
-/-- An operand of a `float-v1` row. -/
+/-- An operand of an SSE row. -/
 inductive NX
   /-- `%xmm<n>`. -/
   | xmm (n : Nat)
@@ -212,7 +212,7 @@ def canonOp {w} (addr : Label → Except String Nat) (o : Operation w) : Except 
   | .jcc cc l => return .jcc cc (← addr l)
   | .jrcxz l => return .jrcxz (← addr l)
   | .jmp (.rel (.sub (.label l) .after_current_instruction)) => return .jmp (← addr l)
-  | o => throw s!"`{opName o}` is not in the integer profile"
+  | o => throw s!"`{opName o}` is not in the profile"
 
 /-- The number of a vector register, written out independently of the emitter's `mmIndex`. -/
 private def mmNum (r : RegMm) : Nat :=
@@ -221,7 +221,7 @@ private def mmNum (r : RegMm) : Nat :=
 
 private def nx : AvxReg .W128 → Except String NX
   | .xmm r => if mmNum r < 16 then pure (.xmm (mmNum r)) else
-      throw "`%xmm16`–`%xmm31` are not in the float profile"
+      throw "`%xmm16`–`%xmm31` are not in the profile"
 
 private def nconst (addr : Label → Except String Nat) (a : AddrExpr) : Except String NX :=
   match a with
@@ -237,7 +237,7 @@ private def ngm (addr : Label → Except String Nat) {n : Width} : RegOrMem n �
   | .reg r => .gpr <$> nreg r
   | .mem a => nconst addr a
 
-/-- Translate a `float-v1` row of the literal (the literal is admitted, `Emit.admitProgram`, before
+/-- Translate an SSE row of the literal (the literal is admitted, `Emit.admitProgram`, before
 any instruction is translated). -/
 def canonSse (addr : Label → Except String Nat) (o : AvxOperation .W128) :
     Except String NInstr := do
@@ -268,7 +268,7 @@ def canonSse (addr : Label → Except String Nat) (o : AvxOperation .W128) :
   | .cvtsi2sd _ d (.reg s) => return .sse "cvtsi2sd" (← nx d) (.gpr (← nreg s))
   | .cvttss2si _ d s => return .sse "cvttss2si" (.gpr (← nreg d)) (← nxm addr s)
   | .cvttsd2si _ d s => return .sse "cvttsd2si" (.gpr (← nreg d)) (← nxm addr s)
-  | o => throw s!"`{avxName o}` is outside the float profile"
+  | o => throw s!"`{avxName o}` is outside the profile"
 
 def canonInstr (addr : Label → Except String Nat) : Instr → Except String NInstr
   | .regular .W64 .W64 (.lea d ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩) =>
@@ -279,7 +279,8 @@ def canonInstr (addr : Label → Except String Nat) : Instr → Except String NI
     return .store w (← nconst addr a) (← nreg r)
   | .regular .W64 _ o => canonOp addr o
   | .avx .W64 .W128 o => canonSse addr o
-  | i => do admitInstr i; throw "unsupported instruction"
+  | .regular .. => throw "only 64-bit addressing is supported"
+  | .avx .. => throw "only 128-bit vector instructions with 64-bit addressing are supported"
 
 end
 

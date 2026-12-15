@@ -30,14 +30,14 @@ acceptance criteria for each milestone, in
  * *x86-64 Linux only*, ELF images, with the toolchain `v4.37.0-rc2`.
  * *Scalar signatures, and borrowed objects*: the unsigned and signed integer types, {name}`Bool`,
    {name}`Char`, {name}`Float32`, {name}`Float`, enumerations, single-field structures and {name}`Subtype` over these,
-   and erased {lean}`Prop` and `(α : Type)` arguments; in the float profile, borrowed `@& ByteArray`, `@& FloatArray`,
+   and erased {lean}`Prop` and `(α : Type)` arguments; borrowed `@& ByteArray`, `@& FloatArray`,
    `@& String` and `@& Array T` arguments for `T` one of {name}`UInt8`, {name}`UInt32`, {name}`UInt64` and
    {name}`Float`, read only; at most six
-   integer and eight floating-point arguments in registers (the float profile takes up to 16 more
+   integer and eight floating-point arguments in registers (up to 16 more
    on the stack), and one result. Other type arguments, {name}`Unit`, closures, monadic types, owned
    objects, object results and other boxed values are rejected.
  * *Leaf routines*: no calls, no indirect jumps, no stack frame beyond the 128-byte red zone.
-   Memory operands are the float profile's constants, its stack slots at `disp(%rsp)`, and loads
+   Memory operands are the routine's constants, its stack slots at `disp(%rsp)`, and loads
    from borrowed objects.
  * *{name}`USize` specs may assume a 64-bit platform, and nothing more.* A spec stated as
    `System.Platform.numBits = 64 → Implements …` can use the premise, so wrapping arithmetic such
@@ -54,7 +54,7 @@ acceptance criteria for each milestone, in
    "could not find native implementation" error.
  * *`include_asm` files are tracked per library*, so editing one `.s` file rebuilds every module
    of its library.
- * *{tactic}`asm_vcgen` handles leaf routines whose memory accesses are loads* of a float-profile
+ * *{tactic}`asm_vcgen` handles leaf routines whose memory accesses are loads* of the
    routine's own constants (at `L(%rip)` or through a table index) and of its object arguments,
    whose bounds it states as arithmetic goals, and accesses to its stack slots and stack
    arguments. A loop needs a block spec at its head, proved by {name}`Block.loop` with an invariant

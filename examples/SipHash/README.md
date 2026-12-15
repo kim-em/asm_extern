@@ -83,7 +83,7 @@ about 6 s with default heartbeats, the same as the proof written out by hand bef
 
 ## What is checked
 
-`lake build` checks the proof in the kernel, checks that the program is in the integer profile, and
+`lake build` checks the proof in the kernel, checks that the program is admitted by the profile, and
 object-checks the routine: it assembles the certified instructions with GNU `as` and compares the
 object file, byte for byte, with the literal the theorem is about. `lake run
 asm_extern_imagecheck siphash_demo` then checks that the linked executable calls exactly those

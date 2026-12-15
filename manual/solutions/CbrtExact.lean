@@ -1128,27 +1128,27 @@ namespace AsmExtern.KClean
 /-- In an admitted program, the `n` bytes at the `j`-th directive of the tail (a label, say) are
 the bytes of the constants at its data offset, framed. -/
 theorem tail_slice {p : Program} [WellFormedLayout p] {entry : Kraken.Label} {S K : Nat}
-    (h : FloatProfile.admits p entry S K = true) {R : DataMem → Prop} {m : DataMem}
-    (hm : (Consts p ⋆ R) m) (j n : Nat) (hj : j ≤ (FloatProfile.tail p).length)
-    (hn : (((FloatProfile.tail p).take j).map unitSize).sum + n ≤ (dataBytes p).length) :
-    ∃ R', m =⋆ Eq ((((dataBytes p).drop (((FloatProfile.tail p).take j).map unitSize).sum).take
-      n).At (p.toExecutable.addrOf ((FloatProfile.code p).length + j)).toBitVec) ⋆ R' := by
+    (h : Profile.admits p entry S K = true) {R : DataMem → Prop} {m : DataMem}
+    (hm : (Consts p ⋆ R) m) (j n : Nat) (hj : j ≤ (Profile.tail p).length)
+    (hn : (((Profile.tail p).take j).map unitSize).sum + n ≤ (dataBytes p).length) :
+    ∃ R', m =⋆ Eq ((((dataBytes p).drop (((Profile.tail p).take j).map unitSize).sum).take
+      n).At (p.toExecutable.addrOf ((Profile.code p).length + j)).toBitVec) ⋆ R' := by
   rw [FloatStep.consts_at_code h] at hm
   have hlt : (dataBytes p).length < 2 ^ 64 := by
-    rw [FloatProfile.dataBytes_eq (FloatProfile.shape_of_admits h)]
-    exact FloatProfile.dataSize_tail_lt
+    rw [Profile.dataBytes_eq (Profile.shape_of_admits h)]
+    exact Profile.dataSize_tail_lt
   have hlen : (dataBytes p).length ≤ 2 ^ 64 := Nat.le_of_lt hlt
-  have ho : (((FloatProfile.tail p).take j).map unitSize).sum < 2 ^ 64 := by lia
-  rw [FloatProfile.addrOf_tail j hj]
-  have e : ((p.toExecutable.addrOf (FloatProfile.code p).length +
-      Int64.ofNat (((FloatProfile.tail p).take j).map unitSize).sum).toBitVec -
-      (p.toExecutable.addrOf (FloatProfile.code p).length).toBitVec).toNat =
-      (((FloatProfile.tail p).take j).map unitSize).sum := by
+  have ho : (((Profile.tail p).take j).map unitSize).sum < 2 ^ 64 := by lia
+  rw [Profile.addrOf_tail j hj]
+  have e : ((p.toExecutable.addrOf (Profile.code p).length +
+      Int64.ofNat (((Profile.tail p).take j).map unitSize).sum).toBitVec -
+      (p.toExecutable.addrOf (Profile.code p).length).toBitVec).toNat =
+      (((Profile.tail p).take j).map unitSize).sum := by
     rw [Int64.toBitVec_add, FloatStep.add_sub_base', Int64.toBitVec_ofNat', BitVec.toNat_ofNat,
       Nat.mod_eq_of_lt ho]
-  obtain ⟨R', hR'⟩ := FloatStep.consts_slice_ex (base := (p.toExecutable.addrOf (FloatProfile.code p).length).toBitVec)
-    (R := R) (m := m) hm hlen (addr := (p.toExecutable.addrOf (FloatProfile.code p).length +
-      Int64.ofNat (((FloatProfile.tail p).take j).map unitSize).sum).toBitVec) (n := n)
+  obtain ⟨R', hR'⟩ := FloatStep.consts_slice_ex (base := (p.toExecutable.addrOf (Profile.code p).length).toBitVec)
+    (R := R) (m := m) hm hlen (addr := (p.toExecutable.addrOf (Profile.code p).length +
+      Int64.ofNat (((Profile.tail p).take j).map unitSize).sum).toBitVec) (n := n)
     (by rw [e]; exact hn)
   rw [e] at hR'
   exact ⟨R', hR'⟩
@@ -1224,7 +1224,7 @@ theorem range_spec : Blk cbrt_prog 0 [47, 14] (fun _ => True)
 /-! ## The constants -/
 
 omit [WellFormedLayout cbrt_prog] in
-theorem admits_cbrt : FloatProfile.admits cbrt_prog "cbrt" = true := by decide +kernel
+theorem admits_cbrt : Profile.admits cbrt_prog "cbrt" = true := by decide +kernel
 
 /-- The `k`-th binary64 constant's bytes. -/
 def cbytes (k : Nat) : List UInt8 := ((dataBytes cbrt_prog).drop (8 * k)).take 8
@@ -1234,11 +1234,11 @@ theorem const_at {R : DataMem → Prop} {m : DataMem} (hm : (Consts cbrt_prog �
     (hk : k < 8) (hi : i = 189 + 2 * k) :
     ∃ R', m =⋆ Eq ((cbytes k).At (cbrt_prog.toExecutable.addrOf i).toBitVec) ⋆ R' := by
   subst hi
-  have hoff : (((FloatProfile.tail cbrt_prog).take (2 * k)).map unitSize).sum = 8 * k := by
+  have hoff : (((Profile.tail cbrt_prog).take (2 * k)).map unitSize).sum = 8 * k := by
     have : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by lia
     rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
-  have hcode : (FloatProfile.code cbrt_prog).length = 189 := by decide +kernel
-  have htail : (FloatProfile.tail cbrt_prog).length = 16 := by decide +kernel
+  have hcode : (Profile.code cbrt_prog).length = 189 := by decide +kernel
+  have htail : (Profile.tail cbrt_prog).length = 16 := by decide +kernel
   have hlen : (dataBytes cbrt_prog).length = 64 := by rw [FloatStep.dataBytes_eq_data]; decide
   have := KClean.tail_slice admits_cbrt hm (2 * k) 8 (by lia) (by lia)
   rwa [hoff, hcode] at this
@@ -3922,8 +3922,8 @@ set_option linter.concreteInstances false
 
 namespace CbrtLab
 
-theorem cbrt_spec' : AsmExtern.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype := by
-  refine ImplementsFloat.intro (stack := 0) (spec := fun R ra => ?_)
+theorem cbrt_spec' : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := by
+  refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
   have hm : (Consts cbrt_prog ⋆ (RetCell ra t.regs.rsp.toBitVec ⋆ (Reserve 0 t.regs.rsp.toBitVec ⋆ R)))
@@ -3943,7 +3943,7 @@ theorem cbrt_spec' : AsmExtern.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype :
     · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
     · simp (config := { zetaDelta := true }) [hrsp]
     · rw [← hrsp]; exact Owned.intro hmem' (Int.toBytes_length _ _)
-    · simp (config := { zetaDelta := true }) only [SysVFnF.Spec, entryArgs, HoldsIn,
+    · simp (config := { zetaDelta := true }) only [SysVFn.Spec, entryArgs, HoldsIn,
         HoldsOut, SysVSSE.decode, SysVSSE.encode, SysVSSE.width, List.map]
       intro x hx
       subst hx
@@ -3956,7 +3956,7 @@ end CbrtLab
 
 end
 
-theorem cbrt_spec : AsmExtern.ImplementsFloat cbrt_prog "cbrt" cbrt_prototype := CbrtLab.cbrt_spec'
+theorem cbrt_spec : AsmExtern.Implements cbrt_prog "cbrt" cbrt_prototype := CbrtLab.cbrt_spec'
 @[asm_extern cbrt_spec] def cbrt := cbrt_prototype
 
 /-- `cbrt` is the cube root, correctly rounded to nearest `Float32` with ties to even:

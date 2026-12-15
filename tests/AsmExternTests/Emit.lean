@@ -36,7 +36,7 @@ l1:
 .Lfunc_end0:⸩
 
 /--
-info: # asm_extern emitter 2: `double` in module `Demo.Double`. Generated; do not edit.
+info: # asm_extern emitter 1: `double` in module `Demo.Double`. Generated; do not edit.
 	.section	.text.asm_extern_double,"ax",@progbits
 	.p2align	4
 	.globl	asm_extern_double
@@ -82,7 +82,7 @@ memcpy:
   ret⸩
 
 /--
-info: # asm_extern emitter 2: `f` in module `M`. Generated; do not edit.
+info: # asm_extern emitter 1: `f` in module `M`. Generated; do not edit.
 	.section	.text.asm_extern_f,"ax",@progbits
 	.p2align	4
 	.globl	asm_extern_f
@@ -112,7 +112,7 @@ asm_extern_f:
 
 -- Names in the header cannot end the comment line.
 /--
-info: # asm_extern emitter 2: `a?.section evil` in module `M`. Generated; do not edit.
+info: # asm_extern emitter 1: `a?.section evil` in module `M`. Generated; do not edit.
 -/
 #guard_msgs in
 #eval display ((emit "asm_extern_f" "a\n.section evil" "M" memcpyLabel "f").map
@@ -122,7 +122,7 @@ info: # asm_extern emitter 2: `a?.section evil` in module `M`. Generated; do not
 #guard_msgs in
 #eval display (emit "asm_extern f" "f" "M" memcpyLabel "f")
 
-/-- info: error: directive 1: `xchg` is outside the integer profile (its encoding does not determine its operand order) -/
+/-- info: error: directive 1: `xchg` is not supported (its encoding does not determine its operand order) -/
 #guard_msgs in
 #eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: xchgq %rax, %rcx; ret⸩ "f")
 

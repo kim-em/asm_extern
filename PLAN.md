@@ -89,7 +89,7 @@ A working prototype (about 400 lines) exists and seeds milestone 0. It runs on L
 | The supported CPU profile | an instruction Kraken models may still be missing on a given CPU | a named ISA baseline per profile (x86-64-v1, optionally v3), checked by the attribute |
 | The stack budget `d ≤ 128` lies in the red zone | leaf routines don't move `rsp`; `float-v1` routines spill there and reload what they spilled (`docs/stack.md`) | the psABI protects the red zone from signal handlers; Lean's runtime handles stack overflow on an alternate signal stack |
 | Stack arguments are where the psABI puts them | `float-v1` routines with more than six INTEGER or eight SSE arguments read the rest at `rsp + 8 + 8i` (`docs/stack.md`) | the number of words is checked against the signature by the attribute and the reader; a C and a Lean fixture call a routine with integer and `double` arguments on the stack |
-| The layout of borrowed objects, and that each is live, 8-byte aligned and unchanged in its footprint during the call | `float-v1` routines read the fields of `@&` objects (`docs/objects.md`) | offsets asserted against lean.h by `static_assert`; runtime-to-model fixtures for each allocation path and the compacted form; the header (with `m_rc`) is outside the footprint, and the locality theorem `CertifiedFloat.firstReturn_frame` shows a real run reads only the footprint |
+| The layout of borrowed objects, and that each is live, 8-byte aligned and unchanged in its footprint during the call | `float-v1` routines read the fields of `@&` objects (`docs/objects.md`) | offsets asserted against lean.h by `static_assert`; runtime-to-model fixtures for each allocation path and the compacted form; the header (with `m_rc`) is outside the footprint, and the locality theorem `Certified.firstReturn_frame` shows a real run reads only the footprint |
 
 The README carries this table, and every PR that changes the trusted base must update it.
 
@@ -333,7 +333,7 @@ asm_extern def popcount (x : UInt64) : UInt64 := popcount_prototype x
 
 It elaborates to the four declarations (`foo.prototype` for the body, `foo.prog` unless the
 program is a name, `foo.spec`, and `foo := foo.prototype` with the attribute), with error
-positions mapped back onto the command. The statement is `Implements`, or `ImplementsFloat` with
+positions mapped back onto the command. The statement is `Implements`, or `Implements` with
 the signature's stack argument words when the signature needs the float profile;
 `(stack := d)` and `(profile := float)` follow the entry label. The command is not trusted: the
 attribute checks what it wrote as it checks the long form.
@@ -481,7 +481,7 @@ open Challenge (Frugal)
 
 def rsqrt_prototype : Float32 → Float32 := sorry
 def rsqrt_prog : Program := sorry
-theorem rsqrt_spec : AsmExtern.ImplementsFloat rsqrt_prog "rsqrt" rsqrt_prototype := sorry
+theorem rsqrt_spec : AsmExtern.Implements rsqrt_prog "rsqrt" rsqrt_prototype := sorry
 @[asm_extern rsqrt_spec] def rsqrt := rsqrt_prototype
 
 theorem rsqrt_accurate : Accurate rsqrt := sorry

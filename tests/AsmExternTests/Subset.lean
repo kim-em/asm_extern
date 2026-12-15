@@ -10,10 +10,10 @@ import Kraken.X64.Parser
 import Kraken.X64.Sep
 public import AsmExtern
 
-/-! # The integer profile, through the attribute
+/-! # The profile, through the attribute
 
 Each rejected program below runs `movq %rdi, %rax; ret` from its entry, so it has a clean proof that
-it implements the identity, and reaches the subset check (`docs/soundness.md`, §6 and §13). The
+it implements the identity, and reaches the subset check. The
 offending directive comes after the first `ret`, where no execution reaches it: the subset is a
 syntactic restriction on the whole literal, not only on the code a proof visits. -/
 
@@ -27,8 +27,18 @@ namespace AsmExternTests.Subset
 def id_prototype (x : UInt64) : UInt64 := x
 
 /-- Proves `Implements p "f" id_prototype` for a program whose entry `f` runs
-`movq %rdi, %rax; ret`. -/
-macro "id_proof" : tactic => `(tactic| asm_vcgen)
+`movq %rdi, %rax; ret`, whatever follows (so also for a program outside the profile, which
+`asm_vcgen` does not start on). -/
+macro "id_proof" : tactic => `(tactic| (
+  refine Implements.introConsts (stack := 0) (spec := fun R ra => ?_)
+  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
+  rintro t ⟨-, hdf, hmem⟩
+  sym => kstep; tactic =>
+  refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
+  · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
+  · simp (config := { zetaDelta := true })
+  · exact Owned.intro hmem (Int.toBytes_length _ _)
+  · simp (config := { zetaDelta := true }) [argRegs, id_prototype]))
 
 /-! ## Accepted -/
 
@@ -95,7 +105,7 @@ info: AsmExternTests.Subset.computedIdent._asm_verified :
       nop
       nop
       ret⸩)
-    "f" computedIdent 0
+    "f" computedIdent 0 0
 -/
 #guard_msgs in
 #check computedIdent._asm_verified
@@ -126,7 +136,7 @@ theorem dup_spec : Implements dupProg "f" plus7 :=
   Implements.intro (spec := by intro L _ _; exact absurd L.unique_labels (by decide))
 
 /--
-error: asm_extern: the program has no well-formed layout: label `f` is defined more than once
+error: asm_extern: the program is outside the profile: label `f` is defined more than once
 -/
 #guard_msgs in
 @[asm_extern dup_spec] def dupIdent := plus7
@@ -141,7 +151,9 @@ f:
 
 theorem open_spec : Implements openProg "f" id_prototype := by id_proof
 
-/-- error: asm_extern: the program refers to label `memcpy`, which it does not define -/
+/--
+error: asm_extern: the program is outside the profile: the program refers to label `memcpy`, which it does not define
+-/
 #guard_msgs in
 @[asm_extern open_spec] def openIdent := id_prototype
 
@@ -157,7 +169,7 @@ def injectProg : Program :=
 theorem inject_spec : Implements injectProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 2: the label "g:\n\tincq %rax\nh" is not an assembler identifier (`[A-Za-z_][A-Za-z0-9_]*` or `.L[A-Za-z0-9_]+`)
+error: asm_extern: the program is outside the profile: label `g:??incq %rax?h` is not of the form [A-Za-z_][A-Za-z0-9_]* or .L[A-Za-z0-9_]+
 -/
 #guard_msgs in
 @[asm_extern inject_spec] def injectIdent := id_prototype
@@ -170,21 +182,21 @@ def injectEntryProg : Program :=
 theorem injectEntry_spec : Implements injectEntryProg "f;nop" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 0: the label "f;nop" is not an assembler identifier (`[A-Za-z_][A-Za-z0-9_]*` or `.L[A-Za-z0-9_]+`)
+error: asm_extern: the program is outside the profile: label `f;nop` is not of the form [A-Za-z_][A-Za-z0-9_]* or .L[A-Za-z0-9_]+
 -/
 #guard_msgs in
 @[asm_extern injectEntry_spec] def injectEntryIdent := id_prototype
 
 -- The subset itself rejects them, in the kernel.
-example : IntProfile.admits injectProg "f" = false := by decide +kernel
-example : IntProfile.admits injectEntryProg "f;nop" = false := by decide +kernel
-example : IntProfile.labelOk ".LBB0_1" = true := by decide +kernel
-example : IntProfile.labelOk "_f9" = true := by decide +kernel
-example : IntProfile.labelOk "." = false := by decide +kernel
-example : IntProfile.labelOk ".L" = false := by decide +kernel
-example : IntProfile.labelOk "1" = false := by decide +kernel
-example : IntProfile.labelOk ".text" = false := by decide +kernel
-example : IntProfile.labelOk "f$" = false := by decide +kernel
+example : Profile.admits injectProg "f" = false := by decide +kernel
+example : Profile.admits injectEntryProg "f;nop" = false := by decide +kernel
+example : Profile.labelOk ".LBB0_1" = true := by decide +kernel
+example : Profile.labelOk "_f9" = true := by decide +kernel
+example : Profile.labelOk "." = false := by decide +kernel
+example : Profile.labelOk ".L" = false := by decide +kernel
+example : Profile.labelOk "1" = false := by decide +kernel
+example : Profile.labelOk ".text" = false := by decide +kernel
+example : Profile.labelOk "f$" = false := by decide +kernel
 
 /-! ## Rejected: control flow -/
 
@@ -198,7 +210,9 @@ f:
 
 theorem entry_spec : Implements entryProg "f" id_prototype := by id_proof
 
-/-- error: asm_extern: the entry label `f` must be the first directive of the program -/
+/--
+error: asm_extern: the program is outside the profile: the entry label `f` must be the first directive of the program
+-/
 #guard_msgs in
 @[asm_extern entry_spec] def entryIdent := id_prototype
 
@@ -211,7 +225,9 @@ f:
 
 theorem last_spec : Implements lastProg "f" id_prototype := by id_proof
 
-/-- error: asm_extern: the program must end in `ret` -/
+/--
+error: asm_extern: the program is outside the profile: the program must end in `ret`
+-/
 #guard_msgs in
 @[asm_extern last_spec] def lastIdent := id_prototype
 
@@ -227,7 +243,7 @@ f:
 theorem fall_spec : Implements fallProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: label `.Lend` follows the last instruction, so jumping to it falls off the end of the routine
+error: asm_extern: the program is outside the profile: directive 3: label `.Lend` follows the last instruction, so jumping to it falls off the end of the routine
 -/
 #guard_msgs in
 @[asm_extern fall_spec] def fallIdent := id_prototype
@@ -237,7 +253,9 @@ def dataProg : Program := idProg ++ ([.byteArray ⟨#[1, 2]⟩, .instr (.regular
 
 theorem data_spec : Implements dataProg "f" id_prototype := by id_proof
 
-/-- error: asm_extern: data directives are not supported in the integer profile -/
+/--
+error: asm_extern: the program is outside the profile: directive 3: data must follow the last instruction (the routine's constants)
+-/
 #guard_msgs in
 @[asm_extern data_spec] def dataIdent := id_prototype
 
@@ -245,24 +263,26 @@ def wordProg : Program := idProg ++ [.word 8 (.int64 0), .instr (.regular .W64 .
 
 theorem word_spec : Implements wordProg "f" id_prototype := by id_proof
 
-/-- error: asm_extern: data directives are not supported in the integer profile -/
+/--
+error: asm_extern: the program is outside the profile: directive 3: `word` directives are not supported (constants are `byteArray` data after the last instruction)
+-/
 #guard_msgs in
 @[asm_extern word_spec] def wordIdent := id_prototype
 
 /-! ## Rejected: instructions and operands -/
 
--- A memory operand.
+-- A store outside the stack reservation.
 def memProg : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
-  movq (%rdi), %rax
+  movq %rax, (%rdi)
   ret⸩
 
 theorem mem_spec : Implements memProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`movq (%rdi), %rax`) is outside the integer profile: memory operands are not allowed (the only memory access is the final `ret`)
+error: asm_extern: the program is outside the profile: directive 3: memory operands are not allowed
 -/
 #guard_msgs in
 @[asm_extern mem_spec] def memId := id_prototype
@@ -278,7 +298,7 @@ f:
 theorem push_spec : Implements pushProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`pushq %rdi`) is outside the integer profile: `pushq` accesses memory and moves `rsp`
+error: asm_extern: the program is outside the profile: directive 3: `push` accesses memory and moves `rsp`
 -/
 #guard_msgs in
 @[asm_extern push_spec] def pushId := id_prototype
@@ -293,7 +313,7 @@ f:
 theorem pop_spec : Implements popProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`popq %rax`) is outside the integer profile: `popq` accesses memory and moves `rsp`
+error: asm_extern: the program is outside the profile: directive 3: `pop` accesses memory and moves `rsp`
 -/
 #guard_msgs in
 @[asm_extern pop_spec] def popId := id_prototype
@@ -309,7 +329,7 @@ f:
 theorem call_spec : Implements callProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`call f`) is outside the integer profile: `call` is not supported: routines must be leaf routines
+error: asm_extern: the program is outside the profile: directive 3: `call` is not allowed (leaf routines only)
 -/
 #guard_msgs in
 @[asm_extern call_spec] def callId := id_prototype
@@ -325,7 +345,7 @@ f:
 theorem jmpReg_spec : Implements jmpRegProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`jmp %rax`) is outside the integer profile: indirect jumps are not supported (only `jmp label`)
+error: asm_extern: the program is outside the profile: directive 3: indirect jumps are not allowed
 -/
 #guard_msgs in
 @[asm_extern jmpReg_spec] def jmpRegId := id_prototype
@@ -341,7 +361,7 @@ f:
 theorem movs_spec : Implements movsProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`movsq`) is outside the integer profile: string instructions access memory
+error: asm_extern: the program is outside the profile: directive 3: `movs` accesses memory
 -/
 #guard_msgs in
 @[asm_extern movs_spec] def movsId := id_prototype
@@ -356,7 +376,7 @@ f:
 theorem stos_spec : Implements stosProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`rep stosb`) is outside the integer profile: string instructions access memory
+error: asm_extern: the program is outside the profile: directive 3: `stos` accesses memory
 -/
 #guard_msgs in
 @[asm_extern stos_spec] def stosId := id_prototype
@@ -372,12 +392,12 @@ f:
 theorem prefetch_spec : Implements prefetchProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`prefetcht0 (%rdi)`) is outside the integer profile: `prefetch` has a memory operand
+error: asm_extern: the program is outside the profile: directive 3: `prefetch` accesses memory
 -/
 #guard_msgs in
 @[asm_extern prefetch_spec] def prefetchId := id_prototype
 
--- `xchg` is outside `int-v1`.
+-- `xchg` is not supported.
 def xchgProg : Program := ⸨prog|
 f:
   movq %rdi, %rax
@@ -388,7 +408,7 @@ f:
 theorem xchg_spec : Implements xchgProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`xchgq %rax, %rcx`) is outside the integer profile: `xchg` is not supported in the integer profile
+error: asm_extern: the program is outside the profile: directive 3: `xchg` is not supported (its encoding does not determine its operand order)
 -/
 #guard_msgs in
 @[asm_extern xchg_spec] def xchgId := id_prototype
@@ -404,7 +424,7 @@ f:
 theorem rspWrite_spec : Implements rspWriteProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`addq $8, %rsp`) is outside the integer profile: `rsp` may not be written
+error: asm_extern: the program is outside the profile: directive 3: `rsp` may not be written
 -/
 #guard_msgs in
 @[asm_extern rspWrite_spec] def rspWriteId := id_prototype
@@ -443,7 +463,7 @@ f:
 theorem btc_spec : Implements btcProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`btcq $5, %rax`) is outside the integer profile: `btc` is not supported in the integer profile (the AMD APM leaves ZF undefined after it, but Kraken keeps ZF)
+error: asm_extern: the program is outside the profile: directive 3: `btc` is not supported (the AMD APM leaves ZF undefined after it, but Kraken keeps ZF)
 -/
 #guard_msgs in
 @[asm_extern btc_spec] def btcId := id_prototype
@@ -459,7 +479,7 @@ f:
 theorem btcReg_spec : Implements btcRegProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`btcw %si, %ax`) is outside the integer profile: `btc` is not supported in the integer profile (the AMD APM leaves ZF undefined after it, but Kraken keeps ZF)
+error: asm_extern: the program is outside the profile: directive 3: `btc` is not supported (the AMD APM leaves ZF undefined after it, but Kraken keeps ZF)
 -/
 #guard_msgs in
 @[asm_extern btcReg_spec] def btcRegId := id_prototype
@@ -475,7 +495,7 @@ f:
 theorem shlMasked_spec : Implements shlMaskedProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`shlq $64, %rax`) is outside the integer profile: shift count 64 is 0 after masking
+error: asm_extern: the program is outside the profile: directive 3: shift count 64 is 0 after masking
 -/
 #guard_msgs in
 @[asm_extern shlMasked_spec] def shlMaskedId := id_prototype
@@ -491,7 +511,7 @@ f:
 theorem popcnt_spec : Implements popcntProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`popcnt %rdi, %rax`) is outside the integer profile: `popcnt` is not in the x86-64-v1 baseline
+error: asm_extern: the program is outside the profile: directive 3: `popcnt` is not in the x86-64-v1 baseline
 -/
 #guard_msgs in
 @[asm_extern popcnt_spec] def popcntId := id_prototype
@@ -506,7 +526,7 @@ f:
 theorem tzcnt_spec : Implements tzcntProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`tzcnt %rdi, %rax`) is outside the integer profile: `tzcnt` is not in the x86-64-v1 baseline
+error: asm_extern: the program is outside the profile: directive 3: `tzcnt` is not in the x86-64-v1 baseline
 -/
 #guard_msgs in
 @[asm_extern tzcnt_spec] def tzcntId := id_prototype
@@ -521,7 +541,7 @@ f:
 theorem lzcnt_spec : Implements lzcntProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`lzcnt %rdi, %rax`) is outside the integer profile: `lzcnt` is not in the x86-64-v1 baseline
+error: asm_extern: the program is outside the profile: directive 3: `lzcnt` is not in the x86-64-v1 baseline
 -/
 #guard_msgs in
 @[asm_extern lzcnt_spec] def lzcntId := id_prototype
@@ -536,7 +556,7 @@ f:
 theorem shlx_spec : Implements shlxProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`shlx %rcx, %rdi, %rax`) is outside the integer profile: `shlx` is not in the x86-64-v1 baseline
+error: asm_extern: the program is outside the profile: directive 3: `shlx` is not in the x86-64-v1 baseline
 -/
 #guard_msgs in
 @[asm_extern shlx_spec] def shlxId := id_prototype
@@ -551,7 +571,7 @@ f:
 theorem adcx_spec : Implements adcxProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`adcx %rdi, %rax`) is outside the integer profile: `adcx` is not in the x86-64-v1 baseline
+error: asm_extern: the program is outside the profile: directive 3: `adcx` is not in the x86-64-v1 baseline
 -/
 #guard_msgs in
 @[asm_extern adcx_spec] def adcxId := id_prototype
@@ -567,7 +587,7 @@ f:
 theorem bsf_spec : Implements bsfProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`bsf %rdi, %rax`) is outside the integer profile: `bsf` is not supported (its result for a zero input is undefined in the SDM, but defined in Kraken)
+error: asm_extern: the program is outside the profile: directive 3: `bsf` is not supported (its result for a zero input is undefined in the SDM, but defined in Kraken)
 -/
 #guard_msgs in
 @[asm_extern bsf_spec] def bsfId := id_prototype
@@ -583,7 +603,7 @@ f:
 theorem avx_spec : Implements avxProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`movups %xmm1, %xmm0`) is outside the integer profile: vector instructions are not in the integer profile
+error: asm_extern: the program is outside the profile: directive 3: `movups` is outside the profile (only the SSE/SSE2 scalar rows are admitted)
 -/
 #guard_msgs in
 @[asm_extern avx_spec] def avxId := id_prototype
@@ -599,7 +619,7 @@ f:
 theorem high_spec : Implements highProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`movb %ah, %al`) is outside the integer profile: `%ah`, `%bh`, `%ch` and `%dh` are not supported
+error: asm_extern: the program is outside the profile: directive 3: `%ah`, `%bh`, `%ch` and `%dh` are not supported
 -/
 #guard_msgs in
 @[asm_extern high_spec] def highId := id_prototype
@@ -615,7 +635,7 @@ f:
 theorem immRange_spec : Implements immRangeProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`addb $300, %al`) is outside the integer profile: immediate 300 does not fit in 8 bits
+error: asm_extern: the program is outside the profile: directive 3: immediate 300 does not fit in 8 bits
 -/
 #guard_msgs in
 @[asm_extern immRange_spec] def immRangeId := id_prototype
@@ -631,7 +651,7 @@ f:
 theorem align_spec : Implements alignProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: alignment directives are not allowed inside a routine (directive 3, `.align 16`): GNU as may emit any number of padding bytes for them
+error: asm_extern: the program is outside the profile: directive 3: alignment directives are not allowed inside a routine: GNU as may emit any number of padding bytes for them
 -/
 #guard_msgs in
 @[asm_extern align_spec] def alignId := id_prototype
@@ -647,7 +667,7 @@ f:
 theorem std_spec : Implements stdProg "f" id_prototype := by id_proof
 
 /--
-error: asm_extern: directive 3 (`std`) is outside the integer profile: `std` is not supported (the direction flag stays clear)
+error: asm_extern: the program is outside the profile: directive 3: `std` is not allowed
 -/
 #guard_msgs in
 @[asm_extern std_spec] def stdId := id_prototype

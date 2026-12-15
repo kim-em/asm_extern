@@ -9,16 +9,15 @@ public import AsmExtern.Access.Defs
 public import AsmExtern.Access.Rows
 public import AsmExtern.Access.Ret
 public import AsmExtern.Access.Dispatch
-public import AsmExtern.Access.FirstReturn
+public import AsmExtern.Access.Steps
 
 /-!
-# The access rule and the first-return theorem (integer profile)
+# The access rule for the integer rows
 
-`docs/soundness.md` §7 and §2.2. Every admitted routine *that satisfies `Implements`*, run from
-a state meeting `SysV.Call` with a return address outside the routine (`[S, S + size)`, addresses
-modulo 2^64), issues no data request before its first `ret`, reads exactly the return slot there,
-and ends in the postcondition of `Implements` (`AsmExtern.IntProfile.firstReturn`). Termination
-comes from `Implements`: an admitted `f: jmp f; ret` loops forever, and satisfies no
-`Implements`. These are theorems about Kraken's model; nothing here is
-about the emitted bytes.
+The definitions of the access rule (`Access.Defs`), the integer rows that issue no data request
+(`Access.Rows`), the `ret` step (`Access.Ret`), the dispatcher from `Profile.intInstr` to those
+rows (`Access.Dispatch`) and the step helpers (`Access.Steps`). The first-return theorem built on
+them, for every routine the profile admits, is `AsmExtern.Profile.firstReturn` in
+`Access.FirstReturn`. These are theorems about Kraken's model; nothing here is about the emitted
+bytes.
 -/

@@ -64,11 +64,11 @@ A few details make the statement precise:
    routine may use. It must be at most 128, the size of the System V ABI's _red zone_, which
    signal handlers leave alone. A routine never moves `rsp` (except by its final `ret`), and a
    budget above 128 makes the theorem unprovable, so no choice of budget makes the statement
-   vacuous. A float-profile routine may store into this reservation and load from it, at
+   vacuous. A routine may store into this reservation and load from it, at
    `disp(%rsp)`.
  * *Nothing else is touched.* Since the caller's memory is an arbitrary frame that must come back
-   unchanged, a routine can only read and write its own return slot and stack budget (and, in
-   the float profile, read its stack arguments).
+   unchanged, a routine can only read and write its own return slot and stack budget, and
+   read its stack arguments.
    (Kraken gives back the return slot as eight bytes of unspecified value.)
 
 The library also proves that the statement is not vacuous.
@@ -122,8 +122,11 @@ example : Implements prog "double" double_prototype := by
     rw [hx]
 ```
 
- 1. {name}`Implements.intro` fixes the stack budget at 0 and checks by {tactic}`decide` that it is at most 128
-    and that the label `double` exists. The {tactic}`rw` unfolds the call specification, for an
+ 1. {name}`Implements.intro` fixes the stack budget at 0 and checks by {tactic}`decide` that it is at most 128,
+    that the label `double` exists and that the program has no constants. (A routine with
+    constants, stack arguments or object arguments starts from {name}`Implements.introConsts`,
+    {name}`Implements.introArgs` or {name}`Implements.introObj` instead, whose frames also hold
+    those.) The {tactic}`rw` unfolds the call specification, for an
     arbitrary caller frame `R` and return address `ra`. {tactic}`rintro` introduces the entry state `t`,
     the clear direction flag `hdf`, and the memory at entry `hmem`: the return slot, the stack
     budget and the caller's frame `R`.
@@ -145,7 +148,7 @@ names, replaces each argument register by its argument, and states the goal in {
 values the instructions compute stay variables named after their register, `rax₁`, `rax₂`, …,
 each with its definition as a hypothesis, unless they are used once. It then tries {tactic}`simp` with the prototype's definition, {tactic}`simp_all` and {tactic}`decide`.
 
-Beyond `ret`, it reads memory where it can frame the load: a float-profile routine's own
+Beyond `ret`, it reads memory where it can frame the load: the routine's own
 constants, its stack slots and stack arguments, and the bytes of its object arguments, with each
 load's bounds as an arithmetic goal. It proves `Block` goals, the specs of regions of a program,
 and with `asm_vcgen using` it applies such specs where a path reaches them; a loop is proved this
@@ -181,7 +184,7 @@ eta-expansion), with each argument and the result of one of these types:
   * the low bits are `x.toBitVec` (two's complement for signed types; {name}`Bool` is 0 or 1; {name}`Char` its
     scalar value); nothing about the upper bits
 *
-  * {name}`Float32`, {name}`Float` (needs {name}`ImplementsFloat`)
+  * {name}`Float32`, {name}`Float`
   * `xmm`, low 32 or 64 bits
   * an encoding of the value; a NaN may have any sign and payload. A result must be exactly
     `toBits` of its value ({ref "canonical-nan"}[the canonical NaN])
@@ -197,16 +200,16 @@ eta-expansion), with each argument and the result of one of these types:
   * a `Prop` argument is a hypothesis in the functional goal
 *
   * borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array T` for `T` one of {name}`UInt8`,
-    {name}`UInt32`, {name}`UInt64`, {name}`Float` (needs {name}`ImplementsFloat`)
+    {name}`UInt32`, {name}`UInt64`, {name}`Float`
   * general-purpose, a pointer `p`
   * `leanByteArray p bs`, `leanFloatArray p xs`, `leanString p s`, `leanArray p xs`
 :::
 
 Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9` and an integer result in `rax`;
 {name}`Float32` and {name}`Float` arguments go in `xmm0`–`xmm7`, counted separately, and a float result in
-`xmm0`. In the float profile, the arguments for which no register of their class is left go on
+`xmm0`. The arguments for which no register of their class is left go on
 the stack, one eight-byte word each in argument order from `8(%rsp)`, and the spec states their
-number, `ImplementsFloat (stackArgs := k) prog "entry" f`, which the attribute checks against the
+number, `Implements (stackArgs := k) prog "entry" f`, which the attribute checks against the
 signature. There must be at least one argument that is not a `Prop`.
 
 A borrowed object is a read-only fact about the memory at entry, which a proof obtains from the
@@ -264,16 +267,16 @@ Everything else is refused with an error that says why: {name}`Unit`, monadic ty
 closures, `Thunk` and `Task`, other type arguments, owned objects, object results, and other boxed
 values such as {name}`Nat` or {lean}`Option UInt64` ({ref "roadmap"}[Limitations and roadmap]).
 
-The program must be in one of two profiles, both leaf routines in x86-64-v1 with no calls or
-indirect jumps, unique labels and a final `ret`, that never write `rsp` other than by `ret`. The
-_integer profile_ (for {name}`Implements`) has register operands only; the _float profile_ (for
-{name}`ImplementsFloat`) adds SSE and SSE2 scalar instructions and three kinds of memory operand:
+The program must be in the _profile_: a leaf routine in x86-64-v1 with no calls or indirect jumps,
+unique labels and a final `ret`, that never writes `rsp` other than by `ret`. It may use the
+integer instructions with register operands, SSE and SSE2 scalar instructions, and three kinds of
+memory operand:
 constants in a data block after the code, `disp(%rsp)` (stores within the stack budget, loads
 also from the stack arguments), and loads from borrowed objects. The attribute checks the profile
 with a decision procedure that the kernel evaluates, and the check can be stated directly:
 
 ```lean
-theorem double_admits : IntProfile.admits prog "double" = true := by decide +kernel
+theorem double_admits : Profile.admits prog "double" = true := by decide +kernel
 ```
 
 {include 1 Manual.NumericFacts}

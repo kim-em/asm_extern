@@ -10,10 +10,10 @@ public import AsmExtern
 
 /-! # More scalar signatures (`docs/soundness.md` §10)
 
-One routine per kind of scalar signature of the integer profile other than the unsigned integer
-types: enumerations (a user-defined one and `Ordering`), an erased `Prop` argument, single-field
-structures and `Subtype` (as argument and as result), the signed integer types and `ISize`, and
-`Char`; and one float-profile routine with arguments on the stack (`docs/stack.md`). Each is proved with
+One routine per kind of signature beyond the plain integers: enumerations
+(a user-defined one and `Ordering`), an erased `Prop` argument, single-field structures and
+`Subtype` (as argument and as result), the signed integer types and `ISize`, and `Char`; and one
+routine with arguments on the stack (`docs/stack.md`). Each is proved with
 `asm_vcgen`. `Main` calls each one from compiled Lean code, and
 `tests/signatures/run.sh` calls them from C through the C prototypes. -/
 
@@ -247,7 +247,7 @@ stack_mix:
   ret⸩
 
 theorem stackMix_spec :
-    ImplementsFloat (stackArgs := 3) stackMixProg "stack_mix" stackMix_prototype := by
+    Implements (stackArgs := 3) stackMixProg "stack_mix" stackMix_prototype := by
   asm_vcgen
   rw [ha7]
   simp only [stackMix_prototype, UInt64.toBitVec_add, UInt8.toBitVec_toUInt64]
