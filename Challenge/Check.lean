@@ -42,7 +42,10 @@ there), which imports the solution modules and confirms that:
 - each theorem states exactly its statement, over the frozen contracts of the form in use
   (`form`): `ChallengeReal.Accurate` and `ChallengeReal.ieeeCbrt` of `Challenge.ContractReal`
   over the reals, or `Challenge.Accurate` and `Challenge.ieeeCbrt` of `Challenge.Contract` in exact
-  rational arithmetic; and `Challenge.Frugal` in both;
+  rational arithmetic; and `Challenge.Frugal` in both. The setup files state these contracts
+  themselves (`Accurate`, `Frugal`, `cubeRoot`, `ieeeCbrt`; `inlineContracts`), and each that a
+  statement uses must be a definition equal to its frozen copy (`checkContracts`); a solution may
+  also use the frozen definitions directly;
 - the theorems are about the very declaration, literal program, entry and symbol that
   `@[asm_extern]` registered: the manifest and certificate of `rsqrt` and `cbrt` name them, and
   the kernel finds `rsqrt_prog` and `cbrt_prog` equal to the certified literals;
@@ -149,6 +152,15 @@ def statements (fixture : Bool) (tier : Tier) : List (Name × Expr) :=
   | .cbrt, false, .real => [(`cbrt_correct, forallEq `cbrt ``ChallengeReal.ieeeCbrt)]
   | .cbrt, false, .rational => [(`cbrt_correct, forallEq `cbrt ``Challenge.ieeeCbrt)]
 
+/-- The contracts that a setup file states, by their names there, with the frozen definition each
+must equal: those of the form in use. -/
+def inlineContracts : List (Name × Name) :=
+  match form with
+  | .real => [(`Accurate, ``ChallengeReal.Accurate), (`Frugal, ``Challenge.Frugal),
+      (`cubeRoot, ``ChallengeReal.cubeRoot), (`ieeeCbrt, ``ChallengeReal.ieeeCbrt)]
+  | .rational => [(`ε, ``Challenge.ε), (`Accurate, ``Challenge.Accurate),
+      (`Frugal, ``Challenge.Frugal), (`ieeeCbrt, ``Challenge.ieeeCbrt)]
+
 /-- The solution file of the tier, and where the fixture keeps its version. -/
 def Tier.files : Tier → String × String
   | .rsqrt => ("Challenge/RSqrt/Fast.lean", s!"tests/challenge/{form.fixtureDir}/RSqrt/Fast.lean")
@@ -190,6 +202,33 @@ def checkAxioms (env : Environment) (n : Name) : CheckM Unit := do
   for a in axioms do
     unless standardAxioms.contains a do
       throw s!"`{n}` depends on the axiom `{a}`; only {standardAxioms} are allowed"
+
+/-- `e` with each contract of `inlineContracts` named as its frozen definition. -/
+def frozenNames (e : Expr) : Expr :=
+  e.replace fun
+    | .const n us => (inlineContracts.lookup n).map (mkConst · us)
+    | _ => none
+
+/-- Check that the contracts of `inlineContracts` that `e` uses, as the setup file states them,
+are their frozen definitions: definitions whose type and value are those of the frozen ones
+(syntactically, once the contracts they use are named as theirs, which are checked in turn; or
+else definitionally, by the kernel). `done` holds those already checked. -/
+partial def checkContracts (env : Environment) (e : Expr) (done : NameSet := {}) :
+    CheckM NameSet := do
+  let mut done := done
+  for n in e.getUsedConstants do
+    let some frozen := inlineContracts.lookup n | continue
+    if done.contains n then continue
+    done := done.insert n
+    let (some (.defnInfo d), some (.defnInfo f)) := (env.find? n, env.find? frozen)
+      | throw s!"`{n}` must be a definition, equal to the frozen `{frozen}`"
+    let same := d.levelParams == f.levelParams && frozenNames d.type == f.type &&
+      frozenNames d.value == f.value
+    unless same || Kernel.isDefEq env {} (mkConst n) (mkConst frozen) matches .ok true do
+      throw s!"`{n}` is not the frozen `{frozen}`: the contracts must not be changed"
+    done ← checkContracts env d.type done
+    done ← checkContracts env d.value done
+  return done
 
 /-- What the inspection reports about a routine. -/
 structure Info where
@@ -256,11 +295,15 @@ def Info.toJson (i : Info) : Json :=
 /-- `check --inspect`: run under `lake env` in the fresh environment; writes `report.json`. -/
 def inspect (fixture : Bool) (tiers : List Tier) (report : System.FilePath) : CheckM Unit := do
   initSearchPath (← findSysroot)
-  let env ← importModules (tiers.toArray.map ({ module := ·.module })) {} (loadExts := false)
+  -- The frozen contracts too, which a setup file need not import.
+  let env ← importModules (#[`Challenge.Contract, `Challenge.ContractReal].map ({ module := · }) ++
+    tiers.toArray.map ({ module := ·.module })) {} (loadExts := false)
   IO.println "check: statements"
   for (thm, type) in tiers.flatMap (statements fixture) do
     let some (.thmInfo ci) := env.find? thm | throw s!"`{thm}` is not a theorem"
-    unless ci.type == type do
+    -- A contract that the setup file states (`Accurate`, …) must be the frozen one.
+    discard <| checkContracts env ci.type
+    unless frozenNames ci.type == type do
       throw s!"`{thm}` states\n  {ci.type}\nbut must state\n  {type}"
     checkAxioms env thm
   IO.println "check: registrations"
