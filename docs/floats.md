@@ -7,7 +7,7 @@ Status: design gate for milestone 5 (PLAN.md, *Process → Design gates*). It ex
 routines, their statement, certificate and checks are untouched. Scope: **`Float32`**.
 `Float` (binary64) was designed for here (§3.3) and added in milestone 5c. Snippets marked **[elaborated]**
 were type-checked against Lean `v4.37.0-rc2` and the pinned Kraken (`kim-em/kraken`
-`combined/asm-external-open-premises` @ `7e0af1a55`: AeneasVerif/kraken#359, #360, #361 and the SSE scalar
+`combined/asm-external-open-premises` @ `7547a0fa4`: AeneasVerif/kraken#359, #360, #361 and the SSE scalar
 branch, with hardwarefloat at `6e4f0bc`). Unmarked snippets are specifications that PR 5b implements.
 Indexed loads from read-only data (§6.2) extend the profile after 5b; the pinned Kraken already
 parses and models them, so they need no Kraken change.

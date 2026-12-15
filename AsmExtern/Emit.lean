@@ -15,9 +15,9 @@ public import AsmExtern.FloatProfile
 `emit` prints a Kraken program as a GNU assembler source file defining the symbol `S`. It prints
 exactly the instruction forms of the integer profile `int-v1` (§6.2) and of the float profile
 `float-v1` (`docs/floats.md` §5–6), and only for programs that `FloatProfile.admits` (which every
-program that `IntProfile.admits` satisfies); anything else is an error. An `int-v1` program prints
-as it did before `float-v1`. `@[asm_extern]` prints its certified literal with
-it, and the `asm_extern.o` facet assembles the result and runs the object check on it.
+program that `IntProfile.admits` satisfies); anything else is an error. `@[asm_extern]` prints
+its certified literal with it, and the `asm_extern.o` facet assembles the result and runs the
+object check on it.
 
 The emitter is not meant to be trusted: the object check (`AsmExtern.ObjCheck`) decodes the
 assembled object and compares it with the certified literal, so an emitter fault is detected

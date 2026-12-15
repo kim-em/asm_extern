@@ -227,7 +227,7 @@ unsafe def main : IO UInt32 := do
       let y := Float.ofBits b
       check s!"fmul64 0x{String.ofList (Nat.toDigits 16 a.toNat)} 0x{String.ofList (Nat.toDigits 16 b.toNat)}"
         (FloatCanon.fmul64 x y).toBits (x * y).toBits
-  -- The signatures of milestone 5c (`docs/soundness.md` §10), called from compiled Lean code:
+  -- The routines of `Signatures` (`docs/soundness.md` §10), called from compiled Lean code:
   -- an enumeration is passed and returned as its constructor index, a structure as its field, a
   -- signed type as its bits, `Char` as its scalar value, and a `Prop` argument not at all.
   for c in [Signatures.Color.red, .green, .blue] do

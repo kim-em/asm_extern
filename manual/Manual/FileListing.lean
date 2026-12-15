@@ -17,9 +17,11 @@ lines), with the copyright comment dropped. The body is elaborated like a `lean`
 current scope of the chapter, so it has hovers and later blocks can use its declarations. The
 header lines, which cannot be elaborated inside a document, are highlighted but not elaborated.
 The block must match the file: if it does not, the build fails and shows the file's body, so the
-manual cannot drift from the tested file. The tab links to the file on GitHub. Lake does not track
-the file: after editing it, rebuild the chapter that shows it (CI always builds the manual from
-scratch).
+manual cannot drift from the tested file. The tab links to the file on GitHub.
+
+A block that reads a file of the repository requires it to be an input of the `Manual` library
+(`requireInput`): an `input_file` of `manual/lakefile.lean` that the library lists in `needs`, so
+that a change to the file rebuilds the chapters that show it.
 
 `` ```fileListing "lakefile.lean" `` shows its contents as a file of that name, highlighted as
 Lean but not elaborated (used for lakefiles, whose commands are Lake's). -/
@@ -227,7 +229,55 @@ def repoRoot : DocElabM System.FilePath := do
     let some d := dir | break
     if ← (d / "manual" / "lakefile.lean").pathExists then return d
     dir := d.parent
-  throwError "leanFile: no repository root (a directory with `manual/lakefile.lean`) above {file}"
+  throwError "manual: no repository root (a directory with `manual/lakefile.lean`) above {file}"
+
+/-- The files that `manual/lakefile.lean` makes inputs of the `Manual` library, as real paths:
+the `path` of each `input_file` declaration whose name is in the `needs` of `lean_lib Manual`.
+The lakefile is read as text: `input_file NAME where` and `lean_lib Manual where` each start a
+declaration whose fields are the indented lines after it. -/
+def declaredInputs (root : System.FilePath) : IO (Array System.FilePath) := do
+  let lakefile := root / "manual" / "lakefile.lean"
+  let lines := (← IO.FS.readFile lakefile).splitOn "\n"
+  -- The declaration that the current line belongs to.
+  let mut decl : Option (String × String) := none
+  let mut paths : Array (String × String) := #[]
+  let mut needs := ""
+  let mut inNeeds := false
+  for l in lines do
+    let t := l.trimAscii.copy
+    if !l.startsWith " " && !t.isEmpty then
+      inNeeds := false
+      decl := match t.splitOn " " with
+        | [kind, nm, "where"] => some (kind, nm)
+        | _ => none
+    else if let some (kind, nm) := decl then
+      if kind == "input_file" && t.startsWith "path := \"" then
+        paths := paths.push (nm, ((t.drop 9).dropEnd 1).copy)
+      if kind == "lean_lib" && nm == "Manual" && t.startsWith "needs := #[" then
+        inNeeds := true
+      if inNeeds then
+        needs := needs ++ " " ++ t
+        if t.endsWith "]" then inNeeds := false
+  let names := ((needs.replace "needs := #[" "").replace "]" "").splitOn ","
+    |>.map (·.trimAscii.copy)
+  let mut out := #[]
+  for (nm, path) in paths do
+    if names.contains nm then
+      let file := root / "manual" / path
+      if ← file.pathExists then out := out.push (← IO.FS.realPath file)
+  return out
+
+/-- Fails unless `path`, relative to the root of the repository, is an input of the `Manual`
+library (`declaredInputs`). `who` names the block, for the error. -/
+def requireInput (who : String) (root : System.FilePath) (path : String) : DocElabM Unit := do
+  let file := root / path
+  unless ← file.pathExists do throwError "{who}: {file} does not exist"
+  unless (← declaredInputs root).contains (← IO.FS.realPath file) do
+    let rel := if path.startsWith "manual/" then (path.drop 7).copy else "../" ++ path
+    throwError "{who}: {path} is not an input of the manual's library, so Lake would not \
+      rebuild this chapter when it changes. Declare it in manual/lakefile.lean with \
+      `input_file NAME where path := \"{rel}\"` and add NAME to the \
+      `needs` of `lean_lib Manual`."
 
 /-- Whether a line belongs to a file's header: blank, `module`, an import, or `public section`. -/
 def isHeaderLine (l : String) : Bool :=
@@ -261,8 +311,9 @@ def leanFile : CodeBlockExpanderOf LeanFileConfig
     let path : System.FilePath := cfg.path
     if path.isAbsolute || path.components.contains ".." then
       throwError "leanFile: expected a path inside the repository, got {cfg.path}"
-    let file := (← repoRoot) / path
-    unless ← file.pathExists do throwError "leanFile: {file} does not exist"
+    let root ← repoRoot
+    requireInput "leanFile" root cfg.path
+    let file := root / path
     let (header, body) := splitFile (← IO.FS.readFile file)
     let trimEnd (s : String) : String := s.dropEndWhile (·.isWhitespace) |>.copy
     unless trimEnd body == trimEnd str.getVersoCodeBlock do

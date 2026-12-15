@@ -98,14 +98,11 @@ build it with `cd manual && lake build && lake exe manual`, which writes the HTM
 
 ## Status
 
-`asm_extern` is pre-release. It is a port of a working prototype to Lean `v4.37.0-rc2`. The soundness hardening
-of milestone 1 is done; the adversarial ABI tests, proof automation and documentation described in
-[PLAN.md](PLAN.md) are still to come. Progress is
-tracked in [STATUS.md](STATUS.md), and branch dependencies in [DEPENDENCIES.md](DEPENDENCIES.md).
+`asm_extern` is pre-release, on Lean `v4.37.0-rc2`. The work still to come is described in
+[PLAN.md](PLAN.md); progress is tracked in [STATUS.md](STATUS.md), and branch dependencies in
+[DEPENDENCIES.md](DEPENDENCIES.md).
 
-Milestone 1 (soundness closure) is complete, `USize` signatures included (PR 1g). What holds is
-a theorem in Kraken's model about a
-literal program; an object check, on every build, of each routine's object file against the
+What holds is a theorem in Kraken's model about a literal program; an object check, on every build, of each routine's object file against the
 literal of a certificate that the reader audited, built in the supported configuration; an image
 check of the linked executable or shared library, when you run it; and a logical replay of the
 proofs, bound to that image. All of it assumes, as the whole design does, the threat model of
@@ -260,7 +257,7 @@ also be a borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array UInt8
 (`docs/objects.md`);
 owned objects and object results are not supported.
 
-## Trusted base (milestone 1)
+## Trusted base
 
 | Trusted | Why |
 |---|---|

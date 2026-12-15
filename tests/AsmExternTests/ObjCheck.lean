@@ -9,7 +9,7 @@ import Kraken.X64.Parser
 import AsmExtern.Include
 public import AsmExtern.ObjCheck
 
-/-! # Unit tests of the emitter and the object check (`docs/soundness.md` §9, PR 1d)
+/-! # Unit tests of the emitter and the object check (`docs/soundness.md` §9)
 
 Each case assembles a routine with GNU `as` (the emitter's flags), runs the object check on the
 object against a literal program, and compares the verdict with the expected one. Most objects come

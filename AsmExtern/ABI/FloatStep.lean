@@ -13,8 +13,7 @@ public import Kraken.Tactics
 /-!
 # Stepping through `float-v1` routines
 
-`kstep` (Kraken's symbolic execution) does not unfold the SSE semantics, so this file adds the
-definitions it needs to its unfolding set, and proves the lemmas a proof uses at a constant load:
+The lemmas a proof uses where `kstep` (Kraken's symbolic execution) leaves an SSE instruction:
 
 * `movScalar_rip_load`: `movss L(%rip), %xmm` reads the four bytes at `L` from a separation-logic
   premise. It is applied with `rw` where `kstep` stops (`MachineData.movScalar` is deliberately
@@ -32,11 +31,6 @@ open Kraken (Labels label! require_access)
 open Kraken.X64 Kraken.X64.Stack
 
 @[expose] public section
-
--- TRACKING: Kraken's kstep does not unfold the SSE semantics; upstream these attributes
-attribute [kstep] AvxOperation.interp AvxRegOrMem.interpScalar AvxRegOrMem.interp MachineData.sseScalar
-  MachineData.setAvxLegacy
-  MachineData.setAvxLegacyReg RegZmms.get RegZmms.setLegacy
 
 namespace AsmExtern.FloatStep
 

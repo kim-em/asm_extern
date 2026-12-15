@@ -30,8 +30,8 @@ Declarations are found lexically, not by parsing: a declaration ends at the next
 starts, in column 0 and outside a block comment, with a command keyword, an attribute `@[`, a
 comment, or a `#` command. Assembly labels in column 0 do not end one.
 
-Lake does not track the file: after editing it, rebuild the chapter that shows it (CI always
-builds the manual from scratch). -/
+The file must be an input of the `Manual` library (`Manual.FileListing.requireInput`), so that
+Lake rebuilds the chapter when it changes. -/
 
 open Lean
 open Verso Doc Elab ArgParse Output Html
@@ -317,17 +317,6 @@ block_extension Block.sourceFile (path url : String) (pieces : Array (Piece × O
         </div>
       }
 
-/-- The root of the repository: the nearest directory above the current file that has
-`manual/lakefile.lean`. -/
-def repoRoot : DocElabM System.FilePath := do
-  let file ← IO.FS.realPath (← getFileName)
-  let mut dir := file.parent
-  for _ in [0:64] do
-    let some d := dir | break
-    if ← (d / "manual" / "lakefile.lean").pathExists then return d
-    dir := d.parent
-  throwError "sourceFile: no repository root (a directory with `manual/lakefile.lean`) above {file}"
-
 /-- Shows a file of the repository; see the module documentation. -/
 @[block_command]
 def sourceFile : BlockCommandOf Config
@@ -335,9 +324,9 @@ def sourceFile : BlockCommandOf Config
     let path : System.FilePath := cfg.path
     if path.isAbsolute || path.components.contains ".." then
       throwError "sourceFile: expected a path inside the repository, got {cfg.path}"
-    let file := (← repoRoot) / path
-    unless ← file.pathExists do throwError "sourceFile: {file} does not exist"
-    let contents ← IO.FS.readFile file
+    let root ← Manual.FileListing.repoRoot
+    Manual.FileListing.requireInput "sourceFile" root cfg.path
+    let contents ← IO.FS.readFile (root / path)
     let lines := splitLines contents
     -- The copyright comment is whole lines, so it is a prefix of the first verbatim piece;
     -- elision is done on the whole file, so the line numbers are the file's.
@@ -408,7 +397,8 @@ def highlightedFile : BlockCommandOf HighlightedConfig
       let fp : System.FilePath := p
       if fp.isAbsolute || fp.components.contains ".." then
         throwError "highlightedFile: expected a path inside the repository, got {p}"
-    let root ← repoRoot
+    let root ← Manual.FileListing.repoRoot
+    for p in [cfg.path, cfg.json] do Manual.FileListing.requireInput "highlightedFile" root p
     let contents ← IO.FS.readFile (root / cfg.path)
     let json ← match Json.parse (← IO.FS.readFile (root / cfg.json)) with
       | .ok j => pure j

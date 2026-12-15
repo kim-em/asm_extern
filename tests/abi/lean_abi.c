@@ -14,9 +14,9 @@ Today these are the scalar types of the integer profile (`docs/soundness.md` §1
 requires every routine's final signature to consist of unboxed scalars, and the image check
 compares each caller's prototype with the one derived from it, so a call through a closure or a
 partial application goes through the `_boxed` wrapper that Lean's C backend writes, which unboxes
-each argument and boxes the result with the primitives below. Since milestone 8 it also holds
-the layout of the borrowed objects that `float-v1` routines read (`docs/objects.md` §2): the
-offsets of the fields in the footprint of each admitted object type. The header's bit-fields
+each argument and boxes the result with the primitives below. It also holds the layout of the
+borrowed objects that `float-v1` routines read (`docs/objects.md` §2): the offsets of the fields
+in the footprint of each admitted object type. The header's bit-fields
 (`m_rc`, `m_cs_sz`, `m_other`, `m_tag`) are outside every footprint and nothing relies on them,
 beyond the header's size.
 
@@ -92,7 +92,7 @@ ABI_ASSERT(19, ABI_HAS_TYPE(&lean_box_usize, lean_obj_res (*)(size_t)),
 ABI_ASSERT(20, ABI_HAS_TYPE(&lean_unbox_usize, size_t (*)(b_lean_obj_arg)),
            "lean_unbox_usize returns a size_t");
 
-/* --- The layout of borrowed objects (milestone 8, `docs/objects.md` §2). --- */
+/* --- The layout of borrowed objects (`docs/objects.md` §2). --- */
 
 /* The header is eight bytes, so the fields of every object start at offset 8. */
 ABI_ASSERT(21, sizeof(lean_object) == 8, "the object header is 8 bytes");
