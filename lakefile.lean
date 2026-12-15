@@ -18,7 +18,14 @@ package asm_extern where
 -- TRACKING: AeneasVerif/kraken#363
 require Kraken from git "https://github.com/kim-em/kraken" @ "7e0af1a55e189180bce475334940334c15048dad"
 
-@[default_target] lean_lib AsmExtern
+-- The native facets of `AsmExtern`'s modules: Lake's C object, returned by a facet that also
+-- diagnoses a library that omits `asm_extern.o` (see "The missing-facet diagnosis" below).
+module_data asm_extern.facetcheck : FilePath
+module_data asm_extern.facetcheck.export : FilePath
+
+@[default_target] lean_lib AsmExtern where
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then `module.asm_extern.facetcheck.export else `module.asm_extern.facetcheck]
 
 /-- The object check of `docs/soundness.md` §9.2: `asm_extern_objcheck <expected.json> <S.o>`. -/
 @[default_target] lean_exe asm_extern_objcheck where
@@ -79,7 +86,8 @@ lean_lib MyLib where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 ```
-Executables then link the assembly of every module they import. The interpreter (`#eval`) cannot
+Executables then link the assembly of every module they import (a library with routines that
+omits the facet is diagnosed at the link, see "The missing-facet diagnosis"). The interpreter (`#eval`) cannot
 call these functions unless the module is loaded as native code. Only x86-64 Linux (ELF) is
 supported.
 -/
@@ -539,6 +547,131 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
     -- The aggregate holds exactly the checked routines; this writes the member record.
     aggregate evidence
 
+/-! ## The missing-facet diagnosis
+
+A library whose modules have `@[asm_extern]` routines must list `asm_extern.o` among its native
+facets. Without it, nothing of this package runs for the library, and the routines' symbols are
+undefined when an executable that imports it is linked. So `AsmExtern`'s own native facets are
+`asm_extern.facetcheck` and `asm_extern.facetcheck.export`: each returns Lake's C object of the
+module (`Module.oFacet` and `Module.oExportFacet`, the defaults, the same job and path), and for
+`AsmExtern.Attr`, which every module with routines imports, when Lake fetches it to compute the
+link of a module `R` (`Module.linkInfoExport`, `Module.linkInfoNoExport`), it first checks `R` and
+every module it imports: a module that imports `AsmExtern.Attr`, whose library's native facets omit
+`asm_extern.o` and has no `moreLinkObjs`, must define no routine (no `X._asm_manifest` in its
+`.olean` parts). Otherwise the link fails before the linker runs, with the lines to add to the
+lakefile. This is a diagnosis only: it can fail a build but accepts nothing, and the image check
+treats the two facets as the C objects they return. -/
+
+/-- The name of the `asm_extern.o` facet, as a library's `nativeFacets` lists it. -/
+def objFacet : Lean.Name := `module.asm_extern.o
+
+/-- The module whose link computation this facet is fetched for: the root `R` and whether Lake
+links it with exported symbols, if the fetch comes directly from `R`'s `linkInfoExport` or
+`linkInfoNoExport` facet (as in `recComputeModuleLinkInfo`). -/
+def linkRoot? : FetchM (Option (Module × Bool)) := do
+  let ws ← getWorkspace
+  -- The innermost key is this facet's own; the next is the facet that fetched it.
+  let some parent := (← getCallStack).drop 1 |>.head? | return none
+  let .facet (.packageModule pkg m) f := parent | return none
+  unless f == Module.linkInfoExportFacet || f == Module.linkInfoNoExportFacet do return none
+  let some p := ws.packages.find? (·.keyName == pkg) | return none
+  let root? := (p.leanExes.findSome? (·.isRoot? m)) <|> p.findModule? m
+  return root?.map (·, f == Module.linkInfoExportFacet)
+
+/-- The routines of a module: the declarations `X` with a manifest `X._asm_manifest` in the
+`.olean` parts of its build result `a`. -/
+def routinesOf (a : ModuleOutputArtifacts) : IO (Array Lean.Name) := do
+  -- The parts of a `module` share objects, so they are read together (`readModuleDataParts`).
+  let parts := match a.oleanServer?, a.oleanPrivate? with
+    | some s, some p => #[a.olean.path, s.path, p.path]
+    | _, _ => #[a.olean.path]
+  let mut decls : Array Lean.Name := #[]
+  for (md, _) in ← Lean.readModuleDataParts parts do
+    for n in md.constNames do
+      if let .str d "_asm_manifest" := n then
+        unless decls.contains d do decls := decls.push d
+  return decls
+
+/-- The error for the modules `bad` (each with its routines) of the link of `root`. -/
+def missingFacetMessage (root : Module) (bad : Array (Module × Array Lean.Name)) : String := Id.run do
+  let sameLib (a b : LeanLib) := a.pkg.dir == b.pkg.dir && a.name == b.name
+  -- What is linked: the executable whose root `root` is, if it is one.
+  let linked := match root.pkg.findLeanExe? root.lib.name with
+    | some exe => if exe.root.name == root.name then s!"the executable `{exe.name}`"
+      else s!"the link of `{root.name}`"
+    | none => s!"the link of `{root.name}`"
+  let mut libs : Array LeanLib := #[]
+  for (m, _) in bad do
+    unless libs.any (sameLib · m.lib) do libs := libs.push m.lib
+  let mut msgs : Array String := #[]
+  for lib in libs do
+    let mine := bad.filter (sameLib ·.1.lib lib)
+    let mods := ", ".intercalate <| mine.toList.map fun (m, _) => s!"`{m.name}`"
+    let syms := mine.foldl (fun acc (_, ds) => acc ++ ds.map (·.mangle "asm_extern_")) #[]
+    let symText := ", ".intercalate <| (syms.toList.take 3).map (s!"`{·}`")
+    let symText := symText ++ (if syms.size > 3 then ", …" else "") ++
+      (if syms.size == 1 then " is" else " are")
+    let has := if mine.size == 1 then "has" else "have"
+    -- The executable's root is a library of its own, which `lean_exe` declares.
+    if (lib.pkg.findLeanExe? lib.name).any (·.root.name == root.name) then
+      msgs := msgs.push s!"asm_extern: {mods} {has} `@[asm_extern]` routines, but it is the root \
+        of the executable `{lib.name}`, whose native facets do not include `asm_extern.o`, so \
+        {linked} would not link ({symText} undefined). Move the routines into a module of a \
+        library with the facet (see the manual's Quick start)."
+      continue
+    let custom := (lib.nativeFacets true).map (·.name) != #[Module.oExportFacet] ||
+      (lib.nativeFacets false).map (·.name) != #[Module.oFacet]
+    let file := lib.pkg.relConfigFile
+    let msg := s!"asm_extern: {mods} {has} `@[asm_extern]` routines, but the library \
+      `{lib.name}` (package `{lib.pkg.baseName}`) does not build them: its `nativeFacets` do not \
+      include the facet `asm_extern.o`, so {linked} would not link ({symText} undefined). "
+    let advice := if file.extension == some "toml" then
+        s!"A `lakefile.toml` cannot add the facet: replace {file} by a `lakefile.lean` that \
+          declares the library with these lines:"
+      else
+        s!"Add to {file}" ++ (if custom then ", keeping the facets the library already lists:"
+          else ", keeping the library's other fields:")
+    msgs := msgs.push <| msg ++ advice ++ s!"\n\nmodule_data asm_extern.o : FilePath\n\n\
+      lean_lib {lib.name} where\n  nativeFacets := fun shouldExport =>\n    \
+      #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]\n\n\
+      (The `module_data` line goes once in the lakefile, before the library.)"
+  return "\n\n".intercalate msgs.toList
+
+/-- The check of the link of `root` (see above). -/
+def missingFacetJob (root : Module) (shouldExport : Bool) : FetchM (Job Unit) := do
+  let imps ← (← root.transImports.fetch).await
+  let mut jobs := #[]
+  for m in #[root] ++ imps do
+    if (m.nativeFacets shouldExport).any (·.name == objFacet) then continue
+    unless m.lib.moreLinkObjs.isEmpty do continue
+    let mi ← (← m.transImports.fetch).await
+    unless mi.any (·.name == `AsmExtern.Attr) do continue
+    jobs := jobs.push <| (← m.elabArts.fetch).map (sync := true) (m, ·)
+  (Job.collectArray jobs).mapM fun arts => do
+    let mut bad := #[]
+    for (m, a) in arts do
+      let ds ← routinesOf a
+      unless ds.isEmpty do bad := bad.push (m, ds)
+    unless bad.isEmpty do error (missingFacetMessage root bad)
+
+/-- The facets `asm_extern.facetcheck` and `asm_extern.facetcheck.export` (see above). -/
+def facetCheck (exported : Bool) (mod : Module) : FetchM (Job FilePath) := do
+  let oJob ← if exported then mod.oExport.fetch else mod.o.fetch
+  unless mod.name == `AsmExtern.Attr do return oJob
+  let some (root, shouldExport) ← linkRoot? | return oJob
+  let check ← withRegisterJob s!"{root.name}:asm_extern.facetcheck" <|
+    missingFacetJob root shouldExport
+  return oJob.zipWith (fun o _ => o) check
+
+-- Not memoized: each link computation that fetches them runs its own check.
+@[«module_facet»] abbrev facetcheck_modFacet : ModuleFacetDecl :=
+  .mk (Module.facetKind ++ `asm_extern.facetcheck) <|
+    mkFacetJobConfig (memoize := false) (facetCheck false)
+
+@[«module_facet»] abbrev facetcheckExport_modFacet : ModuleFacetDecl :=
+  .mk (Module.facetKind ++ `asm_extern.facetcheck.export) <|
+    mkFacetJobConfig (memoize := false) (facetCheck true)
+
 /-! ## The image check and the checked link invocation
 
 `lake run asm_extern_imagecheck TARGET…` (`docs/soundness.md` §3.4, §9.3–9.5), for each target, an
@@ -729,8 +862,10 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
     -- this build: its C object (recompiled below) or its `asm_extern.o` aggregate. Anything else
     -- (`moreLinkObjs`, an object or archive of another facet or target, an extern library) could
     -- contribute code that neither check covers, and is not supported.
+    -- (`asm_extern.facetcheck` and `.export`, the native facets of `AsmExtern`, return the objects
+    -- of `Module.oFacet` and `Module.oExportFacet`.)
     let cExport : Array Lean.Name := #[Module.oFacet, Module.oExportFacet, Module.coFacet,
-      Module.coExportFacet]
+      Module.coExportFacet, `module.asm_extern.facetcheck, `module.asm_extern.facetcheck.export]
     let cNoExport : Array Lean.Name := #[Module.oNoExportFacet, Module.coNoExportFacet]
     let mut callers : Array (Module × FilePath × Bool) := #[]
     let mut aggregates : Array (Module × FilePath) := #[]

@@ -303,7 +303,9 @@ build; `globs` makes those modules the files under `MyLib/` (without it the libr
 is `MyLib`, which must then exist). The `module_data` line and the `nativeFacets` override are
 both needed: Lake links into an executable the native facets of each library its modules belong
 to, a dependency cannot add a facet to another package's library, and a lakefile cannot import a
-dependency's code, so the facet's type must be declared where it is used.
+dependency's code, so the facet's type must be declared where it is used. If a library with
+routines omits the facet, linking an executable that imports it fails before the linker runs, with
+an error that names the library and gives these lines to add.
 [`tests/downstream`](tests/downstream) is a complete example package. In it,
 ```
 lake run asm_extern_imagecheck downstream        # image-checked: .lake/build/asm_extern/image/exe/asm_extern_downstream/downstream/

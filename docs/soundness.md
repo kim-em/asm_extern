@@ -1838,7 +1838,8 @@ record, is of those bytes. Deviations from the text above, all conservative:
   aggregate of `M` is not". The replay requires the same set (§5.5).
 - **Link inputs.** Every object of the link must be a native facet result of a module linked into
   the target, fetched by the same job: its C object (`o`, `o.export`, `o.noexport` and the `c.o`
-  forms), or its `asm_extern.o` aggregate. Anything else, a `moreLinkObjs` input (an object or
+  forms, and `asm_extern.facetcheck` and `.export`, which return those of `AsmExtern`'s modules,
+  §11), or its `asm_extern.o` aggregate. Anything else, a `moreLinkObjs` input (an object or
   archive, a leftover aggregate from an earlier build, an archive with Lean objects), another
   native facet, or an object at another path (such as an artifact-cache path the job did not
   return), is rejected: "the link input `o` is not a native object of a module linked into `T`".
@@ -2256,6 +2257,25 @@ resolves the dependencies afresh). That guards against a mistake (a root target
 named like a checker, fixture in `tests/downstream`); a substituted checker binary in `.lake`, an
 alias that rebinds `asm_extern`, or a replaced facet is out of scope (§1.1).
 
+**A library without the facet.** A library whose modules have routines but whose native facets
+omit `asm_extern.o` gets no facet run at all, so the routines' symbols would be undefined at the
+link. Nothing in such a library's build is this package's code, but its modules import
+`AsmExtern.Attr`, whose library's native facets are this package's. These are
+`asm_extern.facetcheck` and `asm_extern.facetcheck.export`, which return the object of Lake's
+`Module.oFacet` and `Module.oExportFacet` (the defaults: the same job and path), and which are not
+memoized. When one is fetched for `AsmExtern.Attr` directly by the `linkInfoExport` or
+`linkInfoNoExport` facet of a module `R` (the innermost keys of Lake's call stack), it first checks
+`R` and every module `R` imports: each one that imports `AsmExtern.Attr`, has no `moreLinkObjs`,
+and whose library's native facets omit `asm_extern.o`, must have no routine (no `X._asm_manifest`
+in its `.olean` parts, read together with `readModuleDataParts`). Otherwise the job fails before
+the link runs: "asm_extern: `M` has `@[asm_extern]` routines, but the library `L` (package `P`)
+does not build them: its `nativeFacets` do not include the facet `asm_extern.o`, so the executable
+`E` would not link (`S` is undefined). Add to lakefile.lean, …", followed by the `module_data` line
+and the `nativeFacets` field for `L`. This is a diagnosis, not a check: it can only fail a build,
+and the image check classifies the two facets as the C objects they return (§9.3), recompiles
+them, and still rejects a routine whose aggregate is not linked. A library with `moreLinkObjs` is
+not diagnosed, since its objects may define the symbols; the image check rejects such inputs.
+
 **`include_asm`.**
 - It no longer calls `stripDirectives`. It parses the file with an explicit directive table
   (*as implemented in PR 1e, tighter in these points:* a statement separator `;` is an error on any
@@ -2499,6 +2519,7 @@ check"):
 | | *(build, PR 1f)* incompatible→clean: build a caller with `weakLeancArgs := #["-mabi=ms"]`, remove the option, keep the stale `.c.o`, run `lake run asm_extern_imagecheck` | `imagecheck: caller object `Foo.c.o` does not match its checked recompilation`; after `lake build` recompiles it, the check passes and the output is correct. *(As implemented: `-fcf-protection=full`, since the toolchain's compiler rejects `-mabi=ms`; the untraced option does not make `lake build` recompile the object, so the fixture removes it first, as the error says)* |
 | | *(build)* a cross-target configuration (`LEAN_CC` targeting `aarch64-linux-gnu`) | `asm_extern: target `aarch64-unknown-linux-gnu` is not supported (x86-64 Linux LP64 SysV, C backend only)` |
 | facet | *(build)* private and public declarations, cache hit, transitive import, shared library | build and run, image check passes |
+| | *(build)* a library with a routine and Lake's default native facets, linked into an executable (`NoFacet`, `nofacet_app`) | before the link: `asm_extern: `Cases.NoFacet` has `@[asm_extern]` routines, but the library `NoFacet` (package …) does not build them: its `nativeFacets` do not include the facet `asm_extern.o`, so the executable `nofacet_app` would not link …`, then the lakefile lines |
 | non-vacuity | every accepted fixture | `Certified.exists_run foo._asm_verified ra` elaborates, giving the `Eventually` run, not just the precondition |
 | end to end | *(build)* one fixture against this repository's `AsmExtern` module, from the attribute through the image check and replay | passes. This is the check that §16's scratch results carry over |
 

@@ -351,3 +351,15 @@ lean_lib ExportRaw where
   roots := #[`Cases.ExportRaw]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-! ## A library without the `asm_extern.o` facet
+
+`NoFacet` keeps Lake's default native facets, so its routine is not assembled; the link of
+`nofacet_app` must fail with the diagnosis of the missing facet (the `asm_extern.facetcheck` facet of
+`AsmExtern.Attr`), not with the linker's undefined symbol. -/
+
+lean_lib NoFacet where
+  roots := #[`Cases.NoFacet]
+
+lean_exe nofacet_app where
+  root := `NoFacetApp
