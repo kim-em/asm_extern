@@ -16,7 +16,7 @@ package asm_extern where
 -- TRACKING: AeneasVerif/kraken#360
 -- TRACKING: AeneasVerif/kraken#361
 -- TRACKING: AeneasVerif/kraken#363
-require Kraken from git "https://github.com/kim-em/kraken" @ "7e0af1a55e189180bce475334940334c15048dad"
+require Kraken from git "https://github.com/kim-em/kraken" @ "7547a0fa45b0447f2cf670a8330fd173eec77136"
 
 -- The native facets of `AsmExtern`'s modules: Lake's C object, returned by a facet that also
 -- diagnoses a library that omits `asm_extern.o` (see "The missing-facet diagnosis" below).
@@ -137,8 +137,10 @@ def runOut (cmd : String) (args : Array String) : JobM String := do
   | .error e => error s!"asm_extern: could not run `{cmd}`: {e}"
 
 /-- SHA-256 of a file, by `sha256sum`. -/
-def sha256File (f : FilePath) : JobM String := do
-  return ((← runOut "sha256sum" #[f.toString]).splitOn " ").headD ""
+def sha256File (f : FilePath) : IO String := do
+  let out ← IO.Process.output { cmd := "sha256sum", args := #[f.toString] }
+  unless out.exitCode == 0 do throw <| IO.userError s!"sha256sum failed on {f}: {out.stderr}"
+  return (out.stdout.splitOn " ").headD ""
 
 /-- SHA-256 of bytes already read, by `sha256sum` on its standard input. -/
 def sha256Bytes (b : ByteArray) : JobM String := do
@@ -1069,12 +1071,6 @@ M)…`, run under `lake env`. See `AsmExternTools/Audit.lean`. -/
 lean_exe asm_extern_audit where
   root := `AsmExternTools.Audit
 
-/-- The SHA-256 of a file, by `sha256sum`. -/
-def sha256Of (f : FilePath) : IO String := do
-  let out ← IO.Process.output { cmd := "sha256sum", args := #[f.toString] }
-  unless out.exitCode == 0 do throw <| IO.userError s!"sha256sum failed on {f}: {out.stderr}"
-  return (out.stdout.splitOn " ").headD ""
-
 /-- The image mode of `asm_extern_replay`, for the image of `t`: the modules to replay with the
 inventory, and a function writing the image's replay record from the per-module records. -/
 def imageReplayPlan (ws : Workspace) (t : String) :
@@ -1094,7 +1090,7 @@ def imageReplayPlan (ws : Workspace) (t : String) :
   let ofE {α} (x : Except String α) : IO α := match x with
     | .ok a => pure a
     | .error e => fail s!"the image record: {e}"
-  let recSha ← sha256Of recFile
+  let recSha ← sha256File recFile
   let rec_ ← parse recFile
   let (image, imageSha, scan, invSha, routines) ← ofE do
     unless (← rec_.getObjValAs? String "schema") == "asm_extern.image" &&
@@ -1122,10 +1118,10 @@ def imageReplayPlan (ws : Workspace) (t : String) :
     return ((← rec_.getObjValAs? String "image" : String), (← rec_.getObjValAs? String "sha256" : String),
       (← link.getObjValAs? String "scan" : String),
       (← link.getObjValAs? String "scanInventorySha256" : String), rs)
-  unless (← sha256Of image) == imageSha do
+  unless (← sha256File image) == imageSha do
     fail s!"the image {image} no longer has the digest its image record lists"
   let invFile := FilePath.mk scan / "inventory.json"
-  unless (← sha256Of invFile) == invSha do
+  unless (← sha256File invFile) == invSha do
     fail s!"the inventory {invFile} no longer has the digest the image record lists"
   let inv ← parse invFile
   let invRoutines ← ofE do
@@ -1149,7 +1145,7 @@ def imageReplayPlan (ws : Workspace) (t : String) :
           (tc.getObjValAs? String "sysroot").toOption == some ws.lakeEnv.lean.sysroot.toString do
         fail s!"the replay record {f} is of another toolchain ({tc.compress})"
       ms := ms.push <| Lean.Json.mkObj [("module", encodeName m), ("record", f.toString),
-        ("sha256", ← sha256Of f)]
+        ("sha256", ← sha256File f)]
     let out := dir / "replay.json"
     let j := Lean.Json.mkObj [("schema", "asm_extern.image-replay"), ("version", (1 : Nat)),
       ("name", t), ("target", tgt.identityJson), ("toolchain", toolchainJson ws.lakeEnv.lean),

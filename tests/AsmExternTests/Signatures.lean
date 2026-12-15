@@ -10,10 +10,10 @@ public import AsmExtern
 
 /-! # More scalar signatures (`docs/soundness.md` §10)
 
-One routine per kind of signature that milestone 5c adds to the integer profile: enumerations
-(a user-defined one and `Ordering`), an erased `Prop` argument, single-field structures and
-`Subtype` (as argument and as result), the signed integer types and `ISize`, and `Char`; and one
-float-profile routine with arguments on the stack (`docs/stack.md`). Each is proved with
+One routine per kind of scalar signature of the integer profile other than the unsigned integer
+types: enumerations (a user-defined one and `Ordering`), an erased `Prop` argument, single-field
+structures and `Subtype` (as argument and as result), the signed integer types and `ISize`, and
+`Char`; and one float-profile routine with arguments on the stack (`docs/stack.md`). Each is proved with
 `asm_vcgen`. `Main` calls each one from compiled Lean code, and
 `tests/signatures/run.sh` calls them from C through the C prototypes. -/
 

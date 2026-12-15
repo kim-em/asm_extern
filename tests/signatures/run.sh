@@ -2,10 +2,9 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
-# The C side of the milestone-5c signatures (`docs/soundness.md` §10), after `lake build`: check
-# that the prototypes `sigs.c` declares are exactly those in the generated C of
-# `AsmExternTests.Signatures`, then link `sigs.c` with the module's object-checked aggregate and
-# run it.
+# The C side of the routines of `AsmExternTests.Signatures` (`docs/soundness.md` §10), after
+# `lake build`: check that the prototypes `sigs.c` declares are exactly those in the generated C
+# of the module, then link `sigs.c` with the module's object-checked aggregate and run it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 agg=.lake/build/asm_extern/AsmExternTests.Signatures/asm_extern.o

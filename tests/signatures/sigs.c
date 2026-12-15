@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 
-The C side of the milestone-5c signatures (`docs/soundness.md` §10). It calls the routines of
+The C side of the scalar signatures (`docs/soundness.md` §10). It calls the routines of
 `tests/AsmExternTests/Signatures.lean` through their C symbols, linked from the module's
 object-checked aggregate, with the C types that Lean's C backend declares for them: an
 enumeration is its constructor index in a `uint8_t`, a single-field structure or `Subtype` its
