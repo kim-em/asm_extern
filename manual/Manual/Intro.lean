@@ -72,7 +72,7 @@ end Manual.Intro.First
 The rest of this manual shows how to set this up in your own package ({ref "quickstart"}[Quick
 start]), worked {ref "examples"}[examples], from a branch-free maximum to the 86 instructions that
 clang writes for {ref "siphash"}[SipHash-1-3], an AI agent inventing and proving its own routines
-({ref "agent"}[Inventing fast assembly with an agent]), how to write the spec and its proof
+({ref "agent"}[Programming languages are dead. Long live Lean + Assembly]), how to write the spec and its proof
 ({ref "specs"}[Writing specs and proofs]), exactly what is checked and what you are trusting
 ({ref "trust"}[What is checked, and what you trust]), and what is not supported yet
 ({ref "roadmap"}[Limitations and roadmap]).

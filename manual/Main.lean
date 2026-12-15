@@ -16,6 +16,7 @@ def config : Config where
   htmlDepth := 1
   sourceLink := some "https://github.com/kim-em/asm_extern"
   issueLink := some "https://github.com/kim-em/asm_extern/issues"
+  extraFilesHtml := [("transcripts", "agent/transcripts")]
   -- Wide enough that code blocks up to about 100 columns fit without scrolling.
   extraCss := {⟨":root { --verso-content-max-width: 64rem; --verso-prose-max-width: 80ch; }"⟩}
 

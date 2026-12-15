@@ -21,9 +21,10 @@ EXCLUDE=(
   STATUS.md
   docs
   evaluator
-  # The manual chapter of example 3, and its placeholder files, which will hold the solutions.
+  # The manual chapter of example 3, with its solutions and transcripts.
   manual/Manual/Agent.lean
-  manual/placeholders
+  manual/solutions
+  manual/transcripts
   # Directories that will hold solutions, transcripts and results (none exist yet).
   evaluator/results
   solutions

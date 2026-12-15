@@ -38,10 +38,6 @@ input_file highlighted_cbrt_exact where
   path := "highlighted/Challenge.Cbrt.Exact.json"
   text := true
 
-input_file placeholder_rsqrt_fast_solved where
-  path := "placeholders/RSqrtFastSolved.lean"
-  text := true
-
 input_file downstream_main where
   path := "../tests/downstream/Main.lean"
   text := true
@@ -52,7 +48,7 @@ input_file downstream_xor where
 
 lean_lib Manual where
   needs := #[challenge_rsqrt_fast, challenge_cbrt_exact, highlighted_rsqrt_fast,
-    highlighted_cbrt_exact, placeholder_rsqrt_fast_solved, downstream_main, downstream_xor]
+    highlighted_cbrt_exact, downstream_main, downstream_xor]
 
 @[default_target] lean_exe manual where
   root := `Main
