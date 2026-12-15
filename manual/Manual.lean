@@ -21,7 +21,7 @@ shortTitle := "asm_extern"
 %%%
 
 This manual explains how to replace Lean functions with x86-64 assembly code at runtime
-without increasing the trust base: you provide a proof that the assembly code does the same thing, in Kraken's semantic model,
+without having to trust the assembly: you provide a proof that the assembly code does the same thing, in Kraken's semantic model,
 as the logical Lean model.
 
 Even better, because Lean only accepts the `@[asm_extern]` attribute once the proof is in place,

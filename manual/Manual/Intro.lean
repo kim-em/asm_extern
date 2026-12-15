@@ -33,7 +33,12 @@ We use the x86-64 semantics of
 
 The smallest example is a function that doubles a `UInt64`:
 
+```lean -show
+namespace Manual.Intro.First
+open Kraken.X64 AsmExtern
 ```
+
+```lean
 def double_prototype (x : UInt64) : UInt64 := x + x
 
 def prog : Program := ⸨prog|
@@ -42,9 +47,13 @@ double:
   ret⸩
 
 theorem double_spec : Implements prog "double" double_prototype := by
-  ...  -- about ten lines, walked through in the chapter on specs and proofs
+  asm_vcgen
 
 @[asm_extern double_spec] def double := double_prototype
+```
+
+```lean -show
+end Manual.Intro.First
 ```
 
 The example has four declarations:
@@ -56,6 +65,7 @@ The example has four declarations:
  4. the _attribute_, which defines `double` as the prototype and binds the assembly as its
     compiled code.
 
+If the proof of `double_spec` fails or uses `sorry`, Lean rejects the attribute.
 The kernel sees `double = double_prototype`.
 The compiled program executes `leaq` and `ret`.
 
@@ -88,4 +98,6 @@ worked {ref "examples"}[examples], from one instruction to the 86 that clang wri
 roadmap]).
 
 `asm_extern` is pre-release software.
-It supports x86-64 Linux only, with integer and `Bool` arguments and results.
+It supports x86-64 Linux only. Arguments and results can be integers, `Bool`, `Char`, `Float32`
+and `Float`, and arguments can also be borrowed `ByteArray`, `FloatArray`, `String` and scalar
+`Array` values; {ref "roadmap"}[Limitations and roadmap] has the full list.
