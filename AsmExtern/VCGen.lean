@@ -582,6 +582,56 @@ meta def normWidths (g : MVarId) : MetaM MVarId := g.withContext do
   if ty == ty' then return g
   g.replaceTargetDefEq ty'
 
+/-- A `BitVec` literal of at least `2^16`, the size from which unfolding it in unary is slow. -/
+meta def isLargeBitVecLit (e : Expr) : Bool :=
+  let n? : Option Nat :=
+    if e.isAppOfArity ``OfNat.ofNat 3 then (e.getArg! 1).rawNatLit? <|> (e.getArg! 1).nat?
+    else if e.isAppOfArity ``BitVec.ofNat 2 then (e.getArg! 1).rawNatLit? <|> (e.getArg! 1).nat?
+    else none
+  match n? with
+  | some n => n ≥ 2 ^ 16
+  | none => false
+
+/-- The sums `a + c` of the expression with `c` a large `BitVec` literal and `a` not one. -/
+meta def litRightAdds (e : Expr) : Array Expr :=
+  go e #[]
+where
+  go (e : Expr) (acc : Array Expr) : Array Expr :=
+    let acc :=
+      if e.isAppOfArity ``HAdd.hAdd 6 && (e.getArg! 0).isAppOf ``BitVec &&
+          isLargeBitVecLit (e.getArg! 5) && !isLargeBitVecLit (e.getArg! 4) &&
+          !e.hasLooseBVars && !acc.contains e then
+        acc.push e
+      else acc
+    match e with
+    | .app f a => go a (go f acc)
+    | .lam _ t b _ | .forallE _ t b _ => go b (go t acc)
+    | .letE _ t v b _ => go b (go v (go t acc))
+    | .mdata _ b | .proj _ _ b => go b acc
+    | _ => acc
+
+/-- Write each named value `a + c` with `c` a large literal as `c + a` (by `BitVec.add_comm`, a
+rewrite). A later step's definitional check can put the value in weak head normal form, and
+`Nat.add` recurses on its second argument: with the literal there, the kernel unfolds it in
+unary. -/
+meta def commuteLitAdds (g : MVarId) : MetaM MVarId := g.withContext do
+  let mut fvars : Array FVarId := #[]
+  for d in (← getLCtx) do
+    if let some v := d.value? then
+      if !(litRightAdds (← instantiateMVars v)).isEmpty then fvars := fvars.push d.fvarId
+  if fvars.isEmpty then return g
+  let (reverted, g) ← g.revert fvars (preserveOrder := true)
+  let g ← g.withContext do
+    let ty ← instantiateMVars (← g.getType)
+    let mut g := g
+    for e in litRightAdds ty do
+      let pf ← mkAppM ``BitVec.add_comm #[e.getArg! 4, e.getArg! 5]
+      let r ← g.rewrite (← instantiateMVars (← g.getType)) pf
+      g ← g.replaceTargetEq r.eNew r.eqProof
+    return g
+  let (_, g) ← g.introNP reverted.size
+  return g
+
 /-- Rewrite each `label! L` of the main goal to the address of its index, as `kstep` does. -/
 meta partial def resolveLabels : TacticM Unit := do
   let g ← getMainGoal
@@ -1882,6 +1932,9 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
   setGoals [g]
   let h ← g.withContext <| Term.exprToSyntax sp.proof
   let kS := Syntax.mkNumLit (toString sp.start)
+  -- The index facts (`start.index p = k`, `labelIdx p l = k`, `Block.rets p = rs`) are by
+  -- `decide +kernel` here and below: `decide` evaluates them in the elaborator, past the default
+  -- `maxRecDepth` on a program of a few hundred directives.
   withMsg m!"could not apply the block spec{indentExpr sp.proof}\nat directive {sp.start}" do
     evalTactic (← `(tactic| refine AsmExtern.Block.apply_at (k := $kS) $h (by decide +kernel) ?_ ?_))
   let [pre, cont] ← getGoals | throwError "asm_vcgen: internal error: applying a block spec"
@@ -2011,6 +2064,9 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
       pure (0, cur, visited)
   let s ← saveState
   let gs ← runKStep g (some count)
+  let gs ← gs.mapM fun g => do
+    if ← g.isAssigned then return g
+    commuteLitAdds g
   if let some st := stk then
     match ← stackAccess gs st with
     | .openFirst o n =>
@@ -2995,7 +3051,7 @@ meta def blockMode (specs : Array BlockSpec) : TacticM Unit := do
       withMsg m!"could not read the constants of the program from `{n}`" do
         evalTactic (← `(tactic|
           (rw [AsmExtern.FloatStep.consts_at_code (p := $prog) (entry := $entryS) (S := 0) (K := 0)
-              (by decide +kernel),
+              (by decide),
             show (FloatProfile.code $prog).length = $len from rfl,
             show dataBytes $prog = $bytes by rw [AsmExtern.FloatStep.dataBytes_eq_data]; rfl]
             at $h:ident)))

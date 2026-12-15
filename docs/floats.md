@@ -447,31 +447,13 @@ raises the memory of the file that defines it.
 
 ### 6.6 Loads from the constants in a proof
 
-A load from the constants is proved by rewriting it with the constants' bytes as a literal list
-at a literal address, between steps. Inside `sym`, a memory operand expands the constants into
-the term, and with more than a few loads that goes past the default limits.
-
 - With `asm_vcgen`, on an `ImplementsFloat` goal, or on a `Block` goal whose precondition has
-  `(Consts p ⋆ R) s.dmem`, this is automatic. A region with many loads is best proved as a block
-  (`AsmExtern/Block.lean`) and used with `asm_vcgen using`.
-- By hand, the steps are those of `asm_vcgen`:
-  1. Put the constants first in memory, at their address:
-     - in an `ImplementsFloat` proof, `FloatStep.consts_frame` (with the profile check
-       `by decide +kernel`);
-     - from `(Consts p ⋆ R) m`, `FloatStep.consts_at_code`;
-     - for the bytes of one tail directive, `FloatStep.tail_slice`.
-  2. Rewrite the length of the code and `dataBytes p` (by `FloatStep.dataBytes_eq_data`) to
-     literals. `FloatStep.dataSize_eq_data` does the same for the data size.
-  3. Step with `kstep` one instruction at a time. At a load that `kstep` stops at, rewrite it:
-     - first `FloatStep.movScalar_mem` for an SSE load;
-     - then `FloatStep.addr_base_index` or `FloatStep.addr_base` for the address, and
-       `Reg64s.get64` and `FloatStep.lea_rip` for its registers;
-     - then `FloatStep.load_consts (h_mem := h_consts)`. Its premises are `rfl`, the length of the
-       literal list, and the bound, which is arithmetic on the address registers and closes by
-       `omega`.
-
-     An integer load leaves the premise of Kraken's load lemma, which `FloatStep.consts_slice`
-     proves.
+  `(Consts p ⋆ R) s.dmem`, loads from the constants are automatic. A region with many loads is
+  best proved as a block (`AsmExtern/Block.lean`) and used with `asm_vcgen using`.
+- By hand, the steps are those of "Stepping a constant load by hand" (§6.2). From a precondition
+  `(Consts p ⋆ R) m` rather than an `ImplementsFloat` goal, `FloatStep.consts_at_code` puts the
+  constants at their address in place of `consts_frame`. `FloatStep.dataSize_eq_data` rewrites
+  the data size to a literal.
 
 ## 7. Signature, reader and prototype
 
