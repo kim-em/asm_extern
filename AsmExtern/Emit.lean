@@ -456,7 +456,7 @@ def admitSse (t : Program) (stack args : Nat) (f : Profile.Frame) (o : AvxOperat
     Except String Unit :=
   match o with
   | .movScalar fw d s => xmov t stack args f fw.toWidth.bytes d s
-  | .movaps d s | .movapd d s => do
+  | .movaps d s | .movapd d s | .movdqa d s | .pcmpeqb d s => do
       xd d
       match s with
       | .avx r => xr r
@@ -464,6 +464,10 @@ def admitSse (t : Program) (stack args : Nat) (f : Profile.Frame) (o : AvxOperat
         unless a.base matches some .rip do
           throw s!"`{avxName o}` from memory needs a 16-byte aligned operand, so its source must be a constant `L(%rip)`"
         alignedConstAddr t 16 a
+  | .movdqu d s => do xd d; xs t stack args f 16 s
+  | .pmovmskb n d s => do
+      need (n == .W32) "`pmovmskb` is admitted with a 32-bit destination only (`as` encodes the 64-bit form as the 32-bit one)"
+      wr d; xr s
   | .movq d s => do xr d; xr s
   | .movIn n d s => do w3264 n; xr d; gsC t stack args f s
   | .movOut n d s => do w3264 n; gd d; xr s
@@ -472,7 +476,7 @@ def admitSse (t : Program) (stack args : Nat) (f : Profile.Frame) (o : AvxOperat
       xr d; xs t stack args f fw.toWidth.bytes s
   | .cvtsi2s _ n d s => do w3264 n; xr d; gs s
   | .cvtts2si fw n d s => do w3264 n; wr d; xs t stack args f fw.toWidth.bytes s
-  | o => throw s!"`{avxName o}` is outside the profile (only the SSE/SSE2 scalar rows are admitted)"
+  | o => throw s!"`{avxName o}` is outside the profile (only the SSE/SSE2 scalar rows and `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` are admitted)"
 
 /-- A change `c` of the frame depth in frame `f`: `Profile.adjust`, with a reason. -/
 def adjustFrame (stack : Nat) (f : Profile.Frame) (c : Int) : Except String Profile.Frame := do
@@ -683,6 +687,10 @@ def sseText (lbl : Label → String) (o : AvxOperation .W128) : Except String St
   | .movScalar _ d s => pure s!"{avxName o}\t{← xmText lbl s}, {← xmText lbl d}"
   | .movaps d s => pure s!"movaps\t{← xmText lbl s}, {← xmText lbl d}"
   | .movapd d s => pure s!"movapd\t{← xmText lbl s}, {← xmText lbl d}"
+  | .movdqu d s => pure s!"movdqu\t{← xmText lbl s}, {← xmText lbl d}"
+  | .movdqa d s => pure s!"movdqa\t{← xmText lbl s}, {← xmText lbl d}"
+  | .pcmpeqb d s => pure s!"pcmpeqb\t{← xmText lbl s}, {← xmText lbl d}"
+  | .pmovmskb _ d s => pure s!"pmovmskb\t{xText s}, {regText d}"
   | .movq d s => pure s!"movq\t{xText s}, {xText d}"
   | .movIn n d s => pure s!"{mv n}\t{← gmText lbl s}, {xText d}"
   | .movOut n d s => pure s!"{mv n}\t{xText s}, {← gmText lbl d}"

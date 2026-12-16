@@ -619,7 +619,7 @@ f:
 theorem avxId.spec : Implements avxId.prog "f" id.prototype := by id_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `movups` is outside the profile (only the SSE/SSE2 scalar rows are admitted)
+error: asm_extern: the program is outside the profile: directive 3: `movups` is outside the profile (only the SSE/SSE2 scalar rows and `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` are admitted)
 -/
 #guard_msgs in
 @[asm_extern avxId.spec] def avxId := id.prototype

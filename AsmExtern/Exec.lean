@@ -50,12 +50,13 @@ constants in the frame (`h_consts`), and with loads from memory. At an SSE load
 `FloatStep.load_consts`, which reads the bytes at the load's offset from the start of the
 constants. At an integer `mov` from memory, `kstep` applies its own load lemma and stops at its
 premise, the bytes at the address, which `asm_exec` proves with `FloatStep.consts_slice`. A
-program with a `movaps` or `movapd` load is started with the `Aligned` form of the intro theorem,
-whose hypothesis `ConstsAligned` gives the alignment of the constants (`FloatStep.aligned_at_code`),
-and its loads are rewritten with `FloatStep.loadAvx_consts`, whose alignment premise follows from
-it. In all cases the side condition, that the access lies inside the constants, is the bounds goal of
-the load: `asm_exec` normalizes it to arithmetic on the registers that form the
-address, tries `lia` and `asm_lia`, and leaves it, tagged `bound`, if they do not close it. The
+program with a `movaps`, `movapd`, `movdqa` or `pcmpeqb` load is started with the `Aligned` form
+of the intro theorem, whose hypothesis `ConstsAligned` gives the alignment of the constants
+(`FloatStep.aligned_at_code`), and its loads are rewritten with `FloatStep.loadAvx_consts`, whose
+alignment premise follows from it. A `movdqu` load, which does not check alignment, is rewritten
+with `Exec.movdqu_consts`, or with `Exec.movdqu_obj` from an object. In all cases the side
+condition, that the access lies inside the constants, is the bounds goal of the load: `asm_exec`
+normalizes it to arithmetic on the registers that form the address, tries `lia` and `asm_lia`, and leaves it, tagged `bound`, if they do not close it. The
 functional goal of a `Float32` result is an equation on the low 32 bits of `xmm0`.
 
 With borrowed object arguments, the statement is started with
@@ -324,6 +325,34 @@ theorem load_obj (s : MachineData) (addr base : BitVec 64) (w : Width)
         ret (.ofInt w.bits (Int.ofBytes ((bs.drop o.toNat).take w.bytes))) s) := by
   subst ho
   exact FloatStep.load_consts s addr base w ret bs R m h_mem hm h_len h_in
+
+/-- A vector load without the alignment check (`movdqu`) from bytes `bs` that memory holds at
+`base`, at offset `addr - base`: one read, then the bytes there. -/
+theorem movdqu_consts (s : MachineData) (addr base : BitVec 64) (w : AvxWidth)
+    (ret : w.type → MachineData → Effects) (bs : List UInt8) (R : Mem 64 → Prop)
+    (m : Mem 64) (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (hm : s.dmem = m)
+    (h_len : bs.length ≤ 2 ^ 64) (h_in : (addr - base).toNat + w.bytes ≤ bs.length) :
+    MachineData.loadAvx s addr w ret =
+      Kraken.require_access require_read_access addr (UInt64.ofNat w.bytes) (fun _ =>
+        ret (.ofInt _ (Int.ofBytes ((bs.drop (addr - base).toNat).take w.bytes))) s) := by
+  subst hm
+  obtain ⟨R', hR'⟩ := FloatStep.consts_slice_ex h_mem h_len h_in
+  have hw : w.bytes ≤ 2 ^ 64 := by cases w <;> decide
+  simp only [MachineData.loadAvx, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+    Mem.loadInt_sep _ addr w.bytes R' s.dmem hR' (FloatStep.slice_length h_in) hw]
+
+/-- `movdqu_consts` at offset `o` into bytes `bs` that memory holds at `base`: a 16-byte load
+from an object. -/
+theorem movdqu_obj (s : MachineData) (addr base : BitVec 64) (w : AvxWidth)
+    (ret : w.type → MachineData → Effects) (bs : List UInt8) (R : Mem 64 → Prop)
+    (m : Mem 64) (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (hm : s.dmem = m)
+    (h_len : bs.length ≤ 2 ^ 64) {o : BitVec 64} (ho : addr - base = o)
+    (h_in : o.toNat + w.bytes ≤ bs.length) :
+    MachineData.loadAvx s addr w ret =
+      Kraken.require_access require_read_access addr (UInt64.ofNat w.bytes) (fun _ =>
+        ret (.ofInt _ (Int.ofBytes ((bs.drop o.toNat).take w.bytes))) s) := by
+  subst ho
+  exact movdqu_consts s addr base w ret bs R m h_mem hm h_len h_in
 
 theorem toBytes_take (n : Nat) (x : Int) : (Int.toBytes n x).take n = Int.toBytes n x :=
   List.take_of_length_le (by rw [Int.toBytes_length]; exact Nat.le_refl _)
@@ -880,13 +909,20 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
   let e := ty.getArg! 2
   let isAvx := e.isAppOf ``MachineData.loadAvx
   unless isAvx || e.isAppOf ``MachineData.load do return none
-  unless (← g.withContext do return ((← getLCtx).findFromUserName? `h_consts).isSome) do
+  -- `movaps`, `movapd`, `movdqa` and `pcmpeqb` check the alignment of the address; `movdqu`
+  -- does not.
+  let isAligned := isAvx && e.isAppOfArity ``MachineData.loadAvx 5 &&
+    (e.getArg! 4).isConstOf ``Bool.true
+  -- Without `h_consts` (in a block), integer loads are framed from `kstep`'s premises
+  -- (`intLoad`), but a vector load stops `kstep`, so it is rewritten here against an object fact.
+  unless (← g.withContext do return ((← getLCtx).findFromUserName? `h_consts).isSome) ||
+      (isAvx && !objs.isEmpty) do
     return none
-  if isAvx then
+  if isAligned then
     unless (← g.withContext do return ((← getLCtx).findFromUserName? `h_align).isSome) do
-      throwError "asm_exec: a `movaps` or `movapd` load from memory needs the alignment of the \
-        constants (`h_align`), which `asm_exec` introduces only for an `Implements` goal. The \
-        goal:{indentExpr ty}"
+      throwError "asm_exec: an aligned 16-byte load from memory (`movaps`, `movapd`, `movdqa`, \
+        `pcmpeqb`) needs the alignment of the constants (`h_align`), which `asm_exec` introduces \
+        only for an `Implements` goal. The goal:{indentExpr ty}"
   setGoals [g]
   withMsg m!"could not rewrite a load from memory with the routine's constants. asm_exec \
       handles loads from the constants, at `L(%rip)` or at `disp(%base,%index,scale)`, and from \
@@ -903,9 +939,13 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
     normAddr
     let g ← getMainGoal
     let e ← instantiateMVars ((← g.getType).getArg! 2)
-    if e.isAppOf ``MachineData.load && e.getAppNumArgs ≥ 4 then
-      let args := e.getAppArgs
-      let (st, addr) := (args[args.size - 4]!, args[args.size - 3]!)
+    let at? : Option (Expr × Expr) :=
+      if e.isAppOf ``MachineData.load && e.getAppNumArgs ≥ 4 then
+        let args := e.getAppArgs
+        some (args[args.size - 4]!, args[args.size - 3]!)
+      else if e.isAppOfArity ``MachineData.loadAvx 5 then some (e.getArg! 0, e.getArg! 1)
+      else none
+    if let some (st, addr) := at? then
       if let some (h, base, o) ← g.withContext do
           pickObj objs addr (← mkAppM ``MachineData.dmem #[st]) then
         let ho ← g.withContext <| offsetEq addr base o
@@ -920,17 +960,25 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
         setGoals [g]
         let (hi, ho) := (mkIdent hn, mkIdent `h_off)
         withMsg m!"could not rewrite a load from an object. The goal:{indentExpr ty}" do
-          evalTactic (← `(tactic| rw [AsmExtern.Exec.load_obj (h_mem := $hi:ident) (hm := ?_)
-            (h_len := ?_) (ho := $ho:ident) (h_in := ?_)]))
+          if isAvx then
+            evalTactic (← `(tactic| rw [AsmExtern.Exec.movdqu_obj (h_mem := $hi:ident) (hm := ?_)
+              (h_len := ?_) (ho := $ho:ident) (h_in := ?_)]))
+          else
+            evalTactic (← `(tactic| rw [AsmExtern.Exec.load_obj (h_mem := $hi:ident) (hm := ?_)
+              (h_len := ?_) (ho := $ho:ident) (h_in := ?_)]))
       | none =>
         let hc := mkIdent `h_consts
         withMsg m!"could not rewrite a load from memory with the routine's constants. asm_exec \
             handles loads from the constants, at `L(%rip)` or at `disp(%base,%index,scale)`, and \
             from object arguments. The goal:{indentExpr ty}" do
           if isAvx then
-            evalTactic (← `(tactic| rw [AsmExtern.FloatStep.loadAvx_consts (h_mem := $hc:ident)
-              (h_base := $(mkIdent `h_align):ident) (hm := ?_) (h_len := ?_) (h_in := ?_)
-              (h_off := ?_)]))
+            if isAligned then
+              evalTactic (← `(tactic| rw [AsmExtern.FloatStep.loadAvx_consts (h_mem := $hc:ident)
+                (h_base := $(mkIdent `h_align):ident) (hm := ?_) (h_len := ?_) (h_in := ?_)
+                (h_off := ?_)]))
+            else
+              evalTactic (← `(tactic| rw [AsmExtern.Exec.movdqu_consts (h_mem := $hc:ident)
+                (hm := ?_) (h_len := ?_) (h_in := ?_)]))
           else
             evalTactic (← `(tactic| rw [AsmExtern.FloatStep.load_consts (h_mem := $hc:ident)
               (hm := ?_) (h_len := ?_) (h_in := ?_)]))
@@ -949,7 +997,7 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
   let bounds ← boundGoal bound (objs := obj.isSome)
   -- The alignment obligation of `loadAvx_consts`: the offset of a constant `L(%rip)` normalizes
   -- to a numeral.
-  let (offs, rest) ← if isAvx then
+  let (offs, rest) ← if isAligned then
       match rest with
       | off :: rest =>
         setGoals [off]
@@ -1557,8 +1605,8 @@ meta def memoryFree (prog : Expr) : MetaM Bool := do
   return true
 
 /-- Whether the program `prog` has an instruction whose memory operand must be aligned (the
-memory forms of `movaps` and `movapd`, `instrAlign`), read from its directives up to `whnfD`. Its
-proof then uses the alignment of the constants (`ConstsAligned`). -/
+memory forms of `movaps`, `movapd`, `movdqa` and `pcmpeqb`, `instrAlign`), read from its
+directives up to `whnfD`. Its proof then uses the alignment of the constants (`ConstsAligned`). -/
 meta def alignedLoads (prog : Expr) : MetaM Bool := do
   for d in ← listElems prog do
     let d ← whnfD d
@@ -1566,7 +1614,8 @@ meta def alignedLoads (prog : Expr) : MetaM Bool := do
     let i ← whnfD (d.getArg! 2)
     unless i.isAppOfArity ``Instr.avx 3 do continue
     let op ← whnfD (i.getArg! 2)
-    unless op.isAppOfArity ``AvxOperation.movaps 3 || op.isAppOfArity ``AvxOperation.movapd 3 do
+    unless op.isAppOfArity ``AvxOperation.movaps 3 || op.isAppOfArity ``AvxOperation.movapd 3 ||
+        op.isAppOfArity ``AvxOperation.movdqa 3 || op.isAppOfArity ``AvxOperation.pcmpeqb 3 do
       continue
     if (← whnfD (op.getArg! 2)).isAppOf ``AvxRegOrMem.mem then return true
   return false

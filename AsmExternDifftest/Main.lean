@@ -43,6 +43,7 @@ import AsmExternTests.TypeArgs
 import AsmExternTests.USizeRoutines
 import SipHash
 import FNV1a
+import Mismatch
 import Utf8Hash
 import AsmExternDifftest.Generate
 

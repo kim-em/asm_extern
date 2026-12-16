@@ -18,16 +18,16 @@ trusted, only its meaning.
 
 An admitted program is `code ++ tail`:
 - `code` starts with the entry label, ends with `ret`, and contains only labels, integer
-  instructions (`Profile.intInstr`) and the SSE/SSE2 scalar rows of `sseOp`;
+  instructions (`Profile.intInstr`) and the SSE/SSE2 rows of `sseOp`;
 - `tail` contains only labels and `byteArray` directives: the routine's read-only constants,
   one contiguous block right after the code;
 - a memory operand is a source of an SSE row or of a `mov` to a register, and is
   either a constant `L(%rip)`, with `L` a label of the tail whose access span lies inside the data
   block (`constOk`), or an indexed address `disp(%base,%index,scale)` (`indexedOk`), whose value is
   not known here: that its span lies in the data is proved with the routine;
-- the source of `movaps` and `movapd` is an xmm register or a 16-byte constant `L(%rip)` at an
-  offset that is a multiple of 16 (`alignedConstOk`), which is then 16-byte aligned in every layout
-  that the statement quantifies over (`ConstsAligned`);
+- the source of `movaps`, `movapd`, `movdqa` and `pcmpeqb` is an xmm register or a 16-byte
+  constant `L(%rip)` at an offset that is a multiple of 16 (`alignedConstOk`), which is then
+  16-byte aligned in every layout that the statement quantifies over (`ConstsAligned`);
 - `lea L(%rip), %reg` with `L` a label of the tail (`dataLabel`) takes the address of the data;
 - with a stack budget `stack` and `args` stack argument words, `rsp` may move: `pushq` and `popq`
   of a register, and `subq $c, %rsp` and `addq $c, %rsp` (`rspDelta`). Each instruction has a
@@ -213,11 +213,14 @@ def gdst {n} : RegOrMem n → Bool
 
 def w32or64 (n : Width) : Bool := n == .W32 || n == .W64
 
-/-- The admitted SSE/SSE2 scalar rows, at operation width `W128`. -/
+/-- The admitted SSE/SSE2 rows, at operation width `W128`: the scalar rows, and the packed
+rows `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb`. -/
 def sseOp (t : Program) (stack args : Nat) (f : Frame) : AvxOperation .W128 → Bool
   | .movScalar fw d s =>
     (xdst d && xsrc t stack args f fw.toWidth.bytes s) || xstore stack f fw.toWidth.bytes d s
-  | .movaps d s | .movapd d s => xdst d && xsrcA t 16 s
+  | .movaps d s | .movapd d s | .movdqa d s | .pcmpeqb d s => xdst d && xsrcA t 16 s
+  | .movdqu d s => xdst d && xsrc t stack args f 16 s
+  | .pmovmskb n d s => n == .W32 && Profile.wr d && xmm s
   | .movq d s => xmm d && xmm s
   | .movIn n d s => w32or64 n && xmm d && gsrcC t stack args f s
   | .movOut n d s => w32or64 n && gdst d && xmm s
@@ -248,6 +251,7 @@ def instrIndexed : Instr → Bool
     | .movScalar _ _ s | .adds _ _ s | .subs _ _ s | .muls _ _ s | .divs _ _ s | .sqrts _ _ s
     | .mins _ _ s | .maxs _ _ s | .cvts2s _ _ s | .ucomis _ _ s | .comis _ _ s
     | .cvtts2si _ _ _ s => xIdx s
+    | .movdqu _ s => xIdx s
     | .movIn _ _ s => gIdx s
     | _ => false
   | _ => false

@@ -71,9 +71,9 @@ A few details make the statement precise:
    unchanged, a routine can only read and write its own return slot and stack budget, and
    read its stack arguments.
    (Kraken gives back the return slot as eight bytes of unspecified value.)
- * *Aligned constants.* `movaps` and `movapd` fault on a memory operand that is not 16-byte
-   aligned. For a program that reads a constant with one of them, "wherever the code is placed"
-   means every placement in which its constants start at a multiple of 16
+ * *Aligned constants.* `movaps`, `movapd`, `movdqa` and `pcmpeqb` fault on a memory operand
+   that is not 16-byte aligned. For a program that reads a constant with one of them, "wherever
+   the code is placed" means every placement in which its constants start at a multiple of 16
    ({name}`ConstsAligned`), and the build places them so ({ref "profile-admits"}[What the profile
    admits]).
 
@@ -275,8 +275,8 @@ values such as {name}`Nat` or {lean}`Option UInt64` ({ref "roadmap"}[Limitations
 
 The program must be in the _profile_: a leaf routine in x86-64-v1 with no calls or indirect jumps,
 unique labels and a final `ret`, that never writes `rsp` other than by `ret`. It may use the
-integer instructions with register operands, SSE and SSE2 scalar instructions, and three kinds of
-memory operand:
+integer instructions with register operands, SSE and SSE2 scalar instructions, the packed SSE2
+byte instructions `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb`, and three kinds of memory operand:
 constants in a data block after the code, `disp(%rsp)` (stores within the stack budget, loads
 also from the stack arguments), and loads from borrowed objects. The attribute checks the profile
 with a decision procedure that the kernel evaluates, and the check can be stated directly:

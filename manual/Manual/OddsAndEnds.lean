@@ -32,8 +32,9 @@ tag := "profile-admits"
 %%%
 
 The profile is a leaf routine in x86-64-v1, with the integer instructions on registers and
-immediates, and the SSE and SSE2 scalar instructions on `xmm0`–`xmm15` ({ref "specs"}[Writing specs
-and proofs]). Some exclusions are not implied by that summary:
+immediates, and the SSE and SSE2 scalar instructions and packed SSE2 byte instructions `movdqu`,
+`movdqa`, `pcmpeqb` and `pmovmskb` on `xmm0`–`xmm15` ({ref "specs"}[Writing specs and proofs]).
+Some exclusions are not implied by that summary:
 
 :::table +header
 *
@@ -69,9 +70,10 @@ and proofs]). Some exclusions are not implied by that summary:
   * Such an instruction leaves the flags alone and changes nothing but, at 32 bits, the upper
     half of the register. A count in `%cl` is admitted at every width.
 *
-  * packed SSE, the VEX and EVEX forms, `xmm16`–`xmm31`
-  * The profile is scalar SSE and SSE2; the VEX and EVEX encodings, which the upper registers
-    need, are outside x86-64-v1.
+  * packed SSE other than `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb`, the VEX and EVEX forms,
+    `xmm16`–`xmm31`
+  * The profile is scalar SSE and SSE2, and the packed byte instructions of a byte scan; the VEX
+    and EVEX encodings, which the upper registers need, are outside x86-64-v1.
 *
   * `ldmxcsr`, `stmxcsr`, x87 and MMX instructions
   * The pinned Kraken has no semantics for them, so no admitted instruction changes the control
@@ -81,8 +83,13 @@ and proofs]). Some exclusions are not implied by that summary:
   * The pinned Kraken has no semantics for them. Clear a sign bit with an integer `and` on the
     bits instead (`movd`, `andl`, `movd`).
 *
-  * the memory forms of `movaps` and `movapd`, except from a constant `L(%rip)`
+  * the memory forms of `movaps`, `movapd`, `movdqa` and `pcmpeqb`, except from a constant
+    `L(%rip)`
   * They check 16-byte alignment, which the profile knows only for the constants.
+*
+  * `pmovmskb` into a 64-bit register
+  * GNU `as` encodes `pmovmskb %xmm1, %rdx` as `pmovmskb %xmm1, %edx`, so the object check's exact
+    comparison would fail. The 32-bit form clears the upper half, so it has the same effect.
 :::
 
 Memory operands are restricted too. An integer ALU instruction (`add`, `and`, `cmp`, …) takes no
@@ -134,12 +141,12 @@ types of the two lists, which costs memory in the file that defines it. A consta
 `disp(%base,%index,scale)` after a `leaq L(%rip)`, whose bounds are a goal of the proof (tagged
 `bound`, closed by {tactic}`lia` when it can be).
 
-`movaps` and `movapd` read 16 bytes and fault unless their address is a multiple of 16. Either
-may read a constant `L(%rip)` whose offset in the constants is a multiple of 16. The constants of
-a program with such a load must then start at a multiple of 16 ({name}`constAlign` is 16), and
-its statement is about the layouts in which they do ({name}`ConstsAligned`), so that the proof
-can show that the load does not fault, as {tactic}`asm_exec` does. The build makes this true of
-the image. The emitter puts zero bytes between the code and the constants, up to the next
+`movaps`, `movapd`, `movdqa` and `pcmpeqb` read 16 bytes and fault unless their address is a
+multiple of 16. Each may read a constant `L(%rip)` whose offset in the constants is a multiple of
+16. The constants of a program with such a load must then start at a multiple of 16
+({name}`constAlign` is 16), and its statement is about the layouts in which they do
+({name}`ConstsAligned`), so that the proof can show that the load does not fault, as
+{tactic}`asm_exec` does. The build makes this true of the image. The emitter puts zero bytes between the code and the constants, up to the next
 multiple of 16 from the start of the routine (explicit bytes, not an alignment directive); the
 object check requires exactly those bytes, and the routine's section to be 16-byte aligned; and
 the image check requires the routine's address to be a multiple of 16. In the layout that the
@@ -436,9 +443,9 @@ step can check, and Kraken's {name}`SysV.Call` and the spec's precondition assum
   * B15
   * Alignment checking is off (`RFLAGS.AC = 0`), so an unaligned load raises no `#AC`.
   * Linux starts processes with `AC` clear, and Lean's runtime never sets it. Constants need not
-    be naturally aligned. The 16-byte check of `movaps` and `movapd` does not depend on `AC`, and
-    the image check ensures their constants are aligned ({ref "profile-admits"}[What the profile
-    admits]).
+    be naturally aligned. The 16-byte check of `movaps`, `movapd`, `movdqa` and `pcmpeqb` does
+    not depend on `AC`, and the image check ensures their constants are aligned
+    ({ref "profile-admits"}[What the profile admits]).
 *
   * B16
   * The words `[rsp + 8, rsp + 8 + 8k)` hold, in argument order, the arguments for which no

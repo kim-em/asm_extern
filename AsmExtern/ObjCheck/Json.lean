@@ -23,7 +23,7 @@ with the program as its constructor tree (each node
 ```
 
 This version covers the constructors that can occur in an admitted routine, plus `xchg` and
-`nopalign` so that the checker, not the decoder, reports them: the integer instructions, the admitted SSE/SSE2 scalar operations as
+`nopalign` so that the checker, not the decoder, reports them: the integer instructions, the admitted SSE/SSE2 operations as
 `["Instr.avx", aw, ["AvxWidth.W128"], ["AvxOperation.<k>", ["AvxWidth.W128"], args…]]`, with
 `["AvxReg.xmm", ["RegMm.mm<n>"]]` and `["AvxRegOrMem.avx" | "AvxRegOrMem.mem", …]` operands and a
 scalar operation's precision as `["FloatWidth.W32"]` or `["FloatWidth.W64"]`, and
@@ -213,6 +213,10 @@ def encAvxOp (o : AvxOperation .W128) : Except String Json := do
   | .movScalar fw d s => op "movScalar" [encFW fw, encXM d, encXM s]
   | .movaps d s => op "movaps" [encXM d, encXM s]
   | .movapd d s => op "movapd" [encXM d, encXM s]
+  | .movdqu d s => op "movdqu" [encXM d, encXM s]
+  | .movdqa d s => op "movdqa" [encXM d, encXM s]
+  | .pcmpeqb d s => op "pcmpeqb" [encXM d, encXM s]
+  | .pmovmskb n d s => op "pmovmskb" [encW n, encReg d, encX s]
   | .movq d s => op "movq" [encX d, encX s]
   | .movIn n d s => op "movIn" [encW n, encX d, encRM s]
   | .movOut n d s => op "movOut" [encW n, encRM d, encX s]
@@ -434,6 +438,10 @@ def decAvxOp (j : Json) : Except String (AvxOperation .W128) := do
   | "movScalar", [fw, d, s] => return .movScalar (← decFW fw) (← decXM d) (← decXM s)
   | "movaps", [d, s] => return .movaps (← decXM d) (← decXM s)
   | "movapd", [d, s] => return .movapd (← decXM d) (← decXM s)
+  | "movdqu", [d, s] => return .movdqu (← decXM d) (← decXM s)
+  | "movdqa", [d, s] => return .movdqa (← decXM d) (← decXM s)
+  | "pcmpeqb", [d, s] => return .pcmpeqb (← decXM d) (← decXM s)
+  | "pmovmskb", [n, d, s] => do let n ← decW n; return .pmovmskb n (← decReg n d) (← decX s)
   | "movq", [d, s] => return .movq (← decX d) (← decX s)
   | "movIn", [n, d, s] => do let n ← decW n; return .movIn n (← decX d) (← decRM n s)
   | "movOut", [n, d, s] => do let n ← decW n; return .movOut n (← decRM n d) (← decX s)

@@ -193,7 +193,7 @@ The guarantee rests on the following trusted components and assumptions:
     segments and relocations, but trusts the loader to map the file as its headers say.
     In particular, it requires each routine's address in the file to be a multiple of 16, and
     trusts the loader to keep that alignment by mapping each segment at a page-aligned offset
-    from that address, as the constants of `movaps` and `movapd` need.
+    from that address, as the constants of `movaps`, `movapd`, `movdqa` and `pcmpeqb` need.
 *
   * The toolchain's C compiler
   * It compiles the callers. The image check requires each caller object to be its deterministic
