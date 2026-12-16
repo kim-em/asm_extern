@@ -75,6 +75,6 @@ theorem cbrt.spec : AsmExtern.Implements cbrt.prog "cbrt" cbrt.prototype := by
 theorem cbrt_correct : ∀ x : Float32, (¬ x.IsFinite ∨ x.toReal = 0) → cbrt x = x :=
   fun _ _ => rfl
 
-theorem cbrt_small : (∀ i ∈ cbrt.prog.instructions, ¬ i.isCall) ∧
+theorem cbrt_small : (∀ d ∈ cbrt.prog, ¬ d matches .instr (.regular _ _ (.call _))) ∧
     (AsmExtern.dataBytes cbrt.prog).length ≤ 1024 := by
   decide

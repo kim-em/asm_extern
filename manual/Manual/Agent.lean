@@ -36,7 +36,7 @@ generate hand-tuned assembly code,
 and then prove that its assembly code matches the Lean code!
 
 We'll demonstrate this approach by asking for the AI to solve two versions of this problem:
-* an inverse square root on {name}`Float32`, accurate to a stated relative error on every positive normal input, in a short program using only "basic" instructions, and
+* an inverse square root on {name}`Float32`, accurate to a stated relative error on every positive normal input, and
 * a cube root on {name}`Float32`, correctly rounded on every input, that beats the "state of the art" implementations in standard libraries.
 
 # Asking an AI for optimized assembly

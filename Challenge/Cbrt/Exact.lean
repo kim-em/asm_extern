@@ -33,5 +33,5 @@ theorem cbrt_correct : ∀ x : Float32, cbrt x =
     else x := sorry
 
 /-- No call, and at most 1 KiB of data. -/
-theorem cbrt_small : (∀ i ∈ cbrt.prog.instructions, ¬ i.isCall) ∧
+theorem cbrt_small : (∀ d ∈ cbrt.prog, ¬ d matches .instr (.regular _ _ (.call _))) ∧
     (AsmExtern.dataBytes cbrt.prog).length ≤ 1024 := sorry
