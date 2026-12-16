@@ -43,6 +43,11 @@ profile, and differs from it exactly here:
   into a stack slot `NInstr.sse` with the slot as destination.
 - **Moves of `rsp`**: `pushq %reg` is `NInstr.push`, `popq %reg` is `NInstr.pop`, and
   `subq $c, %rsp` and `addq $c, %rsp` are `NInstr.bin` with destination `rsp`.
+- **Integer rows with a memory source** (`Profile.aluLoad`): `NInstr.binLoad op w d s` for
+  `add`, `sub`, `and`, `or`, `xor` from memory into a register and `cmp` of a register with
+  memory, `NInstr.binMem op w a s` for `cmp` and `test` of memory with a register or an immediate
+  (by its effective bits), and `NInstr.imul2Load` and `NInstr.imul3Load` for `imul`; the memory
+  operand is an `NX` as for a load.
 - **`leaq L(%rip), %reg`** with `L` a data label is `NInstr.leaRip d target`, with the target the
   offset of `L` in the physical layout (in the object, `next + disp`), as for a RIP-relative load.
 
@@ -137,6 +142,15 @@ inductive NInstr
   | pop (r : NReg)
   /-- `leaq L(%rip), %reg`, by the target offset of `L` in the section. -/
   | leaRip (d : NReg) (target : Nat)
+  /-- An integer row with a memory source into a register (`add`, `sub`, `and`, `or`, `xor`), or
+  `cmp` of a register with memory: the register, then the memory operand. -/
+  | binLoad (op : BinOp) (w : Width) (d : NReg) (s : NX)
+  /-- `cmp` or `test` of memory with a register or an immediate. -/
+  | binMem (op : BinOp) (w : Width) (a : NX) (s : NSrc)
+  /-- Two-operand `imul` of a register by memory. -/
+  | imul2Load (w : Width) (d : NReg) (s : NX)
+  /-- Three-operand `imul` of memory by an immediate (its effective bits) into a register. -/
+  | imul3Load (w : Width) (d : NReg) (s : NX) (imm : Nat)
   deriving DecidableEq, Repr
 
 /-- The effective bits of an integer at width `w`. -/
@@ -283,6 +297,33 @@ def canonSse (addr : Label → Except String Nat) (o : AvxOperation .W128) :
   | .cvtts2si _ _ d s => return .sse (avxName o) (.gpr (← nreg d)) (← nxm addr s)
   | o => throw s!"`{avxName o}` is outside the profile"
 
+/-- Translate an integer row with a memory source (`Profile.aluLoad`; the literal is admitted
+first). -/
+def canonAluLoad {w} (addr : Label → Except String Nat) (o : Operation w) :
+    Except String NInstr := do
+  let m (a : AddrExpr) := nconst addr a
+  match o with
+  | .add d (.regOrMem (.mem a)) => return .binLoad .add w (← nrm d) (← m a)
+  | .sub d (.regOrMem (.mem a)) => return .binLoad .sub w (← nrm d) (← m a)
+  | .and d (.regOrMem (.mem a)) => return .binLoad .and w (← nrm d) (← m a)
+  | .or d (.regOrMem (.mem a)) => return .binLoad .or w (← nrm d) (← m a)
+  | .xor d (.regOrMem (.mem a)) => return .binLoad .xor w (← nrm d) (← m a)
+  | .cmp (.reg r) (.regOrMem (.mem a)) => return .binLoad .cmp w (← nreg r) (← m a)
+  | .cmp (.mem a) b => return .binMem .cmp w (← m a) (← nsrc b)
+  | .test (.mem a) b => return .binMem .test w (← m a) (← nsrc b)
+  | .imul none d (.regOrMem (.mem a)) => return .imul2Load w (← nrm d) (← m a)
+  | .imul (some d) (.mem a) (.imm (.int64 i)) =>
+    return .imul3Load w (← nrm d) (← m a) (i.toBitVec.truncate w.bits).toNat
+  | o => throw s!"`{opName o}` with a memory operand is not in the profile"
+
+/-- Whether an operation has a memory operand. -/
+def memOperand {w} : Operation w → Bool
+  | .add _ (.regOrMem (.mem _)) | .sub _ (.regOrMem (.mem _)) | .and _ (.regOrMem (.mem _))
+  | .or _ (.regOrMem (.mem _)) | .xor _ (.regOrMem (.mem _)) | .cmp _ (.regOrMem (.mem _))
+  | .cmp (.mem _) _ | .test (.mem _) _ | .imul _ _ (.regOrMem (.mem _)) | .imul _ (.mem _) _ =>
+    true
+  | _ => false
+
 def canonInstr (addr : Label → Except String Nat) : Instr → Except String NInstr
   | .regular .W64 .W64 (.lea d ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩) =>
     return .leaRip (← nreg d) (← addr l)
@@ -298,7 +339,7 @@ def canonInstr (addr : Label → Except String Nat) : Instr → Except String NI
     return .bin .sub .W64 ⟨.rsp, .W64⟩ (.imm (i.toBitVec.truncate 64).toNat)
   | .regular .W64 .W64 (.add (.reg (.low .rsp .W64)) (.imm (.int64 i))) =>
     return .bin .add .W64 ⟨.rsp, .W64⟩ (.imm (i.toBitVec.truncate 64).toNat)
-  | .regular .W64 _ o => canonOp addr o
+  | .regular .W64 _ o => if memOperand o then canonAluLoad addr o else canonOp addr o
   | .avx .W64 .W128 o => canonSse addr o
   | .regular .. => throw "only 64-bit addressing is supported"
   | .avx .. => throw "only 128-bit vector instructions with 64-bit addressing are supported"

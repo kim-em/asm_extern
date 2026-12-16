@@ -42,8 +42,8 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
   RIP-relative operand (a constant load, or `leaq L(%rip)` of a tail label) is compared by its
   target `next + disp`, which must be the layout address of its label, and agree with LLVM's
   `# 0x… <S+0x…>` annotation. An indexed memory operand compares exactly (base, index, scale,
-  displacement). Programs with SSE rows, constants, or RIP-relative or indexed integer loads are
-  read with the listing grammar for SSE rows.
+  displacement). Programs with SSE rows, constants, or integer instructions with a memory operand
+  are read with the listing grammar for SSE rows.
 
 In the build, its input is the certified literal: the reader `asm_extern_read` takes it from the
 certificate's type, and the `asm_extern.o` facet runs the check (`asm_extern_objcheck`) on each
@@ -106,6 +106,7 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     | .instr (.regular _ _ (.lea _ ⟨some .rip, _, _⟩)) => true
     | .instr (.regular _ _ (.mov _ (.regOrMem (.mem _)))) => true
     | .instr (.regular _ _ (.mov (.mem _) _)) => true
+    | .instr (.regular _ _ o) => memOperand o
     | _ => false
   let limit := if consts.isEmpty && !hasSse then none else some instrIdx.length
   let decoded ← match parseListing sym file objdump limit with
@@ -188,7 +189,9 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     | _ => pure ()
     -- A RIP-relative operand: LLVM's annotation, when present, must be its target.
     let ripTarget : Option Nat := match actual with
-      | .sse _ (.rip t) _ | .sse _ _ (.rip t) | .load _ _ (.rip t) | .leaRip _ t => some t
+      | .sse _ (.rip t) _ | .sse _ _ (.rip t) | .load _ _ (.rip t) | .leaRip _ t
+      | .binLoad _ _ _ (.rip t) | .binMem _ _ (.rip t) _ | .imul2Load _ _ (.rip t)
+      | .imul3Load _ _ (.rip t) _ => some t
       | _ => none
     match d.target, ripTarget with
     | some a, some t =>

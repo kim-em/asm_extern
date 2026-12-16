@@ -248,7 +248,16 @@ def leaA : Program := ⸨prog| f: leaq A(%rip), %rax; ret⸩ ++ twoConsts
 def leaB : Program := ⸨prog| f: leaq B(%rip), %rax; ret⸩ ++ twoConsts
 def movlIdx : Program := ⸨prog| f: movl (%rax,%rcx,4), %eax; ret⸩ ++ table
 def movssIdx4 : Program := ⸨prog| f: movss (%rax,%rcx,4), %xmm0; ret⸩ ++ table
-def addMem : Program := ⸨prog| f: addq (%rdi), %rax; ret⸩
+def addMem : Program := ⸨prog| f: addq %rax, (%rdi); ret⸩
+
+/-- The integer rows with a memory source (`Profile.aluLoad`), at every width (Kraken's reading
+of `AluMemForms.s`), and the 16 bytes of `table` at `.LT`. -/
+def aluMemForms : Program :=
+  include_asm "AluMemForms.s" ++ [.byteArray ⟨(List.range 16).toArray.map (·.toUInt8)⟩]
+
+/-- A load of the first constant, and of the second. -/
+def addA : Program := ⸨prog| f: addl A(%rip), %eax; ret⸩ ++ twoConsts
+def addB : Program := ⸨prog| f: addl B(%rip), %eax; ret⸩ ++ twoConsts
 
 /-! ## The harness -/
 
@@ -648,7 +657,7 @@ def runCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "undefined_label_emit" undefinedLabel "refers to label `nowhere`"
   caseEmitRejects c "entry_not_first" entryNotFirst "must be the first directive"
   caseEmitRejects c "btc" btcId.prog "`btc` is not supported"
-  caseEmitRejects c "memory_operand" addMem "memory operands are not allowed"
+  caseEmitRejects c "memory_operand" addMem "memory destinations are not allowed"
   caseEmitRejects c "rsp_write" rspWrite "`rsp` may not be written"
   caseSource c "btc_literal" "\tbtcq\t$5, %rax\n\tret\n" btcId.prog
     (.reject "`btc` is not supported")
@@ -808,7 +817,7 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "frame_load_after_up" (⸨prog| f: pushq %rbx; popq %rbx; movq -8(%rsp), %rax; ret⸩)
     "lies below `rsp` after `rsp` has moved up" (stack := 8)
   caseEmitRejects c "stack_store_rip" (⸨prog| f: movq %rdi, LC(%rip); ret⸩ ++ nanConst)
-    "memory operands are not allowed" (stack := 8)
+    "memory destinations are not allowed" (stack := 8)
   caseEmitRejects c "stack_store_sse_rdi" (⸨prog| f: movsd %xmm0, (%rdi); ret⸩)
     "stores are not allowed" (stack := 8)
   caseEmitRejects c "float_load_code_label" (⸨prog| f: movss f(%rip), %xmm0; ret⸩ ++ nanConst)
@@ -890,7 +899,7 @@ def floatCases (c : Ctx) : IO Unit := do
   caseSource c "idx_ds_movl" "\t.byte\t0x3e, 0x8b, 0x04, 0x88\n\tret\n.LT:\n\t.byte\t0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
     movlIdx (.reject "instruction 1")
   caseEmitRejects c "idx_store" (⸨prog| f: movl %eax, (%r10); ret⸩ ++ table)
-    "memory operands are not allowed"
+    "memory destinations are not allowed"
   caseEmitRejects c "idx_absolute" (⸨prog| f: movss (,%rcx,8), %xmm0; ret⸩ ++ table)
     "needs a base register"
   caseEmitRejects c "idx_label_disp" (⸨prog| f: movss T(%rax), %xmm0; ret⸩ ++ table)
@@ -905,6 +914,38 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "idx_lea_32" (⸨prog| f: leal T(%rip), %eax; ret⸩ ++ table) "must be 64-bit"
   caseEmitRejects c "idx_rsp_dest" (⸨prog| f: movq (%rax), %rsp; ret⸩ ++ table)
     "`rsp` may not be written"
+  -- Integer rows with a memory source.
+  caseEmit c "alu_mem_forms" aluMemForms .accept (stack := 8) (args := 2)
+  caseSource c "alu_mem_forms_text" ((← IO.FS.readFile "tests/AsmExternTests/AluMemForms.s") ++
+    "\t.byte\t0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n") aluMemForms .accept (stack := 8) (args := 2)
+  caseEmit c "alu_mem_rip_target" addB (.reject "instruction 1 decodes as `addl") (lit := addA)
+  caseEmit c "alu_mem_disp_edit" aluMemForms (.reject "decodes as") (stack := 8) (args := 2)
+    (edit := replace "addq\t8(%rsp), %rax" "addq\t16(%rsp), %rax")
+  caseEmit c "alu_mem_dir_edit" aluMemForms (.reject "decodes as") (stack := 8) (args := 2)
+    (edit := replace "cmpq\t(%rdi), %rax" "cmpq\t%rax, (%rdi)")
+  caseEmit c "alu_mem_width_edit" aluMemForms (.reject "decodes as") (stack := 8) (args := 2)
+    (edit := replace "cmpb\t$2, 28(%rdi)" "cmpw\t$2, 28(%rdi)")
+  caseEmit c "alu_mem_op_edit" aluMemForms (.reject "decodes as") (stack := 8) (args := 2)
+    (edit := replace "subw\t2(%rdi), %cx" "addw\t2(%rdi), %cx")
+  caseSource c "alu_mem_lock" "\t.byte\t0xf0, 0x48, 0x03, 0x07\n\tret\n"
+    ⸨prog| f: addq (%rdi), %rax; ret⸩ (.reject "the disassembly covers 4 bytes, but the section has 5")
+  caseSource c "alu_mem_fs" "\t.byte\t0x64, 0x48, 0x03, 0x07\n\tret\n"
+    ⸨prog| f: addq (%rdi), %rax; ret⸩ (.reject "instruction 1")
+  caseSource c "alu_mem_addr32" "\t.byte\t0x67, 0x48, 0x03, 0x07\n\tret\n"
+    ⸨prog| f: addq (%rdi), %rax; ret⸩ (.reject "instruction 1")
+  caseEmitRejects c "alu_mem_test_src" (⸨prog| f: testq (%rdi), %rax; ret⸩)
+    "`test` with a memory operand takes it as its destination"
+  caseEmitRejects c "alu_mem_adc" (⸨prog| f: adcq (%rdi), %rax; ret⸩)
+    "`adc` from memory is not supported"
+  caseEmitRejects c "alu_mem_rmw" (⸨prog| f: xorq %rax, -8(%rsp); ret⸩)
+    "memory destinations are not allowed" (stack := 8)
+  caseEmitRejects c "alu_mem_rsp_dest" (⸨prog| f: addq 8(%rsp), %rsp; ret⸩)
+    "`add` of `rsp` takes an integer immediate" (args := 1)
+  caseEmitRejects c "alu_mem_past_args" (⸨prog| f: cmpq 16(%rsp), %rax; ret⸩)
+    "the 8-byte stack load at 16(%rsp), with `rsp` at the entry `rsp`, lies at entry offset 16, outside"
+    (args := 1)
+  caseEmitRejects c "alu_mem_span" (⸨prog| f: addq B(%rip), %rax; ret⸩ ++ twoConsts)
+    "the 8-byte load at label `B` does not lie inside the constants"
   -- `Emit.admitInstr` agrees with `Profile.instr` (the subset check) on these instructions.
   let progs : List Program := [fminLike, floatForms, packedForms, alignedDqa, alignedEqb, loadA,
     ⸨prog| f: movdqa (%rdi), %xmm0; pcmpeqb (%rdi), %xmm0; pcmpeqb C16(%rip), %xmm0;
@@ -931,7 +972,11 @@ def floatCases (c : Ctx) : IO Unit := do
       movsd %xmm0, -20(%rsp); movss -4(%rsp), %xmm1; movsd 8(%rsp), %xmm1; movsd 16(%rsp), %xmm1;
       addsd -8(%rsp), %xmm0; addss 8(%rsp), %xmm0; cvtsi2sdq -8(%rsp), %xmm0;
       movq -8(%rsp,%rax), %rcx; movq -128(%rsp), %rax; movq -129(%rsp), %rax;
-      movq 128(%rsp), %rax; movq %rdi, -128(%rsp); ret⸩,
+      movq 128(%rsp), %rax; movq %rdi, -128(%rsp); ret⸩, aluMemForms,
+    ⸨prog| f: testq (%rdi), %rax; adcq (%rdi), %rax; sbbl 8(%rsp), %eax; addq %rax, (%rdi);
+      xorq %rax, -8(%rsp); addq 8(%rsp), %rsp; cmpq 16(%rsp), %rax; addq T(%rip), %rax;
+      addq f(%rip), %rax; imulq $3, -8(%rsp), %rax; cmpq $-129, (%rdi); testb $256, (%rdi);
+      imulq -24(%rsp), %rax; orq 8(%rsp,%rax), %rax; ret⸩ ++ table,
     ⸨prog| f: pushq %rbx; pushq %r15; pushq %rsp; pushq $1; pushq (%rdi); pushw %bx; popq %rbx;
       popq %rsp; popw %bx; popq (%rdi); subq $8, %rsp; subq $-8, %rsp; addq $8, %rsp;
       addq $-8, %rsp; subq $0, %rsp; subq $256, %rsp; subq %rax, %rsp; subl $8, %esp;
@@ -958,6 +1003,7 @@ def floatCases (c : Ctx) : IO Unit := do
       ("aligned_movdqa", alignedDqa), ("aligned_pcmpeqb", alignedEqb), ("all_forms", allForms),
       ("branches", branches), ("indexed", indexedForms), ("int_table", intTable)] do
     report c s!"Profile admits {name}" (Profile.admits p (entryOf p)) "rejected"
+  report c "Profile admits alu_mem_forms" (Profile.admits aluMemForms ".Lf" 8 2) "rejected"
   -- The record round-trips SSE rows and data.
   for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("packed", packedForms),
       ("aligned_pcmpeqb", alignedEqb), ("indexed", indexedForms)] do

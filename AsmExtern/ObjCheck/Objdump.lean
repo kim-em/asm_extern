@@ -15,10 +15,10 @@ into offsets, raw bytes and instruction text. `parseInsn` reads one instruction'
 LLVM's spelling, into the comparison representation `NInstr`. It accepts only the forms the emitter
 can produce and rejects everything else, including `(bad)`, `<unknown>` and every mnemonic outside
 the profile (`xchg`, multi-byte `nop`s, packed and VEX forms, ...). Memory
-operands are read only where the profile has them: the source of an SSE row or of a 32- or 64-bit
-`mov` into a register, either `disp(%rip)` or an indexed address `disp(%base,%index,scale)` with a
-base register (LLVM prints the displacement in decimal and omits a scale of 1), and `leaq
-disp(%rip), %reg`.
+operands are read only where the profile has them: the source of an SSE row, of a 32- or 64-bit
+`mov` into a register or of an integer row of `Profile.aluLoad`, either `disp(%rip)` or an indexed
+address `disp(%base,%index,scale)` with a base register (LLVM prints the displacement in decimal
+and omits a scale of 1), and `leaq disp(%rip), %reg`.
 
 For SSE rows LLVM adds two kinds of comment: a lane comment (`# xmm1 = mem[0],zero,zero,zero`),
 which is dropped, and the target of a RIP-relative operand (`# 0x3e <S+0x3e>`), on the same line or
@@ -197,6 +197,11 @@ def binTable : List (String × BinOp) := [
   ("add", .add), ("adc", .adc), ("sub", .sub), ("sbb", .sbb), ("and", .and), ("or", .or),
   ("xor", .xor), ("cmp", .cmp), ("test", .test), ("btc", .btc)]
 
+/-- The binary operations of the profile that take a memory source (`Profile.aluLoad`). -/
+def aluLoadTable : List (String × BinOp) := [
+  ("add", .add), ("sub", .sub), ("and", .and), ("or", .or), ("xor", .xor), ("cmp", .cmp),
+  ("test", .test)]
+
 def unTable : List (String × UnOp) := [
   ("inc", .inc), ("dec", .dec), ("neg", .neg), ("not", .not), ("mul", .mul), ("div", .div),
   ("idiv", .idiv)]
@@ -359,6 +364,38 @@ def parseInsn (sym : String) (text : String) (next : Nat := 0) : Except String N
         let some (.rip t) := parseMemNX? next s | throw badMsg
         let some d := parseReg? d | throw badMsg
         return .leaRip d t
+  -- The integer rows with a memory source (`Profile.aluLoad`).
+  let isMem (o : String) : Bool := !o.startsWith "%" && !o.startsWith "$"
+  if let some w := mnem.back?.bind suffixWidth? then
+    let base := (mnem.dropEnd 1).toString
+    let mem (o : String) : Except String NX := do
+      let some m := parseMemNX? next o | throw badMsg
+      pure m
+    let reg (o : String) : Except String NReg := do
+      let some r := parseReg? o | throw badMsg
+      pure r
+    let regImm (o : String) : Except String NSrc := do
+      if let some r := parseReg? o then return .reg r
+      let some v := (o.dropPrefix? "$").bind (parseDec? ·.toString) | throw badMsg
+      return .imm (← immBits w v)
+    if opStrs.any isMem then
+      if let some op := aluLoadTable.lookup base then
+        match opStrs with
+        | [s, d] =>
+          if isMem s && !isMem d && op != .test then return .binLoad op w (← reg d) (← mem s)
+          if isMem d && !isMem s && (op == .cmp || op == .test) then
+            return .binMem op w (← mem d) (← regImm s)
+          throw badMsg
+        | _ => throw badMsg
+      if base == "imul" then
+        match opStrs with
+        | [s, d] => if isMem s then return .imul2Load w (← reg d) (← mem s)
+        | [i, s, d] =>
+          if isMem s && i.startsWith "$" then
+            let some v := parseDec? (i.drop 1).toString | throw badMsg
+            return .imul3Load w (← reg d) (← mem s) (← immBits w v)
+        | _ => pure ()
+        throw badMsg
   let some ops := opStrs.mapM parseOpnd? | throw badMsg
   -- `pushq %reg`, `popq %reg`, and a `mov` of an immediate into a stack slot.
   if mnem == "pushq" || mnem == "popq" then
@@ -449,7 +486,8 @@ segment overrides) is rejected, so every `lea` has 64-bit address size. Branches
 def NInstr.width? : NInstr → Option Width
   | .mov w .. | .movx _ w .. | .cmovcc _ w .. | .lea w .. | .bin _ w .. | .un _ w ..
   | .imul2 w .. | .imul3 w .. | .sh _ w .. | .dsh _ w .. | .bswap w .. | .bitScan _ w .. | .load w ..
-  | .store w .. | .storeImm w .. => some w
+  | .store w .. | .storeImm w .. | .binLoad _ w .. | .binMem _ w .. | .imul2Load w ..
+  | .imul3Load w .. => some w
   | .leaRip .. => some .W64
   | .setcc .. => some .W8
   | .cld | .nop | .ret | .jcc .. | .jrcxz .. | .jmp .. | .sse .. | .push .. | .pop .. => none

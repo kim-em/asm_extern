@@ -31,11 +31,11 @@ guarantee.
 tag := "profile-admits"
 %%%
 
-The profile is a leaf routine in x86-64-v1, with the integer instructions on registers and
-immediates, the SSE and SSE2 scalar instructions and packed SSE2 byte instructions `movdqu`,
-`movdqa`, `pcmpeqb` and `pmovmskb` on `xmm0`–`xmm15`, and the bitwise instructions `andps`,
-`andnps`, `orps`, `xorps` and their `pd` forms between those registers ({ref "specs"}[Writing specs
-and proofs]). Some exclusions are not implied by that summary:
+The profile is a leaf routine in x86-64-v1, with the integer instructions on registers,
+immediates and memory sources, the SSE and SSE2 scalar instructions and packed SSE2 byte
+instructions `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` on `xmm0`–`xmm15`, and the bitwise
+instructions `andps`, `andnps`, `orps`, `xorps` and their `pd` forms between those registers
+({ref "specs"}[Writing specs and proofs]). Some exclusions are not implied by that summary:
 
 :::table +header
 *
@@ -100,11 +100,14 @@ and proofs]). Some exclusions are not implied by that summary:
   * They are not admitted yet.
 :::
 
-Memory operands are restricted too. An integer ALU instruction (`add`, `and`, `cmp`, …) takes no
-memory operand: only a `mov` into a register, `pop` and the SSE rows read memory. The stores are
+Memory operands are restricted too. An integer instruction reads memory only as a source: a
+`mov` into a register, `pop`, `add`, `sub`, `and`, `or` and `xor` from memory into a register,
+`cmp` with memory on either side, `test` with memory as its last operand (`testq %rax, (%rdi)`,
+as compilers print it), and `imul` from memory, with two operands or with an immediate; `adc`
+and `sbb` from memory and memory destinations (`addq %rax, (%rdi)`) are refused. The stores are
 a `mov` from a general-purpose register or of an immediate, a `movss` or `movsd` from an xmm
-register, into the stack reservation at `disp(%rsp)`, and `push`. A RIP-relative operand must
-name a label of the routine's constants, and `lea` of a code label is refused.
+register, into the stack reservation at `disp(%rsp)`, and `push`. A RIP-relative operand must name
+a label of the routine's constants, and `lea` of a code label is refused.
 
 *Stack frames.* With a stack budget `d`, `rsp` moves by `pushq` and `popq` of a register and by
 `subq $c, %rsp` and `addq $c, %rsp`, and by nothing else but the final `ret`. Each instruction has

@@ -203,26 +203,26 @@ f:
 theorem storeIdxF.spec : Implements storeIdxF.prog "f" id.prototype := by idf_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: memory operands are not allowed
+error: asm_extern: the program is outside the profile: directive 3: memory destinations are not allowed
 -/
 #guard_msgs in
 @[asm_extern storeIdxF.spec] def storeIdxF := id.prototype
 
-/-- An integer arithmetic row with a memory source (only `mov` loads). -/
-def aluLoadF.prog : Program := ⸨prog|
+/-- An integer arithmetic row with a memory destination (read-modify-write). -/
+def aluRmwF.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
-  addq (%r10,%rcx,8), %rax
+  addq %rax, (%r10,%rcx,8)
   ret⸩
 
-theorem aluLoadF.spec : Implements aluLoadF.prog "f" id.prototype := by idf_proof
+theorem aluRmwF.spec : Implements aluRmwF.prog "f" id.prototype := by idf_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: memory operands are not allowed
+error: asm_extern: the program is outside the profile: directive 3: memory destinations are not allowed
 -/
 #guard_msgs in
-@[asm_extern aluLoadF.spec] def aluLoadF := id.prototype
+@[asm_extern aluRmwF.spec] def aluRmwF := id.prototype
 
 /-- A constant operand naming a code label. -/
 def codeLabelF.prog : Program := ⸨prog|

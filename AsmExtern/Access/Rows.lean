@@ -17,7 +17,8 @@ treated separately (`AsmExtern.Access.Ret`).
 
 ## Citations (verified)
 
-The table below and the Q16 paragraph were checked, row by row, against these editions:
+The table below, the Q16 paragraph and the memory-source table were checked, row by row, against
+these editions:
 
 - **SDM**: Intel 64 and IA-32 Architectures Software Developer's Manual, Combined Volumes 1, 2A-2D,
   3A-3D and 4, order number 325462-093US, September 2026. Page numbers are the printed ones
@@ -34,8 +35,9 @@ documentation agrees with Kraken for the admitted rows" (manual, "What you trust
 of each row is in `Kraken/X64/Semantics.lean` (at the pinned commit), in `Operation.interp`; the
 "Kraken" column gives its lines.
 
-Every admitted form has register operands only, so the memory forms' behaviour and their faults
-(`#GP`, `#SS`, `#PF`, `#AC`) are out of scope; in each entry the operand-encoding table marks the
+Every form in the table has register operands only, so the memory forms' behaviour and their
+faults (`#GP`, `#SS`, `#PF`, `#AC`) are out of scope there (the integer rows with a memory source
+are under "Memory sources" below); in each entry the operand-encoding table marks the
 `r/m` operand, and with a register there the instruction issues no data request (the `ret` slot
 read is the only one, `AsmExtern.Access.Ret`). In 64-bit mode a 32-bit result is zero-extended
 into the 64-bit register, and 8- and 16-bit results leave the other bits alone (SDM Vol. 1
@@ -115,6 +117,55 @@ whose masked value is 0 (for example `shll $32, %eax`) stay rejected. This is a 
 profile, not a claim about the instruction: under the same reading they write the destination too,
 so at 32 bits they clear the upper half of the register. The `StepOK` lemmas below need no premise on the count: the access rule holds for every
 count, and only the destination value was in question.
+
+**Memory sources.** `Profile.aluLoad` admits the forms below, each of which reads one memory
+operand of the operation's size and writes at most a register. Their access-rule lemma is
+`stepOKA_aluLoad` (`AsmExtern/Access/ReadRows.lean`); the flags and the register result are those
+of the register forms in the table above, since each entry's description, its pseudocode and F-1
+do not depend on where the source operand is.
+
+| Form (AT&T) | SDM | APM 3 | Kraken |
+|---|---|---|---|
+| `add`, `sub`, `and`, `or`, `xor` `mem, reg` | ADD `02`/`03` (RM) 2A 3-14 to 3-15; SUB `2A`/`2B` 2B 4-685 to 4-686; AND `22`/`23` 2A 3-60 to 3-61; OR `0A`/`0B` 2B 4-163 to 4-164; XOR `32`/`33` 2D 6-40 to 6-41 | ADD pp. 89-90; SUB pp. 356-357; AND pp. 93-94; OR pp. 274-276; XOR pp. 373-375; B-1 pp. 589, 610, 589, 603, 612 | 475-493, 530-548, 631-637 |
+| `cmp mem, reg` | CMP `3A`/`3B` (RM), 2A 3-161 to 3-162 | CMP pp. 163-164; B-1 p. 592 | 549-557 |
+| `cmp reg, mem`, `cmp $imm, mem` | CMP `38`/`39` (MR), `80`/`81`/`83` `/7` (MI), 2A 3-161 to 3-162 | CMP pp. 162, 164 | 549-557 |
+| `test reg, mem`, `test $imm, mem` | TEST `84`/`85` (MR), `F6`/`F7` `/0` (MI), 2B 4-721 to 4-722 | TEST pp. 360-361; B-1 p. 611 | 624-630 |
+| `imul mem, reg` | IMUL `0F AF` (RM), 2A 3-451 to 3-454 | IMUL pp. 186-187; B-1 p. 595 | 592-600 |
+| `imul $imm, mem, reg` | IMUL `6B`/`69` (RMI), 2A 3-451 to 3-454 | IMUL pp. 186-187 | 592-600 |
+
+What the entries fix, for these forms:
+- The memory operand is read and not written: each SDM operand-encoding table marks `ModRM:r/m`
+  as `(r)` in the RM, MR, MI and RMI forms above (for `add` to `xor`, `ModRM:reg (r, w)` is the
+  destination; `cmp` and `test` write no operand). Kraken reads it through `RegOrMem.interp`
+  (`Semantics.lean:321-326`), a `MachineData.load` of `w.bytes` bytes after
+  `require_read_access` (257-263), and writes only the register destination.
+- The access size is the operand size: `r/m8`, `r/m16`, `r/m32`, `r/m64` (SDM 2A §3.1.1.3,
+  p. 3-6; APM 3 §2.5.1, p. 59, `reg/mem8` to `reg/mem64`), which is `memOkS`'s span `w.bytes`.
+- `cmp` computes `SRC1 - SignExtend(SRC2)`, `SRC1` the first operand in Intel order (2A 3-162):
+  the RM form subtracts memory from the register, the MR and MI forms subtract the register or
+  immediate from memory. Kraken's `cmp a b` computes `a - b`; the emitter prints `cmp (reg) (mem)`
+  as `cmp mem, reg` (`3B`) and `cmp (mem) b` as `cmp b, mem` (`39`, `81`, `83`), and the object
+  check compares the disassembly with that operand order.
+- `test` has no RM encoding (`84`/`85` are `TEST r/m, r`, MR; APM 3 p. 360 likewise), so the
+  memory operand is admitted only as Kraken's first operand (`test (mem) b`, printed
+  `test b, mem`); `test (reg) (mem)` is rejected, since its text would disassemble with the
+  operands in the other order.
+- `imul`: the two- and three-operand forms store the product truncated to the operand size, and
+  the three-operand form sign-extends its immediate (2A 3-452 to 3-453, `TruncateToOperandSize`;
+  APM 3 p. 186, where the truncation follows from the destination's size); there is no 8-bit
+  form, as `Profile.wide` requires.
+- Faults. Each entry's 64-bit-mode exception table (SDM 2A 3-15, 2B 4-686, 2A 3-61, 2B 4-164,
+  2D 6-41, 2A 3-162, 2B 4-722, 2A 3-454; APM 3, the "Protected" column on the pages above, which
+  covers long mode, §2.2, Figure 2-1, p. 41) lists `#SS(0)` and `#GP(0)` for a non-canonical address, `#PF` for a page
+  fault, `#AC(0)` for an unaligned reference with alignment checking enabled, and `#UD` for a
+  `LOCK` prefix (SDM: for `add` to `xor` when the destination is not memory, which holds for every
+  admitted form; for `cmp`, `test` and `imul` always). Kraken models none of them. The access rule
+  allows the read only inside the constants, a borrowed object, the reservation or the stack
+  arguments (`ReadOK`), which the call profile makes mapped and readable; B15 turns alignment
+  checking off; and the object check rejects a `LOCK` prefix (`checkEncoding`; fixture
+  `alu_mem_lock` in `tests/AsmExternTests/ObjCheck.lean`).
+- Not admitted: `adc` and `sbb` from memory, and every form with a memory destination
+  (read-modify-write).
 -/
 
 open Kraken (Labels label!)

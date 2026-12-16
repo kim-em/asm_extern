@@ -148,7 +148,7 @@ def rmRd {w} : RegOrMem w → Except String Unit
 
 def rmWr {w} : RegOrMem w → Except String Unit
   | .reg r => wr r
-  | .mem _ => throw "memory operands are not allowed"
+  | .mem _ => throw "memory destinations are not allowed"
 
 def src {w} : Operand w → Except String Unit
   | .regOrMem m => rmRd m
@@ -525,9 +525,35 @@ def rspMove {w} (o : Operation w) : Except String (Option Int) := do
     | _ => throw s!"`{opName o}` of `rsp` takes an integer immediate"
   | _ => pure none
 
+/-- The other operand of an integer row with a memory source: a register or an immediate. -/
+def regImm {w : Width} : Operand w → Except String Unit
+  | .regOrMem (.reg r) => rd r
+  | .imm c => do let _ ← imm w c
+  | .regOrMem (.mem _) => throw "an instruction takes at most one memory operand"
+
+/-- The integer rows with a memory source, `Profile.aluLoad t stack args f`, with a reason; `none`
+for an operation with no memory source. -/
+def aluLoad? (t : Program) (stack args : Nat) (f : Profile.Frame) {w : Width} (o : Operation w) :
+    Option (Except String Unit) :=
+  let m (a : AddrExpr) := memAddr t stack args f w.bytes a
+  match o with
+  | .add d (.regOrMem (.mem a)) | .sub d (.regOrMem (.mem a)) | .and d (.regOrMem (.mem a))
+  | .or d (.regOrMem (.mem a)) | .xor d (.regOrMem (.mem a)) => some do gd d; m a
+  | .cmp (.reg r) (.regOrMem (.mem a)) => some do rd r; m a
+  | .cmp (.mem a) b | .test (.mem a) b => some do m a; regImm b
+  | .test (.reg _) (.regOrMem (.mem _)) =>
+    some (throw "`test` with a memory operand takes it as its destination (`test %reg, mem`)")
+  | .imul none d (.regOrMem (.mem a)) => some do
+    need (wide w) "`imul` needs a 16-, 32- or 64-bit operand"; gd d; m a
+  | .imul (some d) (.mem a) (.imm c) => some do
+    need (wide w) "`imul` needs a 16-, 32- or 64-bit operand"; gd d; m a; let _ ← imm w c
+  | .adc _ (.regOrMem (.mem _)) | .sbb _ (.regOrMem (.mem _)) =>
+    some (throw s!"`{opName o}` from memory is not supported")
+  | _ => none
+
 /-- An instruction of a program whose tail (constants) is `t`, in frame `f`, with stack budget
 `stack` and `args` stack argument words: `Profile.instr t stack args f`, with a reason. An integer
-instruction is `admitOp`'s, and must not refer to a tail label. -/
+instruction is `aluLoad?`'s or `admitOp`'s, and must not refer to a tail label. -/
 def admitInstr (t : Program) (stack args : Nat) (f : Profile.Frame) (i : Instr) :
     Except String Unit := do
   match i with
@@ -554,6 +580,11 @@ def admitInstr (t : Program) (stack args : Nat) (f : Profile.Frame) (i : Instr) 
       | _ => throw "the source of a store must be a register or an immediate"
       return
     | _ => pure ()
+    if let some r := aluLoad? t stack args f o then
+      r
+      need (Profile.aluLoad t stack args f o)
+        "internal error: `Profile.aluLoad` rejects an instruction the emitter admits"
+      return
     admitOp o
     for l in Operation.usedLabels o do
       if (Profile.labelOffset t l).isSome then
@@ -675,6 +706,25 @@ def constText (lbl : Label → String) (a : AddrExpr) : Except String String :=
   | ⟨some (.reg _), _, _⟩ => addrText a
   | _ => throw "a memory operand must be a constant `L(%rip)` or an indexed address"
 
+/-- The AT&T text of an integer row with a memory source (`Profile.aluLoad`), the memory
+operand printed by `constText`. -/
+def aluLoadText {w} (lbl : Label → String) (o : Operation w) : Except String String := do
+  let s := suffix w
+  let m (a : AddrExpr) := constText lbl a
+  match o with
+  | .add d (.regOrMem (.mem a)) => pure s!"add{s}\t{← m a}, {← rmText d}"
+  | .sub d (.regOrMem (.mem a)) => pure s!"sub{s}\t{← m a}, {← rmText d}"
+  | .and d (.regOrMem (.mem a)) => pure s!"and{s}\t{← m a}, {← rmText d}"
+  | .or d (.regOrMem (.mem a)) => pure s!"or{s}\t{← m a}, {← rmText d}"
+  | .xor d (.regOrMem (.mem a)) => pure s!"xor{s}\t{← m a}, {← rmText d}"
+  | .cmp (.reg r) (.regOrMem (.mem a)) => pure s!"cmp{s}\t{← m a}, {regText r}"
+  | .cmp (.mem a) b => pure s!"cmp{s}\t{← operandText b}, {← m a}"
+  | .test (.mem a) b => pure s!"test{s}\t{← operandText b}, {← m a}"
+  | .imul none d (.regOrMem (.mem a)) => pure s!"imul{s}\t{← m a}, {← rmText d}"
+  | .imul (some d) (.mem a) (.imm (.int64 i)) =>
+    pure s!"imul{s}\t{immText i}, {← m a}, {← rmText d}"
+  | o => throw s!"`{opName o}` with a memory operand is not emitted"
+
 def xmText (lbl : Label → String) : AvxRegOrMem .W128 → Except String String
   | .avx r => pure (xText r)
   | .mem a => constText lbl a
@@ -728,7 +778,8 @@ def instrText (t : Program) (stack args : Nat) (f : Profile.Frame) (lbl : Label 
       pure s!"mov{suffix w}\t{regText r}, {← addrText a}"
   | .regular _ w (.mov (.mem a) (.imm (.int64 c))) =>
       pure s!"mov{suffix w}\t{immText c}, {← addrText a}"
-  | .regular _ _ o => opText lbl o
+  | .regular _ _ o =>
+      if Profile.aluLoad t stack args f o then aluLoadText lbl o else opText lbl o
   | .avx _ .W128 o => sseText lbl o
   | .avx .. => throw "256- and 512-bit vector instructions are not emitted"
 
@@ -826,10 +877,13 @@ def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat :=
       (admitInstr t stack args f i).mapError (s!"directive {idx}: " ++ ·)
       unless Profile.instr t stack args f i do
         throw s!"directive {idx}: internal error: `Profile.instr` rejects an instruction the emitter admits"
+      let alu := match i with
+        | .regular .W64 _ o => Profile.aluLoad t stack args f o
+        | _ => false
       if (Profile.rspDelta i).isNone && i matches .regular .. &&
           !(i matches .regular _ _ (.lea _ ⟨some .rip, _, _⟩)) &&
           !(i matches .regular _ _ (.mov _ (.regOrMem (.mem _)))) &&
-          !(i matches .regular _ _ (.mov (.mem _) _)) then
+          !(i matches .regular _ _ (.mov (.mem _) _)) && !alu then
         unless Profile.intInstr i do
           throw s!"directive {idx}: internal error: `Profile.intInstr` rejects an instruction the emitter admits"
       if Profile.isRetI i && f.depth != 0 then
