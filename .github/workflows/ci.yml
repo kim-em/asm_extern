@@ -303,8 +303,11 @@ jobs:
       # cache, and a module restored from it has no `.olean` parts in the build directory; the
       # replay must use the build results, and still find the built modules. The `.olean` parts
       # of `AsmExtern.Spec` (pinned) and `AsmExternTests.Inc` are removed, so that `lake build`
-      # restores them from the cache. Last in the job, since the build results are then the cache's.
-      - name: Replay with Lake's artifact cache
+      # restores them from the cache. Then the image check and `replay --image`: the objects that
+      # the earlier steps compiled from `.lake/build/ir/<Mod>.c` are now in the cache, and their C
+      # files are the cache's `<hash>.c`. Last in the job, since the build results are then the
+      # cache's.
+      - name: Replay and image check with Lake's artifact cache
         env:
           LAKE_ARTIFACT_CACHE: "true"
           LAKE_CACHE_DIR: ${{ runner.temp }}/lake-cache
@@ -316,6 +319,10 @@ jobs:
           test ! -e .lake/build/lib/lean/AsmExtern/Spec.olean
           lake run asm_extern_replay 2>&1 | tee replay.log
           grep -F "asm_extern_replay: AsmExternTests.Inc: " replay.log
+          lake run asm_extern_imagecheck asm_extern_demo
+          lake run asm_extern_replay --image asm_extern_demo
+          grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/replay.json
+          .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/elf/asm_extern_demo
 
   # ---- The manual (manual/, a Verso document): its own job, so it does not touch the build job. ----
   # Every Lean example in it is elaborated against the library, `@[asm_extern]` included, and a
