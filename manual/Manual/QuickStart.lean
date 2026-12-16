@@ -28,7 +28,7 @@ example package that CI builds and runs on every change.
 # What you need
 
  * x86-64 Linux.
- * The Lean toolchain `leanprover/lean4:v4.37.0-rc2` (put it in your `lean-toolchain` file).
+ * The Lean toolchain `leanprover/lean4:v4.37.0` (put it in your `lean-toolchain` file).
  * GNU `as` and `ld` (binutils) on your `PATH`.
  * `llvm-objdump` and `llvm-readobj` from LLVM 15 on your `PATH`. The object check refuses other
    versions. On Ubuntu 24.04, `apt install llvm-15` and put `/usr/lib/llvm-15/bin` first on

@@ -10,14 +10,14 @@ package asm_extern where
   testDriver := "asm_extern_demo"
   leanOptions := #[⟨`warningAsError, true⟩]
 
--- The pin is `kim-em/kraken` `asm-external/instruction-classes` (`combined/asm-external-open-premises`
--- and `Program.instructions` with classes of instructions): #359, #360, #361 and #363 (SSE
--- scalar); switch to AeneasVerif main once all are merged (see DEPENDENCIES.md).
+-- The pin is `kim-em/kraken` `asm-external/instruction-classes-v4.37.0` (`combined/asm-external-open-premises`
+-- and `Program.instructions` with classes of instructions, on Lean v4.37.0): #359, #360, #361 and
+-- #363 (SSE scalar); switch to AeneasVerif main once all are merged (see DEPENDENCIES.md).
 -- TRACKING: AeneasVerif/kraken#359
 -- TRACKING: AeneasVerif/kraken#360
 -- TRACKING: AeneasVerif/kraken#361
 -- TRACKING: AeneasVerif/kraken#363
-require Kraken from git "https://github.com/kim-em/kraken" @ "7cc2c7c017ac343ec6c0b58e3330b9f7f55db6e2"
+require Kraken from git "https://github.com/kim-em/kraken" @ "5168790bad678570d566a25081e04ffe1d756fcb"
 
 -- The native facets of `AsmExtern`'s modules: Lake's C object, returned by a facet that also
 -- diagnoses a library that omits `asm_extern.o` (see "The missing-facet diagnosis" below).
