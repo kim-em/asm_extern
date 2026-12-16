@@ -1088,10 +1088,11 @@ the certificates of the given modules, against the pinned trusted modules (`Init
 `IEEEFloat`, `X86Float`, `Kraken`, `AsmExtern`), one process per module, several at a time. The
 certificates are those the reader's inventory of the module's library lists (the `asm_extern.read`
 facet, run afresh), not theorems selected by name, and the `.olean` files replayed must be the
-ones the reader read. The pinned modules are loaded from the toolchain and the build directories
-of the `hardwarefloat`, `Kraken` and `asm_extern` packages, not through `LEAN_PATH`. Without
-arguments, it checks every module of the root package that has been built, except those under
-`AsmExtern`, so run it after `lake build`.
+ones the reader read. The pinned modules are loaded from the toolchain and from Lake's build
+results of the modules of the `hardwarefloat`, `Kraken` and `asm_extern` packages (with Lake's
+artifact cache, files of the cache), not through `LEAN_PATH`. Without arguments, it checks every
+module of the root package that has been built, except those under `AsmExtern`, so run it after
+`lake build`.
 Each module's replay record is written to `.lake/build/asm_extern/replay/<module>.json`.
 
 `lake run asm_extern_replay --image TARGET…` replays an image-checked image (after `lake run
@@ -1270,12 +1271,15 @@ script asm_extern_replay (args) do
   let mut libMods := #[]
   if images.isEmpty then
     let mods ← if args.isEmpty then do
-        -- Every module of the root package that has been built (other than `AsmExtern`).
+        -- Every module of the root package that has been built (other than `AsmExtern`): those
+        -- with an `.ilean` in the build directory, which Lake writes there for every built module
+        -- (with its artifact cache, the `.olean` parts of a module restored from the cache are
+        -- the cache's files, and need not be in the build directory).
         let dir := ws.root.leanLibDir
         let files ← if ← dir.pathExists then dir.walkDir else pure #[]
         let mut mods := #[]
         for f in files do
-          unless f.extension == some "olean" do continue
+          unless f.extension == some "ilean" do continue
           let some rel := (f.withExtension "").toString.dropPrefix? (dir.toString ++ "/") | continue
           let m := (rel.toString.splitOn "/").foldl Lean.Name.str .anonymous
           if (`AsmExtern).isPrefixOf m then continue
@@ -1294,22 +1298,46 @@ script asm_extern_replay (args) do
         jobs := jobs.push (m, inv, dir / "replay" / s!"{m}.json")
       finishers := finishers.push (t, dir, mods, finish)
   let mut targets := #[]
-  for m in jobs.map (·.1) ++ #[`Kraken, `AsmExtern] do
+  for m in jobs.map (·.1) do
     let some mod := ws.findModule? m | error s!"asm_extern_replay: unknown module `{m}`"
     targets := targets.push mod
-  let (exeFile, invs) ← runBuild (cfg := { verbosity := .quiet }) do
+  -- The roots of the pinned modules, of the pinned packages (not found by name in the workspace).
+  let some krakenRoot := kraken.findModule? `Kraken
+    | error s!"asm_extern_replay: the pinned `Kraken` ({kraken.dir}) has no module `Kraken`"
+  let some asmRoot := pkg.findModule? `AsmExtern
+    | error s!"asm_extern_replay: `asm_extern` ({pkg.dir}) has no module `AsmExtern`"
+  let pinnedPkgs := #[hardwarefloat, kraken, pkg]
+  let (exeFile, invs, baseMods) ← runBuild (cfg := { verbosity := .quiet }) do
     let exeJob ← exe.fetch
     let artJobs ← (targets ++ libMods).mapM (·.elabArts.fetch)
     -- The inventory of each module's library, run afresh.
     let invJobs ← libMods.mapM fun m => (m.lib.facet `asm_extern.read).fetch
-    return exeJob.mix (Job.mixArray artJobs) |>.zipWith (fun _ invs => (exe.file, invs))
-      (Job.collectArray invJobs)
+    -- The pinned modules outside the toolchain: the roots and every module they import, each of
+    -- a pinned package, with the parts of its build result.
+    let mut pinnedMods := #[krakenRoot, asmRoot]
+    for r in [krakenRoot, asmRoot] do
+      for d in ← (← r.transImports.fetch).await do
+        unless pinnedMods.any (·.name == d.name) do pinnedMods := pinnedMods.push d
+    let mut baseJobs := #[]
+    for m in pinnedMods do
+      unless pinnedPkgs.contains m.pkg do
+        error s!"asm_extern_replay: the pinned module `{m.name}` is of the package \
+          `{m.pkg.baseName}` ({m.pkg.dir}), not of `hardwarefloat`, `Kraken` or `asm_extern`"
+      baseJobs := baseJobs.push <| (← m.elabArts.fetch).map (sync := true) (m, ·)
+    let baseJob ← (Job.collectArray baseJobs).mapM fun arts => arts.mapM fun (m, a) => do
+      return Lean.Json.mkObj [("module", encodeName m.name), ("parts", .arr (← partsOf m a))]
+    return exeJob.mix (Job.mixArray artJobs)
+      |>.zipWith (fun _ (invs, base) => (exe.file, invs, base))
+        ((Job.collectArray invJobs).zipWith (·, ·) baseJob)
   for (m, inv) in libMods.zip invs do
     jobs := jobs.push (m.name, inv, ws.root.buildDir / "asm_extern" / "replay" / s!"{m.name}.json")
-  -- The pinned modules are loaded from these locations only, not through `LEAN_PATH`.
-  let mut base := #[]
-  for p in [hardwarefloat, kraken, pkg] do
-    base := base ++ #["--base", p.leanLibDir.toString]
+  -- The pinned modules are loaded from the toolchain and exactly these parts (Lake's build
+  -- results, which with its artifact cache are files of the cache), not through `LEAN_PATH`.
+  let baseFile := ws.root.buildDir / "asm_extern" / "replay" / "base.json"
+  IO.FS.createDirAll (ws.root.buildDir / "asm_extern" / "replay")
+  IO.FS.writeFile baseFile <| (Lean.Json.mkObj [("schema", "asm_extern.replay-base"),
+    ("version", (1 : Nat)), ("modules", .arr baseMods)]).pretty ++ "\n"
+  let base := #["--base", baseFile.toString]
   let sysroot := ws.lakeEnv.lean.sysroot
   let env ← getAugmentedEnv
   let mut failed := #[]

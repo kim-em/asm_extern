@@ -11,21 +11,24 @@ import Lean.Data.Json
 # `asm_extern_replay`: logical replay of certificates against the pinned modules
 
 ```
-asm_extern_replay --sysroot DIR --base DIR… --inventory FILE [--record FILE] MODULE
+asm_extern_replay --sysroot DIR --base FILE --inventory FILE [--parts FILE] [--record FILE] MODULE
 ```
 
 re-checks, in the kernel, the certificates that the reader's inventory `FILE` lists for `MODULE`:
 
 1. It builds a *base environment* by importing only the pinned trusted modules, `Init`, `Std`,
    `Lean`, `Kraken` and `AsmExtern`, from explicit locations: the toolchain at `--sysroot`, and
-   the build directories given by `--base` (`lake run asm_extern_replay` passes those of the
-   `hardwarefloat`, `Kraken` and `asm_extern` packages of the workspace, built from the revisions
-   pinned in `lake-manifest.json`; `Kraken` imports `hardwarefloat`'s `X86Float` modules, which
-   import its `IEEEFloat` ones). `LEAN_PATH` plays no part in this.
+   exactly the `.olean` parts that the file given by `--base` names for every other module the
+   base imports (`lake run asm_extern_replay` writes it from Lake's build results of the modules
+   of the `hardwarefloat`, `Kraken` and `asm_extern` packages of the workspace, built from the
+   revisions pinned in `lake-manifest.json`; `Kraken` imports `hardwarefloat`'s `X86Float`
+   modules, which import its `IEEEFloat` ones). With Lake's artifact cache, these parts are files
+   of the cache, not of the packages' build directories. `LEAN_PATH` plays no part in this, and a
+   module of the base that is neither the toolchain's nor named in the file is an error.
 2. It imports `MODULE` separately (all parts, private ones included): with `--parts FILE` (the
    reader request beside the inventory, which `lake run asm_extern_replay` passes), from exactly
-   the `.olean` files of Lake's build results that the request names, and otherwise through
-   `LEAN_PATH`; and
+   the `.olean` files of Lake's build results that the request names (for the modules of the base,
+   the base's), and otherwise through `LEAN_PATH`; and
    requires every module of the base that `MODULE` imports, transitively, to resolve to the same
    `.olean` parts (the main file and its `.server` and `.private` parts, as Lean finds them, each
    with symbolic links resolved) as in the base. So the target cannot bring its own copy of a
@@ -132,7 +135,7 @@ structure Options where
   record : Option System.FilePath := none
   inventory : Option System.FilePath := none
   sysroot : Option System.FilePath := none
-  base : Array System.FilePath := #[]
+  base : Option System.FilePath := none
   parts : Option System.FilePath := none
   module : Option Name := none
 
@@ -141,7 +144,7 @@ def parseArgs : List String → Options → Except String Options
   | "--record" :: f :: rest, o => parseArgs rest { o with record := some f }
   | "--inventory" :: f :: rest, o => parseArgs rest { o with inventory := some f }
   | "--sysroot" :: d :: rest, o => parseArgs rest { o with sysroot := some d }
-  | "--base" :: d :: rest, o => parseArgs rest { o with base := o.base.push d }
+  | "--base" :: f :: rest, o => parseArgs rest { o with base := some f }
   | "--parts" :: f :: rest, o => parseArgs rest { o with parts := some f }
   | m :: rest, o =>
     if m.startsWith "-" then throw s!"unknown option {m}"
@@ -149,7 +152,7 @@ def parseArgs : List String → Options → Except String Options
     else parseArgs rest { o with module := some m.toName }
 
 def usage : String :=
-  "usage: asm_extern_replay --sysroot DIR --base DIR... --inventory FILE [--parts FILE] \
+  "usage: asm_extern_replay --sysroot DIR --base FILE --inventory FILE [--parts FILE] \
     [--record FILE] MODULE"
 
 /-- The canonical `.olean` parts of every module of `env`: those given in `arts` (with symbolic
@@ -173,18 +176,21 @@ def decName (j : Json) : Except String Name := do
       pure (n.num k)
 
 /-- The `.olean` parts of each module, from a reader request (`asm_extern_read`'s, whose
-inventory is the one given): the exact files Lake's build results named, so that the target is
-imported from them rather than from wherever `LEAN_PATH` finds a module. -/
-def readParts (file : System.FilePath) : IO (Std.HashMap Name (Array System.FilePath)) := do
+inventory is the one given; `schema` is `asm_extern.read-request`) or from the base file of `lake
+run asm_extern_replay` (`asm_extern.replay-base`): the exact files Lake's build results named, so
+that the modules are imported from them rather than from wherever the search path finds a
+module. -/
+def readParts (file : System.FilePath) (schema : String) (what : String) :
+    IO (Std.HashMap Name (Array System.FilePath)) := do
   let j ← IO.ofExcept <| Json.parse (← IO.FS.readFile file)
   let r : Except String _ := do
-    unless (← j.getObjValAs? String "schema") == "asm_extern.read-request" do
-      throw "not a reader request"
+    unless (← j.getObjValAs? String "schema") == schema do
+      throw s!"not {what}"
     (← (← j.getObjVal? "modules").getArr?).mapM fun m => do
       return (← decName (← m.getObjVal? "module"),
         ← (← (← m.getObjVal? "parts").getArr?).mapM fun p => do
           return System.FilePath.mk (← p.getObjValAs? String "path"))
-  let mods ← IO.ofExcept (r.mapError (s!"the reader request {file}: " ++ ·))
+  let mods ← IO.ofExcept (r.mapError (s!"{what} {file}: " ++ ·))
   return .ofList mods.toList
 
 /-- What the inventory says about `mod`: whether the reader audited it, the certificates it lists
@@ -221,21 +227,33 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
   unless audited do
     IO.eprintln s!"asm_extern_replay: {mod} is not a module that the inventory {invFile} audited"
     return 1
-  if opts.base.isEmpty then
-    throw <| .userError s!"no pinned package build directories are given (--base)\n{usage}"
-  -- The base: the pinned modules, from the toolchain and the given directories only.
+  let some baseFile := opts.base
+    | throw <| .userError s!"the parts of the pinned modules are not given (--base)\n{usage}"
+  -- The base: the pinned modules, from the toolchain and the parts of the base file only.
+  let baseParts ← readParts baseFile "asm_extern.replay-base" "a replay base"
+  let baseArts : NameMap ImportArtifacts :=
+    baseParts.fold (init := {}) fun a m ps => a.insert m (.ofArrays #[ps])
   let libDir ← getLibDir sysroot
-  searchPathRef.set (libDir :: opts.base.toList)
+  let libReal ← IO.FS.realPath libDir
+  searchPathRef.set [libDir]
   let base ← importModules (pinnedModules.map ({ module := · })) {} (loadExts := false)
-  let baseFiles ← oleanFiles base
+    (arts := baseArts)
+  let baseFiles ← oleanFiles base baseParts
+  -- A module of the base that the base file does not name must be the toolchain's.
+  for m in base.header.moduleNames do
+    unless baseParts.contains m do
+      for p in baseFiles[m]?.getD #[] do
+        unless isWithin libReal p do
+          throw <| .userError s!"the pinned module `{m}` is imported from {p}, which is neither in \
+            the base file {baseFile} nor the toolchain's"
   -- The target: with `--parts`, from exactly the files of the reader's request (the pinned
-  -- modules still from the toolchain and the base directories, so that they are the base's);
+  -- modules still from the toolchain and the base's parts, so that they are the base's);
   -- otherwise through `LEAN_PATH`.
   let (target, targetFiles) ← match opts.parts with
     | some f =>
-      let given ← readParts f
-      let mut arts : NameMap ImportArtifacts := {}
-      let mut own : Std.HashMap Name (Array System.FilePath) := {}
+      let given ← readParts f "asm_extern.read-request" "the reader request"
+      let mut arts := baseArts
+      let mut own := baseParts
       for (m, ps) in given do
         unless baseFiles.contains m do
           arts := arts.insert m (.ofArrays #[ps])
@@ -256,8 +274,7 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
         mismatched := mismatched + 1
   if mismatched > 0 then return 1
   -- The target's `.olean` parts outside the toolchain are the ones the reader read.
-  let libDir ← IO.FS.realPath (← getLibDir sysroot)
-  let outside := (targetFiles.toArray.flatMap (·.2)).filter (!isWithin libDir ·)
+  let outside := (targetFiles.toArray.flatMap (·.2)).filter (!isWithin libReal ·)
   for (p, d) in ← sha256 outside do
     match invDigests[p]? with
     | some d' =>
@@ -347,7 +364,7 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
     let digests : Std.HashMap System.FilePath String :=
       .ofList (← sha256 (mods.flatMap (·.2))).toList
     for (m, parts) in mods do
-      let toolchain := parts.all (isWithin libDir ·)
+      let toolchain := parts.all (isWithin libReal ·)
       if toolchain then toolchainModules := toolchainModules + 1
       let parts := parts.map fun p => (p, digests.getD p "")
       oleans := oleans.push <| Json.mkObj [("module", toJson m.toString),
@@ -357,7 +374,7 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
           [("path", toJson p.toString), ("sha256", toJson h)]))]
     let toolchain := Json.mkObj [("version", toJson Lean.versionString),
       ("githash", toJson Lean.githash), ("sysroot", toJson sysroot.toString),
-      ("libDir", toJson libDir.toString),
+      ("libDir", toJson libReal.toString),
       ("modules", toJson toolchainModules)]
     let certJson := certs.map fun c => Json.mkObj [("name", toJson c.toString),
       ("typeHash", toJson (toString ((target.find? c).map (·.type.hash)).get!))]
