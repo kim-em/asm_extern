@@ -24,6 +24,7 @@ import AsmExternTests.FloatSubset
 import AsmExternTests.FloatTable
 import AsmExternTests.ConstLoads
 import AsmExternTests.Aligned
+import AsmExternTests.ConstPool
 import AsmExternTests.Exec
 import AsmExternTests.Float64
 import AsmExternTests.FloatCanon
@@ -242,6 +243,10 @@ unsafe def main : IO UInt32 := do
   for (x, m) in [(0, 0), (0x0807060504030201, 0xff), (0x0201, 0x3), (0x0800000000000001, 0x81),
       (0xffffffffffffffff, 0)] do
     check s!"eqK {x}" (Aligned.eqK x) m
+  for b in [0, 1, 2, 3, 0xFFFFFFFFFFFFFFFE, 0xFFFFFFFFFFFFFFFF] do
+    let want : UInt64 := if b &&& 1 != 0 then 0x3ff8000000000000 else 0x3fd0000000000000
+    check s!"pickGcc {b}" (ConstPool.pickGcc b).toBits want
+    check s!"pickClang {b}" (ConstPool.pickClang b).toBits want
   check "fabs (-0.5)" (Float.fabs (-0.5)).toBits 0x3f000000
   check "fmin 2 (-3)" (Float.fmin 2 (-3)).toBits (-3 : Float32).toBits
   check "fmin nan 1" (Float.fmin (0 / 0) 1).toBits 0x7fc00000

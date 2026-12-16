@@ -40,14 +40,67 @@ section, from offset 0. -/
 
 -- Fixture 3b: alignment after the entry label.
 /--
-error: include_asm: `.p2align 4` at Align.s:5: alignment directives are only allowed before the entry label
+error: include_asm: `.p2align 4` at Align.s:5: alignment directives are only allowed before the entry label or in a data section
 -/
 #guard_msgs in
 example : Program := include_asm "Align.s"
 
-/-- error: include_asm: `.byte 0x90` at Data.s:6: the directive `.byte` is not supported -/
+-- Data after the last instruction, in the text section: the program's constants.
+example : include_asm "Data.s" = ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+⸩ ++ ([.byteArray ⟨#[0x90]⟩] : Program) := rfl
+
+/-- Every data directive and literal form, in a `.rodata` section after the routine. The
+alignment directives fill up to a multiple of their alignment from the start of the constants
+(`.align 8` at offset 0 adds nothing; `.balign 4, 0xcc` at 42 adds two `0xcc`; `.p2align 4` at
+44 adds four zeros), and the `.type` and `.size` of the table are dropped. -/
+example : include_asm "DataForms.s" = ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+⸩ ++ ([.label ".Lt", .byteArray ⟨#[1, 255, 127, 8, 3, 255, 128, 254, 255, 0x34, 0x12, 0, 0, 0, 128,
+    255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 128]⟩,
+  .label ".Ls", .byteArray ⟨#[97, 9, 98, 34, 92, 1, 65, 35, 59, 120, 0, 0, 0, 0, 0,
+    0xcc, 0xcc, 0, 0, 0, 0]⟩,
+  .label ".Lu", .byteArray ⟨#[255, 255, 255, 255, 255, 255, 255, 255]⟩] : Program) := rfl
+
+/--
+error: include_asm: `.byte 1` at DataBeforeEntry.s:3: constants before the entry label must be in a `.section .rodata` section
+-/
 #guard_msgs in
-example : Program := include_asm "Data.s"
+example : Program := include_asm "DataBeforeEntry.s"
+
+/-- error: include_asm: `ret` at DataThenCode.s:6: an instruction may not follow the constants -/
+#guard_msgs in
+example : Program := include_asm "DataThenCode.s"
+
+/--
+error: include_asm: `.quad f` at DataSymbol.s:8: `f` is not an integer literal (only literal values are supported)
+-/
+#guard_msgs in
+example : Program := include_asm "DataSymbol.s"
+
+/-- error: include_asm: `.byte 256` at DataRange.s:8: `256` does not fit in 1 byte -/
+#guard_msgs in
+example : Program := include_asm "DataRange.s"
+
+/--
+error: include_asm: `.section .data,"aw",@progbits` at DataWritable.s:6: the only sections supported are read-only data (`.rodata` or `.rodata.*`) and `.note.GNU-stack`
+-/
+#guard_msgs in
+example : Program := include_asm "DataWritable.s"
+
+/--
+error: include_asm: `.align 3` at DataAlign.s:6: the alignment must be a power of two of at most 4096 bytes
+-/
+#guard_msgs in
+example : Program := include_asm "DataAlign.s"
+
+/-- error: include_asm: `.size t, 8` at ObjectSize.s:7: `t` is not a label of the constants -/
+#guard_msgs in
+example : Program := include_asm "ObjectSize.s"
 
 /-- error: include_asm: `.set x, 1` at Set.s:3: the directive `.set` is not supported -/
 #guard_msgs in
@@ -70,7 +123,7 @@ example : Program := include_asm "Separator.s"
 example : Program := include_asm "GloblTwo.s"
 
 /--
-error: include_asm: `.cfi_def_cfa_offset 8` at TrailerCfi.s:7: only `.cfi_endproc`, `.ident` and `.section .note.GNU-stack` may follow the `.size` directive
+error: include_asm: `.cfi_def_cfa_offset 8` at TrailerCfi.s:7: only `.cfi_endproc`, `.ident`, `.section .note.GNU-stack`, `.addrsig` and read-only data may follow the `.size` directive
 -/
 #guard_msgs in
 example : Program := include_asm "TrailerCfi.s"

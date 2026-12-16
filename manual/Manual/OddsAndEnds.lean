@@ -134,9 +134,10 @@ prologue and epilogue for callee-saved registers meet them:
 frame, `Implements (stack := 16) (stackArgs := 3)`).
 
 *Constants.* A routine's constants are read-only data after its last instruction: a tail of
-labels and `byteArray` directives only. They cannot come from the assembly text, because
-`include_asm` refuses `.byte` and Kraken parses `.short`, `.long` and `.quad` as a `word`
-directive, which the profile refuses. So the tail is written in Lean, with its type:
+labels and `byteArray` directives only. `include_asm` builds the tail from the data directives
+of a file ({ref "include-asm"}[`include_asm` versus inline assembly]). Inline assembly cannot
+contain it, because Kraken parses `.short`, `.long` and `.quad` as a `word` directive, which the
+profile refuses. So there the tail is written in Lean, with its type:
 
 ```lean
 def oneProg : Program := ⸨prog|

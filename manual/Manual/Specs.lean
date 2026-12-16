@@ -305,12 +305,21 @@ def prog : Program := include_asm "Max.S"
 ```
 
 This suits assembly that a compiler printed, because `include_asm` accepts the directives that C
-compilers put around a single function. Before the entry label (the first label) it allows
+compilers put around a single function. Before the entry label (the first label outside a
+`.section`) it allows
 `.text`, `.file`, `.ident`, alignment directives, `.globl` and `.type` for the entry, and the
 `.note.GNU-stack` section; inside the routine, `.cfi_*` directives; after `.size` for the entry,
-only `.cfi_endproc`, `.ident` and the stack note.
+only `.cfi_endproc`, `.ident`, `.addrsig`, the stack note and read-only data.
 Any other directive, a `;` statement separator, or a directive on a label's line is an error that
 names the line.
+
+A constant pool is read too: in a `.rodata` or `.rodata.*` section, before or after the routine,
+or after the last instruction, labels and the data directives `.byte`, `.short`, `.value`,
+`.long`, `.quad`, `.ascii`, `.asciz`, `.string` and `.zero`, with literal values. They become the
+program's constants, after the code and in the order of the file ({ref "profile-admits"}[What the
+profile admits]). In a data section, `.type` and `.size` for a label of the constants are dropped,
+and an alignment directive becomes fill bytes up to the next multiple of its alignment, counted
+from the start of the constants. A value that is not a literal, such as a jump table's `.long .L3-.L4`, is an error.
 
 The file's path and SHA-256 are kept in the program term itself, and recorded with the
 certificate.
