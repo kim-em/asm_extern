@@ -35,7 +35,10 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
 6. for a literal with constants: only the first `m` decoded
   instructions are read (`m` the literal's instruction count; LLVM decodes the constants as
   instructions too), they must tile `[0, c)`, and the section's bytes `[c, size)`, from
-  `llvm-readobj` and not from the decoder, must be exactly the literal's data bytes. A
+  `llvm-readobj` and not from the decoder, must be `padSize (constAlign p) c` zero bytes followed
+  by exactly the literal's data bytes. So the constants start at a multiple of `constAlign p`
+  from the start of the section, whose alignment is 16 (`checkElf`). In the physical layout the
+  padding is counted in the size of the last instruction, the `ret`. A
   RIP-relative operand (a constant load, or `leaq L(%rip)` of a tail label) is compared by its
   target `next + disp`, which must be the layout address of its label, and agree with LLVM's
   `# 0x… <S+0x…>` annotation. An indexed memory operand compares exactly (base, index, scale,
@@ -68,6 +71,10 @@ in any layout). Sizes are at least 1. -/
 /-- The conditions for the physical layout: the two fields of `WellFormedLayout`. -/
 def wellFormed (p : Program) (L : Layout p) : Bool :=
   decide (Program.size p (layout := L) < 2 ^ 64) && decide (Program.labels p).Nodup
+
+/-- The number of zero bytes between code of `off` bytes and constants aligned to `align`, in
+a routine at the start of its 16-byte aligned section: up to the next multiple of `align`. -/
+def padSize (align off : Nat) : Nat := (align - off % align) % align
 
 /-- What a successful check reports. -/
 structure Summary where
@@ -112,6 +119,8 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     unless d.offset == off do fail sym s!"the disassembly is not contiguous at offset {off}"
     off := off + d.bytes.length
     bytes := bytes ++ d.bytes.toArray
+  -- The constants start at the next multiple of their alignment, after zero padding.
+  let pad := if consts.isEmpty then 0 else padSize (constAlign p) off
   if consts.isEmpty then
     unless off == data.size do
       fail sym s!"the disassembly covers {off} bytes, but the section has {data.size}"
@@ -119,18 +128,25 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
   else
     unless instrIdx.length == decoded.size do
       fail sym s!"the object has {decoded.size} instructions, but the literal has {instrIdx.length}"
-    unless off + consts.size == data.size do
-      fail sym s!"the code covers {off} bytes and the constants {consts.size}, but the section has {data.size}"
+    unless off + pad + consts.size == data.size do
+      fail sym s!"the code covers {off} bytes, the padding {pad} and the constants {consts.size}, but the section has {data.size}"
     unless bytes == data.data.extract 0 off do
       fail sym "the disassembled bytes differ from the section's contents"
-    unless data.data.extract off data.size == consts do
-      fail sym s!"the section's bytes after the code (offset {off}) are not the literal's constants"
+    unless (data.data.extract off (off + pad)).all (· == 0) do
+      fail sym s!"the {pad} bytes of padding after the code (offset {off}) are not zero"
+    unless data.data.extract (off + pad) data.size == consts do
+      fail sym s!"the section's bytes after the code and the padding (offset {off + pad}) are not the literal's constants"
 
   unless instrIdx.length == decoded.size do
     fail sym s!"the object has {decoded.size} instructions, but the literal has {instrIdx.length}"
   let mut sizes : Array Nat := Array.replicate p.length 1
   for (i, d) in instrIdx.zip decoded.toList do
     sizes := sizes.set! i d.bytes.length
+  -- The padding is part of the last instruction, the `ret`: it never falls through, so in
+  -- Kraken's semantics its size changes nothing but the span of its instruction fetch, which is
+  -- inside the section.
+  if let some i := instrIdx.getLast? then
+    sizes := sizes.modify i (· + pad)
   -- The physical layout.
   let L := physLayout p sizes
   unless wellFormed p L do

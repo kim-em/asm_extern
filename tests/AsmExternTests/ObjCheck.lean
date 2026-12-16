@@ -142,6 +142,18 @@ f:
   ret⸩ ++ ([.label "C8", .byteArray ⟨#[0, 0, 192, 127, 0, 0, 0, 0]⟩, .label "C8end",
     .byteArray ⟨(List.range 40).toArray.map (·.toUInt8)⟩] : Program)
 
+/-- Sixteen bytes of constants, at label `LC`. -/
+def const16 : Program := [.label "LC", .byteArray ⟨#[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+  14, 15, 16]⟩]
+
+/-- Aligned 16-byte loads: `movaps` (8 bytes of code, so 8 bytes of padding before the constants)
+and `movapd` (9 bytes of code, 7 of padding). -/
+def alignedPs : Program := ⸨prog| f: movaps LC(%rip), %xmm0; ret⸩ ++ const16
+def alignedPd : Program := ⸨prog| f: movapd LC(%rip), %xmm3; ret⸩ ++ const16
+
+/-- The same constants, read with `movss`: no alignment, so no padding. -/
+def unalignedSs : Program := ⸨prog| f: movss LC(%rip), %xmm0; ret⸩ ++ const16
+
 /-- Two constants; `loadB` loads the second, `loadA` the first. -/
 def retI : Directive := .instr (.regular .W64 .W64 .ret)
 
@@ -608,12 +620,14 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmit c "float_movq_noconst" (⸨prog| f: movq %xmm1, %xmm0; ret⸩) .accept
   -- A constant byte changed in the source (an emitter fault the certificate does not share).
   caseEmit c "float_data_byte" fminLike
-    (.reject "the section's bytes after the code (offset 19) are not the literal's constants")
+    (.reject "the section's bytes after the code and the padding (offset 19) are not the literal's constants")
     (edit := replace "\t.byte\t0,0,192,127\n" "\t.byte\t0,0,192,126\n")
   -- A constant missing, or one byte too many.
-  caseEmit c "float_data_short" fminLike (.reject "the code covers 19 bytes and the constants 4")
+  caseEmit c "float_data_short" fminLike
+    (.reject "the code covers 19 bytes, the padding 0 and the constants 4, but the section has 22")
     (edit := replace "\t.byte\t0,0,192,127\n" "\t.byte\t0,0,192\n")
-  caseEmit c "float_data_long" fminLike (.reject "the code covers 19 bytes and the constants 4")
+  caseEmit c "float_data_long" fminLike
+    (.reject "the code covers 19 bytes, the padding 0 and the constants 4, but the section has 24")
     (edit := replace "\t.byte\t0,0,192,127\n" "\t.byte\t0,0,192,127,0\n")
   -- The RIP target is the wrong constant.
   caseEmit c "float_rip_target" loadB (.reject "instruction 1 decodes as `movss") (lit := loadA)
@@ -695,7 +709,35 @@ def floatCases (c : Ctx) : IO Unit := do
     [.label "f", .instr (.avx .W64 .W128 (.addss (.xmm .mm16) (.avx (.xmm .mm0)))), retI]
     "need an EVEX encoding"
   caseEmitRejects c "float_movaps_mem" (⸨prog| f: movaps LC(%rip), %xmm0; ret⸩ ++ nanConst)
-    "from memory is not supported"
+    "the 16-byte load at label `LC` does not lie inside the constants"
+  -- Aligned 16-byte loads: the constants start at a multiple of 16 from the start of the
+  -- section, after zero padding.
+  caseEmit c "aligned_movaps" alignedPs .accept
+  caseEmit c "aligned_movapd" alignedPd .accept
+  -- Code of exactly 16 bytes: the padding is empty.
+  caseEmit c "aligned_pad_empty"
+    (⸨prog| f: movaps LC(%rip), %xmm0; movq %xmm0, %rax; xorq %rdi, %rax; ret⸩ ++ const16) .accept
+  caseEmit c "aligned_pad_nonzero" alignedPs
+    (.reject "the 8 bytes of padding after the code (offset 8) are not zero")
+    (edit := replace "&15, 1, 0\n" "&15, 1, 1\n")
+  caseEmit c "aligned_pad_missing" alignedPs
+    (.reject "the code covers 8 bytes, the padding 8 and the constants 16, but the section has 24")
+    (edit := replace "&15, 1, 0\n" "&0, 1, 0\n")
+  caseEmit c "aligned_pad_long" alignedPs
+    (.reject "the code covers 8 bytes, the padding 8 and the constants 16, but the section has 36")
+    (edit := replace "&15, 1, 0\n" "&15, 1, 0\n\t.byte\t0,0,0,0\n")
+  -- Padding where the literal needs none: the constants are not where the literal puts them.
+  caseSource c "aligned_pad_unneeded"
+    "\tmovss\t.Lc(%rip), %xmm0\n\tret\n\t.skip\t7, 0\n.Lc:\n\t.byte\t1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16\n"
+    unalignedSs (.reject "the code covers 9 bytes, the padding 0 and the constants 16")
+  caseEmitRejects c "aligned_offset"
+    (⸨prog| f: movaps LC(%rip), %xmm0; ret⸩ ++
+      ([.byteArray ⟨#[0, 0, 0, 0]⟩, .label "LC", .byteArray ⟨#[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+        12, 13, 14, 15, 16]⟩] : Program))
+    "is at offset 4 of the constants, which is not a multiple of 16"
+  caseEmitRejects c "aligned_indexed"
+    (⸨prog| f: leaq LC(%rip), %rax; movaps (%rax), %xmm0; ret⸩ ++ const16)
+    "its source must be a constant `L(%rip)`"
   caseEmitRejects c "float_word" ([.label "f", retI, .word 4 (.int64 0)]) "`word` directives"
   -- Indexed loads and `lea` of a data label.
   caseEmit c "idx_forms" indexedForms .accept

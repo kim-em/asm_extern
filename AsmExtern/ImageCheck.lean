@@ -26,7 +26,9 @@ bytes in the image, and must then be neither defined nor referenced.
 
 **For each retained routine `S`:**
 - *symbol*: `.symtab` has exactly one definition of `S`, `STT_FUNC`, with the checked size, at the
-  address where the map placed the section, and bound locally (`STB_LOCAL`, or `STB_GLOBAL` with
+  address where the map placed the section, which is a multiple of 16 (so the constants, which the
+  object check places at a multiple of their alignment from the start of the section, are aligned
+  in the image), and bound locally (`STB_LOCAL`, or `STB_GLOBAL` with
   `STV_HIDDEN` in an `ET_EXEC`); `.dynsym` has no entry for `S`;
 - *bytes*: `[S, S + size)` lies in the file-backed part of exactly one `PT_LOAD` segment, which is
   executable and not writable, no other `PT_LOAD` segment's memory range overlaps it, and the bytes
@@ -371,6 +373,8 @@ def check (inp : Input) : Except String Report := do
       fail s!"the size of `{sym}` in `{name}` is {s.size}, but the checked routine has {p.size} bytes"
     unless s.value == p.address do
       fail s!"`{sym}` is at {hex s.value}, but the map placed its section at {hex p.address}"
+    unless s.value % 16 == 0 do
+      fail s!"`{sym}` is at {hex s.value}, which is not a multiple of 16, the alignment of its section"
     unless s.bind == 0 || (s.bind == 1 && s.vis == 2 && h.type == 2) do
       fail s!"`{sym}` is not bound locally in `{name}` (binding {s.bind}, visibility {s.vis})"
     if dsyms.any (·.name == sym) then fail s!"`.dynsym` of `{name}` has an entry for `{sym}`"

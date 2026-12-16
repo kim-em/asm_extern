@@ -81,7 +81,7 @@ theorem call_unsat {R : Mem 64 → Prop} {ra : Int64} {t : MachineData} :
 /-- So `ImplementsWith (2^64)` holds for a function that the program does not compute. -/
 theorem plusTwo.spec :
     ImplementsWith (2 ^ 64) 0 Inc.prog "inc" (fun x : UInt64 => x + 2) :=
-  ⟨by decide, fun _ _ _ _ t ht => (call_unsat ht).elim⟩
+  ⟨by decide, fun _ _ _ _ _ t ht => (call_unsat ht).elim⟩
 
 -- Fixture 1a: only `Implements` is accepted.
 /--

@@ -22,6 +22,7 @@ import AsmExternTests.Float
 import AsmExternTests.FloatSubset
 import AsmExternTests.FloatTable
 import AsmExternTests.ConstLoads
+import AsmExternTests.Aligned
 import AsmExternTests.Exec
 import AsmExternTests.Float64
 import AsmExternTests.FloatCanon
@@ -199,6 +200,11 @@ unsafe def main : IO UInt32 := do
       (FloatTable.Pick.table[(i &&& 3).toNat]!)
     check s!"nib {i}" (FloatTable.nib i) ([10, 20, 30, 40][(i &&& 3).toNat]! : UInt32)
   check "one 5" (FloatTable.one 5).toBits 0x3f800000
+  -- Aligned 16-byte constant loads (`movaps`, `movapd`), which fault if the constants are not
+  -- 16-byte aligned in the image.
+  for x in [0, 1, 0x0123456789abcdef, 0xffffffffffffffff] do
+    check s!"xorK {x}" (Aligned.xorK x) (x ^^^ 0x0123456789abcdef)
+    check s!"addK {x}" (Aligned.addK x) (x + 7)
   check "fabs (-0.5)" (Float.fabs (-0.5)).toBits 0x3f000000
   check "fmin 2 (-3)" (Float.fmin 2 (-3)).toBits (-3 : Float32).toBits
   check "fmin nan 1" (Float.fmin (0 / 0) 1).toBits 0x7fc00000

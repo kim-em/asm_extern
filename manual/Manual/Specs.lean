@@ -70,6 +70,11 @@ A few details make the statement precise:
    unchanged, a routine can only read and write its own return slot and stack budget, and
    read its stack arguments.
    (Kraken gives back the return slot as eight bytes of unspecified value.)
+ * *Aligned constants.* `movaps` and `movapd` fault on a memory operand that is not 16-byte
+   aligned. For a program that reads a constant with one of them, "wherever the code is placed"
+   means every placement in which its constants start at a multiple of 16
+   ({name}`ConstsAligned`), and the build places them so ({ref "profile-admits"}[What the profile
+   admits]).
 
 The library also proves that the statement is not vacuous.
 For every budget up to 128 there is a machine state satisfying the call precondition, and the

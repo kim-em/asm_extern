@@ -22,17 +22,19 @@ open Kraken.X64 AsmExtern AsmExtern.Profile
 
 namespace AsmExternTests.Access
 
-example [L : WellFormedLayout Double.double.prog] (R : Mem 64 → Prop) (ra : Int64)
+example [L : WellFormedLayout Double.double.prog] (hal : ConstsAligned Double.double.prog)
+    (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr Double.double.prog ra) (t : MachineData)
     (ht : SysV.Call 0 (Consts Double.double.prog ⋆ (StackArgs [] t.regs.rsp.toBitVec ⋆
       WithPre R (SysVFn.Pre (UInt64 → UInt64) (entryArgs t)))) ra t) :=
-  firstReturn Double.double_admits Double.double.spec R ra hra [] rfl t ht
+  firstReturn Double.double_admits Double.double.spec hal R ra hra [] rfl t ht
 
-example [L : WellFormedLayout Max.umax.prog] (R : Mem 64 → Prop) (ra : Int64)
+example [L : WellFormedLayout Max.umax.prog] (hal : ConstsAligned Max.umax.prog)
+    (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr Max.umax.prog ra) (t : MachineData)
     (ht : SysV.Call 0 (Consts Max.umax.prog ⋆ (StackArgs [] t.regs.rsp.toBitVec ⋆
       WithPre R (SysVFn.Pre (UInt64 → UInt64 → UInt64) (entryArgs t)))) ra t) :=
-  firstReturn Max.umax_admits Max.umax.spec R ra hra [] rfl t ht
+  firstReturn Max.umax_admits Max.umax.spec hal R ra hra [] rfl t ht
 
 /-- Branches, an early `ret`, a full-width immediate, a 32-bit `%cl` shift (Q16) and a trailing
 label are admitted. -/

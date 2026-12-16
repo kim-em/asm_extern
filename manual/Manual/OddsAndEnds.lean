@@ -84,8 +84,8 @@ and proofs]). Some exclusions are not implied by that summary:
   * The pinned Kraken has no semantics for them. Clear a sign bit with an integer `and` on the
     bits instead (`movd`, `andl`, `movd`).
 *
-  * the memory forms of `movaps` and `movapd`
-  * They check 16-byte alignment, which the constants need not have.
+  * the memory forms of `movaps` and `movapd`, except from a constant `L(%rip)`
+  * They check 16-byte alignment, which the profile knows only for the constants.
 :::
 
 Memory operands are restricted too. An integer ALU instruction (`add`, `and`, `cmp`, …) takes no
@@ -112,6 +112,18 @@ types of the two lists, which costs memory in the file that defines it. A consta
 `L(%rip)`, which the profile checks lies inside the data, or by an indexed load
 `disp(%base,%index,scale)` after a `leaq L(%rip)`, whose bounds are a goal of the proof (tagged
 `bound`, closed by {tactic}`lia` when it can be).
+
+`movaps` and `movapd` read 16 bytes and fault unless their address is a multiple of 16. Either
+may read a constant `L(%rip)` whose offset in the constants is a multiple of 16. The constants of
+a program with such a load must then start at a multiple of 16 ({name}`constAlign` is 16), and
+its statement is about the layouts in which they do ({name}`ConstsAligned`), so that the proof
+can show that the load does not fault, as {tactic}`asm_exec` does. The build makes this true of
+the image. The emitter puts zero bytes between the code and the constants, up to the next
+multiple of 16 from the start of the routine (explicit bytes, not an alignment directive); the
+object check requires exactly those bytes, and the routine's section to be 16-byte aligned; and
+the image check requires the routine's address to be a multiple of 16. In the layout that the
+object check compares with, the padding is counted in the size of the final `ret`, which never
+falls through.
 
 # Float results and the canonical NaN
 %%%
@@ -398,7 +410,9 @@ step can check, and Kraken's {name}`SysV.Call` and the spec's precondition assum
   * B15
   * Alignment checking is off (`RFLAGS.AC = 0`), so an unaligned load raises no `#AC`.
   * Linux starts processes with `AC` clear, and Lean's runtime never sets it. Constants need not
-    be naturally aligned.
+    be naturally aligned. The 16-byte check of `movaps` and `movapd` does not depend on `AC`, and
+    the image check ensures their constants are aligned ({ref "profile-admits"}[What the profile
+    admits]).
 *
   * B16
   * The words `[rsp + 8, rsp + 8 + 8k)` hold, in argument order, the arguments for which no

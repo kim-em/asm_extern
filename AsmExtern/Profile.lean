@@ -25,6 +25,9 @@ An admitted program is `code ++ tail`:
   either a constant `L(%rip)`, with `L` a label of the tail whose access span lies inside the data
   block (`constOk`), or an indexed address `disp(%base,%index,scale)` (`indexedOk`), whose value is
   not known here: that its span lies in the data is proved with the routine;
+- the source of `movaps` and `movapd` is an xmm register or a 16-byte constant `L(%rip)` at an
+  offset that is a multiple of 16 (`alignedConstOk`), which is then 16-byte aligned in every layout
+  that the statement quantifies over (`ConstsAligned`);
 - `lea L(%rip), %reg` with `L` a label of the tail (`dataLabel`) takes the address of the data;
 - with a stack budget `stack` and `args` stack argument words, a memory operand
   may also be `disp(%rsp)`: a load of `n` bytes inside the reservation `[rsp - stack, rsp)` or the
@@ -74,6 +77,18 @@ def constOk (t : Program) (n : Nat) (a : AddrExpr) : Bool :=
   | ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩ =>
     match labelOffset t l with
     | some o => decide (o + n ≤ dataSize t)
+    | none => false
+  | _ => false
+
+/-- `L(%rip)` as the operand of an `n`-byte load that needs `n`-byte alignment: `constOk`, with
+`L` at an offset that is a multiple of `n`. In a layout where the constants are aligned
+(`ConstsAligned`, whose alignment `constAlign` is at least that of every instruction), `L` is
+then a multiple of `n`. -/
+def alignedConstOk (t : Program) (n : Nat) (a : AddrExpr) : Bool :=
+  match a with
+  | ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩ =>
+    match labelOffset t l with
+    | some o => decide (o + n ≤ dataSize t) && decide (o % n = 0)
     | none => false
   | _ => false
 
@@ -148,6 +163,12 @@ def xsrc (t : Program) (stack args n : Nat) : AvxRegOrMem .W128 → Bool
   | .avx r => xmm r
   | .mem a => memOkS t stack args n a
 
+/-- An xmm register, or an `n`-byte constant at an `n`-aligned offset (`alignedConstOk`): the
+source of a load that needs `n`-byte alignment. -/
+def xsrcA (t : Program) (n : Nat) : AvxRegOrMem .W128 → Bool
+  | .avx r => xmm r
+  | .mem a => alignedConstOk t n a
+
 /-- `movss`/`movsd` from an xmm register to an `n`-byte stack slot in the reservation. -/
 def xstore (stack n : Nat) : AvxDst .W128 → AvxRegOrMem .W128 → Bool
   | .mem a, .avx r => stackWrite stack n a && xmm r
@@ -175,7 +196,7 @@ def w32or64 (n : Width) : Bool := n == .W32 || n == .W64
 def sseOp (t : Program) (stack args : Nat) : AvxOperation .W128 → Bool
   | .movss d s => (xdst d && xsrc t stack args 4 s) || xstore stack 4 d s
   | .movsd d s => (xdst d && xsrc t stack args 8 s) || xstore stack 8 d s
-  | .movaps d s | .movapd d s => xdst d && xsrc t stack args 0 s && !(s matches .mem _)
+  | .movaps d s | .movapd d s => xdst d && xsrcA t 16 s
   | .movq d s => xmm d && xmm s
   | .movIn n d s => w32or64 n && xmm d && gsrcC t stack args s
   | .movOut n d s => w32or64 n && gdst d && xmm s
