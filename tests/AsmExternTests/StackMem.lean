@@ -151,7 +151,7 @@ is false
 example : Implements (stack := 8) (stackArgs := 1) argStore "f"
     (fun (a _ _ _ _ _ _ : UInt64) => a) := by asm_exec
 
-/-- A write to `rsp`. -/
+/-- A frame that is still in place at the `ret`. -/
 def subRsp : Program := ⸨prog| f: subq $8, %rsp; movq %rdi, %rax; ret⸩
 
 /--
@@ -170,19 +170,19 @@ def reason (p : Program) (stack args : Nat) : String :=
   | .error m => m
   | .ok _ => "admitted"
 
-/-- info: "directive 1: the 8-byte stack store at 0(%rsp) lies outside the reservation [rsp - 8, rsp) (the return address and the caller's frame are never written)" -/
+/-- info: "directive 1: the 8-byte stack store at 0(%rsp), with `rsp` at the entry `rsp`, lies at entry offset 0, outside the reservation [-8, 0) (the return address and the caller's frame are never written)" -/
 #guard_msgs in
 #eval reason retStore 8 0
 
-/-- info: "directive 1: the 8-byte stack store at -16(%rsp) lies outside the reservation [rsp - 8, rsp) (the return address and the caller's frame are never written)" -/
+/-- info: "directive 1: the 8-byte stack store at -16(%rsp), with `rsp` at the entry `rsp`, lies at entry offset -16, outside the reservation [-8, 0) (the return address and the caller's frame are never written)" -/
 #guard_msgs in
 #eval reason deepStore 8 0
 
-/-- info: "directive 1: the 8-byte stack store at 8(%rsp) lies outside the reservation [rsp - 8, rsp) (the return address and the caller's frame are never written)" -/
+/-- info: "directive 1: the 8-byte stack store at 8(%rsp), with `rsp` at the entry `rsp`, lies at entry offset 8, outside the reservation [-8, 0) (the return address and the caller's frame are never written)" -/
 #guard_msgs in
 #eval reason argStore 8 1
 
-/-- info: "directive 1: `rsp` may not be written" -/
+/-- info: "directive 3: `ret` with `rsp` 8 bytes below the entry `rsp` (the frame must be torn down before `ret`)" -/
 #guard_msgs in
 #eval reason subRsp 8 0
 

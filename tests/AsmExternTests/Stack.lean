@@ -13,7 +13,7 @@ import all AsmExternTests.Inc
 
 /-! # The stack budget, and non-vacuity of `Implements`
 
-The budget of `Implements (stack := d)` is part of the statement, and is at most `maxStack = 128`.
+The budget of `Implements (stack := d)` is part of the statement, and is at most `maxStack = 4096`.
 `ImplementsWith d` has no bound, and for a budget as large as the address space its precondition is
 unsatisfiable, so it holds for every program and function. The attribute accepts only
 `Implements`, with a numeral budget. -/
@@ -54,6 +54,12 @@ theorem inc_spec64 : Implements (stack := 64) Inc.prog "inc" Inc.inc.prototype :
   Implements.intro (spec := inc_with 64)
 
 @[asm_extern inc_spec64] def inc64 := Inc.inc.prototype
+
+-- The largest budget, one guard page.
+theorem inc_spec4096 : Implements (stack := 4096) Inc.prog "inc" Inc.inc.prototype :=
+  Implements.intro (spec := inc_with 4096)
+
+@[asm_extern inc_spec4096] def inc4096 := Inc.inc.prototype
 
 -- A raw literal is also a numeral.
 theorem inc_spec128 : Implements Inc.prog "inc" Inc.inc.prototype (nat_lit 128) :=
@@ -96,12 +102,12 @@ error: asm_extern: `AsmExternTests.Stack.plusTwo.spec` must state `AsmExtern.Imp
 error: could not synthesize default value for parameter 'hd' using tactics
 ---
 error: Tactic `decide` proved that the proposition
-  200 ≤ maxStack
+  4104 ≤ maxStack
 is false
 -/
 #guard_msgs in
-theorem inc_spec200 : Implements (stack := 200) Inc.prog "inc" Inc.inc.prototype :=
-  Implements.intro (spec := inc_with 200)
+theorem inc_spec4104 : Implements (stack := 4104) Inc.prog "inc" Inc.inc.prototype :=
+  Implements.intro (spec := inc_with 4104)
 
 -- Fixture 1c: the budget must be a numeral.
 def n : Nat := 64
@@ -134,10 +140,10 @@ rather than `instOfNatNat 64`
 @[asm_extern inc_spec_zero] def inc_zero := Inc.inc.prototype
 
 -- A budget above `maxStack` (only reachable from an unproved statement).
-axiom inc_big.spec : Implements (stack := 200) Inc.prog "inc" Inc.inc.prototype
+axiom inc_big.spec : Implements (stack := 4104) Inc.prog "inc" Inc.inc.prototype
 
 /--
-error: asm_extern: the stack budget in `AsmExternTests.Stack.inc_big.spec` is 200 bytes, but at most 128 bytes (the red zone) are supported
+error: asm_extern: the stack budget in `AsmExternTests.Stack.inc_big.spec` is 4104 bytes, but at most 4096 bytes (one guard page) are supported
 -/
 #guard_msgs in
 @[asm_extern inc_big.spec] def inc_big := Inc.inc.prototype
@@ -150,5 +156,6 @@ Each accepted example in this file and `Inc` yields an actual run of the model, 
 example (ra : Int64) := Implements.exists_run Inc.inc.spec (by decide) ra
 example (ra : Int64) := Implements.exists_run inc_spec64 (by decide) ra
 example (ra : Int64) := Implements.exists_run inc_spec128 (by decide) ra
+example (ra : Int64) := Implements.exists_run inc_spec4096 (by decide) ra
 
 end AsmExternTests.Stack

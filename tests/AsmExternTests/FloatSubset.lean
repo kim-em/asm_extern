@@ -99,7 +99,7 @@ f:
 theorem loadF.spec : Implements loadF.prog "f" id.prototype := by idf_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: the 4-byte stack load at 0(%rsp) lies outside the reservation [rsp - 0, rsp) and the stack arguments [rsp + 8, rsp + 8)
+error: asm_extern: the program is outside the profile: directive 3: the 4-byte stack load at 0(%rsp), with `rsp` at the entry `rsp`, lies at entry offset 0, outside the reservation [0, 0) and the stack arguments [8, 8)
 -/
 #guard_msgs in
 @[asm_extern loadF.spec] def loadF := id.prototype

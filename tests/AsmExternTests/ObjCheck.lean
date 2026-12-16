@@ -51,7 +51,7 @@ def extraNop : Program := ⸨prog| f: nop; nop; ret⸩
 def shlCl32 : Program := ⸨prog| f: shll %cl, %eax; ret⸩
 def btcId.prog : Program := ⸨prog| f: btcq $5, %rax; ret⸩
 def memLoad : Program := ⸨prog| f: movq (%rdi), %rax; ret⸩
-def rspWrite : Program := ⸨prog| f: addq $8, %rsp; ret⸩
+def rspWrite : Program := ⸨prog| f: movq %rdi, %rsp; ret⸩
 def undefinedLabel : Program := ⸨prog| f: jmp nowhere; ret⸩
 def entryNotFirst : Program := ⸨prog| nop; f: ret⸩
 def dupRet : Program := ⸨prog| f: ret; g:⸩
@@ -650,7 +650,7 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "float_movd_store" (⸨prog| f: movd %xmm0, (%rdi); ret⸩ ++ nanConst)
     "stores are not allowed"
   caseEmitRejects c "float_load_rsp" (⸨prog| f: movss (%rsp), %xmm0; ret⸩ ++ nanConst)
-    "the 4-byte stack load at 0(%rsp) lies outside the reservation"
+    "the 4-byte stack load at 0(%rsp), with `rsp` at the entry `rsp`, lies at entry offset 0, outside the reservation"
   -- Stack memory: red-zone stores and loads at every width, `movss`/`movsd`
   -- to and from the red zone, loads of stack argument words, and both displacement sizes.
   caseEmit c "stack_spill" (⸨prog| f: movq %rdi, -8(%rsp); movq -8(%rsp), %rax; ret⸩) .accept
@@ -676,19 +676,52 @@ def floatCases (c : Ctx) : IO Unit := do
     (edit := replace "%rdi, -8(%rsp)" "-8(%rsp), %rdi")
   -- Stack accesses outside the reservation and the stack arguments.
   caseEmitRejects c "stack_ret_store" (⸨prog| f: movq %rdi, (%rsp); ret⸩)
-    "the 8-byte stack store at 0(%rsp) lies outside the reservation" (stack := 8) (args := 1)
+    "the 8-byte stack store at 0(%rsp), with `rsp` at the entry `rsp`, lies at entry offset 0, outside the reservation" (stack := 8) (args := 1)
   caseEmitRejects c "stack_arg_store" (⸨prog| f: movq %rdi, 8(%rsp); ret⸩)
-    "the 8-byte stack store at 8(%rsp) lies outside the reservation" (stack := 8) (args := 1)
+    "the 8-byte stack store at 8(%rsp), with `rsp` at the entry `rsp`, lies at entry offset 8, outside the reservation" (stack := 8) (args := 1)
   caseEmitRejects c "stack_below_reserve" (⸨prog| f: movq %rdi, -16(%rsp); ret⸩)
-    "the 8-byte stack store at -16(%rsp) lies outside the reservation [rsp - 8, rsp)"
+    "the 8-byte stack store at -16(%rsp), with `rsp` at the entry `rsp`, lies at entry offset -16, outside the reservation [-8, 0)"
     (stack := 8)
   caseEmitRejects c "stack_straddle" (⸨prog| f: movq %rdi, -4(%rsp); ret⸩)
-    "the 8-byte stack store at -4(%rsp) lies outside the reservation" (stack := 8)
+    "the 8-byte stack store at -4(%rsp), with `rsp` at the entry `rsp`, lies at entry offset -4, outside the reservation" (stack := 8)
   caseEmitRejects c "stack_past_args" (⸨prog| f: movq 16(%rsp), %rax; ret⸩)
-    "the 8-byte stack load at 16(%rsp) lies outside" (args := 1)
+    "the 8-byte stack load at 16(%rsp), with `rsp` at the entry `rsp`, lies at entry offset 16, outside" (args := 1)
   caseEmitRejects c "stack_index" (⸨prog| f: movq -8(%rsp,%rax), %rcx; ret⸩)
     "takes no index register" (stack := 8)
-  caseEmitRejects c "stack_sub_rsp" (⸨prog| f: subq $8, %rsp; ret⸩) "rsp" (stack := 8)
+  caseEmitRejects c "stack_sub_rsp" (⸨prog| f: subq $8, %rsp; ret⸩)
+    "`ret` with `rsp` 8 bytes below the entry `rsp`" (stack := 8)
+  -- Frames: `push` and `pop` (with and without a REX prefix), `sub` and `add` of `rsp` with 8-
+  -- and 32-bit immediates, immediate stores at every width, and stack accesses inside a frame.
+  caseEmit c "frame_push_pop" (⸨prog|
+    f: pushq %r14; pushq %rbx; movq 24(%rsp), %rax; movq 32(%rsp), %rbx; addq %rbx, %rax
+       popq %rbx; popq %r14; ret⸩) .accept (stack := 16) (args := 3)
+  caseEmit c "frame_sub_add" (⸨prog|
+    f: subq $8, %rsp; subq $200, %rsp; movb $-1, (%rsp); movw $300, 2(%rsp); movl $-5, 4(%rsp)
+       movq $-2147483648, 200(%rsp); movq %rdi, -128(%rsp); movq 200(%rsp), %rax
+       addq $200, %rsp; movq 0(%rsp), %rcx; addq $8, %rsp; ret⸩) .accept (stack := 336)
+  -- An edited immediate, register or adjustment is not the literal.
+  caseEmit c "frame_imm_edit" (⸨prog| f: subq $16, %rsp; movq $7, 8(%rsp); addq $16, %rsp; ret⸩)
+    (.reject "instruction 2") (stack := 16) (edit := replace "$7, 8(%rsp)" "$8, 8(%rsp)")
+  caseEmit c "frame_sub_edit" (⸨prog| f: subq $16, %rsp; movq $7, 8(%rsp); addq $16, %rsp; ret⸩)
+    (.reject "instruction 1") (stack := 32) (edit := replace "subq\t$16" "subq\t$32")
+  caseEmit c "frame_pop_edit" (⸨prog| f: pushq %rbx; popq %rbx; ret⸩)
+    (.reject "instruction 2") (stack := 8) (edit := replace "popq\t%rbx" "popq\t%rbp")
+  -- `push` with REX.W or an operand-size prefix, which the emitter never writes.
+  caseSource c "frame_push_rexw" "\t.byte\t0x48, 0x53\n\tpopq\t%rbx\n\tret\n"
+    (⸨prog| f: pushq %rbx; popq %rbx; ret⸩) (.reject "take no REX.W bit") (stack := 8)
+  caseSource c "frame_pop_rexw" "\tpushq\t%rbx\n\t.byte\t0x48, 0x5b\n\tret\n"
+    (⸨prog| f: pushq %rbx; popq %rbx; ret⸩) (.reject "take no REX.W bit") (stack := 8)
+  caseSource c "frame_push_66" "\t.byte\t0x66, 0x53\n\tpopq\t%rbx\n\tret\n"
+    (⸨prog| f: pushq %rbx; popq %rbx; ret⸩) (.reject "instruction 1") (stack := 8)
+  caseSource c "frame_push_ds" "\t.byte\t0x3e, 0x53\n\tpopq\t%rbx\n\tret\n"
+    (⸨prog| f: pushq %rbx; popq %rbx; ret⸩) (.reject "instruction 1") (stack := 8)
+  -- The frame rules, in the emitter.
+  caseEmitRejects c "frame_over_budget" (⸨prog| f: pushq %rbx; pushq %rbp; popq %rbp; popq %rbx; ret⸩)
+    "past the stack budget of 8 bytes" (stack := 8)
+  caseEmitRejects c "frame_ret_in_frame" (⸨prog| f: pushq %rbx; ret⸩)
+    "`ret` with `rsp` 8 bytes below the entry `rsp`" (stack := 8)
+  caseEmitRejects c "frame_load_after_up" (⸨prog| f: pushq %rbx; popq %rbx; movq -8(%rsp), %rax; ret⸩)
+    "lies below `rsp` after `rsp` has moved up" (stack := 8)
   caseEmitRejects c "stack_store_rip" (⸨prog| f: movq %rdi, LC(%rip); ret⸩ ++ nanConst)
     "memory operands are not allowed" (stack := 8)
   caseEmitRejects c "stack_store_sse_rdi" (⸨prog| f: movsd %xmm0, (%rdi); ret⸩)
@@ -797,18 +830,28 @@ def floatCases (c : Ctx) : IO Unit := do
       movsd %xmm0, -20(%rsp); movss -4(%rsp), %xmm1; movsd 8(%rsp), %xmm1; movsd 16(%rsp), %xmm1;
       addsd -8(%rsp), %xmm0; addss 8(%rsp), %xmm0; cvtsi2sdq -8(%rsp), %xmm0;
       movq -8(%rsp,%rax), %rcx; movq -128(%rsp), %rax; movq -129(%rsp), %rax;
-      movq 128(%rsp), %rax; movq %rdi, -128(%rsp); ret⸩]
+      movq 128(%rsp), %rax; movq %rdi, -128(%rsp); ret⸩,
+    ⸨prog| f: pushq %rbx; pushq %r15; pushq %rsp; pushq $1; pushq (%rdi); pushw %bx; popq %rbx;
+      popq %rsp; popw %bx; popq (%rdi); subq $8, %rsp; subq $-8, %rsp; addq $8, %rsp;
+      addq $-8, %rsp; subq $0, %rsp; subq $256, %rsp; subq %rax, %rsp; subl $8, %esp;
+      addq $2147483647, %rsp; leaq -8(%rsp), %rsp; movq %rdi, %rsp; movb $-1, -1(%rsp);
+      movw $65535, -2(%rsp); movl $-1, -4(%rsp); movq $-1, -8(%rsp); movq $1, 8(%rsp);
+      movq $1, -136(%rsp); movq $1, (%rdi); movq -8(%rsp), %rax; movq (%rsp), %rax; ret⸩]
+  -- Frames at, below and above the entry `rsp`, before and after it has moved up.
+  let frames : List Profile.Frame := [{}, ⟨0, true⟩, ⟨8, false⟩, ⟨8, true⟩, ⟨136, false⟩,
+    ⟨256, true⟩]
   let mut n := 0
   let mut bad := []
   for p in progs do
     let t := Profile.tail p
     for d in p do
       if let .instr i := d then
-        for (stack, args) in [(0, 0), (8, 1), (16, 2), (128, 16)] do
-          n := n + 1
-          unless (Emit.admitInstr t stack args i).isOk == Profile.instr t stack args i do
-            bad := bad ++ [s!"{reprStr i} (stack {stack}, args {args})"]
-  report c s!"admitInstr agrees with Profile.instr ({n} instruction and budget pairs)"
+        for (stack, args) in [(0, 0), (8, 1), (16, 2), (128, 16), (256, 1)] do
+          for f in frames do
+            n := n + 1
+            unless (Emit.admitInstr t stack args f i).isOk == Profile.instr t stack args f i do
+              bad := bad ++ [s!"{reprStr i} (stack {stack}, args {args}, frame {reprStr f})"]
+  report c s!"admitInstr agrees with Profile.instr ({n} instruction, budget and frame triples)"
     bad.isEmpty s!"{bad}"
   for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("all_forms", allForms),
       ("branches", branches), ("indexed", indexedForms), ("int_table", intTable)] do
@@ -869,7 +912,8 @@ def admissionCases (c : Ctx) : IO Unit := do
     for d in p do
       if let .instr i := d then
         n := n + 1
-        unless (Emit.admitInstr t 0 0 i).isOk == Profile.instr t 0 0 i do bad := bad ++ [reprStr i]
+        unless (Emit.admitInstr t 0 0 {} i).isOk == Profile.instr t 0 0 {} i do
+          bad := bad ++ [reprStr i]
   report c s!"admitInstr agrees with Profile.instr ({n} instructions)" bad.isEmpty s!"{bad}"
   for (name, p) in [("all_forms", allForms), ("branches", branches)] ++ boundaryPrograms do
     report c s!"admits {name}" (Profile.admits p (entryOf p)) "Profile.admits rejects it"

@@ -21,6 +21,7 @@ import AsmExternTests.Float64
 import AsmExternTests.FloatCanon
 import AsmExternTests.FloatSubset
 import AsmExternTests.FloatTable
+import AsmExternTests.Frames
 import AsmExternTests.Freeze
 import AsmExternTests.FreezeHelper
 import AsmExternTests.Inc

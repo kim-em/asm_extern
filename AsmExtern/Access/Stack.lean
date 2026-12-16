@@ -14,11 +14,16 @@ import all Kraken.Mem
 
 A routine with stack budget `S` and `K` stack argument words may access
 `disp(%rsp)`: loads inside the reservation `[r - S, r)` or the stack arguments
-`[r + 8, r + 8 + 8K)`, and stores inside the reservation, where `r` is the entry `rsp` (which
-only `ret` changes). These spans are fixed offsets from `r`, so the rule needs no proof
-obligation and no locality property of Kraken's semantics: it holds for every frame.
+`[r + 8, r + 8 + 8K)`, and stores inside the reservation, where `r` is the entry `rsp`. In frame
+`f` (`Profile.Frame`) `rsp` is `r - f.depth`, so `disp(%rsp)` is the entry offset `disp - f.depth`,
+and the profile's bounds on that offset are bounds on fixed offsets from `r`: the rule needs no
+proof obligation and no locality property of Kraken's semantics. The profile also bounds `disp`
+from below (the load floor `loadFloor f`, and `-128` for a store), so every stack span lies in
+`InResAbove r S n` for the frame's `readLo f` or `writeLo f`: at or above `rsp - 128`, or, for a
+load once `rsp` has moved up, at or above `rsp`.
 
 * `SafeA ok wok P e`: `SafeR` with writes allowed in `wok` spans.
+* `InResAbove r S n`: the part of the reservation at or above `r - n`.
 * `HasStack r S K m`: the reservation and the stack arguments are in `m`.
 * `Keep r S m m'`: `m'` differs from `m` only inside the reservation, in the strong form that
   every separation-logic description `Reserve S r ⋆ X` of `m` also describes `m'`.
@@ -151,6 +156,45 @@ theorem safeA_require_write_of (addr : BitVec 64) (k : UInt64)
       rw [h64, show addr.toNat + (18446744073709551616 - addr.toNat + a) =
         a + 18446744073709551616 by lia, Nat.add_mod_right, Nat.mod_eq_of_lt (by lia)]
 
+/-- A read of `k` bytes at `addr` issues one span, or two if it wraps at 2^64; every address of
+each is `addr + i` for an `i < k` (modulo 2^64). -/
+theorem safeA_require_read_of (addr : BitVec 64) (k : UInt64)
+    (hok : ∀ sp : Std.Rco Kraken.AddressBound, (∀ a : Nat, sp.lower.val ≤ a → a < sp.upper.val →
+      ∃ i < k.toNat, (addr.toNat + i) % 2 ^ 64 = a) → ok sp)
+    (cont : Unit → Kraken.Effects Data) (hc : SafeA ok wok P (cont ())) :
+    SafeA ok wok P (Kraken.require_access .require_read_access addr k cont) := by
+  have hb : addr.toNat < 18446744073709551616 := addr.isLt
+  have hkl : k.toNat < 18446744073709551616 := k.toNat_lt_size
+  have h64 : (2 : Nat) ^ 64 = 18446744073709551616 := rfl
+  unfold Kraken.require_access
+  dsimp only
+  split
+  · rename_i hn
+    rw [val_castSucc_toFin] at hn
+    simp only [UInt64.size] at hn
+    refine ⟨hok _ fun a h1 h2 => ?_, hc⟩
+    dsimp only at h1 h2
+    rw [val_castSucc_toFin] at h1 h2
+    refine ⟨a - addr.toNat, by lia, ?_⟩
+    rw [h64, Nat.mod_eq_of_lt (by lia)]
+    lia
+  · rename_i hn
+    rw [val_castSucc_toFin] at hn
+    simp only [UInt64.size] at hn
+    refine ⟨hok _ fun a h1 h2 => ?_, hok _ fun a h1 h2 => ?_, hc⟩
+    · dsimp only at h1 h2
+      rw [val_castSucc_toFin] at h1
+      simp only [Fin.val_last, UInt64.size] at h2
+      refine ⟨a - addr.toNat, by lia, ?_⟩
+      rw [h64, Nat.mod_eq_of_lt (by lia)]
+      lia
+    · dsimp only at h1 h2
+      rw [val_castSucc_toFin] at h2
+      simp only [UInt64.size] at h2
+      refine ⟨18446744073709551616 - addr.toNat + a, by lia, ?_⟩
+      rw [h64, show addr.toNat + (18446744073709551616 - addr.toNat + a) =
+        a + 18446744073709551616 by lia, Nat.add_mod_right, Nat.mod_eq_of_lt (by lia)]
+
 end
 
 /-! ### Spans and memory -/
@@ -159,15 +203,47 @@ end
 def InRes (r : BitVec 64) (S : Nat) (sp : Std.Rco Kraken.AddressBound) : Prop :=
   InConsts (r - .ofNat 64 S) S sp
 
+/-- The part `[r - min S n, r)` of the reservation that lies at or above `r - n`. -/
+def InResAbove (r : BitVec 64) (S n : Nat) (sp : Std.Rco Kraken.AddressBound) : Prop :=
+  InConsts (r - .ofNat 64 (min S n)) (min S n) sp
+
+/-- The lowest byte of the reservation a load in frame `f` may read lies `readLo f` bytes below
+the entry `rsp`: at the load floor of the current `rsp`. -/
+def readLo (f : Frame) : Nat := f.depth + if f.up then 0 else 128
+
+/-- The lowest byte a store in frame `f` may write lies `writeLo f` bytes below the entry `rsp`:
+at the bottom of the red zone of the current `rsp`. -/
+def writeLo (f : Frame) : Nat := f.depth + 128
+
 /-- The stack arguments `[r + 8, r + 8 + 8K)`. -/
 def InArgs (r : BitVec 64) (K : Nat) (sp : Std.Rco Kraken.AddressBound) : Prop :=
   InConsts (r + 8) (8 * K) sp
 
-/-- The reads of the profile with stack memory: those of `ReadOK`, and the reservation and the
-stack arguments. -/
+/-- The reads of the profile with stack memory in frame `f`: those of `ReadOK`, the reservation
+above the load floor, and the stack arguments. -/
 def ReadOKS (base : BitVec 64) (n : Nat) (G : Prop) (m : Mem 64) (r : BitVec 64) (S K : Nat)
-    (sp : Std.Rco Kraken.AddressBound) : Prop :=
-  ReadOK base n G m sp ∨ InRes r S sp ∨ InArgs r K sp
+    (f : Frame) (sp : Std.Rco Kraken.AddressBound) : Prop :=
+  ReadOK base n G m sp ∨ InResAbove r S (readLo f) sp ∨ InArgs r K sp
+
+/-- `(x.toNat + k) % 2^64` is the address `x + k`. -/
+theorem toNat_add_mod (x : BitVec 64) (k : Nat) : (x.toNat + k) % 2 ^ 64 = (x + .ofNat 64 k).toNat := by
+  simp only [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.add_mod_mod]
+
+theorem InResAbove.inRes {r : BitVec 64} {S n : Nat} {sp : Std.Rco Kraken.AddressBound}
+    (h : InResAbove r S n sp) : InRes r S sp := by
+  intro a h1 h2
+  obtain ⟨i, hi, rfl⟩ := h a h1 h2
+  have hm : min S n ≤ S := Nat.min_le_left _ _
+  refine ⟨S - min S n + i, by lia, ?_⟩
+  rw [toNat_add_mod, toNat_add_mod]
+  congr 1
+  have hS : BitVec.ofNat 64 S = .ofNat 64 (S - min S n) + .ofNat 64 (min S n) := by
+    rw [← BitVec.ofNat_add, Nat.sub_add_cancel hm]
+  rw [BitVec.ofNat_add, hS]
+  generalize BitVec.ofNat 64 (S - min S n) = x
+  generalize BitVec.ofNat 64 (min S n) = y
+  generalize BitVec.ofNat 64 i = z
+  bv_omega
 
 /-- The reservation and the stack arguments are in data memory. -/
 def HasStack (r : BitVec 64) (S K : Nat) (m : Mem 64) : Prop :=
@@ -297,99 +373,117 @@ theorem width_bytes_le (w : Width) : w.bytes ≤ 8 := by cases w <;> decide
 theorem width_bytes_toNat (w : Width) : (UInt64.ofNat w.bytes).toNat = w.bytes := by
   cases w <;> rfl
 
-/-- **A stack load** `disp(%rsp)`, inside the reservation or the stack arguments, in a state whose
-`rsp` is the entry `r` and whose memory holds both: one read at an address whose span lies in
-the reservation or the stack arguments, and the continuation with the value read and the state
-unchanged. -/
+/-- The address `disp(%rsp)` in frame depth `n`: the entry offset `disp - n` from `r`. -/
+theorem frame_addr (r : BitVec 64) (n : Nat) (d : Int) :
+    (r - .ofNat 64 n) + BitVec.ofInt 64 d = r + BitVec.ofInt 64 (d - n) := by
+  rw [Int.sub_eq_add_neg, BitVec.ofInt_add, BitVec.ofInt_neg, BitVec.ofInt_natCast]
+  generalize BitVec.ofInt 64 d = x
+  generalize BitVec.ofNat 64 n = y
+  bv_omega
+
+/-- **A stack load** `disp(%rsp)` in frame `f`, inside the reservation above the load floor or the
+stack arguments, in a state whose `rsp` is `r - f.depth` (`r` the entry `rsp`) and whose memory
+holds both: one read at an address whose span lies in the reservation above `r - readLo f` or in
+the stack arguments, and the continuation with the value read and the state unchanged. -/
 theorem stack_load [Labels] {r : BitVec 64} {S K : Nat} (hS : S ≤ maxStack)
-    (hK : K ≤ maxStackArgs) {w : Width} {a : AddrExpr} (hst : stackRead S K w.bytes a = true)
-    (s : MachineData) (hr : s.regs.rsp.toBitVec = r) (hs : HasStack r S K s.dmem)
+    (hK : K ≤ maxStackArgs) {f : Frame} {w : Width} {a : AddrExpr}
+    (hst : stackRead S K f w.bytes a = true)
+    (s : MachineData) (hr : s.regs.rsp.toBitVec = r - .ofNat 64 f.depth)
+    (hs : HasStack r S K s.dmem)
     (p : Std.Rco Int64) (ret : w.type → MachineData → Effects) :
     ∃ (addr : BitVec 64) (v : w.type),
       @RegOrMem.interp w _ ⟨.W64⟩ (.mem a) s p ret =
         Kraken.require_access .require_read_access addr (UInt64.ofNat w.bytes) (fun _ => ret v s) ∧
-      ∀ sp, SpanOf addr w.bytes sp → InRes r S sp ∨ InArgs r K sp := by
+      ∀ sp, SpanOf addr w.bytes sp → InResAbove r S (readLo f) sp ∨ InArgs r K sp := by
   unfold maxStack at hS
   unfold maxStackArgs at hK
   have hw := width_bytes_le w
   unfold stackRead at hst
   split at hst
-  · rename_i o ho
+  · rename_i d hd
     simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, inReserve, inArgs] at hst
-    have haddr := stack_addr ho s.regs p
-    rw [hr] at haddr
+    have haddr := stack_addr hd s.regs p
+    rw [hr, frame_addr] at haddr
     obtain ⟨X, hX⟩ := hs
+    have hfl : loadFloor f ≤ d := hst.1.2
+    have hlo : -((readLo f : Nat) : Int) ≤ d - f.depth := by
+      unfold readLo; unfold loadFloor at hfl; split at hfl <;> simp_all <;> lia
     rcases hst.2 with ⟨h1, h2⟩ | ⟨h1, h2⟩
-    · have hoff := stack_offset r o S (by lia)
-      obtain ⟨v, hv⟩ := loadInt_owned hX (by lia) ((S : Int) + o).toNat w.bytes (by lia)
-        (by lia)
-      refine ⟨_, .ofInt _ v, ?_, fun sp hsp => .inl (inConsts_of_offset (haddr.trans hoff)
+    · have hoff := stack_offset r (d - f.depth) S (by lia)
+      have hoff' := stack_offset r (d - f.depth) (min S (readLo f)) (by lia)
+      obtain ⟨v, hv⟩ := loadInt_owned hX (by lia) ((S : Int) + (d - f.depth)).toNat w.bytes
+        (by lia) (by lia)
+      refine ⟨_, .ofInt _ v, ?_, fun sp hsp => .inl (inConsts_of_offset (haddr.trans hoff')
         (by lia) (by lia) sp hsp)⟩
       simp only [RegOrMem.interp, MachineData.load, haddr, hoff, hv]
-    · have hoff := stack_offset_args r o h1
+    · have hoff := stack_offset_args r (d - f.depth) h1
       rw [sep_comm_l] at hX
-      obtain ⟨v, hv⟩ := loadInt_owned hX (by lia) (o - 8).toNat w.bytes (by lia) (by lia)
+      obtain ⟨v, hv⟩ := loadInt_owned hX (by lia) (d - f.depth - 8).toNat w.bytes (by lia)
+        (by lia)
       refine ⟨_, .ofInt _ v, ?_, fun sp hsp => .inr (inConsts_of_offset (haddr.trans hoff)
         (by lia) (by lia) sp hsp)⟩
       simp only [RegOrMem.interp, MachineData.load, haddr, hoff, hv]
   · cases hst
 
-/-- **A stack store** `disp(%rsp)`, inside the reservation, in a state whose `rsp` is the entry
-`r` and whose memory holds the reservation: one write at an address whose span lies in the
-reservation, then the continuation in a state whose memory differs only inside the reservation
-(`Keep`). -/
-theorem stack_store [Labels] {r : BitVec 64} {S K : Nat} (hS : S ≤ maxStack) {w : Width}
-    {a : AddrExpr} (hst : stackWrite S w.bytes a = true) (s : MachineData)
-    (hr : s.regs.rsp.toBitVec = r) (hs : HasStack r S K s.dmem) (v : w.type)
+/-- **A stack store** `disp(%rsp)` in frame `f`, inside the reservation, in a state whose `rsp` is
+`r - f.depth` and whose memory holds the reservation: one write at an address whose span lies in
+the reservation above `r - writeLo f`, then the continuation in a state whose memory differs only
+inside the reservation (`Keep`). -/
+theorem stack_store [Labels] {r : BitVec 64} {S K : Nat} (hS : S ≤ maxStack) {f : Frame}
+    {w : Width} {a : AddrExpr} (hst : stackWrite S f w.bytes a = true) (s : MachineData)
+    (hr : s.regs.rsp.toBitVec = r - .ofNat 64 f.depth) (hs : HasStack r S K s.dmem) (v : w.type)
     (p : Std.Rco Int64) (ret : MachineData → Effects) :
     ∃ (addr : BitVec 64) (m' : Mem 64),
       @MachineData.set w _ ⟨.W64⟩ s (.mem a) v p ret =
         Kraken.require_access .require_write_access addr (UInt64.ofNat w.bytes)
           (fun _ => ret { s with dmem := m' }) ∧
-      Keep r S s.dmem m' ∧ ∀ sp, SpanOf addr w.bytes sp → InRes r S sp := by
+      Keep r S s.dmem m' ∧ ∀ sp, SpanOf addr w.bytes sp → InResAbove r S (writeLo f) sp := by
   unfold maxStack at hS
   have hw := width_bytes_le w
   unfold stackWrite at hst
   split at hst
-  · rename_i o ho
+  · rename_i d hd
     simp only [Bool.and_eq_true, decide_eq_true_eq, inReserve] at hst
-    have haddr := stack_addr ho s.regs p
-    rw [hr] at haddr
+    have haddr := stack_addr hd s.regs p
+    rw [hr, frame_addr] at haddr
     obtain ⟨X, hX⟩ := hs
-    have hoff := stack_offset r o S (by lia)
-    obtain ⟨u, hu⟩ := loadInt_owned hX (by lia) ((S : Int) + o).toNat w.bytes (by lia)
-      (by lia)
+    have hoff := stack_offset r (d - f.depth) S (by lia)
+    have hoff' := stack_offset r (d - f.depth) (min S (writeLo f)) (by unfold writeLo; lia)
+    obtain ⟨u, hu⟩ := loadInt_owned hX (by lia) ((S : Int) + (d - f.depth)).toNat w.bytes
+      (by lia) (by lia)
     have hkeep : Keep r S s.dmem (Mem.storeInt s.dmem
-        ((r - .ofNat 64 S) + .ofNat 64 ((S : Int) + o).toNat) w.bytes v.toInt) := by
+        ((r - .ofNat 64 S) + .ofNat 64 ((S : Int) + (d - f.depth)).toNat) w.bytes v.toInt) := by
       intro Y hY
-      exact storeInt_owned (j := ((S : Int) + o).toNat) (n := w.bytes) hY (by lia) (by lia)
-        v.toInt
+      exact storeInt_owned (j := ((S : Int) + (d - f.depth)).toNat) (n := w.bytes) hY (by lia)
+        (by lia) v.toInt
     refine ⟨_, _, ?_, hkeep,
-      fun sp hsp => inConsts_of_offset (haddr.trans hoff) (by lia) (by lia) sp hsp⟩
+      fun sp hsp => inConsts_of_offset (haddr.trans hoff') (by unfold writeLo; lia) (by lia) sp hsp⟩
     simp only [MachineData.set, MachineData.store, haddr, hoff, hu]
   · cases hst
 
 /-- The facts about a state before the first `ret` that a row of the access rule uses: the
-constants and the stack memory are in data memory, `rsp` is the entry `rsp`, and the budgets are
-within their bounds. -/
-structure Env (t : Program) (base r : BitVec 64) (S K : Nat) (s : MachineData) : Prop where
+constants and the stack memory are in data memory, `rsp` is `r - f.depth` for the entry `rsp`
+`r` and the instruction's frame `f`, and the budgets are within their bounds. -/
+structure Env (t : Program) (base r : BitVec 64) (S K : Nat) (f : Frame) (s : MachineData) :
+    Prop where
   consts : HasConsts (dataBytes t) base s.dmem
-  rsp : s.regs.rsp.toBitVec = r
+  rsp : s.regs.rsp.toBitVec = r - .ofNat 64 f.depth
   stack : HasStack r S K s.dmem
   hS : S ≤ maxStack
   hK : K ≤ maxStackArgs
+  hd : f.depth ≤ S
 
 /-- **A memory source with stack memory**: a constant, an indexed address or a stack load. -/
 theorem memOkS_load [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : BitVec 64}
-    {S K : Nat} (hC : ConstsOK t base) {w : Width} {a : AddrExpr}
-    (hc : memOkS t S K w.bytes a = true) (hG : idxM a = true → G) (s : MachineData)
-    (hs : Env t base r S K s) (p : Std.Rco Int64) (ret : w.type → MachineData → Effects)
+    {S K : Nat} {f : Frame} (hC : ConstsOK t base) {w : Width} {a : AddrExpr}
+    (hc : memOkS t S K f w.bytes a = true) (hG : idxM a = true → G) (s : MachineData)
+    (hs : Env t base r S K f s) (p : Std.Rco Int64) (ret : w.type → MachineData → Effects)
     (P Q : MachineState → Prop)
-    (hret : ∀ v, (ret v s).All Q → SafeR (ReadOKS base (dataSize t) G s.dmem r S K) P (ret v s))
+    (hret : ∀ v, (ret v s).All Q → SafeR (ReadOKS base (dataSize t) G s.dmem r S K f) P (ret v s))
     (hall : (@RegOrMem.interp w _ ⟨.W64⟩ (.mem a) s p ret).All Q) :
-    SafeR (ReadOKS base (dataSize t) G s.dmem r S K) P
+    SafeR (ReadOKS base (dataSize t) G s.dmem r S K f) P
       (@RegOrMem.interp w _ ⟨.W64⟩ (.mem a) s p ret) := by
-  by_cases hst : stackRead S K w.bytes a = true
+  by_cases hst : stackRead S K f w.bytes a = true
   · obtain ⟨addr, v, he, hsp⟩ := stack_load hs.hS hs.hK hst s hs.rsp hs.stack p ret
     rw [he] at hall ⊢
     rw [Kraken.Effects.All_require_read_access] at hall

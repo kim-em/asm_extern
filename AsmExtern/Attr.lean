@@ -345,7 +345,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let d ← stackBudget spec stack
   unless d ≤ maxStack do
     throwError "asm_extern: the stack budget in `{spec}` is {d} bytes, but at most {maxStack} \
-      bytes (the red zone) are supported"
+      bytes (one guard page) are supported"
   checkKernelEnabled
   if thm matches .axiomInfo _ then
     unless getOriginalConstKind? env spec matches some .thm do

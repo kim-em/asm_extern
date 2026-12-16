@@ -28,6 +28,7 @@ import AsmExternTests.Float64
 import AsmExternTests.FloatCanon
 import AsmExternTests.Signatures
 import AsmExternTests.StackMem
+import AsmExternTests.Frames
 import AsmExternTests.Objects
 import AsmExternTests.Arrays
 import AsmExternTests.Command
@@ -139,6 +140,11 @@ unsafe def main : IO UInt32 := do
   check "inc128 0xFFFFFFFFFFFFFFFF" (Stack.inc128 0xFFFFFFFFFFFFFFFF) 0
   check "mix 7 3 5" (StackMem.mix 7 3 5) 30
   check "mix 3 7 (2^32 + 1)" (StackMem.mix 3 7 (2^32 + 1)) 18
+  check "det3 1 2 3 4 5 6 7 8 10" (Frames.det3 1 2 3 4 5 6 7 8 10) (0 - 3)
+  check "det3 (identity)" (Frames.det3 1 0 0 0 1 0 0 0 1) 1
+  check "spill 5" (Frames.spill 5) 35
+  check "orElse 0 9" (Frames.orElse 0 9) 9
+  check "orElse 4 9" (Frames.orElse 4 9) 4
   check "wsum 1..8" (StackMem.wsum 1 2 3 4 5 6 7 8) 204
   check "wsum stack args" (StackMem.wsum 0 0 0 0 0 0 1 (2^61)) 7
   check "xspill 1 2 (2^32 + 3)" (StackMem.xspill 1 2 (2^32 + 3)) 6

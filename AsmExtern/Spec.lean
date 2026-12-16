@@ -18,8 +18,8 @@ called under the System V AMD64 convention, computes the Lean function `f` (with
 C backend uses for `@[extern]` functions). `Implements (stack := d) prog entry f` does the same
 for a procedure that uses `d` bytes of stack below the return-address slot, and
 `(stackArgs := k)` gives the number of argument words passed on the stack. Both are part of the
-statement: the budget is at most `maxStack = 128` (the psABI red zone), and `k` at most
-`maxStackArgs = 16`.
+statement: the budget is at most `maxStack = 4096` (the smallest guard below a thread's stack),
+and `k` at most `maxStackArgs = 16`.
 
 The statement quantifies over every layout of `prog` in which the constants are aligned as the
 program's instructions need (`ConstsAligned`; so it holds wherever the assembler and linker place
@@ -70,7 +70,8 @@ statement reduces to the simple form that `Implements.intro` takes: the frame is
 spec is about the argument registers and `rax` (`spec_arg`, `spec_ret`).
 
 Trusted: Kraken's x64 semantics, and that a real call meets `SysV.Call`, including that the
-`d ≤ 128` bytes below `rsp` (the red zone) are usable by the callee.
+`d ≤ 4096` bytes below `rsp` are the thread's stack, usable by the callee, or reach into the guard
+below it, where an access stops the process.
 -/
 
 open Kraken (WellFormedLayout)
@@ -314,8 +315,8 @@ directly above the return-address slot at `rsp`. -/
 def StackArgs (sa : List UInt64) (rsp : BitVec 64) : Mem 64 → Prop :=
   Eq ((stackBytes sa).At (rsp + 8))
 
-/-- The largest stack budget: the psABI red zone. -/
-def maxStack : Nat := 128
+/-- The largest stack budget: one 4096-byte page, the smallest guard below a thread's stack. -/
+def maxStack : Nat := 4096
 
 /-- The largest number of stack argument words the statement admits. -/
 def maxStackArgs : Nat := 16
@@ -343,7 +344,7 @@ def ImplementsWith {α : Sort u} [SysVFn α] (d k : Nat) (prog : Program)
           SysVFn.Spec f (entryArgs t sa) s) h
 
 /-- The procedure at `entry` in `prog` implements `f` under System V, using at most
-`stack ≤ 128` bytes below the return-address slot, with `stackArgs ≤ 16` argument words on the
+`stack ≤ 4096` bytes below the return-address slot, with `stackArgs ≤ 16` argument words on the
 stack above it (the arguments for which no register of their class is left).
 
 Both are named arguments with default `0`: `Implements prog "f" f` has no reservation and no

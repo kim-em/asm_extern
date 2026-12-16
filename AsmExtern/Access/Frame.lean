@@ -338,8 +338,8 @@ theorem sub_op [Labels] [AddressSize] {X : Mem 64} {w : Width} (o : Operation w)
     | (rename_i w' _; cases w <;> sub_tac <;> split <;> sub_tac)
 
 /-- Every admitted SSE operation's tree is simulated by its framed tree. -/
-theorem sub_avxop [Labels] {X : Mem 64} {t : Program} {S K : Nat} (o : AvxOperation .W128)
-    (ho : Profile.sseOp t S K o = true)
+theorem sub_avxop [Labels] {X : Mem 64} {t : Program} {S K : Nat} {f : Profile.Frame}
+    (o : AvxOperation .W128) (ho : Profile.sseOp t S K f o = true)
     (s : MachineData) (p : Std.Rco Int64) {ns nb : MachineData → Effects}
     (hn : ∀ s', Sub X (ns s') (nb (frame X s'))) :
     @AvxOperation.interp _ ⟨.W64⟩ _ o p s ns |> fun e =>
@@ -364,15 +364,14 @@ theorem sub_tree_regular [Labels] {X : Mem 64} {aw : Width} {w : Width}
   exact .exec _ _ _ fun _ =>
     @sub_op _ ⟨aw⟩ X _ o s p _ _ _ _ (fun s' => .done ⟨s', _⟩) (fun a s' => .done ⟨s', a⟩)
 
-theorem sub_tree [Labels] {X : Mem 64} {t : Program} {S K : Nat} {i : Instr}
-    (hi : Profile.instr t S K i = true) (s : MachineData) (p : Std.Rco Int64) :
+theorem sub_tree [Labels] {X : Mem 64} {t : Program} {S K : Nat} {f : Profile.Frame} {i : Instr}
+    (hi : Profile.instr t S K f i = true) (s : MachineData) (p : Std.Rco Int64) :
     Sub X (Profile.tree i s p) (Profile.tree i (frame X s) p) := by
   unfold Profile.tree Instr.interp
   refine .exec _ _ _ fun _ => ?_
   rcases i with ⟨aw, w, o⟩ | ⟨aw, w, o⟩
-  · cases aw <;> simp only [Profile.instr] at hi <;> try cases hi
-    exact @sub_op _ ⟨.W64⟩ X _ o s p _ _ _ _ (fun s' => .done ⟨s', _⟩) (fun a s' => .done ⟨s', a⟩)
-  · cases aw <;> cases w <;> simp only [Profile.instr] at hi <;> try cases hi
+  · exact @sub_op _ ⟨aw⟩ X _ o s p _ _ _ _ (fun s' => .done ⟨s', _⟩) (fun a s' => .done ⟨s', a⟩)
+  · cases aw <;> cases w <;> simp only [Profile.instr, Profile.rspDelta] at hi <;> try cases hi
     exact sub_avxop o hi s p (fun s' => .done ⟨s', _⟩)
 
 
@@ -402,22 +401,22 @@ theorem Sub.ret_inv {X : Mem 64} {sp1 : Std.Rco Int64} {sp2 : Std.Rco Kraken.Add
 
 open Profile in
 /-- **Locality.** A `FirstReturnF` for the admitted program `p` from `st` gives one from `st` with
-the memory `X` added: same read and write spans, memory the framed memories, and the framed
-outcomes. -/
+the memory `X` added: same read and write spans, the same frames, memory the framed memories, and
+the framed outcomes. -/
 theorem firstReturn_frame {p : Program} [L : WellFormedLayout p] {S K : Nat} (X : Mem 64)
-    {ok wok : Std.Rco Kraken.AddressBound → Prop} {M : Mem 64 → Prop} {ra : Int64}
+    {ok wok : Int64 → Std.Rco Kraken.AddressBound → Prop} {adv : Int64 → Int64 → Prop}
+    {M : Mem 64 → Prop} {ra : Int64} {r : BitVec 64}
     {t : MachineData} {h : t.regs.rsp.toBitVec.toNat % 16 = 8} {Q : MachineState → Prop}
     {st : MachineState}
-    (hf : FirstReturnF p.toExecutable ok wok M ra t h (AtInstr p (· = retI))
-      (AtInstr p fun i => instr (tail p) S K i = true ∧ i ≠ retI) Q st) :
-    FirstReturnF p.toExecutable ok wok (fun m' => ∃ m, M m ∧ m' = X.union m) ra (frame X t) h
-      (AtInstr p (· = retI)) (AtInstr p fun i => instr (tail p) S K i = true ∧ i ≠ retI)
+    (hf : FirstReturnF p.toExecutable ok wok adv M ra t h (AtRet p S K r) (AtStep p S K r) Q st) :
+    FirstReturnF p.toExecutable ok wok adv (fun m' => ∃ m, M m ∧ m' = X.union m) ra (frame X t) h
+      (AtRet p S K r) (AtStep p S K r)
       (fun st' => ∃ st, Q st ∧ st' = ⟨frame X st.data, st.pc⟩) ⟨frame X st.data, st.pc⟩ := by
   induction hf with
   | ret st span hat hne hrsp hM hstep hQ =>
     have hsub : Sub X (Executable.step p.toExecutable st .done)
         (Executable.step p.toExecutable ⟨frame X st.data, st.pc⟩ .done) := by
-      obtain ⟨j, i, hj, rfl, hpc⟩ := hat
+      obtain ⟨j, i, hj, ⟨-, rfl⟩, hpc, -⟩ := hat
       obtain ⟨s, pc⟩ := st
       dsimp only at hpc ⊢
       subst hpc
@@ -426,20 +425,22 @@ theorem firstReturn_frame {p : Program} [L : WellFormedLayout p] {S K : Nat} (X 
       exact sub_tree_regular _ _ _
     rw [hstep] at hsub
     exact .ret _ span hat hne hrsp ⟨_, hM, rfl⟩ hsub.ret_inv ⟨_, hQ, rfl⟩
-  | step st mid hat hne hrsp hM hsafe hstep _ ih =>
+  | step st mid hat hne hM hsafe hstep hadv _ ih =>
     have hsub : Sub X (Executable.step p.toExecutable st .done)
         (Executable.step p.toExecutable ⟨frame X st.data, st.pc⟩ .done) := by
-      obtain ⟨j, i, hj, ⟨hadm, -⟩, hpc⟩ := hat
+      obtain ⟨j, i, hj, ⟨hadm, -⟩, hpc, -⟩ := hat
       obtain ⟨s, pc⟩ := st
       dsimp only at hpc ⊢
       subst hpc
       rw [step_eq_tree hj, step_eq_tree hj]
       letI : Labels := p.toExecutable.labels
-      exact sub_tree hadm _ _
-    refine .step _ (fun m' => ∃ m, mid m ∧ m' = ⟨frame X m.data, m.pc⟩) hat hne hrsp ⟨_, hM, rfl⟩
-      (hsub.safeA hstep hsafe) (hsub.all' hstep fun m hm => ⟨m, hm, rfl⟩) ?_
-    rintro m' ⟨m, hm, rfl⟩
-    exact ih m hm
+      exact sub_tree (instr_of_instrOk hadm) _ _
+    refine .step _ (fun m' => ∃ m, mid m ∧ m' = ⟨frame X m.data, m.pc⟩) hat hne ⟨_, hM, rfl⟩
+      (hsub.safeA hstep hsafe) (hsub.all' hstep fun m hm => ⟨m, hm, rfl⟩) ?_ ?_
+    · rintro m' ⟨m, hm, rfl⟩
+      exact hadv m hm
+    · rintro m' ⟨m, hm, rfl⟩
+      exact ih m hm
 
 end AsmExtern.Frame
 
@@ -448,8 +449,8 @@ namespace AsmExtern
 /-- **The first-return theorem in a larger memory**: `Certified.firstReturn` for an entry
 state `t` (whose memory need hold only the call's footprint), transferred to `Frame.frame X t`,
 the same registers with any memory `X` added. Before its first `ret` the routine reads only what
-`readSpan` allows for the footprint memory `t.dmem` and writes only inside the reservation, and
-its outcomes are the outcomes of the run from `t` with `X` added. -/
+`readSpan` allows for the footprint memory `t.dmem` and writes only what `writeSpan` allows, in
+the same frames, and its outcomes are the outcomes of the run from `t` with `X` added. -/
 theorem Certified.firstReturn_frame {α : Sort u} [SysVFn α] {lit : Program}
     {entry : Kraken.Label} {f : α} {stack stackArgs : Nat}
     (c : Certified lit entry f stack stackArgs)
@@ -460,12 +461,11 @@ theorem Certified.firstReturn_frame {α : Sort u} [SysVFn α] {lit : Program}
       WithPre R (SysVFn.Pre α (entryArgs t sa)))) ra t) (X : Mem 64) :
     Profile.FirstReturnF lit.toExecutable
       (Profile.readSpan lit t.dmem t.regs.rsp.toBitVec stack stackArgs)
-      (Profile.InRes t.regs.rsp.toBitVec stack)
+      (Profile.writeSpan lit t.regs.rsp.toBitVec stack) (Profile.Advance lit stack)
       (fun m' => ∃ m, Profile.Keep t.regs.rsp.toBitVec stack t.dmem m ∧ m' = X.union m)
       ra (Frame.frame X t) ht.1
-      (Profile.AtInstr lit (· = Profile.retI))
-      (Profile.AtInstr lit fun i =>
-        Profile.instr (Profile.tail lit) stack stackArgs i = true ∧ i ≠ Profile.retI)
+      (Profile.AtRet lit stack stackArgs t.regs.rsp.toBitVec)
+      (Profile.AtStep lit stack stackArgs t.regs.rsp.toBitVec)
       (fun st' => ∃ st : MachineState, (SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t
           st.data ∧ SysVFn.Spec f (entryArgs t sa) st.data) ∧
         st' = ⟨Frame.frame X st.data, st.pc⟩)

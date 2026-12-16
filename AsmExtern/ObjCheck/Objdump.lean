@@ -358,6 +358,15 @@ def parseInsn (sym : String) (text : String) (next : Nat := 0) : Except String N
         let some d := parseReg? d | throw badMsg
         return .leaRip d t
   let some ops := opStrs.mapM parseOpnd? | throw badMsg
+  -- `pushq %reg`, `popq %reg`, and a `mov` of an immediate into a stack slot.
+  if mnem == "pushq" || mnem == "popq" then
+    let [.reg r] := ops | throw badMsg
+    unless r.width == .W64 do throw badMsg
+    return if mnem == "pushq" then .push r else .pop r
+  if let some w := movWidth? then
+    if let [.imm v, .addr a] := ops then
+      unless a.base == some .rsp && a.index.isNone do throw badMsg
+      return .storeImm w (.mem a) (← immBits w v)
   if mnem.startsWith "set" then
     let some cc := condTable.lookup (mnem.drop 3).toString | throw badMsg
     let [.reg d] := ops | throw badMsg
@@ -426,17 +435,19 @@ bytes and requires exactly those the form needs: an operand-size prefix `66` for
 16-bit operation, and at most one REX prefix, directly before the opcode, whose `W` bit is set
 exactly for a 64-bit operation. Every other legacy prefix (`67` address size, `f0`, `f2`, `f3`,
 segment overrides) is rejected, so every `lea` has 64-bit address size. Branches, `cld`, `nop` and
-`ret` take no prefix, and `nop`, `ret` and `cld` must be the single bytes `90`, `c3` and `fc`. -/
+`ret` take no prefix, and `nop`, `ret` and `cld` must be the single bytes `90`, `c3` and `fc`.
+`pushq` and `popq` are 64-bit without `REX.W`: they take no legacy prefix, and a REX prefix (for
+`r8`–`r15`) only with `W` clear. -/
 
 /-- The operation width of a normalised instruction; `none` for the widthless forms. For
 `movsx`/`movzx` it is the destination width. -/
 def NInstr.width? : NInstr → Option Width
   | .mov w .. | .movx _ w .. | .cmovcc _ w .. | .lea w .. | .bin _ w .. | .un _ w ..
   | .imul2 w .. | .imul3 w .. | .sh _ w .. | .dsh _ w .. | .bswap w .. | .load w ..
-  | .store w .. => some w
+  | .store w .. | .storeImm w .. => some w
   | .leaRip .. => some .W64
   | .setcc .. => some .W8
-  | .cld | .nop | .ret | .jcc .. | .jrcxz .. | .jmp .. | .sse .. => none
+  | .cld | .nop | .ret | .jcc .. | .jrcxz .. | .jmp .. | .sse .. | .push .. | .pop .. => none
 
 /-- The mandatory prefix of an SSE row, and whether it is a valid row at all: measured with
 GNU `as` 2.41 and LLVM 15 (pinned in `tests/AsmExternTests/ObjCheck.lean`). `f3`: the `ss`
@@ -506,6 +517,15 @@ def checkEncoding (n : NInstr) (bytes : List UInt8) : Except String Unit := do
   match rest with
   | b :: _ => if isLegacyPrefix b || isRex b then throw "a prefix follows the REX prefix"
   | [] => throw "the instruction has no opcode"
+  match n with
+  | .push _ | .pop _ =>
+    -- 64-bit by default: no legacy prefix (`66` would make it 16-bit), and a REX prefix only to
+    -- reach `r8`–`r15`, with `W` clear.
+    unless pfx.isEmpty do throw "`push` and `pop` take no legacy prefixes"
+    if let some r := rex then
+      unless r &&& 8 == 0 do throw "`push` and `pop` take no REX.W bit"
+    return
+  | _ => pure ()
   match n.width? with
   | none =>
     unless pfx.isEmpty && rex.isNone do throw "this instruction takes no prefixes"

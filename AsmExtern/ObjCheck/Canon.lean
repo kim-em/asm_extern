@@ -38,8 +38,11 @@ profile, and differs from it exactly here:
   constant (`NX.rip`, by target) or an indexed address (`NX.mem`).
 - **Stack slots**: `disp(%rsp)` is `NX.mem` with base `rsp`, compared exactly.
   A `mov` of any width from a stack slot into a register is `NInstr.load`, a `mov` from a register
-  into a stack slot `NInstr.store w d s`, and `movss`/`movsd` from an xmm register into a stack
-  slot `NInstr.sse` with the slot as destination.
+  into a stack slot `NInstr.store w d s`, a `mov` of an immediate into a stack slot
+  `NInstr.storeImm w d bits` (effective bits, as above), and `movss`/`movsd` from an xmm register
+  into a stack slot `NInstr.sse` with the slot as destination.
+- **Moves of `rsp`**: `pushq %reg` is `NInstr.push`, `popq %reg` is `NInstr.pop`, and
+  `subq $c, %rsp` and `addq $c, %rsp` are `NInstr.bin` with destination `rsp`.
 - **`leaq L(%rip), %reg`** with `L` a data label is `NInstr.leaRip d target`, with the target the
   offset of `L` in the physical layout (in the object, `next + disp`), as for a RIP-relative load.
 
@@ -124,6 +127,12 @@ inductive NInstr
   /-- A `mov` from a register into a stack slot: the destination is `.mem a`
   with base `rsp`. -/
   | store (w : Width) (d : NX) (s : NReg)
+  /-- A `mov` of an immediate (its effective bits) into a stack slot `.mem a` with base `rsp`. -/
+  | storeImm (w : Width) (d : NX) (bits : Nat)
+  /-- `pushq` of a 64-bit register. -/
+  | push (r : NReg)
+  /-- `popq` into a 64-bit register. -/
+  | pop (r : NReg)
   /-- `leaq L(%rip), %reg`, by the target offset of `L` in the section. -/
   | leaRip (d : NReg) (target : Nat)
   deriving DecidableEq, Repr
@@ -277,6 +286,14 @@ def canonInstr (addr : Label → Except String Nat) : Instr → Except String NI
     return .load w (← nreg d) (← nconst addr a)
   | .regular .W64 w (.mov (.mem a) (.regOrMem (.reg r))) =>
     return .store w (← nconst addr a) (← nreg r)
+  | .regular .W64 w (.mov (.mem a) (.imm (.int64 i))) =>
+    return .storeImm w (← nconst addr a) (i.toBitVec.truncate w.bits).toNat
+  | .regular .W64 .W64 (.push (.regOrMem (.reg r))) => return .push (← nreg r)
+  | .regular .W64 .W64 (.pop (.reg r)) => return .pop (← nreg r)
+  | .regular .W64 .W64 (.sub (.reg (.low .rsp .W64)) (.imm (.int64 i))) =>
+    return .bin .sub .W64 ⟨.rsp, .W64⟩ (.imm (i.toBitVec.truncate 64).toNat)
+  | .regular .W64 .W64 (.add (.reg (.low .rsp .W64)) (.imm (.int64 i))) =>
+    return .bin .add .W64 ⟨.rsp, .W64⟩ (.imm (i.toBitVec.truncate 64).toNat)
   | .regular .W64 _ o => canonOp addr o
   | .avx .W64 .W128 o => canonSse addr o
   | .regular .. => throw "only 64-bit addressing is supported"
