@@ -699,10 +699,11 @@ executable `exe` or the shared library of a library, `lib:shared`:
 3. classifies Lake's link inputs: the facet aggregate of a linked module (whose SHA-256 must be the
    one its member record holds), the C object of a linked module, or another input;
 4. compiles each linked module's C file again, with the toolchain's C compiler and the checked
-   arguments (Lake's own for the module, with `weakLeancArgs` empty), and requires the result to be
-   byte-identical to the object that is linked: an object built under other options, or restored
-   from elsewhere, is caught, and nothing is deleted. (This relies on the compiler being
-   deterministic; if it is not, the check fails closed);
+   arguments (Lake's own for the module, with `weakLeancArgs` empty), as many at a time as there
+   are processors, and requires the result to be byte-identical to the object that is linked: an
+   object built under other options, or restored from elsewhere, is caught, and nothing is
+   deleted. (This relies on the compiler being deterministic; if it is not, the check fails
+   closed);
 5. runs the certificate reader on every module linked into the image (not only those an audited
    library imports), so that every module's reserved extern symbols, inline patterns,
    certificates and manifests are checked, and their routines and C prototypes are known;
@@ -776,18 +777,55 @@ def sha256Files (files : Array String) : JobM (Array String) := do
     out := out ++ (lines.map fun l => (l.splitOn " ").headD "").toArray
   return out
 
-/-- Run `cmds` (each a command and its arguments), at most `n` at a time; their outputs. -/
-def runParallel (n : Nat) (cmds : Array (String × Array String)) :
-    JobM (Array IO.Process.Output) := do
-  let mut out := #[]
-  for i in [0:(cmds.size + n - 1) / n] do
-    let tasks ← (cmds.extract (n * i) (n * i + n)).mapM fun (cmd, args) =>
-      IO.asTask (IO.Process.output { cmd, args })
-    for t in tasks do
-      match t.get with
-      | .ok o => out := out.push o
-      | .error e => error s!"asm_extern: could not run the C compiler: {e}"
-  return out
+/-- The number of processors this process may run on (`nproc`, which honours the CPU affinity), at
+least 1. -/
+def processors : IO Nat := do
+  let out ← IO.Process.output { cmd := "nproc" }
+  return max 1 ((out.stdout.trimAscii.toString.toNat?).getD 1)
+
+/-- The memory this process may still use, in bytes: `MemAvailable` of `/proc/meminfo`, and, under
+cgroup v2, the room left below `memory.max` in its cgroup and in each enclosing cgroup (a job run
+under a memory cap sees the host's `MemAvailable`, not its cap). -/
+def availableMemory : IO Nat := do
+  let num (t : String) : Option Nat := ((t.trimAscii.toString.splitOn " ").headD "").toNat?
+  let read (f : FilePath) : IO (Option String) := do
+    try some <$> IO.FS.readFile f catch _ => pure none
+  let meminfo := ((← read "/proc/meminfo").getD "").splitOn "\n"
+  let mut avail := ((meminfo.findSome? fun l =>
+    (l.dropPrefix? "MemAvailable:").bind (num ·.toString)).getD 0) * 1024
+  -- The cgroup v2 line of `/proc/self/cgroup` is `0::PATH`.
+  let some path := ((← read "/proc/self/cgroup").getD "").splitOn "\n" |>.findSome?
+    fun l => (l.dropPrefix? "0::").map (·.toString) | return avail
+  let mut parts := (path.splitOn "/").filter (· != "")
+  repeat
+    let dir := FilePath.mk "/sys/fs/cgroup" / "/".intercalate parts
+    if let (some mx, some cur) := ((← read (dir / "memory.max")).bind num,
+        (← read (dir / "memory.current")).bind num) then
+      avail := min avail (mx - cur)
+    if parts.isEmpty then break
+    parts := parts.dropLast
+  return avail
+
+/-- Run `cmds`, at most `n` at a time, each as soon as an earlier one has finished; their
+outputs, in the order of `cmds`. Each runs in a dedicated thread, since it only waits for its
+process. -/
+def runPool (n : Nat) (cmds : Array IO.Process.SpawnArgs) :
+    IO (Array (Except IO.Error IO.Process.Output)) := do
+  let next ← IO.mkRef 0
+  let worker : IO (Array (Nat × Except IO.Error IO.Process.Output)) := do
+    let mut done := #[]
+    repeat
+      let i ← next.modifyGet fun i => (i, i + 1)
+      let some c := cmds[i]? | break
+      done := done.push (i, ← (IO.Process.output c).toBaseIO)
+    return done
+  let tasks ← (List.range (max 1 (min n cmds.size))).toArray.mapM fun _ =>
+    IO.asTask worker (prio := .dedicated)
+  let mut out : Array (Option (Except IO.Error IO.Process.Output)) := cmds.map fun _ => none
+  for t in tasks do
+    for (i, r) in ← IO.ofExcept t.get do
+      out := out.set! i (some r)
+  return out.map (·.getD (.error (.userError "asm_extern: a command was not run")))
 
 /-- The identity of the toolchain: its commit and its sysroot. The image record holds it, and the
 replay of the image requires the same toolchain (whose `.olean` parts both read). -/
@@ -921,8 +959,11 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
         lean.ccFlags ++ m.weakLeancArgs ++ traceArgs
       cmds := cmds.push (lean.cc.toString, args)
       cFiles := cFiles.push (m, o, c.path, re)
-    let outs ← runParallel 8 cmds
+    let outs ← runPool (← processors) <| cmds.map fun (cmd, args) => { cmd, args }
     for ((_, o, cFile, re), out) in cFiles.zip outs do
+      let out ← match out with
+        | .ok o => pure o
+        | .error e => error s!"asm_extern: could not run the C compiler: {e}"
       unless out.exitCode == 0 do
         error s!"asm_extern: the checked recompilation of {cFile} failed:\n{out.stderr}"
       unless (← IO.FS.readBinFile o) == (← IO.FS.readBinFile re) do
@@ -1044,13 +1085,13 @@ script asm_extern_imagecheck (args) do
 
 `lake run asm_extern_replay [MODULE…]` re-runs kernel type checking on the dependency closure of
 the certificates of the given modules, against the pinned trusted modules (`Init`, `Std`, `Lean`,
-`IEEEFloat`, `X86Float`, `Kraken`, `AsmExtern`), one process per module. The certificates are those
-the reader's inventory of the module's library lists (the `asm_extern.read` facet, run afresh),
-not theorems selected by name, and the `.olean` files replayed must be the ones the reader read.
-The pinned modules are loaded from the toolchain and the build directories of the
-`hardwarefloat`, `Kraken` and `asm_extern` packages, not through `LEAN_PATH`. Without arguments,
-it checks every module of the root package that has been built, except those under `AsmExtern`,
-so run it after `lake build`.
+`IEEEFloat`, `X86Float`, `Kraken`, `AsmExtern`), one process per module, several at a time. The
+certificates are those the reader's inventory of the module's library lists (the `asm_extern.read`
+facet, run afresh), not theorems selected by name, and the `.olean` files replayed must be the
+ones the reader read. The pinned modules are loaded from the toolchain and the build directories
+of the `hardwarefloat`, `Kraken` and `asm_extern` packages, not through `LEAN_PATH`. Without
+arguments, it checks every module of the root package that has been built, except those under
+`AsmExtern`, so run it after `lake build`.
 Each module's replay record is written to `.lake/build/asm_extern/replay/<module>.json`.
 
 `lake run asm_extern_replay --image TARGET…` replays an image-checked image (after `lake run
@@ -1210,7 +1251,7 @@ def pinnedHardwareFloat (ws : Workspace) (pkg kraken : Package) : IO Package :=
 
 /-- Replay the certificates of the given modules (default: every built module of the root
 package), or of the given image-checked images (`--image`), against the pinned modules, one
-process per module. -/
+process per module, in parallel. -/
 script asm_extern_replay (args) do
   let ws ← getWorkspace
   let pkg ← findAsmPackage ws
@@ -1276,6 +1317,10 @@ script asm_extern_replay (args) do
   -- every module has passed, so that a failed run leaves the earlier records (and the
   -- `replay.json` that lists their digests) as they were.
   let staged (record : FilePath) : FilePath := record.toString ++ ".staged"
+  -- A module named twice is replayed once (both would write the same record).
+  jobs := jobs.foldl (init := #[]) fun acc j =>
+    if acc.any (·.2.2 == j.2.2) then acc else acc.push j
+  let mut cmds := #[]
   for (m, inv, record) in jobs do
     if ← (staged record).pathExists then IO.FS.removeFile (staged record)
     -- The target's `.olean` parts: exactly those of the reader request beside the inventory,
@@ -1285,10 +1330,21 @@ script asm_extern_replay (args) do
     let args := #["--sysroot", sysroot.toString] ++ base ++
       #["--inventory", inv.toString] ++ partsArgs ++
       #["--record", (staged record).toString, m.toString]
-    let out ← IO.Process.output { cmd := exeFile.toString, args, env }
-    IO.print out.stdout
-    IO.eprint out.stderr
-    unless out.exitCode == 0 do failed := failed.push m
+    cmds := cmds.push { cmd := exeFile.toString, args, env }
+  -- The processes are independent (each writes only its own staged record), so they run in
+  -- parallel: one per processor, and one per 4 GiB of available memory (`availableMemory`; a
+  -- replay process holds the toolchain's modules twice, in the base and in the target).
+  let n := min (← processors) (max 1 ((← availableMemory) / (4 * 1024 * 1024 * 1024)))
+  -- The outputs are printed in the order of the modules, each as one block.
+  for ((m, _, _), out) in jobs.zip (← runPool n cmds) do
+    match out with
+    | .ok out =>
+      IO.print out.stdout
+      IO.eprint out.stderr
+      unless out.exitCode == 0 do failed := failed.push m
+    | .error e =>
+      IO.eprintln s!"asm_extern_replay: {m}: could not run the replay: {e}"
+      failed := failed.push m
   unless failed.isEmpty do
     IO.eprintln s!"asm_extern_replay: replay failed for {failed.toList}; no record was changed"
     for (_, _, record) in jobs do
