@@ -25,9 +25,9 @@ issues exactly that read and no `nonmem_load`, and leaves the state as it was.
 An indexed load (`disp(%base,%index,scale)`) reads at an address computed from registers. Its
 lemma (`load_inMem`) takes the step's `Effects.All` premise, which rules out `nonmem_load`: so
 every byte it reads is a key of data memory (`InMem`). `ReadOK` is the combined rule: a constant
-byte, or, in a program with an indexed load, a byte of the entry memory. With the empty frame
-(`R = emp` in `Implements`), the entry memory is exactly the call's footprint, so the indexed
-reads are inside it.
+byte, or, in a program with an indexed load, a byte of the entry memory. For a frame that is a
+memory `O` (`R = Eq O` in `Implements`), the entry memory is the call's footprint, so the indexed
+reads are inside it (`firstReturn_footprint`).
 -/
 
 open Kraken (Labels label!)

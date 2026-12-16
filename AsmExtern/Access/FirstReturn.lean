@@ -18,11 +18,12 @@ address outside the routine, reaches its first `ret` and ends there in the postc
 routine issues no `nonmem` effect, and every step is taken at an admitted instruction, in its frame
 (`frameAt`): `rsp` is the entry `rsp` minus the frame's depth (`AtFrame`). Its only reads are
 those `readSpan` allows: its own constants, and, if it reads through an indexed address, bytes of
-the entry memory (with the empty frame, the call's footprint), its stack reservation at or above
-the frame's load floor, and its stack arguments; its only writes are inside the reservation, at or
-above the red zone of the current `rsp` (`writeSpan`); data memory keeps its entry value outside
-the reservation (`Keep`); and consecutive steps' frames first descend and then ascend
-(`Advance`, `FrameStep`). The `ret` is at the entry `rsp`.
+the entry memory (for a frame that is a memory `O`, inside the call's footprint,
+`firstReturn_footprint`), its stack reservation at or above the frame's load floor, and its stack
+arguments; its only writes are inside the reservation, at or above the red zone of the current
+`rsp` (`writeSpan`); data memory keeps its entry value outside the reservation (`Keep`); and
+consecutive steps' frames first descend and then ascend (`Advance`, `FrameStep`). The `ret` is at
+the entry `rsp`.
 
 The dispatcher (`instr_safeR`) sends each admitted instruction to `ret`, to a row that moves `rsp`
 (`StepOKM`, `AsmExtern.Access.Moves`), to an integer row (`Profile.StepOK`, whose trees issue no
@@ -588,7 +589,8 @@ is taken at the address of an admitted non-`ret` instruction, in its frame (`AtS
 entry `rsp` minus the frame's depth), issues no `nonmem` effect, reads only the program's
 constants, the reservation `[rsp - d, rsp)` at or above the frame's load floor, the stack
 arguments `[rsp + 8, rsp + 8 + 8k)` or, if the program reads through an indexed address, bytes of
-the entry memory (`readSpan`; with `R = emp` that memory is exactly the call's footprint), writes
+the entry memory (`readSpan`; for a frame that is a memory `O`, `firstReturn_footprint` puts
+these inside the call's footprint), writes
 only inside the reservation at or above the red zone of the current `rsp` (`writeSpan`), keeps
 data memory at its entry value outside the reservation (`Keep`), and is followed by a step whose
 frame follows its own (`Advance`); that `ret` is at the entry `rsp`, reads exactly the return slot
@@ -613,6 +615,107 @@ theorem firstReturn {α : Sort u} [SysVFn α] {p : Program} {entry : Kraken.Labe
   exact (firstReturn_of_eventually hadm hd hk ra hra t ht.1 mr hres R1 hcell hcon R2 hargs
     (fun _ h => h.1) hev).mono (fun _ => id) (fun _ => id) fun _ h => h.2
 
+/-! ### The footprint of the call -/
+
+/-- The address `a` is in the footprint of a call whose frame is the memory `O`: in the
+reservation `[r - S, r)`, the return slot `[r, r + 8)`, the stack arguments
+`[r + 8, r + 8 + 8K)`, the `n` constant bytes at `base`, or `O` (addresses modulo 2^64). -/
+def InCall (base : BitVec 64) (n : Nat) (O : Mem 64) (r : BitVec 64) (S K : Nat)
+    (a : BitVec 64) : Prop :=
+  (∃ i < S, a = r - .ofNat 64 S + .ofNat 64 i) ∨ (∃ i < 8, a = r + .ofNat 64 i) ∨
+    (∃ i < 8 * K, a = r + 8 + .ofNat 64 i) ∨ (∃ i < n, a = base + .ofNat 64 i) ∨ a ∈ O
+
+/-- Every address of the span is in the footprint of the call (`InCall`), for the program's
+constants. -/
+def CallSpan (p : Program) [Layout p] (O : Mem 64) (r : BitVec 64) (S K : Nat)
+    (sp : Std.Rco Kraken.AddressBound) : Prop :=
+  ∀ a : Nat, sp.lower.val ≤ a → a < sp.upper.val →
+    InCall (p.toExecutable.addrOf (dataIdx p)).toBitVec (dataBytes p).length O r S K
+      (.ofNat 64 a)
+
+theorem FirstReturnF.ok_mono {e : Executable}
+    {ok ok' wok : Int64 → Std.Rco Kraken.AddressBound → Prop} {adv : Int64 → Int64 → Prop}
+    {M : Mem 64 → Prop} {ra : Int64} {t : MachineData} {h : t.regs.rsp.toBitVec.toNat % 16 = 8}
+    {atRet atStep Q : MachineState → Prop} (hok : ∀ pc sp, ok pc sp → ok' pc sp)
+    {st : MachineState} (hf : FirstReturnF e ok wok adv M ra t h atRet atStep Q st) :
+    FirstReturnF e ok' wok adv M ra t h atRet atStep Q st := by
+  induction hf with
+  | ret st span h0 h1 h2 h3 h4 h5 => exact .ret st span h0 h1 h2 h3 h4 h5
+  | step st mid h0 h1 h2 h3 h4 h5 _ ih =>
+    exact .step st mid h0 h1 h2 (h3.ok_mono (hok _) fun _ h => h) h4 h5 ih
+
+/-- An address of a span that `InConsts base n` allows is one of the `n` bytes at `base`. -/
+theorem inConsts_addr {base : BitVec 64} {n : Nat} {sp : Std.Rco Kraken.AddressBound}
+    (h : InConsts base n sp) (a : Nat) (h1 : sp.lower.val ≤ a) (h2 : a < sp.upper.val) :
+    ∃ i < n, (BitVec.ofNat 64 a : BitVec 64) = base + .ofNat 64 i := by
+  obtain ⟨i, hi, rfl⟩ := h a h1 h2
+  exact ⟨i, hi, BitVec.eq_of_toNat_eq (by simp [BitVec.toNat_add])⟩
+
+/-- A key of a memory that is a separating conjunction is a key of one of its parts. -/
+theorem mem_sep {P Q : Mem 64 → Prop} {A B : BitVec 64 → Prop}
+    (hP : ∀ m, P m → ∀ a ∈ m, A a) (hQ : ∀ m, Q m → ∀ a ∈ m, B a) :
+    ∀ m, (P ⋆ Q) m → ∀ a ∈ m, A a ∨ B a := by
+  rintro _ ⟨x, y, rfl, -, hx, hy⟩ a ha
+  rw [union_eq, mem_union_iff] at ha
+  exact ha.imp (hP x hx a) (hQ y hy a)
+
+/-- A key of the bytes `bs` at `b` is `b + i` for an `i < bs.length`. -/
+theorem mem_bytes {bs : List UInt8} {b : BitVec 64} {n : Nat} (hn : bs.length = n) :
+    ∀ m, Eq (bs.At b) m → ∀ a ∈ m, ∃ i < n, a = b + .ofNat 64 i := by
+  rintro _ rfl a ha
+  exact hn ▸ (mem_At_iff _ _ _).1 ha
+
+theorem mem_owned {n : Nat} {b : BitVec 64} :
+    ∀ m, Owned n b m → ∀ a ∈ m, ∃ i < n, a = b + .ofNat 64 i := by
+  rintro m ⟨bs, hl, hm⟩
+  exact mem_bytes hl m hm
+
+/-- With the frame `O`, every key of the entry memory is in the footprint of the call. -/
+theorem mem_call {p : Program} [WellFormedLayout p] {d k : Nat} {P : Mem 64 → Prop} {ra : Int64}
+    {sa : List UInt64} (hsa : sa.length = k) {O : Mem 64} {t : MachineData}
+    (ht : SysV.Call d (Consts p ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ WithPre (Eq O) P)) ra t) :
+    ∀ a ∈ t.dmem, InCall (p.toExecutable.addrOf (dataIdx p)).toBitVec (dataBytes p).length O
+      t.regs.rsp.toBitVec d k a := by
+  intro a ha
+  rcases mem_sep (mem_bytes (Int.toBytes_length 8 _))
+      (mem_sep mem_owned (mem_sep (fun m (h : Consts p m) => mem_bytes rfl m h.symm) (mem_sep
+        (mem_bytes (by rw [stackBytes_length, hsa]))
+        (fun m (h : WithPre (Eq O) P m) a ha => (h.1 ▸ ha : a ∈ O)))))
+      _ ht.2.2 a ha with h | h | h | h | h
+  · exact .inr (.inl h)
+  · exact .inl h
+  · exact .inr (.inr (.inr (.inl h)))
+  · exact .inr (.inr (.inl h))
+  · exact .inr (.inr (.inr (.inr h)))
+
+/-- **The footprint of the call.** For a frame that is the memory `O`, `firstReturn` with every
+read before the first `ret` inside the footprint of the call (`CallSpan`): the reservation, the
+return slot, the stack arguments, the constants and `O`. For an object argument, `O` may be the
+object's readable footprint, without its header; for a signature without object arguments it
+may be the empty memory, and `Eq ∅` is `emp`. The `ret` itself reads exactly the return slot. -/
+theorem firstReturn_footprint {α : Sort u} [SysVFn α] {p : Program} {entry : Kraken.Label}
+    {f : α} {d k : Nat} (hadm : admits p entry d k = true) (himpl : Implements p entry f d k)
+    [L : WellFormedLayout p] (hal : ConstsAligned p) (O : Mem 64) (ra : Int64)
+    (hra : ¬ Kraken.Program.ContainsAddr p ra) (sa : List UInt64) (hsa : sa.length = k)
+    (t : MachineData) (ht : SysV.Call d (Consts p ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
+      WithPre (Eq O) (SysVFn.Pre α (entryArgs t sa)))) ra t) :
+    FirstReturnF p.toExecutable (fun _ => CallSpan p O t.regs.rsp.toBitVec d k)
+      (writeSpan p t.regs.rsp.toBitVec d) (Advance p d) (Keep t.regs.rsp.toBitVec d t.dmem) ra t
+      ht.1 (AtRet p d k t.regs.rsp.toBitVec) (AtStep p d k t.regs.rsp.toBitVec)
+      (fun st => SysV.Ret d (Consts p ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ Eq O)) ra t st.data ∧
+        SysVFn.Spec f (entryArgs t sa) st.data)
+      ⟨t, L.start⟩ := by
+  refine (firstReturn hadm himpl hal (Eq O) ra hra sa hsa t ht).ok_mono ?_
+  rintro pc sp ⟨fr, -, hr⟩ a h1 h2
+  rcases hr with (hc | ⟨-, hm⟩) | hs | hg
+  · obtain ⟨i, hi, he⟩ := inConsts_addr hc a h1 h2
+    exact .inr (.inr (.inr (.inl ⟨i, hi, he⟩)))
+  · exact mem_call hsa ht _ (hm a h1 h2)
+  · obtain ⟨i, hi, he⟩ := inConsts_addr (InResAbove.inRes hs) a h1 h2
+    exact .inl ⟨i, hi, he⟩
+  · obtain ⟨i, hi, he⟩ := inConsts_addr hg a h1 h2
+    exact .inr (.inr (.inl ⟨i, hi, he⟩))
+
 end AsmExtern.Profile
 
 namespace AsmExtern
@@ -635,5 +738,27 @@ theorem Certified.firstReturn {α : Sort u} [SysVFn α] {lit : Program} {entry :
         SysVFn.Spec f (entryArgs t sa) st.data)
       ⟨t, L.start⟩ :=
   Profile.firstReturn c.subset c.implements hal R ra hra sa hsa t ht
+
+/-- The footprint of the call, for a certified float routine: for a frame that is the memory
+`O`, every read before the first `ret` is inside the reservation, the return slot, the stack
+arguments, the constants or `O` (`Profile.firstReturn_footprint`). -/
+theorem Certified.firstReturn_footprint {α : Sort u} [SysVFn α] {lit : Program}
+    {entry : Kraken.Label} {f : α} {stack stackArgs : Nat}
+    (c : Certified lit entry f stack stackArgs) [L : WellFormedLayout lit]
+    (hal : ConstsAligned lit) (O : Mem 64)
+    (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra) (sa : List UInt64)
+    (hsa : sa.length = stackArgs) (t : MachineData)
+    (ht : SysV.Call stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
+      WithPre (Eq O) (SysVFn.Pre α (entryArgs t sa)))) ra t) :
+    Profile.FirstReturnF lit.toExecutable
+      (fun _ => Profile.CallSpan lit O t.regs.rsp.toBitVec stack stackArgs)
+      (Profile.writeSpan lit t.regs.rsp.toBitVec stack) (Profile.Advance lit stack)
+      (Profile.Keep t.regs.rsp.toBitVec stack t.dmem) ra t ht.1
+      (Profile.AtRet lit stack stackArgs t.regs.rsp.toBitVec)
+      (Profile.AtStep lit stack stackArgs t.regs.rsp.toBitVec)
+      (fun st => SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ Eq O)) ra t
+          st.data ∧ SysVFn.Spec f (entryArgs t sa) st.data)
+      ⟨t, L.start⟩ :=
+  Profile.firstReturn_footprint c.subset c.implements hal O ra hra sa hsa t ht
 
 end AsmExtern

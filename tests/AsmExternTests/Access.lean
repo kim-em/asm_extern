@@ -36,6 +36,14 @@ example [L : WellFormedLayout Max.umax.prog] (hal : ConstsAligned Max.umax.prog)
       WithPre R (SysVFn.Pre (UInt64 → UInt64 → UInt64) (entryArgs t)))) ra t) :=
   firstReturn Max.umax_admits Max.umax.spec hal R ra hra [] rfl t ht
 
+/-- With the empty frame, every read before the first `ret` is in the reservation, the return
+slot, the stack arguments or the constants. -/
+example [L : WellFormedLayout Double.double.prog] (hal : ConstsAligned Double.double.prog)
+    (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr Double.double.prog ra) (t : MachineData)
+    (ht : SysV.Call 0 (Consts Double.double.prog ⋆ (StackArgs [] t.regs.rsp.toBitVec ⋆
+      WithPre (Eq ∅) (SysVFn.Pre (UInt64 → UInt64) (entryArgs t)))) ra t) :=
+  firstReturn_footprint Double.double_admits Double.double.spec hal ∅ ra hra [] rfl t ht
+
 /-- Branches, an early `ret`, a full-width immediate, a 32-bit `%cl` shift (Q16) and a trailing
 label are admitted. -/
 def branchy : Program := ⸨prog|
@@ -87,6 +95,9 @@ theorem stores_rejected : admits stores "f" = false := by decide +kernel
 
 /-- info: 'AsmExtern.Profile.firstReturn_of_eventually' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms firstReturn_of_eventually
+
+/-- info: 'AsmExtern.Profile.firstReturn_footprint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms firstReturn_footprint
 
 /-- info: 'AsmExtern.Profile.instr_stepOK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms instr_stepOK

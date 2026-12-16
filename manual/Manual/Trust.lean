@@ -228,8 +228,10 @@ The guarantee rests on the following trusted components and assumptions:
   * A borrowed object is live, 8-byte aligned and unchanged during the call
   * The call precondition describes the object's size field and bytes, not its header, as part
     of the caller's memory, and the postcondition requires them unchanged. The header's reference
-    count may change during the call; a theorem shows that a run in the whole process's memory
-    reads only what the run in the object's bytes reads, so it is never read
+    count may change during the call. A run in the whole process's memory reads only what the run
+    in the object's bytes reads ({name}`AsmExtern.Certified.firstReturn_frame`), and that run reads
+    only the reservation, the return slot, the stack arguments, the constants and the object's
+    bytes ({name}`AsmExtern.Certified.firstReturn_footprint`), so the header is never read
     ({ref "borrowed-objects"}[Why the borrowed-object assumptions hold]).
 *
   * No other code in the image writes the routine's bytes at run time
