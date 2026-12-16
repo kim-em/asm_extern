@@ -73,9 +73,9 @@ run_case() {
 # The source checks only read their own copy. A Lean check compiles its fixture into this
 # repository's build directory, at the path of the fixture's module, and builds and runs the audit
 # in this repository (`lean_cases`). So the cases of the same fixture module run one after the
-# other; and the case of the other module (`certificate`) starts only after the first Lean case has
-# finished, when its audit has built the repository, so that the two audits' builds have nothing
-# left to build.
+# other; and the cases of the other module (`certificate`, `shared`) start only after the first
+# Lean case has finished, when its audit has built the repository, so that the two audits' builds
+# have nothing left to build.
 jobs_started=()
 bg() { # NAME FUNCTION
   while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done
@@ -134,6 +134,10 @@ lean_cases() {
     "the library declaration \`AsmExtern.AuditFixture.fixtureAdd\` (module \`AsmExtern.AuditFixture\`) has \`@[extern]\`"
   ( run_case certificate Certificate.lean tests/AsmExternTests/AuditFixture.lean tests lean \
       "the certificate \`AsmExternTests.AuditFixture.fixtureRoutine._asm_verified\` depends on the axiom(s) [AsmExternTests.AuditFixture.fixtureCheat]"
+    # The audit memoizes each constant's axioms: the second certificate reaches the axiom only
+    # through a constant that the first one's closure has already walked.
+    run_case shared Shared.lean tests/AsmExternTests/AuditFixture.lean tests lean \
+      "the certificate \`AsmExternTests.AuditFixture.fixtureSecond._asm_verified\` depends on the axiom(s) [AsmExternTests.AuditFixture.fixtureCheat]"
   ) > "$work/certificate.out" 2>&1 &
   cert=$!
   # If a case below fails (and exits), the certificate case is stopped first.
