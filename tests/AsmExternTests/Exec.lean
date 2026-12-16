@@ -58,6 +58,20 @@ theorem double_spec64 : Implements (stack := 64) double.prog "double" double.pro
   simp [double.prototype]
   bv_omega
 
+/-! ## A prototype given as a lambda -/
+
+def idProg : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret⸩
+
+/-- The prototype is a lambda, not a constant, so there is nothing to unfold (#102). -/
+example : Implements idProg "f" (fun (x : UInt64) => x) := by asm_exec
+
+/-- The same, with a functional goal that needs the fixed `simp` lemmas. -/
+example : Implements nonzero.prog "nonzero" (fun (x : UInt64) => if x = 0 then 1 else x) := by
+  asm_exec
+
 /-! ## Rejected -/
 
 def storeProg : Program := ⸨prog|
