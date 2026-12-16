@@ -270,6 +270,18 @@ theorem aligned_at_code {p : Program} [Kraken.WellFormedLayout p] {entry : Krake
   unfold ConstsAligned at hal
   rwa [hc, Profile.addrOf_dataIdx (Profile.shape_of_admits h)] at hal
 
+/-- The address of the directive at an index `k` of the tail, as an offset from the start of the
+constants, at the index `c`: the number `n` of data bytes before it. `asm_exec` places every tail
+label with it, so that a load at any label of the constants is an offset from their start. -/
+theorem toBitVec_addrOf_tail {p : Program} [Kraken.WellFormedLayout p] {c k n : Nat}
+    (hc : (Profile.code p).length = c) (hk : c ≤ k ∧ k - c ≤ (Profile.tail p).length)
+    (hn : (((Profile.tail p).take (k - c)).map unitSize).sum = n) :
+    (p.toExecutable.addrOf k).toBitVec =
+      (p.toExecutable.addrOf c).toBitVec + BitVec.ofNat 64 n := by
+  have h := Profile.addrOf_tail (p := p) (k - c) (hc ▸ hk.2)
+  rw [hc, hn, show c + (k - c) = k by lia] at h
+  rw [h, Int64.toBitVec_add]; rfl
+
 /-- The constants as the first conjunct of the call's memory, for `load_consts`. -/
 theorem consts_frame {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
     {S K : Nat} (h : Profile.admits p entry S K = true) {d : Nat} {R : DataMem → Prop} {ra : Int64}

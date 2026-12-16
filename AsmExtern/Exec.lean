@@ -709,6 +709,64 @@ meta partial def resolveLabels : TacticM Unit := do
     replaceMainGoal ((← g.replaceTargetEq r.eNew r.eqProof) :: r.mvarIds)
   resolveLabels
 
+/-- The closed subterms `(addrOf k).toBitVec` of `e`. -/
+meta partial def tailAddrs (e : Expr) (acc : Array Expr) : Array Expr :=
+  let acc :=
+    if e.isAppOfArity ``Int64.toBitVec 1 &&
+        e.appArg!.isAppOfArity ``Kraken.Executable.addrOf 4 &&
+        !e.hasLooseBVars && !acc.contains e then acc.push e
+    else acc
+  match e with
+  | .app f a => tailAddrs a (tailAddrs f acc)
+  | .lam _ t b _ | .forallE _ t b _ => tailAddrs b (tailAddrs t acc)
+  | .letE _ t v b _ => tailAddrs b (tailAddrs v (tailAddrs t acc))
+  | .mdata _ b | .proj _ _ b => tailAddrs b acc
+  | _ => acc
+
+/-- Rewrite each `(addrOf k).toBitVec` of the main goal, for an index `k` inside the tail but after
+the start of the constants (the address in `h_consts`), to that start plus the data bytes before
+`k` (`toBitVec_addrOf_tail`), so that a load at a later label of the constants is an offset from
+their start, as one at the first label is. Returns whether it rewrote anything. -/
+meta partial def resolveTailAddrs : TacticM Bool := do
+  let g ← getMainGoal
+  let ty ← g.withContext do instantiateMVars (← g.getType)
+  let natLit? (e : Expr) : MetaM (Option Nat) := do
+    let e ← reduce e
+    return e.nat? <|> e.rawNatLit?
+  let found ← g.withContext do
+    -- The start of the constants, `(addrOf c).toBitVec` in `h_consts`, whose `c` is a literal.
+    let some hc := (← getLCtx).findFromUserName? `h_consts | return none
+    let some base := (tailAddrs (← instantiateMVars hc.type) #[])[0]? | return none
+    let some c := (base.appArg!.getArg! 3).nat? <|> (base.appArg!.getArg! 3).rawNatLit?
+      | return none
+    for e in tailAddrs ty #[] do
+      let a := e.appArg!
+      let some k := (a.getArg! 3).nat? <|> (a.getArg! 3).rawNatLit? | continue
+      unless c < k do continue
+      let ex ← whnfR (a.getArg! 2)
+      let_expr Kraken.Layout.apply _ _ p _ := ex | continue
+      let tail ← mkAppM ``Profile.tail #[p]
+      let some len ← natLit? (← mkAppM ``List.length #[tail]) | continue
+      unless k - c ≤ len do continue
+      let sum ← mkAppM ``List.sum #[← mkAppM ``List.map #[mkConst ``unitSize,
+        ← mkAppM ``List.take #[mkNatLit (k - c), tail]]]
+      let some n ← natLit? sum | continue
+      let hc ← mkExpectedTypeHint (← mkEqRefl (mkNatLit c))
+        (← mkEq (← mkAppM ``List.length #[← mkAppM ``Profile.code #[p]]) (mkNatLit c))
+      let hk ← mkDecideProof (← mkAppM ``And #[← mkAppM ``LE.le #[mkNatLit c, mkNatLit k],
+        ← mkAppM ``LE.le #[← mkAppM ``HSub.hSub #[mkNatLit k, mkNatLit c],
+          ← mkAppM ``List.length #[tail]]])
+      let hn ← mkExpectedTypeHint (← mkEqRefl (mkNatLit n)) (← mkEq sum (mkNatLit n))
+      let pf ← mkAppOptM ``AsmExtern.FloatStep.toBitVec_addrOf_tail
+        #[p, none, mkNatLit c, mkNatLit k, mkNatLit n, hc, hk, hn]
+      return some pf
+    return none
+  let some pf := found | return false
+  let r ← g.withContext do g.rewrite ty pf
+  replaceMainGoal ((← g.replaceTargetEq r.eNew r.eqProof) :: r.mvarIds)
+  discard resolveTailAddrs
+  return true
+
 /-- Normalize the address arithmetic of a load in the main goal: the form `asm_exec_norm` gives,
 `L(%rip)` as `L`, and the offset from the start of the constants. -/
 meta def normAddr : TacticM Unit := do
@@ -724,6 +782,10 @@ meta def normAddr : TacticM Unit := do
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
     [AsmExtern.FloatStep.rip_base, AsmExtern.FloatStep.add_sub_base',
      AsmExtern.FloatStep.add_sub_base, BitVec.sub_self]))
+  if ← resolveTailAddrs then
+    evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
+      [AsmExtern.FloatStep.add_sub_base', AsmExtern.FloatStep.add_sub_base, BitVec.add_zero,
+       BitVec.sub_self, BitVec.toNat_ofNat, Nat.reduceMod, Nat.reducePow]))
 
 /-- The heartbeat budget (in thousands, as for `maxHeartbeats`) of each closing attempt. A goal
 that `simp` cannot close quickly is left to the user. -/

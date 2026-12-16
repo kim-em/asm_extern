@@ -12,6 +12,7 @@ import AsmExternTests.BitScan
 import AsmExternTests.Blocks
 import AsmExternTests.Command
 import AsmExternTests.ConstLoads
+import AsmExternTests.ConstPool
 import AsmExternTests.Double
 import AsmExternTests.Emit
 import AsmExternTests.Errors
