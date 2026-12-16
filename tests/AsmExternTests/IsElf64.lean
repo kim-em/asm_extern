@@ -74,7 +74,7 @@ asm_extern def isElf64 (b : @& ByteArray) : Bool :=
       have hl : 20 ≤ b.data.toList.length := by rw [Array.length_toList]; exact h20
       obtain ⟨x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17,
         x18, x19, r, hr⟩ := cons20 _ hl
-      simp (disch := lia) only [isElf64.prototype, get!_eq, hr, h20] at *
+      simp (disch := lia) only [isElf64.prototype, get!_eq, ← Array.getElem?_toList, hr, h20] at *
       simp [BitVec.sub_eq_iff_eq_add, magic_iff, ← UInt8.toBitVec_inj, beq_toBitVec] at *
     · by_cases x0.toBitVec = 127#8 <;> by_cases x1.toBitVec = 69#8 <;>
         by_cases x2.toBitVec = 76#8 <;> simp_all

@@ -7,8 +7,8 @@ module
 
 public import AsmExtern
 
-/-! # `asm_exec`: branches, the goals it leaves, the routines it rejects, and objects with type
-arguments -/
+/-! # `asm_exec`: branches, the goals it leaves, the routines it rejects, and objects with a stack
+budget, stack arguments or type arguments -/
 
 open Kraken.X64 AsmExtern
 
@@ -121,7 +121,11 @@ error: asm_exec: the goal must be `Implements prog entry f`, but it is
 #guard_msgs in
 example : 1 + 1 = 2 := by asm_exec
 
-/-- A routine with an object argument and a stack budget. -/
+/-! ## Objects with a stack budget or stack arguments
+
+The object facts are about a part `m_pre` of the caller's frame, so a load from an object after a
+store to the stack still reads them. -/
+
 def sizeProg : Program := ⸨prog|
 size:
   movq 8(%rdi), %rax
@@ -129,11 +133,63 @@ size:
 
 def size.prototype (a : @& ByteArray) : UInt64 := a.size.toUInt64
 
-/--
-error: asm_exec: a routine with object arguments must have no stack budget and no stack arguments
--/
-#guard_msgs in
+#guard_msgs (drop info, check all) in
 example : Implements (stack := 16) sizeProg "size" size.prototype := by asm_exec
+
+/-- A store to the stack, then a load from the object and one from the stack. -/
+def spill.prog : Program := ⸨prog|
+spill:
+  movq %rsi, -8(%rsp)
+  movq 8(%rdi), %rax
+  movq -8(%rsp), %rdx
+  addq %rdx, %rax
+  ret⸩
+
+def spill.prototype (a : @& ByteArray) (x : UInt64) : UInt64 := a.size.toUInt64 + x
+
+#guard_msgs (drop info, check all) in
+theorem spill.spec : Implements (stack := 8) spill.prog "spill" spill.prototype := by
+  asm_exec
+
+/-- An object in `rdi` and the seventh argument on the stack. -/
+def seventh.prog : Program := ⸨prog|
+seventh:
+  movq 8(%rdi), %rax
+  movq 8(%rsp), %rcx
+  addq %rcx, %rax
+  ret⸩
+
+def seventh.prototype (a : @& ByteArray) (_b _c _d _e _f : UInt64) (g : UInt64) : UInt64 :=
+  a.size.toUInt64 + g
+
+#guard_msgs (drop info, check all) in
+theorem seventh.spec : Implements (stackArgs := 1) seventh.prog "seventh" seventh.prototype := by
+  asm_exec
+
+/-- An object, a stack budget and a 16-byte aligned load from the constants
+(`Implements.introObjArgsAligned`). -/
+def alignedSpill.prog : Program := ⸨prog|
+aligned_spill:
+  movq %rsi, -8(%rsp)
+  movaps .LCk(%rip), %xmm1
+  movq %xmm1, %rax
+  movq 8(%rdi), %rcx
+  addq %rcx, %rax
+  movq -8(%rsp), %rdx
+  addq %rdx, %rax
+  ret
+.LCk:
+⸩ ++ ([.byteArray ⟨#[7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]⟩] : Program)
+
+def alignedSpill.prototype (a : @& ByteArray) (x : UInt64) : UInt64 :=
+  x + (a.size.toUInt64 + 7)
+
+#guard_msgs (drop info, check all) in
+theorem alignedSpill.spec :
+    Implements (stack := 8) alignedSpill.prog "aligned_spill" alignedSpill.prototype := by
+  asm_exec
+  rw [alignedSpill.prototype, UInt64.toBitVec_add, UInt64.toBitVec_add]
+  rfl
 
 /-! ## Objects with a type argument, before or after -/
 

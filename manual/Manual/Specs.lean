@@ -132,7 +132,8 @@ example : Implements prog "double" double.prototype := by
     that the label `double` exists and that the program has no constants. (A routine with
     constants, stack arguments or object arguments starts from {name}`Implements.introConsts`,
     {name}`Implements.introArgs` or {name}`Implements.introObj` instead, whose frames also hold
-    those.) The {tactic}`rw` unfolds the call specification, for an
+    those, and one with object arguments and a stack budget or stack arguments from
+    {name}`Implements.introObjArgs`.) The {tactic}`rw` unfolds the call specification, for an
     arbitrary caller frame `R` and return address `ra`. {tactic}`rintro` introduces the entry state `t`,
     the clear direction flag `hdf`, and the memory at entry `hmem`: the return slot, the stack
     budget and the caller's frame `R`.
@@ -224,8 +225,13 @@ call precondition. The routine may read the object's size fields and data
 other threads may change, and it may not write the object. Each load from an object leaves a goal
 that the loaded bytes lie inside it; {tactic}`asm_exec` introduces the object under the argument's name
 with its facts and closes these goals with {tactic}`lia` and the branch conditions when it can, and
-otherwise leaves them, tagged `bound`. As for a {name}`Float` argument, a {name}`Float` element may be stored
-as any encoding of its value, so the result must not depend on a NaN's sign or payload.
+otherwise leaves them, tagged `bound`. An index scaled by 8 is read as `8 * i.toNat` when its
+bounds goal shows that the product does not wrap, so the element word `i` of an {name}`Array` reads
+back as `ws[i]?.getD 0`, and a load through it reads the element's box, with the index inside the
+array as two more bounds goals. A {name}`Float` element read from its box is its encoding
+{name}`AsmExtern.Exec.boxBits`, related to the element by {name}`AsmExtern.Exec.ofBits_boxBits`.
+As for a {name}`Float` argument, a {name}`Float` element may be stored as any encoding of its
+value, so the result must not depend on a NaN's sign or payload.
 {ref "fnv1a"}[FNV-1a] reads a {name}`ByteArray` in a loop.
 
 {name}`USize` and {name}`ISize` are accepted only when {name}`System.Platform.numBits` is 64, and a {name}`USize` is
