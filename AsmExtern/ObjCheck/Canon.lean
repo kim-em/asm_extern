@@ -249,8 +249,8 @@ def canonSse (addr : Label → Except String Nat) (o : AvxOperation .W128) :
   | .movsd (.avx d) s => xx "movsd" d s
   | .movss (.mem a) (.avx s) => return .sse "movss" (← nconst addr a) (← nx s)
   | .movsd (.mem a) (.avx s) => return .sse "movsd" (← nconst addr a) (← nx s)
-  | .movaps (.avx d) (.avx s) => return .sse "movaps" (← nx d) (← nx s)
-  | .movapd (.avx d) (.avx s) => return .sse "movapd" (← nx d) (← nx s)
+  | .movaps (.avx d) s => xx "movaps" d s
+  | .movapd (.avx d) s => xx "movapd" d s
   | .movq d s => return .sse "movq" (← nx d) (← nx s)
   | .movIn n d s => return .sse (mv n) (← nx d) (← ngm addr s)
   | .movOut n (.reg d) s => return .sse (mv n) (.gpr (← nreg d)) (← nx s)

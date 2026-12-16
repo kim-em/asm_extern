@@ -521,9 +521,30 @@ instance : SysVObj.Lawful (Array UInt64) :=
   SysVObj.lawful_array (fun _ _ => rfl) SysVBoxed.lawfulUInt64
 instance : SysVObj.Lawful (Array Float) := SysVObj.lawful_array (fun _ _ => rfl) SysVBoxed.lawfulFloat
 
-/-- `Implements` for a routine with object arguments and no stack arguments: the frame is
-`Consts prog ⋆ R`, and a part of the entry memory holds what the arguments require
-(`SysVFn.Pre`). This is the form `asm_exec` starts from. -/
+/-- `Implements` for a routine with object arguments and no stack arguments: in every layout in
+which the constants are aligned, the frame is `Consts prog ⋆ R`, and a part of the entry memory
+holds what the arguments require (`SysVFn.Pre`). -/
+theorem Implements.introObjAligned {α : Sort u} [SysVFn α] {prog : Program}
+    {entry : Kraken.Label} {f : α} {stack : Nat} (hd : stack ≤ maxStack := by decide)
+    (h : entry ∈ Kraken.Program.labels prog := by decide)
+    (spec : ∀ [Kraken.WellFormedLayout prog], ConstsAligned prog →
+      ∀ (R : Mem 64 → Prop) (ra : Int64),
+      CallSpec prog entry ra
+        (fun t => SysV.Call stack (Consts prog ⋆ R) ra t ∧
+          ∃ m', SysVFn.Pre α (entryArgs t) m' ∧ Part m' t.dmem)
+        (fun t s => SysV.Ret stack (Consts prog ⋆ R) ra t s ∧ SysVFn.Spec f (entryArgs t) s) h) :
+    Implements prog entry f stack 0 :=
+  Implements.introAligned hd (Nat.zero_le _) h fun hal R ra sa hsa t ht => by
+    obtain rfl := List.eq_nil_of_length_eq_zero hsa
+    have hpre := SysV.Call.pre ht
+    simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at ht ⊢
+    exact eventually_weaken _ _ _ _ (fun _ hst => ⟨hst.1, SysV.Ret.frame_mono (fun _ =>
+      Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ (h : WithPre R _ _) => h.1)) hst.2.1,
+        hst.2.2⟩)
+      (spec hal (WithPre R (SysVFn.Pre α (entryArgs t))) ra t ⟨ht, hpre⟩)
+
+/-- `Implements.introObjAligned`, for a proof that holds in every layout. This is the form
+`asm_exec` starts from, unless the program's constants need alignment. -/
 theorem Implements.introObj {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label}
     {f : α} {stack : Nat} (hd : stack ≤ maxStack := by decide)
     (h : entry ∈ Kraken.Program.labels prog := by decide)
@@ -533,14 +554,7 @@ theorem Implements.introObj {α : Sort u} [SysVFn α] {prog : Program} {entry : 
           ∃ m', SysVFn.Pre α (entryArgs t) m' ∧ Part m' t.dmem)
         (fun t s => SysV.Ret stack (Consts prog ⋆ R) ra t s ∧ SysVFn.Spec f (entryArgs t) s) h) :
     Implements prog entry f stack 0 :=
-  Implements.introPre hd (Nat.zero_le _) h fun R ra sa hsa t ht => by
-    obtain rfl := List.eq_nil_of_length_eq_zero hsa
-    have hpre := SysV.Call.pre ht
-    simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at ht ⊢
-    exact eventually_weaken _ _ _ _ (fun _ hst => ⟨hst.1, SysV.Ret.frame_mono (fun _ =>
-      Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ (h : WithPre R _ _) => h.1)) hst.2.1,
-        hst.2.2⟩)
-      (spec (WithPre R (SysVFn.Pre α (entryArgs t))) ra t ⟨ht, hpre⟩)
+  Implements.introObjAligned hd h fun _ => spec
 
 /-! ### Byte registers
 

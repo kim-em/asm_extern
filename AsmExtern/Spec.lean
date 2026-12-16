@@ -21,8 +21,9 @@ for a procedure that uses `d` bytes of stack below the return-address slot, and
 statement: the budget is at most `maxStack = 128` (the psABI red zone), and `k` at most
 `maxStackArgs = 16`.
 
-The statement quantifies over every layout of `prog` (so it holds wherever the assembler and
-linker place the code), every return address, and every frame `R` of memory the caller owns. Since
+The statement quantifies over every layout of `prog` in which the constants are aligned as the
+program's instructions need (`ConstsAligned`; so it holds wherever the assembler and linker place
+the code), every return address, and every frame `R` of memory the caller owns. Since
 `R` is arbitrary, the procedure may touch only its return slot, its stack reservation, its own
 read-only data and stack arguments, and the objects its arguments point to: it is a function of
 its arguments. `AsmExtern.NonVacuity` shows that the precondition is satisfiable, so, for a program
@@ -49,7 +50,9 @@ certificate (`AsmExtern.Certified`) includes a layout check of the frozen progra
 * **Constants.** The program may end with read-only data (`byteArray` directives after its last
   instruction). Its bytes, at their laid-out addresses, are part of the precondition
   (`Consts prog`), framed like the caller's memory: they must be unchanged on return. For a
-  program without data, `Consts prog` is the empty memory (`consts_eq_emp`).
+  program without data, `Consts prog` is the empty memory (`consts_eq_emp`). The data block starts
+  at a multiple of `constAlign prog`: 16 if an instruction needs a 16-byte aligned memory operand
+  (`movaps` or `movapd` from memory), and 1 otherwise (`ConstsAligned`).
 * **Stack arguments**. An argument for which no register of its class is left
   is passed on the stack, in the eightbyte `rsp + 8 + 8i` for the `i`-th such argument, as in the
   psABI. `Implements (stackArgs := k)` quantifies over the `k` words there (`StackArgs`), which
@@ -284,6 +287,24 @@ contiguous block; with no data it is the empty memory.) -/
 def Consts (p : Program) [WellFormedLayout p] : Mem 64 → Prop :=
   fun m => m = (dataBytes p).At (p.toExecutable.addrOf (dataIdx p)).toBitVec
 
+/-- The alignment that an instruction needs of the address of its memory operand: 16 for the
+memory forms of `movaps` and `movapd`, which fault on any other address, and 1 for every other
+instruction. -/
+def instrAlign : Instr → Nat
+  | .avx _ .W128 (.movaps _ (.mem _)) | .avx _ .W128 (.movapd _ (.mem _)) => 16
+  | _ => 1
+
+/-- The alignment of the constants: the largest alignment that an instruction of `p` needs
+(`instrAlign`), and 1 if none needs any. It is a power of two that divides 16
+(`constAlign_dvd`). -/
+def constAlign (p : Program) : Nat :=
+  p.foldr (fun d a => match d with | .instr i => max (instrAlign i) a | _ => a) 1
+
+/-- In the layout, the constants start at a multiple of `constAlign p`. For a program with
+`constAlign p = 1` this holds in every layout. -/
+def ConstsAligned (p : Program) [Kraken.Layout p] : Prop :=
+  (p.toExecutable.addrOf (dataIdx p)).toBitVec.toNat % constAlign p = 0
+
 /-- The bytes of the stack argument words `sa`: each word in 8 bytes, little-endian. -/
 def stackBytes (sa : List UInt64) : List UInt8 :=
   sa.flatMap fun w => Int.toBytes 8 w.toBitVec.toInt
@@ -305,7 +326,7 @@ def WithPre (R P : Mem 64 → Prop) : Mem 64 → Prop := fun m => R m ∧ P m
 
 /-- The procedure at `entry` in `prog`, called under System V with exactly `d` bytes of
 reservation below the return-address slot and `k` argument words on the stack above it, computes
-`f`.
+`f`, in every layout in which the constants are aligned (`ConstsAligned`).
 
 This is the core statement, with no bound on `d` or `k`. For a `d` close to `2^64` the reservation
 overlaps the return slot, so the precondition is unsatisfiable and the statement is vacuous. The
@@ -313,7 +334,8 @@ attribute therefore only accepts `Implements`, which bounds both. -/
 def ImplementsWith {α : Sort u} [SysVFn α] (d k : Nat) (prog : Program)
     (entry : Kraken.Label) (f : α) : Prop :=
   ∃ h : entry ∈ Kraken.Program.labels prog,
-    ∀ [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64), sa.length = k →
+    ∀ [WellFormedLayout prog], ConstsAligned prog →
+    ∀ (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64), sa.length = k →
       CallSpec prog entry ra
         (fun t => SysV.Call d (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
           WithPre R (SysVFn.Pre α (entryArgs t sa)))) ra t)
@@ -354,9 +376,25 @@ theorem eq_nil_At (a : BitVec 64) : Eq (([] : List UInt8).At a) = Std.ExtHashMap
 theorem stackArgs_nil (rsp : BitVec 64) : StackArgs [] rsp = Std.ExtHashMap.emp := by
   rw [StackArgs, stackBytes_nil, eq_nil_At]
 
-/-- `Implements`, in full: the specification for every frame `R` that also holds what the
-arguments require (`SysVFn.Pre`, the borrowed objects), and every list `sa`
-of `k` words at `[rsp + 8, rsp + 8 + 8k)`. -/
+/-- `Implements`, in full: the specification for every layout in which the constants are aligned
+(`ConstsAligned`), every frame `R` that also holds what the arguments require (`SysVFn.Pre`, the
+borrowed objects), and every list `sa` of `k` words at `[rsp + 8, rsp + 8 + 8k)`. -/
+theorem Implements.introAligned {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label}
+    {f : α} {stack stackArgs : Nat} (hd : stack ≤ maxStack := by decide)
+    (hk : stackArgs ≤ maxStackArgs := by decide)
+    (h : entry ∈ Kraken.Program.labels prog := by decide)
+    (spec : ∀ [WellFormedLayout prog], ConstsAligned prog →
+      ∀ (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64), sa.length = stackArgs →
+      CallSpec prog entry ra
+        (fun t => SysV.Call stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
+          WithPre R (SysVFn.Pre α (entryArgs t sa)))) ra t)
+        (fun t s => SysV.Ret stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t s ∧
+          SysVFn.Spec f (entryArgs t sa) s) h) :
+    Implements prog entry f stack stackArgs :=
+  ⟨hd, hk, h, spec⟩
+
+/-- `Implements.introAligned`, for a proof that holds in every layout (one that does not use
+`ConstsAligned`). -/
 theorem Implements.introPre {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label}
     {f : α} {stack stackArgs : Nat} (hd : stack ≤ maxStack := by decide)
     (hk : stackArgs ≤ maxStackArgs := by decide)
@@ -369,7 +407,7 @@ theorem Implements.introPre {α : Sort u} [SysVFn α] {prog : Program} {entry : 
         (fun t s => SysV.Ret stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t s ∧
           SysVFn.Spec f (entryArgs t sa) s) h) :
     Implements prog entry f stack stackArgs :=
-  ⟨hd, hk, h, spec⟩
+  Implements.introAligned hd hk h fun _ => spec
 
 /-- The return condition is monotone in the frame. -/
 theorem SysV.Ret.frame_mono {d : Nat} {F G : Mem 64 → Prop} (hFG : ∀ m, F m → G m) {ra : Int64}
@@ -377,10 +415,29 @@ theorem SysV.Ret.frame_mono {d : Nat} {F G : Mem 64 → Prop} (hFG : ∀ m, F m 
   ⟨h.1, h.2.1, h.2.2.1, Std.ExtHashMap.sep_mono (fun _ h => h)
     (fun _ => Std.ExtHashMap.sep_mono (fun _ h => h) hFG) h.2.2.2⟩
 
-/-- `Implements`, for `k` stack argument words: the specification for every list `sa` of `k`
-words at `[rsp + 8, rsp + 8 + 8k)`, and every frame `R`. This form does not use what the
-arguments require of memory, so it is the form for a signature without object arguments; it
-implies the full one (`introPre`) by taking for `R` the frame together with that requirement. -/
+/-- `Implements`, for `k` stack argument words: the specification for every layout in which the
+constants are aligned, every list `sa` of `k` words at `[rsp + 8, rsp + 8 + 8k)`, and every frame
+`R`. This form does not use what the arguments require of memory, so it is the form for a
+signature without object arguments; it implies the full one (`introAligned`) by taking for `R`
+the frame together with that requirement. -/
+theorem Implements.introArgsAligned {α : Sort u} [SysVFn α] {prog : Program}
+    {entry : Kraken.Label} {f : α} {stack stackArgs : Nat} (hd : stack ≤ maxStack := by decide)
+    (hk : stackArgs ≤ maxStackArgs := by decide)
+    (h : entry ∈ Kraken.Program.labels prog := by decide)
+    (spec : ∀ [WellFormedLayout prog], ConstsAligned prog →
+      ∀ (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64), sa.length = stackArgs →
+      CallSpec prog entry ra
+        (fun t => SysV.Call stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t)
+        (fun t s => SysV.Ret stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t s ∧
+          SysVFn.Spec f (entryArgs t sa) s) h) :
+    Implements prog entry f stack stackArgs :=
+  Implements.introAligned hd hk h fun hal R ra sa hsa t ht =>
+    eventually_weaken _ _ _ _ (fun _ hst => ⟨hst.1, SysV.Ret.frame_mono (fun _ =>
+      Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ => Std.ExtHashMap.sep_mono (fun _ h => h)
+        fun _ (h : WithPre R _ _) => h.1)) hst.2.1, hst.2.2⟩)
+      (spec hal (WithPre R (SysVFn.Pre α (entryArgs t sa))) ra sa hsa t ht)
+
+/-- `Implements.introArgsAligned`, for a proof that holds in every layout. -/
 theorem Implements.introArgs {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label}
     {f : α} {stack stackArgs : Nat} (hd : stack ≤ maxStack := by decide)
     (hk : stackArgs ≤ maxStackArgs := by decide)
@@ -392,13 +449,24 @@ theorem Implements.introArgs {α : Sort u} [SysVFn α] {prog : Program} {entry :
         (fun t s => SysV.Ret stack (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t s ∧
           SysVFn.Spec f (entryArgs t sa) s) h) :
     Implements prog entry f stack stackArgs :=
-  Implements.introPre hd hk h fun R ra sa hsa t ht =>
-    eventually_weaken _ _ _ _ (fun _ hst => ⟨hst.1, SysV.Ret.frame_mono (fun _ =>
-      Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ => Std.ExtHashMap.sep_mono (fun _ h => h)
-        fun _ (h : WithPre R _ _) => h.1)) hst.2.1, hst.2.2⟩)
-      (spec (WithPre R (SysVFn.Pre α (entryArgs t sa))) ra sa hsa t ht)
+  Implements.introArgsAligned hd hk h fun _ => spec
 
-/-- `Implements`, for a routine without stack arguments: the frame is `Consts prog ⋆ R`. -/
+/-- `Implements`, for a routine without stack arguments: the frame is `Consts prog ⋆ R`, in every
+layout in which the constants are aligned. -/
+theorem Implements.introConstsAligned {α : Sort u} [SysVFn α] {prog : Program}
+    {entry : Kraken.Label} {f : α} {stack : Nat} (hd : stack ≤ maxStack := by decide)
+    (h : entry ∈ Kraken.Program.labels prog := by decide)
+    (spec : ∀ [WellFormedLayout prog], ConstsAligned prog → ∀ (R : Mem 64 → Prop) (ra : Int64),
+      CallSpec prog entry ra
+        (fun t => SysV.Call stack (Consts prog ⋆ R) ra t)
+        (fun t s => SysV.Ret stack (Consts prog ⋆ R) ra t s ∧ SysVFn.Spec f (entryArgs t) s) h) :
+    Implements prog entry f stack 0 :=
+  Implements.introArgsAligned hd (Nat.zero_le _) h fun hal R ra sa hsa => by
+    obtain rfl := List.eq_nil_of_length_eq_zero hsa
+    simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
+    exact spec hal R ra
+
+/-- `Implements.introConstsAligned`, for a proof that holds in every layout. -/
 theorem Implements.introConsts {α : Sort u} [SysVFn α] {prog : Program} {entry : Kraken.Label}
     {f : α} {stack : Nat} (hd : stack ≤ maxStack := by decide)
     (h : entry ∈ Kraken.Program.labels prog := by decide)
@@ -407,11 +475,33 @@ theorem Implements.introConsts {α : Sort u} [SysVFn α] {prog : Program} {entry
         (fun t => SysV.Call stack (Consts prog ⋆ R) ra t)
         (fun t s => SysV.Ret stack (Consts prog ⋆ R) ra t s ∧ SysVFn.Spec f (entryArgs t) s) h) :
     Implements prog entry f stack 0 :=
-  Implements.introArgs hd (Nat.zero_le _) h fun R ra sa hsa => by
-    obtain rfl := List.eq_nil_of_length_eq_zero hsa
-    simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
-    exact spec R ra
+  Implements.introConstsAligned hd h fun _ => spec
 
+/-- `constAlign` divides 16: each instruction needs 1 or 16, and the largest of those divides
+16. -/
+theorem constAlign_dvd (p : Program) : constAlign p ∣ 16 := by
+  induction p with
+  | nil => exact Nat.one_dvd _
+  | cons d p ih =>
+    unfold constAlign at ih ⊢
+    rw [List.foldr_cons]
+    split
+    · rename_i i
+      have hi : instrAlign i ∣ 16 := by unfold instrAlign; split <;> decide
+      rcases Nat.le_total (instrAlign i) (p.foldr _ 1) with hle | hle
+      · rw [Nat.max_eq_right hle]; exact ih
+      · rw [Nat.max_eq_left hle]; exact hi
+    · exact ih
+
+/-- A program whose instructions need no alignment has its constants aligned in every layout. -/
+theorem constsAligned_of_one {p : Program} [Kraken.Layout p] (h : constAlign p = 1) :
+    ConstsAligned p := by
+  unfold ConstsAligned; rw [h]; exact Nat.mod_one _
+
+/-- The constants are aligned in a layout that places them at a multiple of 16. -/
+theorem constsAligned_of_mod16 {p : Program} [Kraken.Layout p]
+    (h : (p.toExecutable.addrOf (dataIdx p)).toBitVec.toNat % 16 = 0) : ConstsAligned p :=
+  Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (constAlign_dvd p) (Nat.dvd_of_mod_eq_zero h))
 
 /-! ### The integer-only case
 

@@ -128,6 +128,20 @@ reject sym-size "the size of \`$sym\` in \`sym-size\` is"
 python3 -I elfpatch.py sym-addr "$app/elf/app" "$work/sym-addr" "$sym"
 request sym-addr "$work/sym-addr"
 reject sym-addr "but the map placed its section at"
+# The same image with a map that agrees with it: the routine is not 16-byte aligned.
+python3 -I - "$app/link.map" "$work/sym-addr-map" "$sym" <<'EOF'
+import sys
+src, dst, sym = sys.argv[1:]
+out = []
+for line in open(src).read().split("\n"):
+    if f":(.text.{sym})" in line:
+        vma = line.split()[0]
+        line = line.replace(vma, format(int(vma, 16) + 1, "x").rjust(len(vma)), 1)
+    out.append(line)
+open(dst, "w").write("\n".join(out))
+EOF
+request sym-misaligned "$work/sym-addr" "map=\"$work/sym-addr-map\""
+reject sym-misaligned "which is not a multiple of 16, the alignment of its section"
 python3 -I elfpatch.py sym-type "$app/elf/app" "$work/sym-type" "$sym"
 request sym-type "$work/sym-type"
 reject sym-type "\`$sym\` is not STT_FUNC in \`sym-type\`"

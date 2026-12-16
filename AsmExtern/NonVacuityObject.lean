@@ -149,7 +149,8 @@ theorem Implements.eventually_obj {α : Type} {β : Sort u} [SysVObj α] [SysVFn
             entry).get (@Kraken.label?_isSome_of_mem _ _ _ (mkLayout prog hl).toLayout _ hm)⟩ := by
   obtain ⟨hd, hk, hm, hspec⟩ := h
   letI := mkLayout prog hl
-  exact ⟨hm, hspec (Eq O) ra (List.replicate k 0) (by simp) _
+  exact ⟨hm, hspec (constsAligned_of_mod16 (by rw [mkLayout_addrOf_dataIdx]; rfl)) (Eq O) ra
+    (List.replicate k 0) (by simp) _
     (objCall_pre x0 hx0 hO prog hl d k hd hk ra hpre)⟩
 
 theorem leanFloatArray_empty : leanFloatArray objAddr [] emptyObjMem :=

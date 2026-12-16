@@ -346,8 +346,10 @@ theorem sub_avxop [Labels] {X : Mem 64} {t : Program} {S K : Nat} (o : AvxOperat
       Sub X e (@AvxOperation.interp _ ⟨.W64⟩ _ o p (frame X s) nb) := by
   cases o <;> simp only [Profile.sseOp, Bool.false_eq_true] at ho
   case movaps d src | movapd d src =>
-    cases d <;> cases src <;> simp [Profile.xdst] at ho
-    exact hn _
+    cases d <;> simp [Profile.xdst] at ho
+    simp only [AvxOperation.interp]
+    exact @sub_avxRegOrMem X _ ⟨.W64⟩ _ src s p true _ _ fun _ _ =>
+      @sub_setAvxLegacy X _ ⟨.W64⟩ _ _ _ _ _ _ true _ _ rfl hn
   all_goals simp only [AvxOperation.interp, MachineData.movScalar, AvxRegOrMem.interpScalar,
     MachineData.sseScalar]
   all_goals first
@@ -451,7 +453,7 @@ its outcomes are the outcomes of the run from `t` with `X` added. -/
 theorem Certified.firstReturn_frame {α : Sort u} [SysVFn α] {lit : Program}
     {entry : Kraken.Label} {f : α} {stack stackArgs : Nat}
     (c : Certified lit entry f stack stackArgs)
-    [L : WellFormedLayout lit] (R : Mem 64 → Prop) (ra : Int64)
+    [L : WellFormedLayout lit] (hal : ConstsAligned lit) (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr lit ra) (sa : List UInt64) (hsa : sa.length = stackArgs)
     (t : MachineData)
     (ht : SysV.Call stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
@@ -468,6 +470,6 @@ theorem Certified.firstReturn_frame {α : Sort u} [SysVFn α] {lit : Program}
           st.data ∧ SysVFn.Spec f (entryArgs t sa) st.data) ∧
         st' = ⟨Frame.frame X st.data, st.pc⟩)
       ⟨Frame.frame X t, L.start⟩ :=
-  Frame.firstReturn_frame X (c.firstReturn R ra hra sa hsa t ht)
+  Frame.firstReturn_frame X (c.firstReturn hal R ra hra sa hsa t ht)
 
 end AsmExtern

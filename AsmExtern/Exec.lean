@@ -49,8 +49,11 @@ constants in the frame (`h_consts`), and with loads from memory. At an SSE load
 (`movss`/`movsd`/`movd` from memory), where `kstep` stops, `asm_exec` rewrites it with
 `FloatStep.load_consts`, which reads the bytes at the load's offset from the start of the
 constants. At an integer `mov` from memory, `kstep` applies its own load lemma and stops at its
-premise, the bytes at the address, which `asm_exec` proves with `FloatStep.consts_slice`. In
-both cases the side condition, that the access lies inside the constants, is the bounds goal of
+premise, the bytes at the address, which `asm_exec` proves with `FloatStep.consts_slice`. A
+program with a `movaps` or `movapd` load is started with the `Aligned` form of the intro theorem,
+whose hypothesis `ConstsAligned` gives the alignment of the constants (`FloatStep.aligned_at_code`),
+and its loads are rewritten with `FloatStep.loadAvx_consts`, whose alignment premise follows from
+it. In all cases the side condition, that the access lies inside the constants, is the bounds goal of
 the load: `asm_exec` normalizes it to arithmetic on the registers that form the
 address, tries `lia` and `asm_lia`, and leaves it, tagged `bound`, if they do not close it. The
 functional goal of a `Float32` result is an equation on the low 32 bits of `xmm0`.
@@ -876,9 +879,15 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
   unless ty.isAppOfArity ``Kraken.Effects.All 3 do return none
   let e := ty.getArg! 2
   let isMov := e.isAppOf ``MachineData.movScalar
-  unless isMov || e.isAppOf ``MachineData.load do return none
+  let isAvx := e.isAppOf ``MachineData.loadAvx
+  unless isMov || isAvx || e.isAppOf ``MachineData.load do return none
   unless (← g.withContext do return ((← getLCtx).findFromUserName? `h_consts).isSome) do
     return none
+  if isAvx then
+    unless (← g.withContext do return ((← getLCtx).findFromUserName? `h_align).isSome) do
+      throwError "asm_exec: a `movaps` or `movapd` load from memory needs the alignment of the \
+        constants (`h_align`), which `asm_exec` introduces only for an `Implements` goal. The \
+        goal:{indentExpr ty}"
   setGoals [g]
   withMsg m!"could not rewrite a load from memory with the routine's constants. asm_exec \
       handles loads from the constants, at `L(%rip)` or at `disp(%base,%index,scale)`, and from \
@@ -920,8 +929,13 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
         withMsg m!"could not rewrite a load from memory with the routine's constants. asm_exec \
             handles loads from the constants, at `L(%rip)` or at `disp(%base,%index,scale)`, and \
             from object arguments. The goal:{indentExpr ty}" do
-          evalTactic (← `(tactic| rw [AsmExtern.FloatStep.load_consts (h_mem := $hc:ident)
-            (hm := ?_) (h_len := ?_) (h_in := ?_)]))
+          if isAvx then
+            evalTactic (← `(tactic| rw [AsmExtern.FloatStep.loadAvx_consts (h_mem := $hc:ident)
+              (h_base := $(mkIdent `h_align):ident) (hm := ?_) (h_len := ?_) (h_in := ?_)
+              (h_off := ?_)]))
+          else
+            evalTactic (← `(tactic| rw [AsmExtern.FloatStep.load_consts (h_mem := $hc:ident)
+              (hm := ?_) (h_len := ?_) (h_in := ?_)]))
       getGoals)
     | throwError "asm_exec: internal error: unexpected goals after `load_consts`"
   setGoals [hm]
@@ -935,7 +949,24 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
   normAddr
   let main' ← getMainGoal
   let bounds ← boundGoal bound (objs := obj.isSome)
-  return some (main', bounds ++ rest)
+  -- The alignment obligation of `loadAvx_consts`: the offset of a constant `L(%rip)` normalizes
+  -- to a numeral.
+  let (offs, rest) ← if isAvx then
+      match rest with
+      | off :: rest =>
+        setGoals [off]
+        normAddr
+        let gs ← getGoals
+        let mut left := []
+        for g in gs do
+          unless ← closesWithin g (← `(tactic| decide)) boundBudget do
+            unless ← closesWithin g (← `(tactic| simp)) boundBudget do
+              g.setTag `bound
+              left := left ++ [g]
+        pure (left, rest)
+      | [] => throwError "asm_exec: internal error: no alignment goal after `loadAvx_consts`"
+    else pure ([], rest)
+  return some (main', bounds ++ offs ++ rest)
 
 /-- At an integer load from the constants, `kstep` applies its load lemma and stops at its
 premises: the bytes at the address (a goal `(Eq (?bs.At addr) ⋆ ?R) m`) and their number. This
@@ -1498,6 +1529,21 @@ meta def memoryFree (prog : Expr) : MetaM Bool := do
     let op ← instantiateMVars (← whnfD (i.getArg! 2))
     if (op.find? (·.isAppOf ``RegOrMem.mem)).isSome then return false
   return true
+
+/-- Whether the program `prog` has an instruction whose memory operand must be aligned (the
+memory forms of `movaps` and `movapd`, `instrAlign`), read from its directives up to `whnfD`. Its
+proof then uses the alignment of the constants (`ConstsAligned`). -/
+meta def alignedLoads (prog : Expr) : MetaM Bool := do
+  for d in ← listElems prog do
+    let d ← whnfD d
+    unless d.isAppOfArity ``Kraken.Directive.instr 3 do continue
+    let i ← whnfD (d.getArg! 2)
+    unless i.isAppOfArity ``Instr.avx 3 do continue
+    let op ← whnfD (i.getArg! 2)
+    unless op.isAppOfArity ``AvxOperation.movaps 3 || op.isAppOfArity ``AvxOperation.movapd 3 do
+      continue
+    if (← whnfD (op.getArg! 2)).isAppOf ``AvxRegOrMem.mem then return true
+  return false
 
 /-- The successors of directive `i`; `n` is the exit. -/
 meta def Ctl.succs (c : Ctl) (labels : Std.HashMap String Nat) (i n : Nat) : List Nat :=
@@ -3282,6 +3328,9 @@ elab_rules : tactic
         ``instSysVFnArgSSEPi, ``instSysVFnArgObj, ``instSysVFnArgObjPi].contains e.constName!).isSome
       pure (sseOrObj || k > 0 || d > 0 || !(← memoryFree (ty.getArg! 2)))
     let stackMode := general && (d > 0 || k > 0)
+    -- An aligned load: the statement is started with an `…Aligned` form, which gives the
+    -- alignment of the constants as `h_align`.
+    let aligned ← g.withContext <| alignedLoads (ty.getArg! 2)
     if !objArgs.isEmpty && stackMode then
       throwError "asm_exec: a routine with object arguments must have no stack budget and no \
         stack arguments"
@@ -3289,13 +3338,26 @@ elab_rules : tactic
     withMsg m!"the entry label is not a label of the program, the stack budget is above \
         `maxStack`, the number of stack arguments is above `maxStackArgs`, or the program has \
         constants" do
+      let hal := mkIdent `h_align
       if k > 0 then
-        evalTactic (← `(tactic| refine Implements.introArgs
-          (spec := @fun _ R ra $(mkIdent `sa):ident $(mkIdent `hsa):ident => ?_)))
+        if aligned then
+          evalTactic (← `(tactic| refine Implements.introArgsAligned
+            (spec := @fun _ $hal:ident R ra $(mkIdent `sa):ident $(mkIdent `hsa):ident => ?_)))
+        else
+          evalTactic (← `(tactic| refine Implements.introArgs
+            (spec := @fun _ R ra $(mkIdent `sa):ident $(mkIdent `hsa):ident => ?_)))
       else if !objArgs.isEmpty then
-        evalTactic (← `(tactic| refine Implements.introObj (spec := @fun _ R ra => ?_)))
+        if aligned then
+          evalTactic (← `(tactic| refine Implements.introObjAligned
+            (spec := @fun _ $hal:ident R ra => ?_)))
+        else
+          evalTactic (← `(tactic| refine Implements.introObj (spec := @fun _ R ra => ?_)))
       else if general then
-        evalTactic (← `(tactic| refine Implements.introConsts (spec := @fun _ R ra => ?_)))
+        if aligned then
+          evalTactic (← `(tactic| refine Implements.introConstsAligned
+            (spec := @fun _ $hal:ident R ra => ?_)))
+        else
+          evalTactic (← `(tactic| refine Implements.introConsts (spec := @fun _ R ra => ?_)))
       else
         evalTactic (← `(tactic| refine Implements.intro (spec := fun R ra => ?_)))
     -- The stack argument words, as variables `stk₁`, `stk₂`, ….
@@ -3348,6 +3410,15 @@ elab_rules : tactic
         rw [show (Profile.code $prog).length = $len from rfl,
           show dataBytes $prog = $bytes by
             rw [AsmExtern.FloatStep.dataBytes_eq_data]; rfl] at $hc:ident))
+      if aligned then
+        -- The alignment, at the address of the constants in `h_consts`.
+        let hal := mkIdent `h_align
+        withMsg m!"could not read the alignment of the constants (`constAlign` of the program is \
+            not 16)" do
+          evalTactic (← `(tactic|
+            (replace $hal:ident := AsmExtern.FloatStep.aligned_at_code (p := $prog) (entry := $entry)
+              (S := $dS) (K := $kS) (by decide +kernel) (by decide +kernel) $hal:ident
+             rw [show (Profile.code $prog).length = $len from rfl] at $hal:ident)))
       if stackMode then
         -- The stack arguments one word per conjunct, and the reservation one owned piece.
         if k > 0 then

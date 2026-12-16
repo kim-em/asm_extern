@@ -31,6 +31,7 @@ rather than linked. Its output layout is:
 S:
 .LS_0:
 	<instructions and labels>
+	<for aligned constants: the padding, `padLines`>
 	<the constants: their labels, and `.byte` lines>
 .LS_end:
 	.size	S, .LS_end-S
@@ -271,6 +272,20 @@ def constAddr (t : Program) (n : Nat) (a : AddrExpr) : Except String Unit :=
     | none => throw s!"`{l}(%rip)` must name a label after the last instruction (a constant)"
   | _ => throw "a `%rip`-relative operand must be `L(%rip)`, with `L` a label after the last instruction (no index and no other displacement)"
 
+/-- The `n`-byte constant `L(%rip)` of a load that needs `n`-byte alignment:
+`Profile.alignedConstOk`, with a reason. -/
+def alignedConstAddr (t : Program) (n : Nat) (a : AddrExpr) : Except String Unit := do
+  constAddr t n a
+  match a with
+  | ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩ =>
+    if let some o := Profile.labelOffset t l then
+      unless o % n == 0 do
+        throw s!"the {n}-byte aligned load at label `{l}` is at offset {o} of the constants, \
+          which is not a multiple of {n}"
+  | _ => pure ()
+  need (Profile.alignedConstOk t n a)
+    "internal error: `Profile.alignedConstOk` rejects a constant the emitter admits"
+
 /-- An indexed address `disp(%base,%index,scale)`: `Profile.indexedOk`, with a reason. -/
 def indexedAddr (a : AddrExpr) : Except String Unit := do
   match a.base with
@@ -396,7 +411,10 @@ def admitSse (t : Program) (stack args : Nat) (o : AvxOperation .W128) : Except 
       xd d
       match s with
       | .avx r => xr r
-      | .mem _ => throw s!"`{avxName o}` from memory is not supported (it requires 16-byte alignment)"
+      | .mem a =>
+        unless a.base matches some .rip do
+          throw s!"`{avxName o}` from memory needs a 16-byte aligned operand, so its source must be a constant `L(%rip)`"
+        alignedConstAddr t 16 a
   | .movq d s => do xr d; xr s
   | .movIn n d s => do w3264 n; xr d; gsC t stack args s
   | .movOut n d s => do w3264 n; gd d; xr s
@@ -618,6 +636,16 @@ def byteLines (bytes : List UInt8) : String := Id.run do
 
 /-! ## The file -/
 
+/-- The padding between the code and the constants, for constants aligned to `align` (a power of
+two that divides 16): the label `.LS_code` at the end of the code, then zero bytes up to the next
+multiple of `align` from the start of the routine, which is at the start of its 16-byte aligned
+section. The count is an expression that `as` evaluates after it has chosen the sizes of the
+jumps. These are data bytes, not the fill of an alignment directive, and the object check
+requires exactly these zeros (`ObjCheck.padSize`). The directive is `.fill`, since `.skip` with
+a count of zero is a warning, which `--fatal-warnings` makes an error. -/
+def padLines (sym : String) (align : Nat) : String :=
+  s!".L{sym}_code:\n\t.fill\t(-(.L{sym}_code-{sym}))&{align - 1}, 1, 0\n"
+
 /-- The label a branch refers to. -/
 def branchLabel? : Instr → Option Label
   | .regular _ _ (.jcc _ l) | .regular _ _ (.jrcxz l)
@@ -704,8 +732,13 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
   out := out ++ s!"\t.section\t.text.{sym},\"ax\",@progbits\n\t.p2align\t4\n\t.globl\t{sym}\n\
     \t.hidden\t{sym}\n\t.type\t{sym},@function\n{sym}:\n"
   let t := Profile.tail p
+  let codeLen := (Profile.code p).length
+  let align := constAlign p
   let mut idx := 0
   for d in p do
+    -- The padding before the constants: zero bytes up to the next multiple of their alignment.
+    if idx == codeLen && align > 1 && !(dataBytes p).isEmpty then
+      out := out ++ padLines sym align
     match d with
     | .label l => out := out ++ s!"{← lname l}:\n"
     | .instr i =>

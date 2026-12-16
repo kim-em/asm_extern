@@ -378,7 +378,7 @@ theorem call_parts {p : Program} [WellFormedLayout p] {d k : Nat} {R : Mem 64 �
 
 /-- **The first-return theorem for the profile.** Let `p` be admitted by the profile with
 stack budget `d` and `k` stack argument words, and implement `f` with them. For every well-formed
-layout, frame `R`, return address `ra` outside the program's span `[S, S + size)` (code and
+layout in which the constants are aligned, frame `R`, return address `ra` outside the program's span `[S, S + size)` (code and
 data, addresses modulo 2^64), `k` stack argument words `sa`, and entry state `t` meeting the
 call precondition, every execution from the entry runs to its first `ret`: before it, every step
 is taken at the address of an admitted non-`ret` instruction, issues no `nonmem` effect, reads
@@ -390,7 +390,7 @@ outside the reservation (`Keep`); that `ret` reads exactly the return slot and t
 with `rsp + 8`; and the state right after it satisfies the postcondition of `Implements`. -/
 theorem firstReturn {α : Sort u} [SysVFn α] {p : Program} {entry : Kraken.Label} {f : α}
     {d k : Nat} (hadm : admits p entry d k = true) (himpl : Implements p entry f d k)
-    [L : WellFormedLayout p] (R : Mem 64 → Prop) (ra : Int64)
+    [L : WellFormedLayout p] (hal : ConstsAligned p) (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr p ra) (sa : List UInt64) (hsa : sa.length = k)
     (t : MachineData) (ht : SysV.Call d (Consts p ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
       WithPre R (SysVFn.Pre α (entryArgs t sa)))) ra t) :
@@ -402,7 +402,7 @@ theorem firstReturn {α : Sort u} [SysVFn α] {p : Program} {entry : Kraken.Labe
         SysVFn.Spec f (entryArgs t sa) st.data)
       ⟨t, L.start⟩ := by
   obtain ⟨hd, hk, hm, hspec⟩ := himpl
-  have hev := hspec R ra sa hsa t ht
+  have hev := hspec hal R ra sa hsa t ht
   rw [Profile.entry_pc (shape_of_admits hadm).head hm] at hev
   obtain ⟨mr, hres, ⟨R1, hcell⟩, hcon, ⟨R2, hargs⟩⟩ := call_parts hsa ht
   exact (firstReturn_of_eventually hadm hd hk ra hra t ht.1 mr hres R1 hcell hcon R2 hargs
@@ -415,7 +415,7 @@ namespace AsmExtern
 /-- The first-return theorem, for a certified float routine. -/
 theorem Certified.firstReturn {α : Sort u} [SysVFn α] {lit : Program} {entry : Kraken.Label}
     {f : α} {stack stackArgs : Nat} (c : Certified lit entry f stack stackArgs)
-    [L : WellFormedLayout lit] (R : Mem 64 → Prop) (ra : Int64)
+    [L : WellFormedLayout lit] (hal : ConstsAligned lit) (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr lit ra) (sa : List UInt64) (hsa : sa.length = stackArgs)
     (t : MachineData)
     (ht : SysV.Call stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
@@ -430,6 +430,6 @@ theorem Certified.firstReturn {α : Sort u} [SysVFn α] {lit : Program} {entry :
       (fun st => SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t st.data ∧
         SysVFn.Spec f (entryArgs t sa) st.data)
       ⟨t, L.start⟩ :=
-  Profile.firstReturn c.subset c.implements R ra hra sa hsa t ht
+  Profile.firstReturn c.subset c.implements hal R ra hra sa hsa t ht
 
 end AsmExtern

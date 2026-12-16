@@ -12,7 +12,7 @@ import all Kraken.Separation
 # Non-vacuity of `Implements`
 
 `Implements.exists_run`: in the layout
-`mkLayout`, whose data starts at `2^32`, the state with `rsp = 2^32 - 8 - 8k - argPad k` and
+`mkLayout`, whose data starts at `2^32` (a multiple of 16, so the constants are aligned), the state with `rsp = 2^32 - 8 - 8k - argPad k` and
 memory holding the `d`-byte reservation, the return address and `k` zero stack argument words, as
 one contiguous list of bytes at `rsp - d`, and the constants at `2^32`, satisfies the call
 precondition with the empty frame. So a proof of `Implements` is about at least one
@@ -145,7 +145,8 @@ theorem Implements.exists_run {α : Sort u} [SysVFn α] {prog : Program} {entry 
   letI := mkLayout prog hl
   have ht := call_satisfiable prog hl d k hd hk ra
   refine ⟨mkLayout prog hl, hm, _, _, by simp, ht,
-    hspec emp ra (List.replicate k 0) (by simp) _ ⟨ht.1, ht.2.1, ?_⟩⟩
+    hspec (constsAligned_of_mod16 (by rw [mkLayout_addrOf_dataIdx]; rfl)) emp ra
+      (List.replicate k 0) (by simp) _ ⟨ht.1, ht.2.1, ?_⟩⟩
   refine sep_mono (fun _ h => h) (fun _ h => sep_mono (fun _ h => h) (fun _ h => sep_mono
     (fun _ h => h) (fun _ h => sep_mono (fun _ h => h) (fun m hm => ⟨hm, ?_⟩) h) h) h) ht.2.2
   have hm' : m = ∅ := hm

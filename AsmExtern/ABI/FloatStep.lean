@@ -22,6 +22,8 @@ The lemmas a proof uses where `kstep` (Kraken's symbolic execution) leaves an SS
   room for the access reads the constants at that offset. Its one side condition,
   `(addr - base).toNat + n ≤ length`, is the bounds obligation of an indexed load:
   arithmetic on the registers that form the address.
+* `loadAvx_consts`: the same for the 16-byte load of `movaps` and `movapd`, which checks the
+  alignment of its address; its second side condition is that the offset is a multiple of 16.
 * `consts_eq`: the routine's constants as one `List.At`, for a separation-logic premise.
 * `get512_set512_self`, `get512_set512_ne`, `low_replaceLow`: the low 32 bits of an xmm
   register after a scalar write.
@@ -168,6 +170,42 @@ theorem load_consts (s : MachineData) (addr base : BitVec 64) (w : Width)
   rw [ha] at hR'
   exact load_sep s addr w ret _ R' hR' (by simp only [List.length_take, List.length_drop]; lia)
 
+/-- An address at an offset that is a multiple of 16 from a 16-byte aligned base is 16-byte
+aligned (16 divides `2^64`, so the sum modulo `2^64` keeps it). -/
+theorem toNat_mod16_of_offset {addr base : BitVec 64} (h_base : base.toNat % 16 = 0)
+    (h_off : (addr - base).toNat % 16 = 0) : addr.toNat % 16 = 0 := by
+  have ha : addr = base + (addr - base) := by
+    rw [BitVec.add_comm, BitVec.sub_add_cancel]
+  rw [ha, BitVec.toNat_add]
+  have h64 : (2 : Nat) ^ 64 = 16 * 2 ^ 60 := by decide
+  rw [h64, Nat.mod_mul_right_mod]
+  lia
+
+/-- **An aligned 16-byte load from the constants** (`movaps`, `movapd` from memory). If memory
+holds the bytes `bs` at a 16-byte aligned `base`, a load at `addr` whose offset from `base` is a
+multiple of 16 (the alignment obligation) and leaves room for 16 bytes (the bounds obligation)
+does not fault: it issues one read of 16 bytes at `addr` and continues with the bytes of `bs` at
+that offset. -/
+theorem loadAvx_consts (s : MachineData) (addr base : BitVec 64)
+    (ret : AvxWidth.W128.type → MachineData → Effects) (bs : List UInt8) (R : DataMem → Prop)
+    (m : DataMem) (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (hm : s.dmem = m)
+    (h_len : bs.length ≤ 2 ^ 64) (h_base : base.toNat % 16 = 0)
+    (h_in : (addr - base).toNat + 16 ≤ bs.length) (h_off : (addr - base).toNat % 16 = 0) :
+    s.loadAvx addr .W128 ret true =
+      require_access require_read_access addr (UInt64.ofNat 16) (fun _ =>
+        ret (.ofInt _ (Int.ofBytes ((bs.drop (addr - base).toNat).take 16))) s) := by
+  subst hm
+  obtain ⟨R', hR'⟩ := Profile.hasConsts_sub ⟨R, h_mem⟩ h_len _ _ h_in
+  have ha : base + BitVec.ofNat 64 (addr - base).toNat = addr := by
+    rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, BitVec.add_comm, BitVec.sub_add_cancel]
+  rw [ha] at hR'
+  have hal : isAligned 16 addr = true := by
+    simp only [isAligned, beq_iff_eq]; exact toNat_mod16_of_offset h_base h_off
+  simp only [MachineData.loadAvx, AvxWidth.bytes, hal, Bool.not_true, Bool.and_false,
+    Bool.false_eq_true, ↓reduceIte]
+  rw [Mem.loadInt_sep _ _ 16 R' _ hR' (by simp only [List.length_take, List.length_drop]; lia)
+    (by decide)]
+
 theorem consts_slice_ex {bs : List UInt8} {base : BitVec 64} {R : DataMem → Prop} {m : DataMem}
     (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (h_len : bs.length ≤ 2 ^ 64) {addr : BitVec 64} {n : Nat}
     (h_in : (addr - base).toNat + n ≤ bs.length) :
@@ -253,6 +291,15 @@ theorem consts_at_code {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken
     Consts p = Eq ((dataBytes p).At
       (p.toExecutable.addrOf (Profile.code p).length).toBitVec) := by
   rw [consts_eq, Profile.addrOf_dataIdx (Profile.shape_of_admits h)]
+
+/-- In an admitted program whose constants need 16-byte alignment, the alignment of the layout,
+at the address where `consts_at_code` puts the constants. -/
+theorem aligned_at_code {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
+    {S K : Nat} (h : Profile.admits p entry S K = true) (hc : constAlign p = 16)
+    (hal : ConstsAligned p) :
+    (p.toExecutable.addrOf (Profile.code p).length).toBitVec.toNat % 16 = 0 := by
+  unfold ConstsAligned at hal
+  rwa [hc, Profile.addrOf_dataIdx (Profile.shape_of_admits h)] at hal
 
 /-- The constants as the first conjunct of the call's memory, for `load_consts`. -/
 theorem consts_frame {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
