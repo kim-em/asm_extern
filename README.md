@@ -15,6 +15,13 @@ lake build   # the library and the tests
 lake test    # run the linked assembly and check the results
 ```
 
+## Lean toolchain
+
+Pinned in `lean-toolchain`, currently `leanprover/lean4:v4.37.0`, tracking Lean release candidates
+and stable releases; the Mathlib sub-projects move with it to Mathlib's tag for the same toolchain.
+Each dependency bump is its own PR ([DEPENDENCIES.md](DEPENDENCIES.md)). The bumps are kept
+current by an AI agent, see [kim-em/toolchain-bumps](https://github.com/kim-em/toolchain-bumps).
+
 ## Licence
 
 Apache 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
