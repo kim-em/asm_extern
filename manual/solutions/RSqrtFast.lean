@@ -871,10 +871,3 @@ theorem rsqrt_accurate : ∀ x : Float32, x.IsPositiveNormal →
     rw [RSqrtProof.toRat?_bridge, AsmExtern.F32.toBits_ofBits, UInt32.toBitVec_ofBitVec, rsqrtBits,
       RSqrtProof.canon_core_max, RSqrtProof.max_posNormal he1 he2 hF hbn]
     exact ho
-
-/-- At most 16 instructions; no division, square root or call, and no memory access besides a
-`ret`. -/
-theorem rsqrt_frugal : rsqrt.prog.instructions.length ≤ 16 ∧
-    ∀ i ∈ rsqrt.prog.instructions,
-      i.isRet ∨ ¬ (i.isDivision ∨ i.isSquareRoot ∨ i.isCall ∨ i.accessesMemory) := by
-  decide

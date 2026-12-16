@@ -12,7 +12,7 @@ import Kraken.X64.Parser
 /-! # The completed fixture for `Challenge/RSqrt/Fast.lean` (not a solution)
 
 `rsqrt` returns `1` on every input. It proves a relaxed `rsqrt_accurate`, with the bound `1`
-instead of `0.00176`, required only on inputs in `[1, 4]`, and `rsqrt_frugal` as stated.
+instead of `0.00176`, required only on inputs in `[1, 4]`.
 `lake exe check --fixture` copies this file to `Challenge/RSqrt/Fast.lean` and checks it. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExtern AsmExtern.FloatStep
@@ -55,8 +55,3 @@ theorem rsqrt_accurate : ∀ x : Float32, x.IsPositiveNormal →
   have hhi : Real.sqrt x.toReal ≤ 2 := Real.sqrt_le_iff.2 ⟨by norm_num, by linarith⟩
   rw [abs_le]
   constructor <;> linarith
-
-theorem rsqrt_frugal : rsqrt.prog.instructions.length ≤ 16 ∧
-    ∀ i ∈ rsqrt.prog.instructions,
-      i.isRet ∨ ¬ (i.isDivision ∨ i.isSquareRoot ∨ i.isCall ∨ i.accessesMemory) := by
-  decide

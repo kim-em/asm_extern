@@ -8,7 +8,6 @@ module
 import Lean.Util.Path
 import Lean.Compiler.ExternAttr
 import Lean.Compiler.NameMangling
-import Kraken.X64.PrintATT
 import AsmExtern.Manifest
 import AsmExtern.Freeze
 public import AsmExtern
@@ -52,9 +51,8 @@ there), which imports the solution modules and this file, and confirms that:
 
 It then runs the linked-image check on `challenge_main`, which calls both routines, checks that
 both are in the image and that `cbrt` has at most 4 KiB of code (`maxCodeBytes`), and runs the
-checked image. It prints a short report: per routine, the instruction count, the data and code
-bytes, and, as information, every division, square root, call and memory access other than a
-`ret`.
+checked image. It prints a short report: per routine, the instruction count and the data and code
+bytes.
 
 The sizes are counted as follows. The data bytes of a routine are the bytes of its program's data
 directives (`AsmExtern.dataBytes`), which `cbrt_small` bounds by 1 KiB. Its code bytes are the size
@@ -79,12 +77,6 @@ def rsqrtAccurate (rsqrt : Float32 → Float32) : Prop :=
     (rsqrt x).IsFinite ∧ 0 < (rsqrt x).toReal ∧
       |(rsqrt x).toReal * Real.sqrt x.toReal - 1| ≤ 0.00176
 
-/-- `rsqrt_frugal`. -/
-def rsqrtFrugal (rsqrt_prog : Program) : Prop :=
-  rsqrt_prog.instructions.length ≤ 16 ∧
-    ∀ i ∈ rsqrt_prog.instructions,
-      i.isRet ∨ ¬ (i.isDivision ∨ i.isSquareRoot ∨ i.isCall ∨ i.accessesMemory)
-
 /-- `cbrt_correct`. -/
 def cbrtCorrect (cbrt : Float32 → Float32) : Prop :=
   ∀ x : Float32, cbrt x =
@@ -95,7 +87,8 @@ def cbrtCorrect (cbrt : Float32 → Float32) : Prop :=
 
 /-- `cbrt_small`. -/
 def cbrtSmall (cbrt_prog : Program) : Prop :=
-  (∀ i ∈ cbrt_prog.instructions, ¬ i.isCall) ∧ (AsmExtern.dataBytes cbrt_prog).length ≤ 1024
+  (∀ d ∈ cbrt_prog, ¬ d matches .instr (.regular _ _ (.call _))) ∧
+    (AsmExtern.dataBytes cbrt_prog).length ≤ 1024
 
 /-- `rsqrt_accurate` in the fixture: the bound `1` instead of `0.00176`, required only on inputs
 in `[1, 4]`. The output must still be positive and finite on every positive normal input. -/
@@ -166,8 +159,7 @@ constant that the statement is about. -/
 def statements (fixture : Bool) : Tier → List (Name × Name × Name)
   | .rsqrt =>
     [(`rsqrt_accurate,
-        if fixture then ``Statement.rsqrtAccurateRelaxed else ``Statement.rsqrtAccurate, `rsqrt),
-     (`rsqrt_frugal, ``Statement.rsqrtFrugal, `rsqrt.prog)]
+        if fixture then ``Statement.rsqrtAccurateRelaxed else ``Statement.rsqrtAccurate, `rsqrt)]
   | .cbrt =>
     [(`cbrt_correct, if fixture then ``Statement.cbrtCorrectRelaxed else ``Statement.cbrtCorrect,
         `cbrt),
@@ -224,8 +216,6 @@ structure Info where
   symbol : String
   instructions : Nat
   dataBytes : Nat
-  /-- The divisions, square roots, calls and memory accesses other than a `ret`. -/
-  restricted : List String
 
 /-- Check the registration of `r` and return its certified literal. -/
 def checkRoutine (env : Environment) (r : Routine) : CheckM (Program × String) := do
@@ -273,14 +263,11 @@ def checkRoutine (env : Environment) (r : Routine) : CheckM (Program × String) 
   return (program, symbol)
 
 def info (program : Program) (symbol : String) : Info :=
-  let instrs := program.instructions
-  { symbol, instructions := instrs.length, dataBytes := (dataBytes program).length
-    restricted := (instrs.filter fun i => !i.isRet &&
-      (i.isDivision || i.isSquareRoot || i.isCall || i.accessesMemory)).map Kraken.X64.ATT.instr }
+  { symbol, instructions := (program.filter (· matches .instr _)).length
+    dataBytes := (dataBytes program).length }
 
 def Info.toJson (i : Info) : Json :=
-  .mkObj [("symbol", i.symbol), ("instructions", i.instructions), ("dataBytes", i.dataBytes),
-    ("restricted", Lean.toJson i.restricted)]
+  .mkObj [("symbol", i.symbol), ("instructions", i.instructions), ("dataBytes", i.dataBytes)]
 
 /-- `check --inspect`: run under `lake env` in the fresh environment; writes `report.json`. -/
 def inspect (fixture : Bool) (tiers : List Tier) (report : System.FilePath) : CheckM Unit := do
@@ -402,10 +389,7 @@ def driver (fixture : Bool) (base : String) (solution? : Option System.FilePath)
     let code := size - data
     if sym == cbrt.decl.mangle "asm_extern_" && code > maxCodeBytes then
       throw s!"`cbrt` has {code} bytes of code; at most {maxCodeBytes} are allowed"
-    let restricted := (i.getObjValAs? (List String) "restricted").toOption.getD []
     IO.println s!"  {sym}: {n} instructions, {data} data bytes, {code} code bytes"
-    IO.println s!"    divisions, square roots, calls and memory accesses (besides `ret`): \
-      {if restricted.isEmpty then "none" else ", ".intercalate restricted}"
   IO.println "check: passed"
 
 def usage : String :=

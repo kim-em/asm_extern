@@ -21,9 +21,3 @@ theorem rsqrt.spec : AsmExtern.Implements rsqrt.prog "rsqrt" rsqrt.prototype := 
 theorem rsqrt_accurate : ∀ x : Float32, x.IsPositiveNormal →
     (rsqrt x).IsFinite ∧ 0 < (rsqrt x).toReal ∧
       |(rsqrt x).toReal * Real.sqrt x.toReal - 1| ≤ 0.00176 := sorry
-
-/-- At most 16 instructions; no division, square root or call, and no memory access besides a
-`ret`. -/
-theorem rsqrt_frugal : rsqrt.prog.instructions.length ≤ 16 ∧
-    ∀ i ∈ rsqrt.prog.instructions,
-      i.isRet ∨ ¬ (i.isDivision ∨ i.isSquareRoot ∨ i.isCall ∨ i.accessesMemory) := sorry

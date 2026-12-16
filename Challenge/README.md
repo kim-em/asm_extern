@@ -24,7 +24,7 @@ modules are named after their files from the repository's root, so `Challenge.RS
 | [`bench/`](bench/bench.c) | the benchmark, `bench/run.sh cbrt` or `bench/run.sh rsqrt` |
 
 The setup files import only the library, MathlibFloat and Mathlib, and each theorem states its
-property in full: the accuracy and the instruction rules of `rsqrt`, and the correctly rounded value,
+property in full: the accuracy of `rsqrt`, and the correctly rounded value,
 the absence of calls and the data size of `cbrt`. The checker compares each statement with its frozen
 copy, in `Check.lean`: a solution must not change them. It also requires every `sorry` filled in and
 no axiom beyond `propext`, `Classical.choice` and `Quot.sound`, and checks the code size of `cbrt`
