@@ -193,18 +193,16 @@ jobs:
       - name: USize image fixtures
         run: tests/usize/imagecheck.sh
 
-      # The pinned modules are loaded from explicit locations: a copy of `AsmExtern` earlier in
-      # `LEAN_PATH` must be rejected, not used as the base.
+      # The pinned modules are loaded from explicit locations (the parts that the base file of
+      # "Replay certificates" names): a copy of `AsmExtern` earlier in `LEAN_PATH` must be
+      # rejected, not used as the base.
       - name: Replay rejects a shadowed pinned module
         run: |
           shadow="$RUNNER_TEMP/shadow"
           mkdir -p "$shadow"
           cp -r .lake/build/lib/lean/AsmExtern .lake/build/lib/lean/AsmExtern.olean* "$shadow"
-          kraken="$(lake env printenv LEAN_PATH | tr ':' '\n' | grep -m1 '/Kraken/')"
-          hardwarefloat="$(lake env printenv LEAN_PATH | tr ':' '\n' | grep -m1 '/hardwarefloat/')"
           if lake env sh -c "LEAN_PATH=$shadow:\$LEAN_PATH .lake/build/bin/asm_extern_replay \
-              --sysroot $(lean --print-prefix) --base $hardwarefloat --base $kraken \
-              --base $PWD/.lake/build/lib/lean \
+              --sysroot $(lean --print-prefix) --base $PWD/.lake/build/asm_extern/replay/base.json \
               --inventory $PWD/.lake/build/asm_extern/lib/AsmExternTests/inventory.json \
               AsmExternTests.Inc" > shadow.log 2>&1; then
             cat shadow.log
@@ -300,6 +298,24 @@ jobs:
           fi
           cat replay.log
           grep -F "(kernel) declaration type mismatch, 'ReplayFixtures.plusTwo.spec'" replay.log
+
+      # With Lake's artifact cache, the build results (of the pinned modules too) are files of the
+      # cache, and a module restored from it has no `.olean` parts in the build directory; the
+      # replay must use the build results, and still find the built modules. The `.olean` parts
+      # of `AsmExtern.Spec` (pinned) and `AsmExternTests.Inc` are removed, so that `lake build`
+      # restores them from the cache. Last in the job, since the build results are then the cache's.
+      - name: Replay with Lake's artifact cache
+        env:
+          LAKE_ARTIFACT_CACHE: "true"
+          LAKE_CACHE_DIR: ${{ runner.temp }}/lake-cache
+        run: |
+          lake build
+          rm .lake/build/lib/lean/AsmExtern/Spec.olean* \
+            .lake/build/lib/lean/AsmExternTests/Inc.olean*
+          lake build
+          test ! -e .lake/build/lib/lean/AsmExtern/Spec.olean
+          lake run asm_extern_replay 2>&1 | tee replay.log
+          grep -F "asm_extern_replay: AsmExternTests.Inc: " replay.log
 
   # ---- The manual (manual/, a Verso document): its own job, so it does not touch the build job. ----
   # Every Lean example in it is elaborated against the library, `@[asm_extern]` included, and a

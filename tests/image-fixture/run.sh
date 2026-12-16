@@ -471,12 +471,13 @@ printf '\0' >> "$app/elf/app"
 replay_rejects replay-image "no longer has the digest its image record lists" \
   lake run asm_extern_replay --image app
 cp "$work/app.saved" "$app/elf/app"
-# The replay executable, on an inventory changed by hand.
+# The replay executable, on an inventory changed by hand, with the base file (the parts of the
+# pinned modules) that `lake run asm_extern_replay --image app` above wrote.
 inv=$app/scan/inventory.json
+base=$PWD/.lake/build/asm_extern/replay/base.json
+if [ ! -f "$base" ]; then echo "FAIL: no replay base file $base"; fail=1; fi
 replay=(lake env ../../.lake/build/bin/asm_extern_replay --sysroot "$(lean --print-prefix)"
-  --base "$PWD/../../.lake/packages/hardwarefloat/.lake/build/lib/lean"
-  --base "$PWD/../../.lake/packages/Kraken/.lake/build/lib/lean"
-  --base "$PWD/../../.lake/build/lib/lean")
+  --base "$base")
 # These replays only read the inventories, so they run in the background (`start_check`), and the
 # `save` below waits for them.
 start_check accept "replay Routines.Inc" "" "${replay[@]}" --inventory "$inv" Routines.Inc
