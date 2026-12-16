@@ -703,7 +703,10 @@ executable `exe` or the shared library of a library, `lib:shared`:
    are processors, and requires the result to be byte-identical to the object that is linked: an
    object built under other options, or restored from elsewhere, is caught, and nothing is
    deleted. (This relies on the compiler being deterministic; if it is not, the check fails
-   closed);
+   closed.) The object records the base name of the C file it was compiled from, which is the
+   build directory's `<module>.c` or, with Lake's artifact cache, the cache's `<hash>.c`; if the
+   compilation from the build result's path does not match, the same bytes are compiled under the
+   other name, and the image record holds the name that matched (`compiledAs`);
 5. runs the certificate reader on every module linked into the image (not only those an audited
    library imports), so that every module's reserved extern symbols, inline patterns,
    certificates and manifests are checked, and their routines and C prototypes are known;
@@ -940,37 +943,82 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
       error s!"imagecheck: `{t.name}` links the libraries \
         {libs.toList.map (·.name)} (extern libraries or precompiled modules), which are not \
         supported"
-    -- 4. Each caller object against its checked recompilation.
+    -- 4. Each caller object against its checked recompilation. The object records the base name
+    -- of the C file it was compiled from (its `STT_FILE` symbol): Lake compiles the C file in the
+    -- build directory (`<module>.c`), or, with the artifact cache, the cache's copy (`<hash>.c`),
+    -- and the cache, keyed by the inputs, may hold either object. So the C file is compiled from
+    -- the path of its build result and, if that does not match, from copies of the same bytes
+    -- under the other of these two names; one of the results must be byte-identical.
     let mut cmds := #[]
+    let mut cBytes : Array ByteArray := #[]
     let mut cFiles : Array (Module × FilePath × FilePath × FilePath) := #[]
+    -- For each caller: the other names, each with its copy, its object and the compiler's arguments.
+    let mut alts : Array (Array (String × FilePath × FilePath × Array String)) := #[]
+    -- The name each object was compiled as (recorded in the image record).
+    let mut compiledAs : Array String := #[]
     for (m, o, isExport) in callers do
       let some (_, ir) := irs.find? (·.1.name == m.name)
         | error s!"asm_extern: no build result for `{m.name}`"
       let some c := ir.c?
         | error s!"asm_extern: the build result of `{m.name}` has no C file"
-      unless (← computeBinFileHash c.path) == c.hash do
+      let bytes ← IO.FS.readBinFile c.path
+      unless Hash.ofByteArray bytes == c.hash do
         error s!"asm_extern: the C file of `{m.name}` ({c.path}) differs from its build result"
       let ext := ((o.fileName.getD "").splitOn ".").drop 1 |> ".".intercalate
       let re := dir / "recompiled" / s!"{m.name}.{ext}"
       -- `Lake.Internal.buildLeanO`: `-I` the toolchain's include directory, its C flags, the
       -- (checked, empty) `weakLeancArgs`, and the module's `leancArgs`.
       let traceArgs := m.leancArgs ++ (if isExport then #["-DLEAN_EXPORTING"] else #[])
-      let args := #["-c", "-o", re.toString, c.path.toString, "-I", lean.includeDir.toString] ++
-        lean.ccFlags ++ m.weakLeancArgs ++ traceArgs
-      cmds := cmds.push (lean.cc.toString, args)
+      let compile (src out : FilePath) := #["-c", "-o", out.toString, src.toString, "-I",
+        lean.includeDir.toString] ++ lean.ccFlags ++ m.weakLeancArgs ++ traceArgs
+      cmds := cmds.push (lean.cc.toString, compile c.path re)
       cFiles := cFiles.push (m, o, c.path, re)
-    let outs ← runPool (← processors) <| cmds.map fun (cmd, args) => { cmd, args }
-    for ((_, o, cFile, re), out) in cFiles.zip outs do
-      let out ← match out with
-        | .ok o => pure o
+      cBytes := cBytes.push bytes
+      compiledAs := compiledAs.push (c.path.fileName.getD "")
+      -- The other names: the build directory's (`Module.cFile`) and the cache's (`artifactPath`).
+      let names := #[(m.cFile.fileName.getD ""), (artifactPath c.hash "c").toString].filter
+        (· != (c.path.fileName.getD ""))
+      alts := alts.push <| names.toList.eraseDups.toArray.map fun (name : String) =>
+        let altDir := dir / "recompiled" / "as" / m.name.toString / name
+        (name, altDir / name, altDir / s!"{name}.{ext}",
+          compile (altDir / name) (altDir / s!"{name}.{ext}"))
+    let run (cmds : Array (String × Array String)) := do
+      (← runPool (← processors) <| cmds.map fun (cmd, args) => { cmd, args }).mapM fun
+        | .ok out => pure out
         | .error e => error s!"asm_extern: could not run the C compiler: {e}"
+    let outs ← run cmds
+    -- The callers whose object is not the compilation from the build result's path, with the
+    -- other names to try.
+    let mut retry : Array (Nat × FilePath × FilePath × FilePath × ByteArray ×
+      Array (String × FilePath × FilePath × Array String)) := #[]
+    for (((((_, o, cFile, re), out), bytes), mAlts), i) in
+        (((cFiles.zip outs).zip cBytes).zip alts).zipIdx do
       unless out.exitCode == 0 do
         error s!"asm_extern: the checked recompilation of {cFile} failed:\n{out.stderr}"
-      unless (← IO.FS.readBinFile o) == (← IO.FS.readBinFile re) do
-        error s!"imagecheck: caller object `{o.fileName.getD o.toString}` does not match its \
-          checked recompilation (from `{cFile}`, with the checked arguments; the recompiled \
-          object is {re}): it was built with other options, or restored from elsewhere. Remove \
-          it and run `lake build` again"
+      let obj ← IO.FS.readBinFile o
+      unless obj == (← IO.FS.readBinFile re) do
+        for (_, src, _, _) in mAlts do
+          IO.FS.createDirAll (src.parent.getD dir)
+          IO.FS.writeBinFile src bytes
+        retry := retry.push (i, o, cFile, re, obj, mAlts)
+    let altOuts ← run <| retry.flatMap fun (_, _, _, _, _, mAlts) =>
+      mAlts.map fun (_, _, _, args) => (lean.cc.toString, args)
+    let mut rest := altOuts.toList
+    for (i, o, cFile, re, obj, mAlts) in retry do
+      let mut matched := none
+      for (name, _, alt, _) in mAlts do
+        let out :: more := rest | error "asm_extern: a recompilation was not run"
+        rest := more
+        unless out.exitCode == 0 do
+          error s!"asm_extern: the checked recompilation of {cFile} (as {alt}) failed:\n{out.stderr}"
+        if matched.isNone && obj == (← IO.FS.readBinFile alt) then matched := some name
+      let some name := matched
+        | error s!"imagecheck: caller object `{o.fileName.getD o.toString}` does not match its \
+            checked recompilation (from `{cFile}`, and from copies of it named \
+            {mAlts.toList.map (·.1)}, with the checked arguments; the recompiled object is \
+            {re}): it was built with other options, or restored from elsewhere. Remove it and \
+            run `lake build` again"
+      compiledAs := compiledAs.set! i name
     -- The aggregates, by their member records.
     let mut aggJson := #[]
     let mut libInvs : Array String := #[]
@@ -1032,9 +1080,9 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
         ((line.splitOn "(").dropLast |> "(".intercalate) else line
       unless inputs.contains file do inputs := inputs.push file
     let hashes ← sha256Files inputs
-    let callerJson ← cFiles.mapM fun (m, o, cFile, _) => do
+    let callerJson ← (cFiles.zip compiledAs).mapM fun ((m, o, cFile, _), name) => do
       return Lean.Json.mkObj [("module", encodeName m.name), ("object", o.toString),
-        ("c", cFile.toString), ("sha256", ← sha256File o)]
+        ("c", cFile.toString), ("compiledAs", name), ("sha256", ← sha256File o)]
     let link := Lean.Json.mkObj [("command", Lean.toJson (#[lean.cc.toString] ++ cmdArgs)),
       ("arguments", Lean.toJson (lakeArgs ++ diag)), ("lakeArguments", Lean.toJson lakeArgs),
       ("inputs", Lean.Json.arr <| (inputs.zip hashes).map fun (f, h) =>
