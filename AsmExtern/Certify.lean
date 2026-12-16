@@ -78,9 +78,12 @@ meta def isTrusted (env : Environment) (n : Name) : Bool :=
   | some idx => trustedRoots.contains (env.header.moduleNames[idx.toNat]!).getRoot
   | none => false
 
-/-- Require that `decl` depends only on the standard axioms. -/
+/-- Require that `decl` depends only on the standard axioms. Only the axioms Lean can resolve
+during elaboration are seen: the bodies of theorems imported from a `module` are not loaded, so
+the axioms behind them are skipped (`onUnresolved := .ignore`). The reader audits each
+certificate's whole closure on every build (`AsmExternTools/Read.lean`), and catches those. -/
 meta def auditAxioms (decl : Name) : CoreM Unit := do
-  let axioms ← collectAxioms decl
+  let axioms ← collectAxioms decl (onUnresolved := .ignore)
   if axioms.contains ``sorryAx then
     throwError "asm_extern: `{decl}` depends on `sorry`"
   for a in axioms do

@@ -10,13 +10,19 @@ package asm_extern where
   testDriver := "asm_extern_demo"
   leanOptions := #[⟨`warningAsError, true⟩]
 
--- The pin is `kim-em/kraken` `asm-external/combined`: #363 (SSE scalar) with #380 (`kstep` on spec
+-- The pin is `kim-em/kraken` `asm-external/combined` plus its Lean v4.38.0-rc1 fix
+-- (`prep/v4.38.0-rc1-asm-external-combined`): #363 (SSE scalar) with #380 (`kstep` on spec
 -- lemmas that leave premises open), #360 (immediate shift counts) and fork-only commits of ours
 -- (see DEPENDENCIES.md); switch to AeneasVerif main once all are merged.
 -- TRACKING: AeneasVerif/kraken#360
 -- TRACKING: AeneasVerif/kraken#363
 -- TRACKING: AeneasVerif/kraken#380
-require Kraken from git "https://github.com/kim-em/kraken" @ "2ce5576563460b95f16cf781f69eb775ec57d708"
+require Kraken from git "https://github.com/kim-em/kraken" @ "4b9b003171fad3f04a1815eb1049cf1fe82b6fd0"
+
+-- hardwarefloat, which Kraken requires at e6127d1: pinned here, over Kraken's pin, to e6127d1 plus
+-- the Lean v4.38.0-rc1 fix to `IEEEFloat/Theory/SqrtNoTie.lean` (`kim-em/lean-hardware-float`
+-- `rc1-compat/e6127d1`; see DEPENDENCIES.md). Drop it once Kraken pins a commit with the fix.
+require hardwarefloat from git "https://github.com/kim-em/lean-hardware-float" @ "4fb1f870416e557374dc92b15b6afbdf4ad41c6e"
 
 -- The native facets of `AsmExtern`'s modules: Lake's C object, returned by a facet that also
 -- diagnoses a library that omits `asm_extern.o` (see "The missing-facet diagnosis" below).

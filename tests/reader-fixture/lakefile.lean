@@ -83,6 +83,16 @@ lean_lib ForbiddenAxiom where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
+/-- The imported `module` of `ImportedAxiom`. A library of its own, with no facets, so that the
+reader meets it as an import. -/
+lean_lib ImportedAxiomLemma where
+  roots := #[`Cases.ImportedAxiomLemma]
+
+lean_lib ImportedAxiom where
+  roots := #[`Cases.ImportedAxiom]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
 lean_lib ManifestDecl where
   roots := #[`Cases.ManifestDecl]
   nativeFacets := fun shouldExport =>

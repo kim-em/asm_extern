@@ -44,6 +44,9 @@ It does the following:
    target, no C or link flags outside an allowlist), reads the compiled modules, and audits
    every certificate: its type, its axioms, the declaration's signature as the compiler will
    lower it, and the C prototype Lean emits for it.
+   The attribute's own axiom check sees only the axioms Lean can resolve during elaboration, so a
+   non-standard axiom inside a proof imported from a `module` is caught by the reader, on that
+   build, rather than by the attribute.
  * For every routine, the facet prints assembly from the certified literal, assembles it with GNU
    `as`, decodes the object file with LLVM's disassembler, and compares it, instruction by
    instruction, with the literal. A misprinted or misassembled routine fails the build.
