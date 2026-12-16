@@ -85,10 +85,4 @@ theorem store_slot {m : Mem 64} {bs : List UInt8} {a a' : BitVec 64} {R : Mem 64
     (Eq ((Int.toBytes n v).At a) ⋆ R) (Mem.storeInt m a' n v) :=
   ha ▸ Mem.storeInt_sep a n bs R m ⟨h, hl⟩ v
 
-/-- `movss`/`movsd` from an xmm register to memory, as the store it performs. -/
-theorem movScalar_store {_ : Kraken.Labels} (s : MachineData) (n : Width) (a : AddrExpr)
-    (r : AvxReg .W128) (p : Std.Rco Int64) (next : MachineData → Effects) :
-    @MachineData.movScalar _ ⟨.W64⟩ s n (.mem a) (.avx r) p next =
-      @MachineData.set n _ ⟨.W64⟩ s (.mem a) ((s.zmms.get r).take n.bits) p next := rfl
-
 end AsmExtern.StackStep

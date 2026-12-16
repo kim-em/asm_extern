@@ -203,7 +203,7 @@ f:
 def intTable : Program := ⸨prog| f: leaq T(%rip), %rax; movl (%rax,%rdi,4), %eax; ret⸩ ++ table
 
 def movssIdx (disp : Int64) (idx : Reg64) (sc : Width) : Program :=
-  [.label "f", .instr (.avx .W64 .W128 (.movss (.avx (.xmm .mm0))
+  [.label "f", .instr (.avx .W64 .W128 (.movScalar .W32 (.avx (.xmm .mm0))
     (.mem ⟨some (.reg .rax), some ⟨idx, sc⟩, .int64 disp⟩))), retI] ++ table
 
 /-- `lea` of the second of two data labels, and of the first. -/
@@ -739,7 +739,7 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "float_addps" (⸨prog| f: addps %xmm1, %xmm0; ret⸩)
     "`addps` is outside the profile"
   caseEmitRejects c "float_xmm16"
-    [.label "f", .instr (.avx .W64 .W128 (.addss (.xmm .mm16) (.avx (.xmm .mm0)))), retI]
+    [.label "f", .instr (.avx .W64 .W128 (.adds .W32 (.xmm .mm16) (.avx (.xmm .mm0)))), retI]
     "need an EVEX encoding"
   caseEmitRejects c "float_movaps_mem" (⸨prog| f: movaps LC(%rip), %xmm0; ret⸩ ++ nanConst)
     "the 16-byte load at label `LC` does not lie inside the constants"
@@ -802,7 +802,7 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "idx_label_disp" (⸨prog| f: movss T(%rax), %xmm0; ret⸩ ++ table)
     "must be an integer"
   caseEmitRejects c "idx_rip_index"
-    ([.label "f", .instr (.avx .W64 .W128 (.movss (.avx (.xmm .mm0))
+    ([.label "f", .instr (.avx .W64 .W128 (.movScalar .W32 (.avx (.xmm .mm0))
       (.mem ⟨some .rip, some ⟨.rcx, .W32⟩, .sub (.label "T") .after_current_instruction⟩))),
       retI] ++ table)
     "`%rip`-relative operand must be"
@@ -820,7 +820,7 @@ def floatCases (c : Ctx) : IO Unit := do
       movss T(%rax), %xmm0; leaq f(%rip), %rax; leal T(%rip), %eax; movw (%rax), %ax;
       movq (%rax), %rsp; movq 8(%rax,%rsp), %rax; addq (%rdi), %rax; leaq 4(%rax,%rcx,2), %rax;
       cvtsi2ssl (%rax), %xmm0; movss %xmm0, (%rax); ret⸩ ++ table,
-    [.label "f", .instr (.avx .W64 .W128 (.movss (.avx (.xmm .mm0))
+    [.label "f", .instr (.avx .W64 .W128 (.movScalar .W32 (.avx (.xmm .mm0))
       (.mem ⟨some .rip, some ⟨.rcx, .W32⟩, .sub (.label "T") .after_current_instruction⟩))),
       retI] ++ table,
     ⸨prog| f: movq %rdi, -8(%rsp); movq -8(%rsp), %rax; movb %dil, -1(%rsp); movw -2(%rsp), %ax;

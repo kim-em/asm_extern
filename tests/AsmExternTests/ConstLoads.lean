@@ -115,6 +115,6 @@ theorem spec [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) :
     have k05 : BitVec.ofInt 64 (Int.ofBytes (List.take 8 (List.drop 8
         [0, 0, 0, 0, 0, 0, 8, 64, 0, 0, 0, 0, 0, 0, 224, 63]))) = 0x3fe0000000000000#64 := by decide
     simp (disch := decide) only [k3, k05, setWidth_replaceLow_le, BitVec.setWidth_setWidth_of_le,
-      BitVec.setWidth_eq]
+      BitVec.setWidth_eq, FloatWidth.add, FloatWidth.mul]
 
 end AsmExternTests.ConstLoads

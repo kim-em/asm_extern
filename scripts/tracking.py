@@ -35,8 +35,9 @@ import sys
 
 REF = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)")
 BREADCRUMB = re.compile(r"TRACKING:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)")
-# Fixture trees of this script's own tests, whose breadcrumbs are not this repository's.
-EXCLUDED_PREFIXES = ("tests/tracking/",)
+# Fixture trees of this script's own tests, whose breadcrumbs are not this repository's, and the
+# manual's transcripts, records of past sessions that quote the lakefile of their time.
+EXCLUDED_PREFIXES = ("tests/tracking/", "manual/transcripts/")
 
 
 def marker(ref):

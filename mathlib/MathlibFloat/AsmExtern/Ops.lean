@@ -275,12 +275,13 @@ theorem isNaN_sqrt_of_neg (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (
 /-- Conversion from an integer is the rounding of the integer. -/
 theorem toNat_ofInt (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (n : ℤ) :
     (Spec.ofInt (x86 F) .nearestEven n).1.toNat = Real.toNearest F n := by
+  change (Spec.finite (x86 F) .nearestEven (n : ℚ) false).1.toNat = _
   by_cases hn : n = 0
   · subst hn
-    simp only [Spec.ofInt, Int.cast_zero]
+    simp only [Int.cast_zero]
     rw [toNat_finite_zero, Real.toNearest_zero]
     rfl
-  · rw [Spec.ofInt, toNat_finite hM _ (by exact_mod_cast hn)]
+  · rw [toNat_finite hM _ (by exact_mod_cast hn)]
     simp
 
 /-- Truncation toward zero of the real value of a finite encoding. -/

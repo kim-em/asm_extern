@@ -215,19 +215,17 @@ def w32or64 (n : Width) : Bool := n == .W32 || n == .W64
 
 /-- The admitted SSE/SSE2 scalar rows, at operation width `W128`. -/
 def sseOp (t : Program) (stack args : Nat) (f : Frame) : AvxOperation .W128 → Bool
-  | .movss d s => (xdst d && xsrc t stack args f 4 s) || xstore stack f 4 d s
-  | .movsd d s => (xdst d && xsrc t stack args f 8 s) || xstore stack f 8 d s
+  | .movScalar fw d s =>
+    (xdst d && xsrc t stack args f fw.toWidth.bytes s) || xstore stack f fw.toWidth.bytes d s
   | .movaps d s | .movapd d s => xdst d && xsrcA t 16 s
   | .movq d s => xmm d && xmm s
   | .movIn n d s => w32or64 n && xmm d && gsrcC t stack args f s
   | .movOut n d s => w32or64 n && gdst d && xmm s
-  | .addss d s | .subss d s | .mulss d s | .divss d s | .sqrtss d s | .minss d s | .maxss d s
-  | .cvtss2sd d s | .ucomiss d s | .comiss d s => xmm d && xsrc t stack args f 4 s
-  | .addsd d s | .subsd d s | .mulsd d s | .divsd d s | .sqrtsd d s | .minsd d s | .maxsd d s
-  | .cvtsd2ss d s | .ucomisd d s | .comisd d s => xmm d && xsrc t stack args f 8 s
-  | .cvtsi2ss n d s | .cvtsi2sd n d s => w32or64 n && xmm d && gsrc s
-  | .cvttss2si n d s => w32or64 n && Profile.wr d && xsrc t stack args f 4 s
-  | .cvttsd2si n d s => w32or64 n && Profile.wr d && xsrc t stack args f 8 s
+  | .adds fw d s | .subs fw d s | .muls fw d s | .divs fw d s | .sqrts fw d s | .mins fw d s
+  | .maxs fw d s | .cvts2s fw d s | .ucomis fw d s | .comis fw d s =>
+    xmm d && xsrc t stack args f fw.toWidth.bytes s
+  | .cvtsi2s _ n d s => w32or64 n && xmm d && gsrc s
+  | .cvtts2si fw n d s => w32or64 n && Profile.wr d && xsrc t stack args f fw.toWidth.bytes s
   | _ => false
 
 /-- A memory source that is neither a constant `L(%rip)` nor a stack load `disp(%rsp)`: an
@@ -247,11 +245,9 @@ def instrIndexed : Instr → Bool
   | .regular .W64 _ (.mov _ (.regOrMem s)) => gIdx s
   | .avx .W64 .W128 o =>
     match o with
-    | .movss _ s | .movsd _ s | .addss _ s | .subss _ s | .mulss _ s | .divss _ s
-    | .sqrtss _ s | .minss _ s | .maxss _ s | .cvtss2sd _ s | .ucomiss _ s | .comiss _ s
-    | .addsd _ s | .subsd _ s | .mulsd _ s | .divsd _ s | .sqrtsd _ s | .minsd _ s
-    | .maxsd _ s | .cvtsd2ss _ s | .ucomisd _ s | .comisd _ s
-    | .cvttss2si _ _ s | .cvttsd2si _ _ s => xIdx s
+    | .movScalar _ _ s | .adds _ _ s | .subs _ _ s | .muls _ _ s | .divs _ _ s | .sqrts _ _ s
+    | .mins _ _ s | .maxs _ _ s | .cvts2s _ _ s | .ucomis _ _ s | .comis _ _ s
+    | .cvtts2si _ _ _ s => xIdx s
     | .movIn _ _ s => gIdx s
     | _ => false
   | _ => false

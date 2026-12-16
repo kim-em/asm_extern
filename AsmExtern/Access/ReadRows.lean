@@ -92,14 +92,14 @@ variable [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : BitVec 64} {S
   {f : Frame}
 
 /-- The source of a scalar row: an xmm register, a constant or an indexed load. -/
-theorem interpScalar_ok (hC : ConstsOK t base) {w : Width} {src : AvxRegOrMem .W128}
-    (hsrc : xsrc t S K f w.bytes src = true) (hG : xIdx src = true → G) (s : MachineData)
+theorem interpScalar_ok (hC : ConstsOK t base) {fw : FloatWidth} {src : AvxRegOrMem .W128}
+    (hsrc : xsrc t S K f fw.toWidth.bytes src = true) (hG : xIdx src = true → G) (s : MachineData)
     (hs : Env t base r S K f s) (p : Std.Rco Int64)
-    (ret : w.type → MachineData → Effects) (P Q : MachineState → Prop)
+    (ret : fw.type → MachineData → Effects) (P Q : MachineState → Prop)
     (hret : ∀ v, (ret v s).All Q → SafeR (ReadOKS base (dataSize t) G s.dmem r S K f) P (ret v s))
-    (hall : (@AvxRegOrMem.interpScalar _ ⟨.W64⟩ src w s p ret).All Q) :
+    (hall : (@AvxRegOrMem.interpScalar _ ⟨.W64⟩ src fw s p ret).All Q) :
     SafeR (ReadOKS base (dataSize t) G s.dmem r S K f) P
-      (@AvxRegOrMem.interpScalar _ ⟨.W64⟩ src w s p ret) := by
+      (@AvxRegOrMem.interpScalar _ ⟨.W64⟩ src fw s p ret) := by
   cases src with
   | avx r => exact hret _ hall
   | mem a => exact memOkS_load hC hsrc hG s hs p ret P Q hret hall
@@ -134,101 +134,63 @@ section
 variable [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : BitVec 64} {S K : Nat}
   {f : Frame}
 
-/-- A scalar-arithmetic row (`sseScalar`), or a comparison or truncating conversion
-(`interpScalar`): the source is read once, then `next`. -/
-local macro "scalar_row " w:term : tactic => `(tactic| (
+/-- A scalar-arithmetic row (`sseScalar`), or a comparison (`interpScalar`): the source is read
+once, then `next`. -/
+local macro "scalar_row" : tactic => `(tactic| (
   intro hC hG s p next jmp P Q hs hn hall
   simp only [Instr.interp, AvxOperation.interp, MachineData.sseScalar, safeR_exec,
     Kraken.Effects.All] at hall ⊢
-  exact interpScalar_ok (w := $w) hC (by assumption) hG s hs p _ P Q
+  exact interpScalar_ok hC (by assumption) hG s hs p _ P Q
     (fun _ h => hn _ rfl rfl h) hall))
 
+theorem stepOKA_adds {fw d s} (h : xsrc t S K f fw.toWidth.bytes s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.adds fw d s)) := by scalar_row
 
-theorem stepOKA_addss {d s} (h : xsrc t S K f 4 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.addss d s)) := by scalar_row .W32
+theorem stepOKA_subs {fw d s} (h : xsrc t S K f fw.toWidth.bytes s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.subs fw d s)) := by scalar_row
 
-theorem stepOKA_subss {d s} (h : xsrc t S K f 4 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.subss d s)) := by scalar_row .W32
+theorem stepOKA_muls {fw d s} (h : xsrc t S K f fw.toWidth.bytes s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.muls fw d s)) := by scalar_row
 
-theorem stepOKA_mulss {d s} (h : xsrc t S K f 4 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.mulss d s)) := by scalar_row .W32
+theorem stepOKA_divs {fw d s} (h : xsrc t S K f fw.toWidth.bytes s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.divs fw d s)) := by scalar_row
 
-theorem stepOKA_divss {d s} (h : xsrc t S K f 4 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.divss d s)) := by scalar_row .W32
+theorem stepOKA_sqrts {fw d s} (h : xsrc t S K f fw.toWidth.bytes s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.sqrts fw d s)) := by scalar_row
 
-theorem stepOKA_sqrtss {d s} (h : xsrc t S K f 4 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.sqrtss d s)) := by scalar_row .W32
+theorem stepOKA_mins {fw d s} (h : xsrc t S K f fw.toWidth.bytes s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.mins fw d s)) := by scalar_row
 
-theorem stepOKA_minss {d s} (h : xsrc t S K f 4 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.minss d s)) := by scalar_row .W32
+theorem stepOKA_maxs {fw d s} (h : xsrc t S K f fw.toWidth.bytes s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.maxs fw d s)) := by scalar_row
 
-theorem stepOKA_maxss {d s} (h : xsrc t S K f 4 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.maxss d s)) := by scalar_row .W32
+theorem stepOKA_cvts2s {fw d s} (h : xsrc t S K f fw.toWidth.bytes s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.cvts2s fw d s)) := by scalar_row
 
-theorem stepOKA_cvtss2sd {d s} (h : xsrc t S K f 4 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.cvtss2sd d s)) := by scalar_row .W32
+theorem stepOKA_ucomis {fw a b} (h : xsrc t S K f fw.toWidth.bytes b = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.ucomis fw a b)) := by scalar_row
 
-theorem stepOKA_addsd {d s} (h : xsrc t S K f 8 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.addsd d s)) := by scalar_row .W64
+theorem stepOKA_comis {fw a b} (h : xsrc t S K f fw.toWidth.bytes b = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.comis fw a b)) := by scalar_row
 
-theorem stepOKA_subsd {d s} (h : xsrc t S K f 8 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.subsd d s)) := by scalar_row .W64
-
-theorem stepOKA_mulsd {d s} (h : xsrc t S K f 8 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.mulsd d s)) := by scalar_row .W64
-
-theorem stepOKA_divsd {d s} (h : xsrc t S K f 8 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.divsd d s)) := by scalar_row .W64
-
-theorem stepOKA_sqrtsd {d s} (h : xsrc t S K f 8 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.sqrtsd d s)) := by scalar_row .W64
-
-theorem stepOKA_minsd {d s} (h : xsrc t S K f 8 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.minsd d s)) := by scalar_row .W64
-
-theorem stepOKA_maxsd {d s} (h : xsrc t S K f 8 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.maxsd d s)) := by scalar_row .W64
-
-theorem stepOKA_cvtsd2ss {d s} (h : xsrc t S K f 8 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.cvtsd2ss d s)) := by scalar_row .W64
-
-theorem stepOKA_ucomiss {a b} (h : xsrc t S K f 4 b = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.ucomiss a b)) := by scalar_row .W32
-
-theorem stepOKA_comiss {a b} (h : xsrc t S K f 4 b = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.comiss a b)) := by scalar_row .W32
-
-theorem stepOKA_ucomisd {a b} (h : xsrc t S K f 8 b = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.ucomisd a b)) := by scalar_row .W64
-
-theorem stepOKA_comisd {a b} (h : xsrc t S K f 8 b = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.comisd a b)) := by scalar_row .W64
-
-theorem stepOKA_cvttss2si {n d s} (hd : Profile.wr d = true) (h : xsrc t S K f 4 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.cvttss2si n d s)) := by
+theorem stepOKA_cvtts2si {fw n d s} (hd : Profile.wr d = true)
+    (h : xsrc t S K f fw.toWidth.bytes s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.cvtts2si fw n d s)) := by
   intro hC hG s0 p next jmp P Q hs hn hall
   simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
-  exact interpScalar_ok (w := .W32) hC h hG s0 hs p _ P Q (fun _ =>
+  exact interpScalar_ok hC h hG s0 hs p _ P Q (fun _ =>
     hn _ (Profile.setReg_rsp _ _ hd _) rfl) hall
-
-theorem stepOKA_cvttsd2si {n d s} (hd : Profile.wr d = true) (h : xsrc t S K f 8 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.cvttsd2si n d s)) := by
-  intro hC hG s0 p next jmp P Q hs hn hall
-  simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
-  exact interpScalar_ok (w := .W64) hC h hG s0 hs p _ P Q (fun _ =>
-    hn _ (Profile.setReg_rsp _ _ hd _) rfl) hall
-
 
 /-- `movss`/`movsd` into an xmm register, from an xmm register, a constant or an indexed load. -/
-theorem movScalar_ok (hC : ConstsOK t base) {w : Width} {d : AvxDst .W128}
-    {src : AvxRegOrMem .W128} (hd : xdst d = true) (hsrc : xsrc t S K f w.bytes src = true)
+theorem movScalar_ok (hC : ConstsOK t base) {fw : FloatWidth} {d : AvxDst .W128}
+    {src : AvxRegOrMem .W128} (hd : xdst d = true) (hsrc : xsrc t S K f fw.toWidth.bytes src = true)
     (hG : xIdx src = true → G) (s : MachineData) (hs : Env t base r S K f s)
     (p : Std.Rco Int64) (next : MachineData → Effects) (P Q : MachineState → Prop)
     (hn : ∀ s', s'.regs.rsp = s.regs.rsp → s'.dmem = s.dmem → (next s').All Q →
       SafeR (ReadOKS base (dataSize t) G s.dmem r S K f) P (next s'))
-    (hall : (@MachineData.movScalar _ ⟨.W64⟩ s w d src p next).All Q) :
+    (hall : (@MachineData.movScalar _ ⟨.W64⟩ s fw d src p next).All Q) :
     SafeR (ReadOKS base (dataSize t) G s.dmem r S K f) P
-      (@MachineData.movScalar _ ⟨.W64⟩ s w d src p next) := by
+      (@MachineData.movScalar _ ⟨.W64⟩ s fw d src p next) := by
   cases d with
   | mem a => simp [xdst] at hd
   | avx d =>
@@ -238,17 +200,12 @@ theorem movScalar_ok (hC : ConstsOK t base) {w : Width} {d : AvxDst .W128}
       simp only [MachineData.movScalar] at hall ⊢
       exact memOkS_load hC hsrc hG s hs p _ P Q (fun _ h => hn _ rfl rfl h) hall
 
-theorem stepOKA_movss {d s} (hd : xdst d = true) (h : xsrc t S K f 4 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.movss d s)) := by
+theorem stepOKA_movScalar {fw d s} (hd : xdst d = true)
+    (h : xsrc t S K f fw.toWidth.bytes s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.movScalar fw d s)) := by
   intro hC hG s0 p next jmp P Q hs hn hall
   simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
-  exact movScalar_ok (w := .W32) hC hd h hG s0 hs p next P Q hn hall
-
-theorem stepOKA_movsd {d s} (hd : xdst d = true) (h : xsrc t S K f 8 s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.movsd d s)) := by
-  intro hC hG s0 p next jmp P Q hs hn hall
-  simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
-  exact movScalar_ok (w := .W64) hC hd h hG s0 hs p next P Q hn hall
+  exact movScalar_ok hC hd h hG s0 hs p next P Q hn hall
 
 /-- `movaps`/`movapd` into an xmm register, from an xmm register or a 16-byte constant at an
 offset that is a multiple of 16 (`xsrcA`). The load checks the alignment of its address: a
@@ -346,14 +303,8 @@ theorem stepOKA_movOut {n d s} (hd : gdst d = true) :
       Kraken.Effects.All] at hall ⊢
     exact hn _ (Profile.setReg_rsp _ _ hd _) rfl hall
 
-theorem stepOKA_cvtsi2ss {n d s} (h : gsrc s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.cvtsi2ss n d s)) := by
-  intro _ _ s0 p next jmp P Q _ hn hall
-  simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
-  exact gsrc_ok h s0 p _ P Q (fun _ h => hn _ rfl rfl h) hall
-
-theorem stepOKA_cvtsi2sd {n d s} (h : gsrc s = true) :
-    StepOKA t base G r S K f (.avx .W64 .W128 (.cvtsi2sd n d s)) := by
+theorem stepOKA_cvtsi2s {fw n d s} (h : gsrc s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.cvtsi2s fw n d s)) := by
   intro _ _ s0 p next jmp P Q _ hn hall
   simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
   exact gsrc_ok h s0 p _ P Q (fun _ h => hn _ rfl rfl h) hall
@@ -414,15 +365,16 @@ theorem stepOKW_movStore {w : Width} {a : AddrExpr} {src : Operand w}
 
 /-- `movss`/`movsd %xmm, disp(%rsp)`: a store of the low 4 or 8 bytes of an xmm register into
 the reservation. -/
-theorem movScalar_store_ok {n : Width} {d : AvxDst .W128} {src : AvxRegOrMem .W128}
-    (h : xstore S f n.bytes d src = true) (s0 : MachineData) (p : Std.Rco Int64)
+theorem movScalar_store_ok {fw : FloatWidth} {d : AvxDst .W128} {src : AvxRegOrMem .W128}
+    (h : xstore S f fw.toWidth.bytes d src = true) (s0 : MachineData) (p : Std.Rco Int64)
     (next : MachineData → Effects) (ok : Std.Rco Kraken.AddressBound → Prop)
     (P Q : MachineState → Prop) (hS : S ≤ maxStack) (hr : s0.regs.rsp.toBitVec = r - .ofNat 64 f.depth)
     (hs : HasStack r S K s0.dmem)
     (hn : ∀ s', s'.regs.rsp = s0.regs.rsp → Keep r S s0.dmem s'.dmem → (next s').All Q →
       SafeA ok (InResAbove r S (writeLo f)) P (next s'))
-    (hall : (@MachineData.movScalar _ ⟨.W64⟩ s0 n d src p next).All Q) :
-    SafeA ok (InResAbove r S (writeLo f)) P (@MachineData.movScalar _ ⟨.W64⟩ s0 n d src p next) := by
+    (hall : (@MachineData.movScalar _ ⟨.W64⟩ s0 fw d src p next).All Q) :
+    SafeA ok (InResAbove r S (writeLo f)) P
+      (@MachineData.movScalar _ ⟨.W64⟩ s0 fw d src p next) := by
   cases d with
   | avx _ => cases src <;> simp [xstore] at h
   | mem a =>
@@ -433,17 +385,11 @@ theorem movScalar_store_ok {n : Width} {d : AvxDst .W128} {src : AvxRegOrMem .W1
       simp only [MachineData.movScalar] at hall ⊢
       exact stackStore_ok h.1 s0 _ p next ok P Q hS hr hs hn hall
 
-theorem stepOKW_movss {d s} (h : xstore S f 4 d s = true) :
-    StepOKW r S K f (.avx .W64 .W128 (.movss d s)) := by
+theorem stepOKW_movScalar {fw d s} (h : xstore S f fw.toWidth.bytes d s = true) :
+    StepOKW r S K f (.avx .W64 .W128 (.movScalar fw d s)) := by
   intro s0 p next jmp ok P Q hS hr hs hn hall
   simp only [Instr.interp, AvxOperation.interp, safeA_exec, Kraken.Effects.All] at hall ⊢
-  exact movScalar_store_ok (n := .W32) h s0 p next ok P Q hS hr hs hn hall
-
-theorem stepOKW_movsd {d s} (h : xstore S f 8 d s = true) :
-    StepOKW r S K f (.avx .W64 .W128 (.movsd d s)) := by
-  intro s0 p next jmp ok P Q hS hr hs hn hall
-  simp only [Instr.interp, AvxOperation.interp, safeA_exec, Kraken.Effects.All] at hall ⊢
-  exact movScalar_store_ok (n := .W64) h s0 p next ok P Q hS hr hs hn hall
+  exact movScalar_store_ok h s0 p next ok P Q hS hr hs hn hall
 
 /-- `lea L(%rip), %reg`: computes an address, accesses nothing, and continues. -/
 theorem stepOKA_lea {w} {d : Reg w} {a : AddrExpr} (hd : Profile.wr d = true) :
@@ -459,41 +405,27 @@ lemma. -/
 theorem sseOp_stepOKA {o : AvxOperation .W128} (h : sseOp t S K f o = true) :
     StepOKA t base G r S K f (.avx .W64 .W128 o) ∨ StepOKW r S K f (.avx .W64 .W128 o) := by
   cases o with
-  | movss d s =>
+  | movScalar fw d s =>
     simp only [sseOp, Bool.or_eq_true, Bool.and_eq_true] at h
-    exact h.elim (fun h => .inl (stepOKA_movss h.1 h.2)) (fun h => .inr (stepOKW_movss h))
-  | movsd d s =>
-    simp only [sseOp, Bool.or_eq_true, Bool.and_eq_true] at h
-    exact h.elim (fun h => .inl (stepOKA_movsd h.1 h.2)) (fun h => .inr (stepOKW_movsd h))
+    exact h.elim (fun h => .inl (stepOKA_movScalar h.1 h.2)) (fun h => .inr (stepOKW_movScalar h))
   | movaps d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movaps h.1 h.2)
   | movapd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movapd h.1 h.2)
   | movq d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movq)
   | movIn n d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movIn h.2)
   | movOut n d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movOut h.1.2)
-  | cvtsi2ss n d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_cvtsi2ss h.2)
-  | cvtsi2sd n d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_cvtsi2sd h.2)
-  | cvttss2si n d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_cvttss2si h.1.2 h.2)
-  | cvttsd2si n d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_cvttsd2si h.1.2 h.2)
-  | addss d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_addss h.2)
-  | subss d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_subss h.2)
-  | mulss d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_mulss h.2)
-  | divss d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_divss h.2)
-  | sqrtss d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_sqrtss h.2)
-  | minss d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_minss h.2)
-  | maxss d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_maxss h.2)
-  | cvtss2sd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_cvtss2sd h.2)
-  | ucomiss d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_ucomiss h.2)
-  | comiss d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_comiss h.2)
-  | addsd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_addsd h.2)
-  | subsd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_subsd h.2)
-  | mulsd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_mulsd h.2)
-  | divsd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_divsd h.2)
-  | sqrtsd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_sqrtsd h.2)
-  | minsd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_minsd h.2)
-  | maxsd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_maxsd h.2)
-  | cvtsd2ss d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_cvtsd2ss h.2)
-  | ucomisd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_ucomisd h.2)
-  | comisd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_comisd h.2)
+  | cvtsi2s fw n d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_cvtsi2s h.2)
+  | cvtts2si fw n d s =>
+    simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_cvtts2si h.1.2 h.2)
+  | adds fw d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_adds h.2)
+  | subs fw d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_subs h.2)
+  | muls fw d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_muls h.2)
+  | divs fw d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_divs h.2)
+  | sqrts fw d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_sqrts h.2)
+  | mins fw d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_mins h.2)
+  | maxs fw d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_maxs h.2)
+  | cvts2s fw d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_cvts2s h.2)
+  | ucomis fw d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_ucomis h.2)
+  | comis fw d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_comis h.2)
   | _ => simp [sseOp] at h
 
 end

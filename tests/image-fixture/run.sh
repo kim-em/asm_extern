@@ -441,7 +441,7 @@ cp "$work/app.saved" "$app/elf/app"
 # The replay executable, on an inventory changed by hand.
 inv=$app/scan/inventory.json
 replay=(lake env ../../.lake/build/bin/asm_extern_replay --sysroot "$(lean --print-prefix)"
-  --base "$PWD/../../.lake/packages/x86float/.lake/build/lib/lean"
+  --base "$PWD/../../.lake/packages/hardwarefloat/.lake/build/lib/lean"
   --base "$PWD/../../.lake/packages/Kraken/.lake/build/lib/lean"
   --base "$PWD/../../.lake/build/lib/lean")
 "${replay[@]}" --inventory "$inv" Routines.Inc > /dev/null && echo "ok: replay Routines.Inc" ||

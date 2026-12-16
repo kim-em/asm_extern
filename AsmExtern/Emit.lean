@@ -389,28 +389,52 @@ def gd {n : Width} : RegOrMem n → Except String Unit
 def w3264 (n : Width) : Except String Unit :=
   need (n == .W32 || n == .W64) "only the 32- and 64-bit forms are encodable"
 
+/-- The suffix of a scalar mnemonic of precision `fw`: `ss` or `sd`. -/
+def scalarSuffix : FloatWidth → String
+  | .W32 => "ss"
+  | .W64 => "sd"
+
+/-- The suffix of a packed mnemonic with `n`-bit lanes: `b`, `w`, `d` or `q`. -/
+def laneSuffix : Width → String
+  | .W8 => "b" | .W16 => "w" | .W32 => "d" | .W64 => "q"
+
+/-- The suffix of an unpack mnemonic with `n`-bit lanes: `bw`, `wd`, `dq` or `qdq`. -/
+def unpackSuffix : Width → String
+  | .W8 => "bw" | .W16 => "wd" | .W32 => "dq" | .W64 => "qdq"
+
 /-- The name of a vector operation's constructor, for messages. -/
 def avxName {w} : AvxOperation w → String
   | .movups .. => "movups" | .vmovups .. => "vmovups" | .movaps .. => "movaps"
   | .vmovaps .. => "vmovaps" | .movapd .. => "movapd" | .vmovdqa .. => "vmovdqa"
-  | .subps .. => "subps" | .addps .. => "addps" | .movdqu .. => "movdqu" | .movdqa .. => "movdqa"
-  | .paddd .. => "paddd" | .pshufb .. => "pshufb" | .pshufd .. => "pshufd"
-  | .palignr .. => "palignr" | .pblendw .. => "pblendw" | .movIn .. => "movd/movq"
-  | .movOut .. => "movd/movq" | .movq .. => "movq" | .movss .. => "movss" | .movsd .. => "movsd"
-  | .addss .. => "addss" | .addsd .. => "addsd" | .subss .. => "subss" | .subsd .. => "subsd"
-  | .mulss .. => "mulss" | .mulsd .. => "mulsd" | .divss .. => "divss" | .divsd .. => "divsd"
-  | .sqrtss .. => "sqrtss" | .sqrtsd .. => "sqrtsd" | .minss .. => "minss" | .minsd .. => "minsd"
-  | .maxss .. => "maxss" | .maxsd .. => "maxsd" | .cvtss2sd .. => "cvtss2sd"
-  | .cvtsd2ss .. => "cvtsd2ss" | .ucomiss .. => "ucomiss" | .ucomisd .. => "ucomisd"
-  | .comiss .. => "comiss" | .comisd .. => "comisd" | .cvtsi2ss .. => "cvtsi2ss"
-  | .cvtsi2sd .. => "cvtsi2sd" | .cvttss2si .. => "cvttss2si" | .cvttsd2si .. => "cvttsd2si"
+  | .subps .. => "subps" | .addps .. => "addps" | .andps .. => "andps" | .andpd .. => "andpd"
+  | .andnps .. => "andnps" | .andnpd .. => "andnpd" | .orps .. => "orps" | .orpd .. => "orpd"
+  | .xorps .. => "xorps" | .xorpd .. => "xorpd" | .movdqu .. => "movdqu" | .movdqa .. => "movdqa"
+  | .padd n .. => s!"padd{laneSuffix n}" | .pshufb .. => "pshufb" | .pand .. => "pand"
+  | .pandn .. => "pandn" | .por .. => "por" | .pxor .. => "pxor"
+  | .psll n .. => s!"psll{laneSuffix n}" | .psrl n .. => s!"psrl{laneSuffix n}"
+  | .punpckl n .. => s!"punpckl{unpackSuffix n}" | .punpckh n .. => s!"punpckh{unpackSuffix n}"
+  | .pcmpeqb .. => "pcmpeqb"
+  | .pmovmskb .. => "pmovmskb" | .pshufd .. => "pshufd" | .palignr .. => "palignr"
+  | .pblendw .. => "pblendw" | .movIn .. => "movd/movq" | .movOut .. => "movd/movq"
+  | .movq .. => "movq" | .movScalar fw .. => s!"mov{scalarSuffix fw}"
+  | .adds fw .. => s!"add{scalarSuffix fw}" | .subs fw .. => s!"sub{scalarSuffix fw}"
+  | .muls fw .. => s!"mul{scalarSuffix fw}" | .divs fw .. => s!"div{scalarSuffix fw}"
+  | .sqrts fw .. => s!"sqrt{scalarSuffix fw}" | .mins fw .. => s!"min{scalarSuffix fw}"
+  | .maxs fw .. => s!"max{scalarSuffix fw}"
+  | .cvts2s fw .. => s!"cvt{scalarSuffix fw}2{scalarSuffix fw.other}"
+  | .ucomis fw .. => s!"ucomi{scalarSuffix fw}" | .comis fw .. => s!"comi{scalarSuffix fw}"
+  | .cvtsi2s fw .. => s!"cvtsi2{scalarSuffix fw}" | .cvtts2si fw .. => s!"cvtt{scalarSuffix fw}2si"
   | .vmovdqu .. => "vmovdqu" | .vmovIn .. => "vmovd/vmovq" | .vmovOut .. => "vmovd/vmovq"
   | .vmovq .. => "vmovq" | .vzeroupper => "vzeroupper" | .sha256rnds2 .. => "sha256rnds2"
   | .sha256msg1 .. => "sha256msg1" | .sha256msg2 .. => "sha256msg2" | .vmovdqu32 .. => "vmovdqu32"
-  | .vmovdqa32 .. => "vmovdqa32" | .vpaddd .. => "vpaddd" | .vprord .. => "vprord"
-  | .vpsrld .. => "vpsrld" | .vpternlogd .. => "vpternlogd" | .vpshufb .. => "vpshufb"
-  | .vshufps .. => "vshufps" | .vpermi2q .. => "vpermi2q" | .vpermi2d .. => "vpermi2d"
-  | .vinserti64x4 .. => "vinserti64x4"
+  | .vmovdqa32 .. => "vmovdqa32" | .vpadd n .. => s!"vpadd{laneSuffix n}"
+  | .vpror n .. => s!"vpror{laneSuffix n}" | .vpternlogd .. => "vpternlogd"
+  | .vpshufb .. => "vpshufb" | .vshufps .. => "vshufps" | .vpermi2 n .. => s!"vpermi2{laneSuffix n}"
+  | .vinserti64x4 .. => "vinserti64x4" | .vpsll n .. => s!"vpsll{laneSuffix n}"
+  | .vpsrl n .. => s!"vpsrl{laneSuffix n}" | .vpand .. => "vpand" | .vpandn .. => "vpandn"
+  | .vpor .. => "vpor" | .vpxor .. => "vpxor"
+  | .vpunpckl n .. => s!"vpunpckl{unpackSuffix n}" | .vpunpckh n .. => s!"vpunpckh{unpackSuffix n}"
+  | .vperm2i128 .. => "vperm2i128"
 
 /-- `movss`/`movsd` of `n` bytes: a load into an xmm register, or a store of an xmm register
 into the reservation (`Profile.xstore`). -/
@@ -430,8 +454,7 @@ otherwise. -/
 def admitSse (t : Program) (stack args : Nat) (f : Profile.Frame) (o : AvxOperation .W128) :
     Except String Unit :=
   match o with
-  | .movss d s => xmov t stack args f 4 d s
-  | .movsd d s => xmov t stack args f 8 d s
+  | .movScalar fw d s => xmov t stack args f fw.toWidth.bytes d s
   | .movaps d s | .movapd d s => do
       xd d
       match s with
@@ -443,13 +466,11 @@ def admitSse (t : Program) (stack args : Nat) (f : Profile.Frame) (o : AvxOperat
   | .movq d s => do xr d; xr s
   | .movIn n d s => do w3264 n; xr d; gsC t stack args f s
   | .movOut n d s => do w3264 n; gd d; xr s
-  | .addss d s | .subss d s | .mulss d s | .divss d s | .sqrtss d s | .minss d s | .maxss d s
-  | .cvtss2sd d s | .ucomiss d s | .comiss d s => do xr d; xs t stack args f 4 s
-  | .addsd d s | .subsd d s | .mulsd d s | .divsd d s | .sqrtsd d s | .minsd d s | .maxsd d s
-  | .cvtsd2ss d s | .ucomisd d s | .comisd d s => do xr d; xs t stack args f 8 s
-  | .cvtsi2ss n d s | .cvtsi2sd n d s => do w3264 n; xr d; gs s
-  | .cvttss2si n d s => do w3264 n; wr d; xs t stack args f 4 s
-  | .cvttsd2si n d s => do w3264 n; wr d; xs t stack args f 8 s
+  | .adds fw d s | .subs fw d s | .muls fw d s | .divs fw d s | .sqrts fw d s | .mins fw d s
+  | .maxs fw d s | .cvts2s fw d s | .ucomis fw d s | .comis fw d s => do
+      xr d; xs t stack args f fw.toWidth.bytes s
+  | .cvtsi2s _ n d s => do w3264 n; xr d; gs s
+  | .cvtts2si fw n d s => do w3264 n; wr d; xs t stack args f fw.toWidth.bytes s
   | o => throw s!"`{avxName o}` is outside the profile (only the SSE/SSE2 scalar rows are admitted)"
 
 /-- A change `c` of the frame depth in frame `f`: `Profile.adjust`, with a reason. -/
@@ -656,27 +677,16 @@ def sseText (lbl : Label → String) (o : AvxOperation .W128) : Except String St
     pure s!"{m}\t{← xmText lbl s}, {xText d}"
   let mv (n : Width) : String := if n == .W64 then "movq" else "movd"
   match o with
-  | .movss d s => pure s!"movss\t{← xmText lbl s}, {← xmText lbl d}"
-  | .movsd d s => pure s!"movsd\t{← xmText lbl s}, {← xmText lbl d}"
+  | .movScalar _ d s => pure s!"{avxName o}\t{← xmText lbl s}, {← xmText lbl d}"
   | .movaps d s => pure s!"movaps\t{← xmText lbl s}, {← xmText lbl d}"
   | .movapd d s => pure s!"movapd\t{← xmText lbl s}, {← xmText lbl d}"
   | .movq d s => pure s!"movq\t{xText s}, {xText d}"
   | .movIn n d s => pure s!"{mv n}\t{← gmText lbl s}, {xText d}"
   | .movOut n d s => pure s!"{mv n}\t{xText s}, {← gmText lbl d}"
-  | .addss d s => xx "addss" d s | .addsd d s => xx "addsd" d s
-  | .subss d s => xx "subss" d s | .subsd d s => xx "subsd" d s
-  | .mulss d s => xx "mulss" d s | .mulsd d s => xx "mulsd" d s
-  | .divss d s => xx "divss" d s | .divsd d s => xx "divsd" d s
-  | .sqrtss d s => xx "sqrtss" d s | .sqrtsd d s => xx "sqrtsd" d s
-  | .minss d s => xx "minss" d s | .minsd d s => xx "minsd" d s
-  | .maxss d s => xx "maxss" d s | .maxsd d s => xx "maxsd" d s
-  | .cvtss2sd d s => xx "cvtss2sd" d s | .cvtsd2ss d s => xx "cvtsd2ss" d s
-  | .ucomiss a b => xx "ucomiss" a b | .ucomisd a b => xx "ucomisd" a b
-  | .comiss a b => xx "comiss" a b | .comisd a b => xx "comisd" a b
-  | .cvtsi2ss n d s => pure s!"cvtsi2ss{suffix n}\t{← gmText lbl s}, {xText d}"
-  | .cvtsi2sd n d s => pure s!"cvtsi2sd{suffix n}\t{← gmText lbl s}, {xText d}"
-  | .cvttss2si _ d s => pure s!"cvttss2si\t{← xmText lbl s}, {regText d}"
-  | .cvttsd2si _ d s => pure s!"cvttsd2si\t{← xmText lbl s}, {regText d}"
+  | .adds _ d s | .subs _ d s | .muls _ d s | .divs _ d s | .sqrts _ d s | .mins _ d s
+  | .maxs _ d s | .cvts2s _ d s | .ucomis _ d s | .comis _ d s => xx (avxName o) d s
+  | .cvtsi2s _ n d s => pure s!"{avxName o}{suffix n}\t{← gmText lbl s}, {xText d}"
+  | .cvtts2si _ _ d s => pure s!"{avxName o}\t{← xmText lbl s}, {regText d}"
   | o => throw s!"`{avxName o}` is not emitted"
 
 /-- The text of an instruction of a program whose tail is `t`, in frame `f` (checked with
