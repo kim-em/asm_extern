@@ -406,6 +406,35 @@ error: asm_extern: could not evaluate the program `extern.prog`:
 set_option asm_extern.testing.skipOverrideCheck true in
 @[asm_extern extern.spec] def inc6d := Inc.inc.prototype
 
+set_option linter.defProp false in
+/-- An `unsafe` spec that proves itself by unbounded recursion. -/
+unsafe def unsafeSpec.spec : Implements Inc.prog "inc" Inc.inc.prototype := unsafeSpec.spec
+
+-- An `unsafe` spec: the kernel rejects a certificate that uses it.
+/--
+error: asm_extern: the kernel rejected the certificate `AsmExternTests.Errors.inc6e._asm_verified`: the spec does not prove `Certified` for the literal
+  (kernel) invalid declaration, it uses unsafe declaration 'AsmExternTests.Errors.unsafeSpec.spec'
+-/
+#guard_msgs in
+@[asm_extern unsafeSpec.spec] def inc6e := Inc.inc.prototype
+
+-- A spec added at the kernel's `partial` safety level, with itself as its value, through a raw
+-- `addDecl` (as Mathlib's `compile_inductive%` adds its `csimp` lemmas).
+run_meta do
+  let type := (← Lean.getConstInfo ``unsafeSpec.spec).type
+  let name := `AsmExternTests.Errors.partialSpec.spec
+  Lean.addDecl <| .mutualDefnDecl [{
+    name, levelParams := [], type, value := Lean.mkConst name
+    hints := .opaque, safety := .partial }]
+
+-- A spec at the `partial` safety level: the kernel rejects a certificate that uses it.
+/--
+error: asm_extern: the kernel rejected the certificate `AsmExternTests.Errors.inc6f._asm_verified`: the spec does not prove `Certified` for the literal
+  (kernel) invalid declaration, safe declaration must not contain partial declaration 'AsmExternTests.Errors.partialSpec.spec'
+-/
+#guard_msgs in
+@[asm_extern partialSpec.spec] def inc6f := Inc.inc.prototype
+
 /-! ## Compiler overrides on the declaration and its prototype (fixture 4d)
 
 Hygiene, not part of the guarantee: a module compiled later can still add an override. -/
