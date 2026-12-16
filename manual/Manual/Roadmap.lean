@@ -60,6 +60,8 @@ work on usability is still to come.
 
 # What is coming
 
+ * *Adversarial ABI tests*: differential tests that call every routine and its compiled prototype
+   on edge cases, with garbage in the unused register bits and canaries in the callee-saved ones.
  * *Owned Lean objects and object results*, which need a contract for the allocator and the
    reference counts.
  * *AArch64*, as a stretch goal: Kraken has a model of the AAPCS64 calling convention, so one
