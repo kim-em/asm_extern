@@ -406,25 +406,18 @@ jobs:
           manual/highlighted/generate.sh
           git diff --exit-code manual/highlighted
 
-      # The checker accepts the completed fixture of tests/challenge/ in a fresh environment
-      # (.lake/check/), linked-image check included; and the benchmark runs on it.
-      - name: "Example 3: the checker on the completed fixture"
+      # The checker accepts the completed fixture of tests/challenge/, linked-image check included:
+      # each tier alone (the other setup file is left unsolved and is not built), then both, each
+      # in a fresh environment (.lake/check/, where the last one, with both tiers, is left).
+      - name: "Example 3: the checker on the completed fixture, each tier alone and both"
         working-directory: Challenge
-        run: lake exe check --fixture
+        run: lake exe check --fixture --each-tier
 
-      # Before the checks of single tiers, which leave the other tier's setup file unsolved in
-      # .lake/check, where it does not build.
+      # The benchmark, on the environment of both tiers.
       - name: "Example 3: the benchmark on the completed fixture"
         working-directory: .lake/check
         run: |
           Challenge/bench/run.sh rsqrt --cpu 1
           Challenge/bench/run.sh cbrt --cpu 1
-
-      # One tier at a time: the other setup file is left unsolved and is not built.
-      - name: "Example 3: the checker on each tier of the completed fixture"
-        working-directory: Challenge
-        run: |
-          lake exe check --fixture --tier rsqrt
-          lake exe check --fixture --tier cbrt
       # ---- end of example 3 -------------------------------------------------------------------
   # ---- End of the Mathlib job. ----

@@ -19,7 +19,7 @@ public import Mathlib.Analysis.Real.Sqrt
 # `lake exe check`: the checker of example 3
 
 ```
-lake exe check [--fixture] [--base REV] [--solution DIR] [--tier rsqrt|cbrt]
+lake exe check [--fixture] [--base REV] [--solution DIR] [--tier rsqrt|cbrt | --each-tier]
 ```
 
 run in `Challenge/`, the package of example 3. It builds a fresh environment in the repository's
@@ -35,7 +35,16 @@ else of the working tree is used, so the library, the frozen statements and this
 With `--tier rsqrt` (or `--tier cbrt`) only that tier is checked: only its solution file is copied
 in, and everything below concerns that routine alone, with the executable `challenge_main_rsqrt`
 (or `challenge_main_cbrt`), which calls it only. The other setup file is left as `REV` has it and is
-not built, so its `sorry`s do not matter. Without `--tier`, both tiers are checked.
+not built, so its `sorry`s do not matter. Without `--tier`, both tiers are checked. With
+`--each-tier`, each tier is checked alone, and then both, one after the other, each in an
+environment of its own.
+
+What no solution file affects (the library, the contracts and this checker, with the pinned
+dependencies) is built once per invocation of `lake exe check`, in an environment of `REV` with no
+solution file copied in; each check environment is then prepared afresh from `REV`, with only its
+solution files copied in, and takes over the build state of that environment (not of another
+check, nor any left from before), so that Lake rebuilds only what the solution files change. The
+environment of the last check is left in `.lake/check/`.
 
 In that environment it builds `challenge_main` and runs `check --inspect` (this file, built
 there), which imports the solution modules and this file, and confirms that:
@@ -310,9 +319,18 @@ def run (cmd : String) (args : Array String) (cwd : System.FilePath) : CheckM St
 (its `packagesDir`). -/
 def packagesDir : System.FilePath := "mathlib" / ".lake" / "packages"
 
-/-- The fresh environment: the commit `base`, its pinned dependencies, the solution files. -/
-def prepare (repo env : System.FilePath) (base : String) (solution : System.FilePath)
-    (fixture : Bool) (tiers : List Tier) : CheckM Unit := do
+/-- The `.lake` directories of the environment's three packages: the build state that a check
+environment takes over from the shared build (`driver`). That of `mathlib/` holds the dependency
+checkouts too (`packagesDir`). -/
+def lakeDirs : List System.FilePath := [".lake", "mathlib" / ".lake", "Challenge" / ".lake"]
+
+/-- A fresh environment at `env`: the commit `base`, as `git archive` gives it, and the dependency
+checkouts of `deps`, each at the revision that the commit pins, with no tracked file changed.
+Without `shared`, `deps` is the repository and the checkouts are copied from it; with `shared`, an
+environment of the same commit built earlier in this invocation, `deps` is `shared`, and the `.lake`
+directories of its packages (`lakeDirs`), checkouts and build outputs, are copied from it. -/
+def prepare (repo env : System.FilePath) (base : String) (shared : Option System.FilePath) :
+    CheckM Unit := do
   if ← env.pathExists then IO.FS.removeDirAll env
   IO.FS.createDirAll env
   discard <| run "sh" #["-c", "git -C \"$1\" archive \"$2\" | tar -x -C \"$3\"", "sh",
@@ -325,12 +343,13 @@ def prepare (repo env : System.FilePath) (base : String) (solution : System.File
     | .error e => throw s!"cannot read Challenge/lake-manifest.json: {e}"
   let some (.arr pkgs) := (manifest.getObjVal? "packages").toOption
     | throw "Challenge/lake-manifest.json has no packages"
-  IO.FS.createDirAll (env / packagesDir)
+  let deps := shared.getD repo
+  if shared.isNone then IO.FS.createDirAll (env / packagesDir)
   for p in pkgs do
     if (p.getObjValAs? String "type").toOption == some "path" then continue
     let (.ok name, .ok rev) := (p.getObjValAs? String "name", p.getObjValAs? String "rev")
       | throw s!"bad package entry {p.compress}"
-    let src := repo / packagesDir / name
+    let src := deps / packagesDir / name
     let head := (← run "git" #["-C", src.toString, "rev-parse", "HEAD"] repo).trimAscii.toString
     unless head == rev do
       throw s!"the dependency `{name}` is at {head}, but `{base}` pins {rev}"
@@ -338,23 +357,29 @@ def prepare (repo env : System.FilePath) (base : String) (solution : System.File
       repo
     unless changed.isEmpty do throw s!"the dependency `{name}` has changed files:\n{changed}"
     -- A reflink copy where the file system supports it: Mathlib's build is several GB.
-    discard <| run "cp" #["-a", "--reflink=auto", src.toString, (env / packagesDir).toString] repo
-  -- Only the solution files of the tiers checked.
+    if shared.isNone then
+      discard <| run "cp" #["-a", "--reflink=auto", src.toString, (env / packagesDir).toString] repo
+  if let some shared := shared then
+    for d in lakeDirs do
+      discard <| run "cp" #["-a", "--reflink=auto", (shared / d).toString,
+        ((env / d).parent.getD env).toString] repo
+
+/-- Copy the solution files of `tiers` into the environment `env`. -/
+def copySolutions (repo env solution : System.FilePath) (fixture : Bool) (tiers : List Tier) :
+    CheckM Unit := do
   for (dest, fixtureSrc) in tiers.map Tier.files do
     let src := if fixture then repo / fixtureSrc else solution / dest
     IO.FS.writeFile (env / dest) (← IO.FS.readFile src)
 
-def driver (fixture : Bool) (base : String) (solution? : Option System.FilePath)
-    (tiers : List Tier) : CheckM Unit := do
-  let repo : System.FilePath :=
-    (← run "git" #["rev-parse", "--show-toplevel"] ".").trimAscii.toString
-  let root := repo / ".lake" / "check"
+/-- Check the tiers `tiers` in the environment `root`, prepared from `shared`. -/
+def checkTiers (repo root shared : System.FilePath) (base : String) (solution : System.FilePath)
+    (fixture : Bool) (tiers : List Tier) : CheckM Unit := do
   let env := root / "Challenge"
-  let solution := solution?.getD repo
   let exe := mainExe tiers
   IO.println s!"check: preparing {root} from `{base}`{if fixture then " (the fixture)" else ""}, \
     tiers: {", ".intercalate (tiers.map Tier.name)}"
-  prepare repo root base solution fixture tiers
+  prepare repo root base (some shared)
+  copySolutions repo root solution fixture tiers
   IO.println s!"check: building (lake build {exe} check, in Challenge/)"
   discard <| run "lake" #["build", exe, "check"] env
   let report := root / "report.json"
@@ -390,10 +415,37 @@ def driver (fixture : Bool) (base : String) (solution? : Option System.FilePath)
     if sym == cbrt.decl.mangle "asm_extern_" && code > maxCodeBytes then
       throw s!"`cbrt` has {code} bytes of code; at most {maxCodeBytes} are allowed"
     IO.println s!"  {sym}: {n} instructions, {data} data bytes, {code} code bytes"
+  IO.println s!"check: passed ({", ".intercalate (tiers.map Tier.name)})"
+
+/-- Check each list of tiers of `runs`, one after the other, each in a fresh environment
+(`.lake/check/`, where the last one is left). The parts that no solution file affects are built
+once, first: the commit `base` with its pinned dependencies and no solution file, where
+`lake build check` builds the library, the contracts and the checker. That environment is then
+moved to `.lake/check-base/`, and each check environment is prepared afresh from the commit with
+only its own solution files copied in, and takes over the `.lake` directories of that build
+(`prepare`). So no check sees the build state of another check, or any build state from before
+this run, and Lake rebuilds what the solution files change. -/
+def driver (fixture : Bool) (base : String) (solution? : Option System.FilePath)
+    (runs : List (List Tier)) : CheckM Unit := do
+  let repo : System.FilePath :=
+    (← run "git" #["rev-parse", "--show-toplevel"] ".").trimAscii.toString
+  let root := repo / ".lake" / "check"
+  let shared := repo / ".lake" / "check-base"
+  if ← shared.pathExists then IO.FS.removeDirAll shared
+  IO.println s!"check: building {root} from `{base}`, without solution files (lake build check, \
+    in Challenge/)"
+  prepare repo root base none
+  discard <| run "lake" #["build", "check"] (root / "Challenge")
+  -- Built where the check environments are, so that the paths in its build state are theirs.
+  IO.FS.rename root shared
+  for tiers in runs do
+    checkTiers repo root shared base (solution?.getD repo) fixture tiers
+  IO.FS.removeDirAll shared
   IO.println "check: passed"
 
 def usage : String :=
-  "usage: lake exe check [--fixture] [--base REV] [--solution DIR] [--tier rsqrt|cbrt]"
+  "usage: lake exe check [--fixture] [--base REV] [--solution DIR] \
+    [--tier rsqrt|cbrt | --each-tier]"
 
 def main (args : List String) : IO UInt32 := do
   let mut fixture := false
@@ -401,6 +453,7 @@ def main (args : List String) : IO UInt32 := do
   let mut solution := none
   let mut inspectTo := none
   let mut named : List Tier := []
+  let mut each := false
   let mut rest := args
   while !rest.isEmpty do
     match rest with
@@ -408,16 +461,20 @@ def main (args : List String) : IO UInt32 := do
     | "--base" :: b :: r => base := b; rest := r
     | "--solution" :: d :: r => solution := some (System.FilePath.mk d); rest := r
     | "--inspect" :: f :: r => inspectTo := some (System.FilePath.mk f); rest := r
+    | "--each-tier" :: r => each := true; rest := r
     | "--tier" :: t :: r =>
       let some t := Tier.ofString? t | IO.eprintln usage; return 2
       named := named ++ [t]
       rest := r
     | _ => IO.eprintln usage; return 2
+  if each && !(named.isEmpty && inspectTo.isNone) then IO.eprintln usage; return 2
   -- Both tiers, in their order, unless `--tier` names some.
   let tiers := Tier.all.filter fun t => named.isEmpty || named.contains t
+  -- With `--each-tier`, each tier alone, and then both.
+  let runs := if each then Tier.all.map ([·]) ++ [Tier.all] else [tiers]
   let result ← match inspectTo with
     | some report => (inspect fixture tiers report).run
-    | none => (driver fixture base solution tiers).run
+    | none => (driver fixture base solution runs).run
   match result with
   | .ok () => return 0
   | .error e => IO.eprintln s!"check: FAILED: {e}"; return 1
