@@ -553,15 +553,27 @@ replay_rejects samelib "\`-DSAMELIB_OPTION=1\` is not allowed" \
   lake run asm_extern_imagecheck samelibapp
 
 # Fixture 4e: with the override check disabled, a prototype whose compiled code differs from
-# its definition builds, and the difftest reports the mismatch.
-lake build difftest > /dev/null
+# its definition builds, and the generated difftest reports the mismatch.
+lake build difftest difftest_csimp > /dev/null
 if out=$(.lake/build/bin/difftest); then
   echo "FAIL: 4e: the difftest found no mismatch"; fail=1
-elif grep -qF "mismatch: on 41, the routine \`asm_extern_Override_inc\` gives 42, but the compiled \
-prototype \`Override.incImpl\` gives 43" <<< "$out"; then
+elif grep -qF "on x = 0, the routine \`asm_extern_Override_inc\` returns 1, but the compiled \
+prototype \`Override.incImpl\` returns 2" <<< "$out" &&
+    grep -qF "ok: AsmExternTests.Inc.inc " <<< "$out"; then
   echo "ok: 4e"
 else
   echo "FAIL: 4e:"; echo "$out"; fail=1
+fi
+
+# Fixture 4f: a `@[csimp]` lemma after the attribute makes the compiled prototype call the routine;
+# the difftest's probe stops it (exit code 3) instead of comparing the routine with itself.
+code=0
+out=$(.lake/build/bin/difftest_csimp 2>&1) || code=$?
+if [ "$code" -eq 3 ] && grep -qF "FAIL: Override.inc2: the compiled prototype \`Override.incTwin\` \
+reached the routine's code (\`asm_extern_Override_inc2\`)" <<< "$out"; then
+  echo "ok: 4f"
+else
+  echo "FAIL: 4f (exit code $code):"; echo "$out"; fail=1
 fi
 
 # Incompatible→clean: a caller object built under an untraced option (left in `.lake` by an
