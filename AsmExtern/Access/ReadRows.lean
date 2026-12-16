@@ -5,14 +5,14 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExtern.Access.Stack
+public import AsmExtern.Access.Wide
 public import AsmExtern.Access.Rows
 
 /-!
 # The float access rule, row by row
 
 One `StepOKA` lemma per admitted row of `Profile` that is not an integer row: the SSE/SSE2
-scalar rows of `sseOp`, the integer load `mov` (`movLoad`) and `lea` of a tail label
+rows of `sseOp`, the integer load `mov` (`movLoad`) and `lea` of a tail label
 (`dataLabel`), each under exactly the operand premises that the profile imposes. Each says: in a
 state whose memory holds the constants, if every successful outcome of the instruction satisfies
 `Q`, then the instruction issues no write and no `nonmem` effect, reads only what `ReadOK` allows (a
@@ -123,6 +123,19 @@ bits, and checks the results bit for bit against Tables D-11 and D-12 on the mac
   encoding table, and the SDM (2B 4-693), say `xmm1 - xmm2/mem64`, which is Kraken's order. The
   APM's legacy ADDSS, ADDSD, MULSS, MULSD and SUBSD paragraphs call the memory operand 128-bit;
   their encoding tables say `mem32` or `mem64`.
+
+The packed SSE2 rows below were checked against the same editions of the SDM and APM 4. The Kraken
+column gives the lines of `AvxOperation.interp` in
+`Kraken/X64/Semantics.lean` (at the pinned commit), and of the helpers in `Semantics.lean` and
+`SIMD.lean`. In each entry the legacy SSE form leaves bits 255:128 of the destination's ymm or zmm
+register unchanged, which Kraken's `setAvxLegacy` models.
+
+| Row | SDM | APM 4 | Kraken | What the entries fix, for the admitted forms |
+|---|---|---|---|---|
+| `movdqu` | MOVDQU, 2B 4-64 to 4-71 | MOVDQU pp. 297-301 | 951; `MachineData.loadAvx` 257-266 | 16 bytes from an xmm register or memory, with no alignment requirement; no flags |
+| `movdqa` | MOVDQA, 2B 4-59 to 4-63 | MOVDQA pp. 293-296 | 952-954 | 16 bytes from an xmm register or from a 16-byte aligned constant: a memory operand that is not 16-byte aligned faults (`#GP`), which Kraken models (`gp_unaligned`); no flags |
+| `pcmpeqb` | PCMPEQB, 2B 4-245 to 4-250 | PCMPEQB pp. 439-441 | 996-999; `BitVec.cmpeqBytes` in `SIMD.lean` 151-152 | a source in an xmm register or a 16-byte aligned constant (Kraken checks the alignment of a memory source, as the SDM's Type 4 exceptions require of the legacy form): each byte of the destination is FFh if it equals the source's byte and 00h otherwise; no flags |
+| `pmovmskb` | PMOVMSKB, 2B 4-350 to 4-351 | PMOVMSKB pp. 561-562 | 1001; `BitVec.byteMask` in `SIMD.lean` 155-156 | a 32-bit destination only: bit `i` is the most significant bit of byte `i` of the source, bits 31:16 are zero (SDM pseudocode `r32[31:16] := ZERO_FILL`; APM 4: "a zero-extended mask"), and in 64-bit mode bits 63:32 are cleared as for every 32-bit result; no flags |
 -/
 
 open Kraken (Labels label!)
@@ -310,10 +323,61 @@ theorem stepOKA_movScalar {fw d s} (hd : xdst d = true)
   simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
   exact movScalar_ok hC hd h hG s0 hs p next P Q hn hall
 
-/-- `movaps`/`movapd` into an xmm register, from an xmm register or a 16-byte constant at an
-offset that is a multiple of 16 (`xsrcA`). The load checks the alignment of its address: a
-misaligned one faults (`gp_unaligned`, which ends the run), and an aligned one is one read of
-`[L, L + 16)`, inside the constants, with the state unchanged. -/
+/-- An aligned 16-byte source (`xsrcA`) of `movaps`, `movapd`, `movdqa` or `pcmpeqb`: an xmm
+register, or a 16-byte constant at an offset that is a multiple of 16. The load checks the
+alignment of its address: a misaligned one faults (`gp_unaligned`, which ends the run), and an
+aligned one is one read of `[L, L + 16)`, inside the constants, with the state unchanged. -/
+theorem alignedSrc_ok (hC : ConstsOK t base) {src : AvxRegOrMem .W128}
+    (hsrc : xsrcA t 16 src = true) (s : MachineData)
+    (hs : Env t base r S K f s) (p : Std.Rco Int64) (k : BitVec 128 → MachineData → Effects)
+    (P Q : MachineState → Prop)
+    (hk : ∀ v, (k v s).All Q → SafeR (ReadOKS base (dataSize t) G s.dmem r S K f) P (k v s))
+    (hall : (@AvxRegOrMem.interp _ _ ⟨.W64⟩ src s p k true).All Q) :
+    SafeR (ReadOKS base (dataSize t) G s.dmem r S K f) P
+      (@AvxRegOrMem.interp _ _ ⟨.W64⟩ src s p k true) := by
+  cases src with
+  | avx r =>
+    simp only [AvxRegOrMem.interp] at hall ⊢
+    exact hk _ hall
+  | mem a =>
+    simp only [xsrcA, alignedConstOk] at hsrc
+    split at hsrc
+    · rename_i l
+      split at hsrc
+      · rename_i o ho
+        have hk' : o + 16 ≤ dataSize t := by
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hsrc; exact hsrc.1
+        have haddr : ((@AddrExpr.interp _ ⟨.W64⟩
+            ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩
+            s.regs p).zeroExtend 64 : BitVec 64) = base + .ofNat 64 o := by
+          rw [← hC.1 l o ho]
+          simp only [AddrExpr.interp, ConstExpr.interp!, Width.bits, BitVec.setWidth_eq,
+            Int.add_zero]
+          rw [BitVec.ofInt_add, ofInt_toInt64, ofInt_toInt64, Int64.toBitVec_sub,
+            BitVec.add_comm]
+          exact BitVec.sub_add_cancel ..
+        simp only [AvxRegOrMem.interp, MachineData.loadAvx, AvxWidth.bytes, haddr] at hall ⊢
+        split
+        · trivial
+        · rename_i hal
+          simp only [hal, Bool.false_eq_true, ↓reduceIte] at hall
+          obtain ⟨R, hR⟩ := hasConsts_sub hs.consts hC.2 o 16 hk'
+          rw [Mem.loadInt_sep _ _ 16 R _ hR (by simp [dataSize] at hk' ⊢; lia) (by decide)]
+            at hall ⊢
+          rw [Kraken.Effects.All_require_read_access] at hall
+          refine safeR_require_access_of _ _ (fun sp hsp => .inl (.inl fun x h1 h2 => ?_)) _
+            (hk _ hall)
+          obtain ⟨i, hi, rfl⟩ := hsp x h1 h2
+          rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by decide)] at hi
+          have hb := base.isLt
+          have hn := hC.2
+          refine ⟨o + i, by lia, ?_⟩
+          simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
+          lia
+      · simp at hsrc
+    · simp at hsrc
+
+/-- `movaps`/`movapd`/`movdqa` into an xmm register, from an aligned source (`alignedSrc_ok`). -/
 theorem movAligned_ok (hC : ConstsOK t base) {d : AvxDst .W128} {src : AvxRegOrMem .W128}
     (hd : xdst d = true) (hsrc : xsrcA t 16 src = true) (s : MachineData)
     (hs : Env t base r S K f s) (p : Std.Rco Int64) (next : MachineData → Effects)
@@ -328,48 +392,8 @@ theorem movAligned_ok (hC : ConstsOK t base) {d : AvxDst .W128} {src : AvxRegOrM
   cases d with
   | mem a => simp [xdst] at hd
   | avx d =>
-    cases src with
-    | avx r =>
-      simp only [AvxRegOrMem.interp, MachineData.setAvxLegacy] at hall ⊢
-      exact hn _ rfl rfl hall
-    | mem a =>
-      simp only [xsrcA, alignedConstOk] at hsrc
-      split at hsrc
-      · rename_i l
-        split at hsrc
-        · rename_i o ho
-          have hk : o + 16 ≤ dataSize t := by
-            simp only [Bool.and_eq_true, decide_eq_true_eq] at hsrc; exact hsrc.1
-          have haddr : ((@AddrExpr.interp _ ⟨.W64⟩
-              ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩
-              s.regs p).zeroExtend 64 : BitVec 64) = base + .ofNat 64 o := by
-            rw [← hC.1 l o ho]
-            simp only [AddrExpr.interp, ConstExpr.interp!, Width.bits, BitVec.setWidth_eq,
-              Int.add_zero]
-            rw [BitVec.ofInt_add, ofInt_toInt64, ofInt_toInt64, Int64.toBitVec_sub,
-              BitVec.add_comm]
-            exact BitVec.sub_add_cancel ..
-          simp only [AvxRegOrMem.interp, MachineData.loadAvx, AvxWidth.bytes, haddr] at hall ⊢
-          split
-          · trivial
-          · rename_i hal
-            simp only [hal, Bool.false_eq_true, ↓reduceIte] at hall
-            obtain ⟨R, hR⟩ := hasConsts_sub hs.consts hC.2 o 16 hk
-            rw [Mem.loadInt_sep _ _ 16 R _ hR (by simp [dataSize] at hk ⊢; lia) (by decide)]
-              at hall ⊢
-            rw [Kraken.Effects.All_require_read_access] at hall
-            simp only [MachineData.setAvxLegacy] at hall ⊢
-            refine safeR_require_access_of _ _ (fun sp hsp => .inl (.inl fun x h1 h2 => ?_)) _
-              (hn _ rfl rfl hall)
-            obtain ⟨i, hi, rfl⟩ := hsp x h1 h2
-            rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by decide)] at hi
-            have hb := base.isLt
-            have hn := hC.2
-            refine ⟨o + i, by lia, ?_⟩
-            simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
-            lia
-        · simp at hsrc
-      · simp at hsrc
+    exact alignedSrc_ok hC hsrc s hs p _ P Q (fun _ h => by
+      simp only [MachineData.setAvxLegacy] at h ⊢; exact hn _ rfl rfl h) hall
 
 theorem stepOKA_movaps {d s} (hd : xdst d = true) (h : xsrcA t 16 s = true) :
     StepOKA t base G r S K f (.avx .W64 .W128 (.movaps d s)) := by
@@ -382,6 +406,47 @@ theorem stepOKA_movapd {d s} (hd : xdst d = true) (h : xsrcA t 16 s = true) :
   intro hC _ s0 p next jmp P Q hs hn hall
   simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
   exact movAligned_ok hC hd h s0 hs p next P Q hn hall
+
+/-- `movdqu` into an xmm register, from an xmm register or a 16-byte constant, indexed or stack
+load (no alignment check). -/
+theorem stepOKA_movdqu {d s} (hd : xdst d = true) (h : xsrc t S K f 16 s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.movdqu d s)) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  cases d with
+  | mem a => simp [xdst] at hd
+  | avx d =>
+    simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
+    cases s with
+    | avx x =>
+      simp only [AvxRegOrMem.interp, MachineData.setAvxLegacy] at hall ⊢
+      exact hn _ rfl rfl hall
+    | mem a =>
+      exact memOkS_loadAvx hC h hG s0 hs p _ P Q (fun _ h => hn _ rfl rfl h) hall
+
+/-- `movdqa` into an xmm register, from an aligned source (`movAligned_ok`). -/
+theorem stepOKA_movdqa {d s} (hd : xdst d = true) (h : xsrcA t 16 s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.movdqa d s)) := by
+  intro hC _ s0 p next jmp P Q hs hn hall
+  simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
+  exact movAligned_ok hC hd h s0 hs p next P Q hn hall
+
+/-- `pcmpeqb` into an xmm register, with an aligned source (`alignedSrc_ok`). -/
+theorem stepOKA_pcmpeqb {d s} (hd : xdst d = true) (h : xsrcA t 16 s = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.pcmpeqb d s)) := by
+  intro hC _ s0 p next jmp P Q hs hn hall
+  cases d with
+  | mem a => simp [xdst] at hd
+  | avx d =>
+    simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
+    exact alignedSrc_ok hC h s0 hs p _ P Q (fun _ h => by
+      simp only [AvxRegOrMem.interp, MachineData.setAvxLegacy] at h ⊢; exact hn _ rfl rfl h) hall
+
+/-- `pmovmskb` from an xmm register into a writable general-purpose register. -/
+theorem stepOKA_pmovmskb {n d s} (hd : Profile.wr d = true) :
+    StepOKA t base G r S K f (.avx .W64 .W128 (.pmovmskb n d s)) := by
+  intro _ _ s0 p next jmp P Q _ hn hall
+  simp only [Instr.interp, AvxOperation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
+  exact hn _ (Profile.setReg_rsp _ _ hd _) rfl hall
 
 theorem stepOKA_movq {d s} : StepOKA t base G r S K f (.avx .W64 .W128 (.movq d s)) := by
   intro _ _ s0 p next jmp P Q _ hn hall
@@ -513,6 +578,11 @@ theorem sseOp_stepOKA {o : AvxOperation .W128} (h : sseOp t S K f o = true) :
     exact h.elim (fun h => .inl (stepOKA_movScalar h.1 h.2)) (fun h => .inr (stepOKW_movScalar h))
   | movaps d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movaps h.1 h.2)
   | movapd d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movapd h.1 h.2)
+  | movdqa d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movdqa h.1 h.2)
+  | pcmpeqb d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_pcmpeqb h.1 h.2)
+  | movdqu d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movdqu h.1 h.2)
+  | pmovmskb n d s =>
+    simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_pmovmskb h.1.2)
   | movq d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movq)
   | movIn n d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movIn h.2)
   | movOut n d s => simp only [sseOp, Bool.and_eq_true] at h; exact .inl (stepOKA_movOut h.1.2)

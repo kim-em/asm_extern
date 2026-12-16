@@ -1390,6 +1390,26 @@ both allocators, timings. -/
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
+/-! ## The first difference of two `ByteArray`s, with SSE2 (`examples/Mismatch`) -/
+
+/-- The `include_asm` source of the mismatch example. -/
+input_dir mismatch_sources where
+  path := "examples/Mismatch"
+  filter := .extension (.mem #["s", "S"])
+
+@[default_target] lean_lib Mismatch where
+  srcDir := "examples/Mismatch"
+  roots := #[`Mismatch]
+  globs := #[.one `Mismatch]
+  needs := #[mismatch_sources]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-- `lake exe mismatch_demo`: a comparison with the Lean prototype on random arrays, timings. -/
+@[default_target] lean_exe mismatch_demo where
+  srcDir := "examples/Mismatch"
+  root := `MismatchDemo
+
 /-! ## Example 3 (`Challenge/README.md`)
 
 Example 3 needs Mathlib, which this package does not require, so all of it (the frozen contracts,

@@ -345,11 +345,21 @@ theorem sub_avxop [Labels] {X : Mem 64} {t : Program} {S K : Nat} {f : Profile.F
     @AvxOperation.interp _ ⟨.W64⟩ _ o p s ns |> fun e =>
       Sub X e (@AvxOperation.interp _ ⟨.W64⟩ _ o p (frame X s) nb) := by
   cases o <;> simp only [Profile.sseOp, Bool.false_eq_true] at ho
-  case movaps d src | movapd d src =>
+  case movaps d src | movapd d src | movdqa d src =>
     cases d <;> simp [Profile.xdst] at ho
     simp only [AvxOperation.interp]
     exact @sub_avxRegOrMem X _ ⟨.W64⟩ _ src s p true _ _ fun _ _ =>
       @sub_setAvxLegacy X _ ⟨.W64⟩ _ _ _ _ _ _ true _ _ rfl hn
+  case pcmpeqb d src =>
+    cases d <;> simp [Profile.xdst] at ho
+    letI : AddressSize := ⟨.W64⟩
+    simp only [AvxOperation.interp]
+    sub_tac
+  case movdqu d src =>
+    letI : AddressSize := ⟨.W64⟩
+    exact sub_avxRegOrMem (X := X) src s p false
+      (Ks := fun v s' => s'.setAvxLegacy d v p ns) (Kb := fun v s' => s'.setAvxLegacy d v p nb)
+      fun v s' => sub_setAvxLegacy d v s' _ p false rfl hn
   all_goals simp only [AvxOperation.interp, MachineData.movScalar, AvxRegOrMem.interpScalar,
     MachineData.sseScalar]
   all_goals first

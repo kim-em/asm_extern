@@ -264,9 +264,9 @@ def immBits (w : Width) (v : Int) (full : Bool := false) : Except String Nat := 
 
 /-! ## SSE rows -/
 
-/-- The SSE/SSE2 scalar mnemonics of the profile, as LLVM prints them. -/
+/-- The SSE/SSE2 mnemonics of the profile, as LLVM prints them. -/
 def sseMnemonics : List String := [
-  "movss", "movsd", "movaps", "movapd", "movq", "movd",
+  "movss", "movsd", "movaps", "movapd", "movq", "movd", "movdqu", "movdqa", "pcmpeqb", "pmovmskb",
   "addss", "subss", "mulss", "divss", "sqrtss", "minss", "maxss",
   "addsd", "subsd", "mulsd", "divsd", "sqrtsd", "minsd", "maxsd",
   "cvtss2sd", "cvtsd2ss", "ucomiss", "comiss", "ucomisd", "comisd",
@@ -454,18 +454,19 @@ def NInstr.width? : NInstr → Option Width
 
 /-- The mandatory prefix of an SSE row, and whether it is a valid row at all: measured with
 GNU `as` 2.41 and LLVM 15 (pinned in `tests/AsmExternTests/ObjCheck.lean`). `f3`: the `ss`
-rows, `movss`, `cvtss2sd`, `cvtsi2ss`, `cvttss2si`, and `movq` to xmm from xmm or memory
+rows, `movss`, `cvtss2sd`, `cvtsi2ss`, `cvttss2si`, `movdqu`, and `movq` to xmm from xmm or memory
 (`f3 0f 7e`, also with an indexed source); `f2`: the `sd` rows, `movsd`, `cvtsd2ss`, `cvtsi2sd`, `cvttsd2si`; `66`: `movapd`,
-`ucomisd`, `comisd`, and `movd`/`movq` with a general-purpose register (and `movd` from memory);
-none: `movaps`, `ucomiss`, `comiss`. -/
+`ucomisd`, `comisd`, `movdqa`, `pcmpeqb`, `pmovmskb`, and `movd`/`movq` with a general-purpose
+register (and `movd` from memory); none: `movaps`, `ucomiss`, `comiss`. -/
 def ssePrefix (op : String) (d s : NX) : Option (List UInt8) :=
   let f3 := ["movss", "addss", "subss", "mulss", "divss", "sqrtss", "minss", "maxss", "cvtss2sd",
-    "cvtsi2ss", "cvttss2si"]
+    "cvtsi2ss", "cvttss2si", "movdqu"]
   let f2 := ["movsd", "addsd", "subsd", "mulsd", "divsd", "sqrtsd", "minsd", "maxsd", "cvtsd2ss",
     "cvtsi2sd", "cvttsd2si"]
   if f3.contains op then some [0xf3]
   else if f2.contains op then some [0xf2]
-  else if ["movapd", "ucomisd", "comisd", "movd"].contains op then some [0x66]
+  else if ["movapd", "ucomisd", "comisd", "movd", "movdqa", "pcmpeqb", "pmovmskb"].contains op then
+    some [0x66]
   else if ["movaps", "ucomiss", "comiss"].contains op then some []
   else if op == "movq" then
     match d, s with

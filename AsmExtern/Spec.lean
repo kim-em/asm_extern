@@ -52,7 +52,7 @@ certificate (`AsmExtern.Certified`) includes a layout check of the frozen progra
   (`Consts prog`), framed like the caller's memory: they must be unchanged on return. For a
   program without data, `Consts prog` is the empty memory (`consts_eq_emp`). The data block starts
   at a multiple of `constAlign prog`: 16 if an instruction needs a 16-byte aligned memory operand
-  (`movaps` or `movapd` from memory), and 1 otherwise (`ConstsAligned`).
+  (`movaps`, `movapd`, `movdqa` or `pcmpeqb` from memory), and 1 otherwise (`ConstsAligned`).
 * **Stack arguments**. An argument for which no register of its class is left
   is passed on the stack, in the eightbyte `rsp + 8 + 8i` for the `i`-th such argument, as in the
   psABI. `Implements (stackArgs := k)` quantifies over the `k` words there (`StackArgs`), which
@@ -289,10 +289,11 @@ def Consts (p : Program) [WellFormedLayout p] : Mem 64 → Prop :=
   fun m => m = (dataBytes p).At (p.toExecutable.addrOf (dataIdx p)).toBitVec
 
 /-- The alignment that an instruction needs of the address of its memory operand: 16 for the
-memory forms of `movaps` and `movapd`, which fault on any other address, and 1 for every other
-instruction. -/
+memory forms of `movaps`, `movapd`, `movdqa` and `pcmpeqb`, which fault on any other address,
+and 1 for every other instruction. -/
 def instrAlign : Instr → Nat
-  | .avx _ .W128 (.movaps _ (.mem _)) | .avx _ .W128 (.movapd _ (.mem _)) => 16
+  | .avx _ .W128 (.movaps _ (.mem _)) | .avx _ .W128 (.movapd _ (.mem _))
+  | .avx _ .W128 (.movdqa _ (.mem _)) | .avx _ .W128 (.pcmpeqb _ (.mem _)) => 16
   | _ => 1
 
 /-- The alignment of the constants: the largest alignment that an instruction of `p` needs

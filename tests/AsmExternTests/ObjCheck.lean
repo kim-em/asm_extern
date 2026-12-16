@@ -151,8 +151,37 @@ and `movapd` (9 bytes of code, 7 of padding). -/
 def alignedPs : Program := ⸨prog| f: movaps LC(%rip), %xmm0; ret⸩ ++ const16
 def alignedPd : Program := ⸨prog| f: movapd LC(%rip), %xmm3; ret⸩ ++ const16
 
+/-- Aligned 16-byte loads of the packed byte rows: `movdqa` (8 bytes of code) and `pcmpeqb` (9
+bytes, with REX.R). -/
+def alignedDqa : Program := ⸨prog| f: movdqa LC(%rip), %xmm1; ret⸩ ++ const16
+def alignedEqb : Program := ⸨prog| f: pcmpeqb LC(%rip), %xmm9; ret⸩ ++ const16
+
 /-- The same constants, read with `movss`: no alignment, so no padding. -/
 def unalignedSs : Program := ⸨prog| f: movss LC(%rip), %xmm0; ret⸩ ++ const16
+
+/-- The packed SSE2 rows: `movdqu` from registers, a constant and indexed addresses, `movdqa`
+and `pcmpeqb` between registers, `pmovmskb` into 32-bit registers, with high registers (REX.R,
+REX.X, REX.B). The aligned memory forms of `movdqa` and `pcmpeqb` are `alignedDqa` and
+`alignedEqb`. -/
+def packedForms : Program := ⸨prog|
+f:
+  movdqu %xmm1, %xmm0
+  movdqu %xmm9, %xmm12
+  movdqu C16(%rip), %xmm2
+  movdqu 24(%rdi,%rcx), %xmm3
+  movdqu (%r10,%r11,8), %xmm11
+  movdqa %xmm1, %xmm2
+  movdqa %xmm8, %xmm15
+  pcmpeqb %xmm0, %xmm1
+  pcmpeqb %xmm10, %xmm3
+  pmovmskb %xmm1, %edx
+  pmovmskb %xmm9, %r10d
+  ret⸩ ++ ([.label "C16", .byteArray ⟨(List.range 16).toArray.map (·.toUInt8)⟩] : Program)
+
+/-- One `pcmpeqb`, one `movdqu` load and one `pmovmskb`, for the encoding cases. -/
+def pcmpeqbProg : Program := ⸨prog| f: pcmpeqb %xmm1, %xmm0; ret⸩
+def movdquProg : Program := ⸨prog| f: movdqu (%rdi), %xmm0; ret⸩
+def pmovmskbProg : Program := ⸨prog| f: pmovmskb %xmm1, %edx; ret⸩
 
 /-- Two constants; `loadB` loads the second, `loadA` the first. -/
 def retI : Directive := .instr (.regular .W64 .W64 .ret)
@@ -651,6 +680,34 @@ def floatCases (c : Ctx) : IO Unit := do
   caseSource c "float_addr32_movss"
     "\t.byte\t0x67, 0xf3, 0x0f, 0x10, 0x05, 0x01, 0x00, 0x00, 0x00\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
     (⸨prog| f: movss LC(%rip), %xmm0; ret⸩ ++ nanConst) (.reject "instruction 1")
+  -- The packed SSE2 rows (`ssePrefix`), and encodings of other instructions with their text.
+  caseEmit c "packed_forms" packedForms .accept
+  caseSource c "packed_pcmpeqw" "\t.byte\t0x66, 0x0f, 0x75, 0xc1\n\tret\n" pcmpeqbProg
+    (.reject "instruction 1")
+  caseSource c "packed_mmx_pcmpeqb" "\t.byte\t0x0f, 0x74, 0xc1\n\tret\n" pcmpeqbProg
+    (.reject "instruction 1")
+  caseSource c "packed_rexw_pcmpeqb" "\t.byte\t0x66, 0x48, 0x0f, 0x74, 0xc1\n\tret\n" pcmpeqbProg
+    (.reject "the REX.W bit does not match")
+  caseSource c "packed_movdqa_for_movdqu" "\t.byte\t0x66, 0x0f, 0x6f, 0x07\n\tret\n" movdquProg
+    (.reject "instruction 1")
+  caseSource c "packed_lddqu_for_movdqu" "\t.byte\t0xf2, 0x0f, 0xf0, 0x07\n\tret\n" movdquProg
+    (.reject "instruction 1")
+  caseSource c "packed_66_movdqu" "\t.byte\t0x66, 0xf3, 0x0f, 0x6f, 0x07\n\tret\n" movdquProg
+    (.reject "instruction 1")
+  caseSource c "packed_rexw_pmovmskb" "\t.byte\t0x66, 0x48, 0x0f, 0xd7, 0xd1\n\tret\n"
+    pmovmskbProg (.reject "instruction 1")
+  caseSource c "packed_mmx_pmovmskb" "\t.byte\t0x0f, 0xd7, 0xd1\n\tret\n" pmovmskbProg
+    (.reject "instruction 1")
+  caseEmitRejects c "packed_movdqa_mem" (⸨prog| f: movdqa (%rdi), %xmm0; ret⸩)
+    "its source must be a constant"
+  caseEmitRejects c "packed_pcmpeqb_mem" (⸨prog| f: pcmpeqb (%rdi), %xmm0; ret⸩)
+    "its source must be a constant"
+  caseEmitRejects c "packed_movdqu_store" (⸨prog| f: movdqu %xmm0, (%rdi); ret⸩)
+    "stores are not allowed"
+  caseEmitRejects c "packed_pmovmskb_64" (⸨prog| f: pmovmskb %xmm0, %rdx; ret⸩)
+    "32-bit destination only"
+  caseEmitRejects c "packed_movdqu_span" (⸨prog| f: movdqu LC(%rip), %xmm0; ret⸩ ++ nanConst)
+    "the 16-byte load at label `LC` does not lie inside the constants"
   -- `66 0f d6`, the other `movq xmm, xmm` encoding, is not the one the emitter produces.
   caseSource c "float_movq_66d6" "\t.byte\t0x66, 0x0f, 0xd6, 0xc8\n\tret\n.Lc:\n\t.byte\t0,0,192,127\n"
     (⸨prog| f: movq %xmm1, %xmm0; ret⸩ ++ nanConst) (.reject "instruction 1")
@@ -757,6 +814,8 @@ def floatCases (c : Ctx) : IO Unit := do
   -- section, after zero padding.
   caseEmit c "aligned_movaps" alignedPs .accept
   caseEmit c "aligned_movapd" alignedPd .accept
+  caseEmit c "aligned_movdqa" alignedDqa .accept
+  caseEmit c "aligned_pcmpeqb" alignedEqb .accept
   -- Code of exactly 16 bytes: the padding is empty.
   caseEmit c "aligned_pad_empty"
     (⸨prog| f: movaps LC(%rip), %xmm0; movq %xmm0, %rax; xorq %rdi, %rax; ret⸩ ++ const16) .accept
@@ -822,7 +881,11 @@ def floatCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "idx_rsp_dest" (⸨prog| f: movq (%rax), %rsp; ret⸩ ++ table)
     "`rsp` may not be written"
   -- `Emit.admitInstr` agrees with `Profile.instr` (the subset check) on these instructions.
-  let progs : List Program := [fminLike, floatForms, loadA,
+  let progs : List Program := [fminLike, floatForms, packedForms, alignedDqa, alignedEqb, loadA,
+    ⸨prog| f: movdqa (%rdi), %xmm0; pcmpeqb (%rdi), %xmm0; pcmpeqb C16(%rip), %xmm0;
+      movdqu %xmm0, (%rdi); movdqu %xmm0, %xmm16; pmovmskb %xmm0, %rdx; pmovmskb %xmm0, %esp;
+      movdqu -16(%rsp), %xmm0; movdqu 8(%rsp), %xmm0; movdqu (%rsp,%rax), %xmm0; ret⸩ ++
+      ([.label "C16", .byteArray ⟨#[0, 1, 2, 3, 4, 5, 6, 7]⟩] : Program),
     ⸨prog| f: movss %xmm0, LC(%rip); movd %xmm0, (%rdi); movss (%rdi), %xmm0; movss f(%rip), %xmm0;
       addps %xmm1, %xmm0; movaps LC(%rip), %xmm0; jmp LC; movd %xmm0, %esp; cvttss2si %xmm0, %rsp;
       cvtsi2ssl LC(%rip), %xmm0; ret⸩ ++ nanConst, allForms, branches, indexedForms, intTable,
@@ -863,11 +926,13 @@ def floatCases (c : Ctx) : IO Unit := do
               bad := bad ++ [s!"{reprStr i} (stack {stack}, args {args}, frame {reprStr f})"]
   report c s!"admitInstr agrees with Profile.instr ({n} instruction, budget and frame triples)"
     bad.isEmpty s!"{bad}"
-  for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("all_forms", allForms),
+  for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("packed", packedForms),
+      ("aligned_movdqa", alignedDqa), ("aligned_pcmpeqb", alignedEqb), ("all_forms", allForms),
       ("branches", branches), ("indexed", indexedForms), ("int_table", intTable)] do
     report c s!"Profile admits {name}" (Profile.admits p (entryOf p)) "rejected"
   -- The record round-trips SSE rows and data.
-  for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("indexed", indexedForms)] do
+  for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("packed", packedForms),
+      ("aligned_pcmpeqb", alignedEqb), ("indexed", indexedForms)] do
     let e : Expected := ⟨"asm_extern_x", entryOf p, p, 0, 0⟩
     let r := do
       let j ← e.toJson

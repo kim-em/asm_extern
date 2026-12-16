@@ -55,6 +55,25 @@ theorem identF.spec : Implements identF.prog "f" id.prototype := by idf_proof
 
 @[asm_extern identF.spec] def identF := id.prototype
 
+/-- The packed SSE2 rows, unreached: `movdqu` from a register, a constant and an indexed address,
+`movdqa` and `pcmpeqb` between registers, and `pmovmskb` into a 32-bit register. -/
+def packedOkF.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  movdqu %xmm1, %xmm0
+  movdqu .LC(%rip), %xmm2
+  movdqu 24(%rdi,%rcx), %xmm9
+  movdqa %xmm2, %xmm3
+  pcmpeqb %xmm0, %xmm3
+  pmovmskb %xmm3, %edx
+  ret
+.LC:⸩ ++ ([.byteArray ⟨(List.range 16).toArray.map (·.toUInt8)⟩] : Program)
+
+theorem packedOkF.spec : Implements packedOkF.prog "f" id.prototype := by idf_proof
+
+@[asm_extern packedOkF.spec] def packedOkF := id.prototype
+
 /-! ## Rejected -/
 
 def storeProg : Program := ⸨prog|
@@ -262,7 +281,7 @@ f:
 theorem packedF.spec : Implements packedF.prog "f" id.prototype := by idf_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `addps` is outside the profile (only the SSE/SSE2 scalar rows are admitted)
+error: asm_extern: the program is outside the profile: directive 3: `addps` is outside the profile (only the SSE/SSE2 scalar rows and `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` are admitted)
 -/
 #guard_msgs in
 @[asm_extern packedF.spec] def packedF := id.prototype
@@ -277,7 +296,7 @@ f:
 theorem vexF.spec : Implements vexF.prog "f" id.prototype := by idf_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `vmovdqu` is outside the profile (only the SSE/SSE2 scalar rows are admitted)
+error: asm_extern: the program is outside the profile: directive 3: `vmovdqu` is outside the profile (only the SSE/SSE2 scalar rows and `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` are admitted)
 -/
 #guard_msgs in
 @[asm_extern vexF.spec] def vexF := id.prototype
@@ -296,5 +315,102 @@ error: asm_extern: the program is outside the profile: directive 3: `%xmm16`–`
 -/
 #guard_msgs in
 @[asm_extern highXmmF.spec] def highXmmF := id.prototype
+
+/-- `movdqa` from an address that is not a constant, whose alignment the profile does not know. -/
+def movdqaMemF.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  movdqa (%rdi), %xmm0
+  ret⸩
+
+theorem movdqaMemF.spec : Implements movdqaMemF.prog "f" id.prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the profile: directive 3: `movdqa` from memory needs a 16-byte aligned operand, so its source must be a constant `L(%rip)`
+-/
+#guard_msgs in
+@[asm_extern movdqaMemF.spec] def movdqaMemF := id.prototype
+
+/-- `pcmpeqb` from an address that is not a constant, whose alignment the profile does not know. -/
+def pcmpeqbMemF.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  pcmpeqb (%rdi), %xmm0
+  ret⸩
+
+theorem pcmpeqbMemF.spec : Implements pcmpeqbMemF.prog "f" id.prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the profile: directive 3: `pcmpeqb` from memory needs a 16-byte aligned operand, so its source must be a constant `L(%rip)`
+-/
+#guard_msgs in
+@[asm_extern pcmpeqbMemF.spec] def pcmpeqbMemF := id.prototype
+
+/-- A `movdqu` store. -/
+def movdquStoreF.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  movdqu %xmm0, (%rdi)
+  ret⸩
+
+theorem movdquStoreF.spec : Implements movdquStoreF.prog "f" id.prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the profile: directive 3: stores are not allowed
+-/
+#guard_msgs in
+@[asm_extern movdquStoreF.spec] def movdquStoreF := id.prototype
+
+/-- A 16-byte constant load past the end of the constants. -/
+def movdquSpanF.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  movdqu .LC(%rip), %xmm0
+  ret
+.LC:⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0]⟩] : Program)
+
+theorem movdquSpanF.spec : Implements movdquSpanF.prog "f" id.prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the profile: directive 3: the 16-byte load at label `.LC` does not lie inside the constants
+-/
+#guard_msgs in
+@[asm_extern movdquSpanF.spec] def movdquSpanF := id.prototype
+
+/-- `pmovmskb` into a 64-bit register. -/
+def pmovmskb64F.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  pmovmskb %xmm0, %rdx
+  ret⸩
+
+theorem pmovmskb64F.spec : Implements pmovmskb64F.prog "f" id.prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the profile: directive 3: `pmovmskb` is admitted with a 32-bit destination only (`as` encodes the 64-bit form as the 32-bit one)
+-/
+#guard_msgs in
+@[asm_extern pmovmskb64F.spec] def pmovmskb64F := id.prototype
+
+/-- `pmovmskb` into `esp`. -/
+def pmovmskbRspF.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  pmovmskb %xmm0, %esp
+  ret⸩
+
+theorem pmovmskbRspF.spec : Implements pmovmskbRspF.prog "f" id.prototype := by idf_proof
+
+/--
+error: asm_extern: the program is outside the profile: directive 3: `rsp` may not be written
+-/
+#guard_msgs in
+@[asm_extern pmovmskbRspF.spec] def pmovmskbRspF := id.prototype
 
 end AsmExternTests.FloatSubset

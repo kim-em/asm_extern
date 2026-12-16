@@ -12,16 +12,17 @@ public import AsmExtern
 
 /-! # Aligned 16-byte constant loads
 
-`movaps` and `movapd` from memory fault unless the address is a multiple of 16. A program with
-such a load has `constAlign = 16`, so its statement is about the layouts whose constants start at
-a multiple of 16 (`ConstsAligned`); the profile admits the load at a constant `L(%rip)` whose
-offset in the constants is a multiple of 16, and `asm_exec` proves that it does not fault. The
-emitter pads the code with zero bytes up to the next multiple of 16, and the object check requires
-exactly those bytes.
+`movaps`, `movapd`, `movdqa` and `pcmpeqb` from memory fault unless the address is a multiple
+of 16. A program with such a load has `constAlign = 16`, so its statement is about the layouts
+whose constants start at a multiple of 16 (`ConstsAligned`); the profile admits the load at a
+constant `L(%rip)` whose offset in the constants is a multiple of 16, and `asm_exec` proves that
+it does not fault. The emitter pads the code with zero bytes up to the next multiple of 16, and
+the object check requires exactly those bytes.
 
 `xorK` reads a 16-byte constant with `movaps` and its code is 16 bytes, so the padding is empty;
-`addK` reads one with `movapd` (its code is 19 bytes, so the padding is 13 bytes). Both
-run in the test executable, which is image-checked. The rejected forms are at the end. -/
+`addK` reads one with `movapd` (its code is 19 bytes, so the padding is 13 bytes). `subK` reads
+one with `movdqa`, and `eqK` compares one with `pcmpeqb`. All four run in the test executable,
+which is image-checked. The rejected forms are at the end. -/
 
 open Kraken (WellFormedLayout)
 open Kraken.X64 Kraken.X64.Stack AsmExtern AsmExtern.FloatStep
@@ -83,6 +84,69 @@ theorem addK.spec : Implements prog "add_k" addK.prototype := by
 end AddK
 
 @[asm_extern AddK.addK.spec] def addK := AddK.addK.prototype
+
+namespace SubK
+
+def prog : Program := ⸨prog|
+sub_k:
+  movdqa .LCk(%rip), %xmm3
+  movq %xmm3, %rax
+  subq %rdi, %rax
+  ret
+.LCk:
+⸩ ++ ([.byteArray ⟨#[100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]⟩] : Program)
+
+def subK.prototype (x : UInt64) : UInt64 := 100 - x
+
+theorem admits : Profile.admits prog "sub_k" = true := by decide +kernel
+
+theorem subK.spec : Implements prog "sub_k" subK.prototype := by
+  asm_exec
+  rw [subK.prototype, UInt64.toBitVec_sub]
+  rfl
+
+end SubK
+
+@[asm_extern SubK.subK.spec] def subK := SubK.subK.prototype
+
+namespace EqK
+
+/-- The bytes of the constant: `1, 2, …, 8`, then eight bytes that are not zero. -/
+def bytes : List UInt8 := [1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9, 9, 9, 9, 9]
+
+def prog : Program := ⸨prog|
+eq_k:
+  movq %rdi, %xmm0
+  pcmpeqb .LCk(%rip), %xmm0
+  pmovmskb %xmm0, %eax
+  ret
+.LCk:
+⸩ ++ ([.byteArray ⟨bytes.toArray⟩] : Program)
+
+/-- The mask of the bytes of `x` that equal those of the constant: bit `j` for byte `j`, with the
+upper eight bytes of `x`, zero, never equal. -/
+def eqK.prototype (x : UInt64) : UInt64 :=
+  .ofBitVec (((x.toBitVec.setWidth 128).cmpeqBytes
+    (BitVec.ofInt 128 (Int.ofBytes bytes))).byteMask.setWidth 64)
+
+theorem admits : Profile.admits prog "eq_k" = true := by decide +kernel
+
+/-- `pmovmskb` writes the 16-bit mask zero-extended to 32 bits, and the 32-bit write clears the
+upper half. -/
+theorem setWidth_mask (m : BitVec 16) : (m.setWidth 32).setWidth 64 = m.setWidth 64 := by
+  apply BitVec.eq_of_toNat_eq
+  have := m.isLt
+  simp only [BitVec.toNat_setWidth, Nat.mod_eq_of_lt (show m.toNat < 2 ^ 32 by lia),
+    Nat.mod_eq_of_lt (show m.toNat < 2 ^ 64 by lia)]
+
+theorem eqK.spec : Implements prog "eq_k" eqK.prototype := by
+  asm_exec
+  simp only [eqK.prototype, bytes, List.drop_zero, List.take_succ_cons, List.take_zero]
+  exact setWidth_mask _
+
+end EqK
+
+@[asm_extern EqK.eqK.spec] def eqK := EqK.eqK.prototype
 
 /-- An aligned load at a later constant, at offset 16: admitted. -/
 def second : Program := ⸨prog|

@@ -165,6 +165,20 @@ jobs:
           .lake/build/asm_extern/image/exe/asm_extern/fnv1a_demo/elf/fnv1a_demo
       # ---- end of example 4 -------------------------------------------------------------------
 
+      # ---- The first difference of two ByteArrays, with SSE2 (examples/Mismatch) ---------------
+      # Built, proved and object-checked by `lake build`, replayed by "Replay certificates". Here:
+      # the demo, the image check and the replay bound to the image, the checked copy run, and the
+      # provenance of the assembly (clang 15, installed by example 2, regenerates `mismatch16.s`).
+      - name: "SSE2 first difference"
+        run: |
+          lake exe mismatch_demo
+          lake run asm_extern_imagecheck mismatch_demo
+          lake run asm_extern_replay --image mismatch_demo
+          grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_extern/mismatch_demo/replay.json
+          .lake/build/asm_extern/image/exe/asm_extern/mismatch_demo/elf/mismatch_demo
+          CLANG=clang-15 examples/Mismatch/regenerate.sh
+          git diff --exit-code examples/Mismatch/mismatch16.s
+
 
       # The `USize` routines of the checked test executable: retained in
       # the image, and a caller prototype over `uint64_t` rather than `size_t` is rejected.

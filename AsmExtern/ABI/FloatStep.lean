@@ -19,8 +19,9 @@ The lemmas a proof uses where `kstep` (Kraken's symbolic execution) leaves an SS
   room for the access reads the constants at that offset. Its one side condition,
   `(addr - base).toNat + n ≤ length`, is the bounds obligation of an indexed load:
   arithmetic on the registers that form the address.
-* `loadAvx_consts`: the same for the 16-byte load of `movaps` and `movapd`, which checks the
-  alignment of its address; its second side condition is that the offset is a multiple of 16.
+* `loadAvx_consts`: the same for the 16-byte load of `movaps`, `movapd`, `movdqa` and `pcmpeqb`,
+  which checks the alignment of its address; its second side condition is that the offset is a
+  multiple of 16.
 * `consts_eq`: the routine's constants as one `List.At`, for a separation-logic premise.
 * `get512_set512_self`, `get512_set512_ne`, `low_replaceLow`: the low 32 bits of an xmm
   register after a scalar write.
@@ -156,11 +157,11 @@ theorem toNat_mod16_of_offset {addr base : BitVec 64} (h_base : base.toNat % 16 
   rw [h64, Nat.mod_mul_right_mod]
   lia
 
-/-- **An aligned 16-byte load from the constants** (`movaps`, `movapd` from memory). If memory
-holds the bytes `bs` at a 16-byte aligned `base`, a load at `addr` whose offset from `base` is a
-multiple of 16 (the alignment obligation) and leaves room for 16 bytes (the bounds obligation)
-does not fault: it issues one read of 16 bytes at `addr` and continues with the bytes of `bs` at
-that offset. -/
+/-- **An aligned 16-byte load from the constants** (`movaps`, `movapd`, `movdqa`, `pcmpeqb` from
+memory). If memory holds the bytes `bs` at a 16-byte aligned `base`, a load at `addr` whose offset
+from `base` is a multiple of 16 (the alignment obligation) and leaves room for 16 bytes (the
+bounds obligation) does not fault: it issues one read of 16 bytes at `addr` and continues with the
+bytes of `bs` at that offset. -/
 theorem loadAvx_consts (s : MachineData) (addr base : BitVec 64)
     (ret : AvxWidth.W128.type → MachineData → Effects) (bs : List UInt8) (R : DataMem → Prop)
     (m : DataMem) (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (hm : s.dmem = m)
