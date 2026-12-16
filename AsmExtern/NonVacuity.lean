@@ -59,7 +59,7 @@ theorem disjoint_At_gap (bs1 bs2 : List UInt8) (a : BitVec 64) (g : Nat)
   lia
 
 /-- The precondition `SysV.Call d (Consts p ⋆ (StackArgs sa rsp ⋆ emp)) ra`, with `k` zero stack
-argument words `sa`, is satisfiable in the layout `mkLayout` for every budget `d ≤ 128` and
+argument words `sa`, is satisfiable in the layout `mkLayout` for every budget `d ≤ maxStack` and
 every `k ≤ maxStackArgs`. -/
 theorem call_satisfiable (p : Program) (hl : layoutOk p = true) (d k : Nat)
     (hd : d ≤ maxStack) (hk : k ≤ maxStackArgs) (ra : Int64) :

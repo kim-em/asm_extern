@@ -1142,19 +1142,48 @@ meta def reconsts (g : MVarId) (h : Expr) (consts : Expr) : TacticM MVarId := g.
   let (_, g) ← (← g.assert `h_consts (← inferType pf) pf).intro1P
   return g
 
-/-- The offset from `rsp` of an address, if it is `rsp` or `rsp + c` with `c` a closed term. -/
-meta def stackOffset? (addr : Expr) : MetaM (Option Int) := do
+/-- The offset from the entry `rsp` of an address, if it is `rsp` with closed terms added and
+subtracted (`rsp + c`, and after `rsp` has moved, `rsp - c + d` or `d + (rsp - c)`). -/
+meta partial def stackOffset? (addr : Expr) : MetaM (Option Int) := do
   let isRsp (e : Expr) : Bool :=
     e.isAppOfArity ``UInt64.toBitVec 1 && (e.getArg! 0).isAppOfArity ``Reg64s.rsp 1
+  let closed (c : Expr) : MetaM (Option Int) := do
+    if c.hasFVar || c.hasMVar then return none
+    let v ← reduce (← mkAppM ``BitVec.toInt #[c])
+    match v with
+    | .app (.const ``Int.ofNat _) n => return (n.rawNatLit? <|> n.nat?).map Int.ofNat
+    | .app (.const ``Int.negSucc _) n =>
+      return (n.rawNatLit? <|> n.nat?).map fun n => -((n : Int) + 1)
+    | _ => return none
   if isRsp addr then return some 0
-  unless addr.isAppOfArity ``HAdd.hAdd 6 && isRsp (addr.getArg! 4) do return none
-  let c := addr.getArg! 5
-  if c.hasFVar || c.hasMVar then return none
-  let v ← reduce (← mkAppM ``BitVec.toInt #[c])
-  match v with
-  | .app (.const ``Int.ofNat _) n => return (n.rawNatLit? <|> n.nat?).map Int.ofNat
-  | .app (.const ``Int.negSucc _) n => return (n.rawNatLit? <|> n.nat?).map fun n => -((n : Int) + 1)
-  | _ => return none
+  if addr.isAppOfArity ``HAdd.hAdd 6 then
+    if let some o ← stackOffset? (addr.getArg! 4) then
+      let some c ← closed (addr.getArg! 5) | return none
+      return some (o + c)
+    let some o ← stackOffset? (addr.getArg! 5) | return none
+    let some c ← closed (addr.getArg! 4) | return none
+    return some (c + o)
+  if addr.isAppOfArity ``HSub.hSub 6 then
+    let some o ← stackOffset? (addr.getArg! 4) | return none
+    let some c ← closed (addr.getArg! 5) | return none
+    return some (o - c)
+  return none
+
+/-- Unfold, in the target of `g`, the values of `rsp` that `kstep` binds with `let` at a `push`
+or a `pop` (`let rsp := …`), so that the addresses of stack accesses are `rsp` plus closed terms
+(`stackOffset?`). -/
+meta def zetaRsp (g : MVarId) : MetaM MVarId := g.withContext do
+  if ← g.isAssigned then return g
+  let fvs := (← getLCtx).foldl (init := #[]) fun acc d =>
+    if d.isLet && ((d.value.find? (·.isAppOf ``Reg64s.rsp)).isSome ||
+        acc.any d.value.containsFVar) then acc.push d.fvarId else acc
+  if fvs.isEmpty then return g
+  let ty ← instantiateMVars (← g.getType)
+  unless fvs.any ty.containsFVar do return g
+  let mut ty' := ty
+  for _ in [0:fvs.size] do
+    ty' ← zetaDeltaFVars ty' fvs
+  g.replaceTargetDefEq ty'
 
 /-- Open the slot `[o, o + n)` of the reservation in goal `g` (`h_consts` about memory `m`),
 splitting the owned piece that contains it. Returns the goal, the state, and the name of the
@@ -1278,14 +1307,18 @@ meta def stackAccess (gs : List MVarId) (st : StackState) : TacticM StackStep :=
       | _ => s.restore; return .openFirst o n
   -- The premise, from `h_consts`, at the slot's address.
   let pickG ← sep.withContext do
-    if o == 0 then return sep
     let rspE ← Term.TermElabM.run' (Term.elabTerm (← rspStx) none)
-    let slot ← mkAppM ``AsmExtern.StackStep.slotAddr #[rspE, toExpr o]
+    -- The return cell is at `rsp` itself, and other slots at `slotAddr rsp o`.
+    if o == 0 && addr == rspE then return sep
+    let slot ← if o == 0 then pure rspE else mkAppM ``AsmExtern.StackStep.slotAddr #[rspE, toExpr o]
     let hm ← mkFreshExprMVar (← mkEq addr slot)
     setGoals [hm.mvarId!]
     withMsg m!"could not normalize the address of a stack access{indentExpr addr}" do
       evalTactic (← `(tactic|
-        first | rfl | (simp only [AsmExtern.StackStep.slotAddr]; bv_omega)))
+        first
+          | (simp only [AsmExtern.StackStep.slotAddr]; done)
+          | ((try simp only [AsmExtern.StackStep.slotAddr]); bv_omega)
+          | rfl))
     let pickTy := sepTy.replace fun e => if e == addr then some slot else none
     let pick ← mkFreshExprMVar pickTy
     let pf ← mkAppM ``AsmExtern.StackStep.sep_addr_congr #[← instantiateMVars hm, pick]
@@ -1327,7 +1360,10 @@ meta def stackAccess (gs : List MVarId) (st : StackState) : TacticM StackStep :=
       withMsg m!"could not normalize the address of a stack store{indentExpr addr'}" do
         normAddr
         evalTactic (← `(tactic|
-          first | rfl | (simp only [AsmExtern.StackStep.slotAddr]; bv_omega)))
+          first
+            | (simp only [AsmExtern.StackStep.slotAddr]; done)
+            | ((try simp only [AsmExtern.StackStep.slotAddr]); bv_omega)
+            | rfl))
       instantiateMVars hm
     -- The slot, framed, and its length, in the main goal's context.
     let hnew ← main.withContext do
@@ -2162,6 +2198,7 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
   let gs ← gs.mapM fun g => do
     if ← g.isAssigned then return g
     commuteLitAdds g
+  let gs ← if stk.isSome then gs.mapM (fun g => (zetaRsp g : MetaM _)) else pure gs
   if let some st := stk then
     match ← stackAccess gs st with
     | .openFirst o n =>
@@ -2472,7 +2509,11 @@ meta def frame (g : MVarId) (stk : Option StackState := none)
   run ret m!"could not show that the routine returns to its return address"
     (← `(tactic| first | rfl | rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]))
   run rsp m!"could not show that `rsp` is restored"
-    (← `(tactic| simp (config := { zetaDelta := true })))
+    (← `(tactic|
+      first
+        | (simp (config := { zetaDelta := true }); done)
+        | (simp (config := { zetaDelta := true, failIfUnchanged := false }) only
+            [BitVec.sub_add_cancel]; try bv_omega)))
   run df m!"could not show that the direction flag is clear"
     (← `(tactic| first | exact $hdf:ident | simp (config := { zetaDelta := true }) [$hdf:ident]))
   run saved m!"could not show that the callee-saved registers (rbx, rbp, r12-r15) are preserved"

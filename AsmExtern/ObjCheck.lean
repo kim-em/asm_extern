@@ -171,7 +171,8 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
   for (i, k) in instrIdx.zipIdx do
     let d := decoded[k]!
     let some (.instr j) := p[i]? | fail sym "internal error: not an instruction"
-    let jText := display ((Emit.instrText (Profile.tail p) e.stack e.stackArgs id j).toOption.getD (reprStr j))
+    let jText := display ((Emit.instrText (Profile.tail p) e.stack e.stackArgs
+      ((Emit.frames p e.stack).getD i {}) id j).toOption.getD (reprStr j))
     let expected ← match canonInstr addr j with
       | .ok n => pure n
       | .error m => fail sym s!"instruction {k + 1} of the literal (`{jText}`) is not supported: {m}"

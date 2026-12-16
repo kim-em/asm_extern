@@ -57,9 +57,10 @@ and proofs]). Some exclusions are not implied by that summary:
   * GNU `as` encodes both operand orders of `xchgl %eax, %ecx` identically, and
     `xchgq %rax, %rax` as `nop`, so the object check's exact comparison would fail.
 *
-  * `push`, `pop`, `call`, indirect `jmp`, `movs`, `stos`, `prefetch`, `std`
-  * They move `rsp`, leave the routine, access memory outside the routine's footprint, or set
-    the direction flag.
+  * `push` and `pop` other than of a 64-bit register, other writes of `rsp`, `call`, indirect
+    `jmp`, `movs`, `stos`, `prefetch`, `std`
+  * They move `rsp` outside the frame rules (below), leave the routine, access memory outside the
+    routine's footprint, or set the direction flag.
 *
   * `%ah`, `%bh`, `%ch`, `%dh`
   * Whether they can be encoded depends on the presence of a REX prefix.
@@ -89,10 +90,34 @@ and proofs]). Some exclusions are not implied by that summary:
 :::
 
 Memory operands are restricted too. An integer ALU instruction (`add`, `and`, `cmp`, …) takes no
-memory operand: only a `mov` into a register and the SSE rows read memory. The one store is a
-`mov` from a general-purpose register, or a `movss` or `movsd` from an xmm register, into the
-stack reservation at `disp(%rsp)`. A RIP-relative operand must name a label of the routine's
-constants, and `lea` of a code label is refused.
+memory operand: only a `mov` into a register, `pop` and the SSE rows read memory. The stores are
+a `mov` from a general-purpose register or of an immediate, a `movss` or `movsd` from an xmm
+register, into the stack reservation at `disp(%rsp)`, and `push`. A RIP-relative operand must
+name a label of the routine's constants, and `lea` of a code label is refused.
+
+*Stack frames.* With a stack budget `d`, `rsp` moves by `pushq` and `popq` of a register and by
+`subq $c, %rsp` and `addq $c, %rsp`, and by nothing else but the final `ret`. Each instruction has
+a frame: `rsp` is `depth` bytes below the entry `rsp`, the same along every path to it, with
+`0 ≤ depth ≤ d`. `rsp` moves down only until it first moves up, never moves above the entry `rsp`,
+and is back at the entry `rsp` at each `ret`. A stack operand `disp(%rsp)` is at the entry offset
+`disp - depth`: a store must lie in the reservation `[-d, 0)` and have `disp ≥ -128`; a load must
+lie in the reservation or the stack arguments, and have `disp ≥ -128`, or `disp ≥ 0` once `rsp`
+has moved up. These rules keep every byte the routine reads at or above `rsp - 128` from the time
+it was stored, or first readable, until it is read ({ref "call-profile"}[B4a]). Clang's usual
+prologue and epilogue for callee-saved registers meet them:
+
+```
+  pushq %r14
+  pushq %rbx
+  movq 24(%rsp), %r10
+  …
+  popq %rbx
+  popq %r14
+  retq
+```
+
+(`tests/AsmExternTests/Det3.s`, clang 15 at `-O2`, a routine of nine arguments with a 16-byte
+frame, `Implements (stack := 16) (stackArgs := 3)`).
 
 *Constants.* A routine's constants are read-only data after its last instruction: a tail of
 labels and `byteArray` directives only. They cannot come from the assembly text, because
@@ -342,16 +367,21 @@ step can check, and Kraken's {name}`SysV.Call` and the spec's precondition assum
   * psABI §3.2.1.
 *
   * B4a
-  * Signal handlers and other asynchronous code of the thread do not modify the 128 bytes below
-    `rsp`, and the caller keeps no live data there across the call.
+  * Signal handlers and other asynchronous code of the thread write only below the current
+    `rsp - 128`, and the caller keeps no live data below the entry `rsp` across the call.
   * psABI §3.2.2 (the red zone). Tools that write into a stopped thread's stack, such as a
     debugger calling a function in the inferior, are outside this assumption.
 *
   * B4b
-  * Those 128 bytes are mapped and writable, and no other thread reads or writes them during the
-    call.
-  * The runtime's stacks, which no two threads share; Lean's runtime runs its stack-overflow
-    handler on an alternate signal stack.
+  * The `d` bytes below the entry `rsp` (`d` the stack budget, at most 4096) are mapped and
+    writable and no other thread reads or writes them during the call, or the routine's first
+    access below the mapped stack faults and the process stops.
+  * The runtime's stacks, which no two threads share. Below each is a guard of at least 4096
+    bytes: Lean creates its threads with glibc's default guard of one page
+    (`src/runtime/thread.cpp`), and the kernel keeps a guard gap below the main thread's stack.
+    Lean's runtime runs its stack-overflow handler on an alternate signal stack, and it reports
+    a fault in the page below a stack as a stack overflow and aborts. A thread created by
+    foreign code with a smaller guard is outside this assumption.
 *
   * B5
   * The return slot is readable, and nothing else changes it before the routine's `ret`.
@@ -423,6 +453,17 @@ step can check, and Kraken's {name}`SysV.Call` and the spec's precondition assum
 
 The guarantee says nothing about the MXCSR status flags or the arithmetic flags on return, which
 are caller-saved, exactly as for Lean's own float code.
+
+Kraken's {name}`SysV.Call` gives the routine a reservation that keeps what is stored in it, but
+under B4a a real stack keeps only what lies at or above the current `rsp - 128`. The frame rules
+({ref "profile-admits"}[Stack frames]) close the gap. Along a run, `rsp` first only moves down and
+then only moves up, so a byte at or above `rsp - 128` stays there while `rsp` moves down, and a
+load after `rsp` has moved up is at or above the current `rsp`, which has been above it since.
+Every byte the routine reads has therefore kept its value since it was stored, or since the
+routine could first read it, so the real run is the run of the model whose reservation starts
+with the values the real stack had at those times. A theorem proved for every certified routine
+states the facts this uses: the frame of each step, `rsp` at its depth, the bounds of each access,
+and the order of consecutive frames ({name}`AsmExtern.Certified.firstReturn`).
 
 # Why the borrowed-object assumptions hold
 %%%

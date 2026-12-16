@@ -116,11 +116,12 @@ to the caller with the Lean definition's value in `rax`._
 :::
 
 "In the standard way" is a precise list, the {ref "call-profile"}[call profile]: among other
-things, an aligned stack, a usable red zone, a clear direction flag, no unwinding through the
-routine, a caller compiled by Lean's C backend in the supported configuration, the default MXCSR
-control bits, and a CET shadow stack, if active, that agrees with the return slot.
+things, an aligned stack, a usable red zone and stack frame, a clear direction flag, no unwinding
+through the routine, a caller compiled by Lean's C backend in the supported configuration, the
+default MXCSR control bits, and a CET shadow stack, if active, that agrees with the return slot.
 The guarantee also assumes that no other code in the process rewrites the routine's bytes at run
-time.
+time. A call made with less stack left than the routine's stack budget stops the process at the
+guard below the stack, as any stack overflow does, instead of returning.
 
 The guarantee is limited in two ways:
 
@@ -237,10 +238,12 @@ The guarantee rests on the following trusted components and assumptions:
     patterns, which are filtered ({ref "extern-names"}[Extern and export names]).
 *
   * A real call meets Kraken's {name}`SysV.Call`
-  * The call precondition assumes it, including that the 128 bytes below `rsp`, the red zone, are
-    usable by the callee and keep what it stores there until it returns, and that arguments
-    passed on the stack are in the words above the return address, as the System V ABI places
-    them ({ref "call-profile"}[The call profile]).
+  * The call precondition assumes it, including that the `d` bytes below `rsp` (the stack
+    budget, at most 4096, one guard page) are usable by the callee and keep what it stores there
+    until it returns, and that arguments passed on the stack are in the words above the return
+    address, as the System V ABI places them. A real stack keeps only what lies above the current
+    `rsp - 128`, the red zone; the profile's frame rules make that enough
+    ({ref "call-profile"}[The call profile]).
 :::
 
 Each admitted instruction's behaviour is cited to the Intel SDM and AMD APM in

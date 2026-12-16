@@ -287,7 +287,8 @@ error: asm_extern: the program is outside the profile: directive 3: memory opera
 #guard_msgs in
 @[asm_extern memId.spec] def memId := id.prototype
 
--- `push` and `pop` access memory and move `rsp`.
+-- `push` and `pop` move `rsp`: with no stack budget, `push` has no room, and `pop` would move `rsp`
+-- above the entry `rsp`.
 def pushId.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
@@ -298,7 +299,7 @@ f:
 theorem pushId.spec : Implements pushId.prog "f" id.prototype := by id_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `push` accesses memory and moves `rsp`
+error: asm_extern: the program is outside the profile: directive 3: `rsp` moves to 8 bytes below the entry `rsp`, past the stack budget of 0 bytes
 -/
 #guard_msgs in
 @[asm_extern pushId.spec] def pushId := id.prototype
@@ -313,7 +314,7 @@ f:
 theorem popId.spec : Implements popId.prog "f" id.prototype := by id_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `pop` accesses memory and moves `rsp`
+error: asm_extern: the program is outside the profile: directive 3: `rsp` moves 8 bytes above the entry `rsp`
 -/
 #guard_msgs in
 @[asm_extern popId.spec] def popId := id.prototype
@@ -413,12 +414,12 @@ error: asm_extern: the program is outside the profile: directive 3: `xchg` is no
 #guard_msgs in
 @[asm_extern xchgId.spec] def xchgId := id.prototype
 
--- `rsp` may be read, but not written.
+-- `rsp` may be read, and moved only by `push`, `pop`, and `sub` and `add` of an immediate.
 def rspWriteId.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
-  addq $8, %rsp
+  movq %rdi, %rsp
   ret⸩
 
 theorem rspWriteId.spec : Implements rspWriteId.prog "f" id.prototype := by id_proof

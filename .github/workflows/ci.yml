@@ -144,6 +144,12 @@ jobs:
           clang-15 --version | head -n 1
           CLANG=clang-15 examples/SipHash/regenerate.sh
           git diff --exit-code examples/SipHash/siphash13.s
+
+      # The stack-frame test `det3` reads clang's output unedited, as example 2 does.
+      - name: "Stack frames: regenerate tests/AsmExternTests/Det3.s"
+        run: |
+          CLANG=clang-15 tests/AsmExternTests/regenerate-det3.sh
+          git diff --exit-code tests/AsmExternTests/Det3.s
       # ---- end of example 2 -------------------------------------------------------------------
 
       # ---- Example 4: FNV-1a over a borrowed ByteArray (examples/FNV1a) -------------------------

@@ -5,7 +5,8 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExtern.Access.ReadRows
+public import AsmExtern.Access.Moves
+public import AsmExtern.Access.Frames
 public import AsmExtern.Access.Steps
 public import AsmExtern.Certificate
 
@@ -13,7 +14,8 @@ public import AsmExtern.Certificate
 # The shape of an admitted program
 
 From `Profile.admits p entry = true`: `p = code p ++ tail p`; the entry label is the first
-directive; `code p` ends with `ret` and contains only labels and admitted instructions, so no data;
+directive; `code p` ends with `ret`, passes the frame check (`codeOk`), and so contains only labels
+and instructions, and no data;
 `tail p` contains only labels and data. In any well-formed layout, the data block `Consts p` starts
 at the address of the end of the code, and each tail label `L` with data offset `o` is at that
 address plus `o` (`labelsOK`), so a constant operand reads inside `Consts p`.
@@ -38,9 +40,9 @@ theorem isTail_of_mem_tail {p : Program} {d : Directive} (h : d ∈ tail p) : is
   rw [List.mem_reverse] at h
   exact List.all_eq_true.mp List.all_takeWhile _ h
 
-theorem isData_eq_false_of_codeDirective {t : Program} {S K : Nat} {d : Directive}
-    (h : codeDirective t S K d = true) : Directive.isData d = false := by
-  cases d <;> simp_all [codeDirective, Directive.isData]
+theorem isData_eq_false_of_code {d : Directive}
+    (h : (∃ l, d = .label l) ∨ (∃ i, d = .instr i)) : Directive.isData d = false := by
+  rcases h with ⟨l, rfl⟩ | ⟨i, rfl⟩ <;> rfl
 
 theorem dataBytes_append (a b : Program) : dataBytes (a ++ b) = dataBytes a ++ dataBytes b := by
   simp [dataBytes]
@@ -133,7 +135,7 @@ theorem labelOffset_some {t : Program} {l : Kraken.Label} {o : Nat}
 /-- The list-level facts about an admitted program. -/
 structure Shape (p : Program) (entry : Kraken.Label) (S K : Nat := 0) : Prop where
   head : p[0]? = some (.label entry)
-  code_dir : ∀ d ∈ code p, codeDirective (tail p) S K d = true
+  code_ok : codeOk (tail p) S K (labelFrames p S) (code p) (some {}) = true
   last : ∃ c', code p = c' ++ [retD]
   closed : ∀ l ∈ p.usedLabels, l ∈ Kraken.Program.labels p
   nodup : (Kraken.Program.labels p).Nodup
@@ -142,7 +144,7 @@ theorem shape_of_admits {p : Program} {entry : Kraken.Label} {S K : Nat}
     (h : admits p entry S K = true) : Shape p entry S K := by
   simp only [admits, Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨hhead, hlast⟩, hdirs⟩, hclosed⟩, hnodup, -⟩ := h
-  refine ⟨?_, List.all_eq_true.mp hdirs, ?_, fun l hl => by
+  refine ⟨?_, hdirs, ?_, fun l hl => by
     simpa using List.all_eq_true.mp hclosed l hl, by simpa using hnodup⟩
   · cases p with
     | nil => simp at hhead
@@ -196,15 +198,15 @@ theorem dataIdx_eq {p : Program} {entry : Kraken.Label} {S K : Nat} (hs : Shape 
   rw [code_append_tail] at h
   unfold dataIdx
   rw [h, List.findIdx_eq_length.mpr fun d hd => by
-    simp [isData_eq_false_of_codeDirective (hs.code_dir d hd)]]
+    simp [isData_eq_false_of_code (isLabelOrInstr_of_codeOk hs.code_ok d hd)]]
   simp [Nat.add_comm]
 
 theorem dataBytes_eq {p : Program} {entry : Kraken.Label} {S K : Nat} (hs : Shape p entry S K) :
     dataBytes p = dataBytes (tail p) := by
   have h := dataBytes_append (code p) (tail p)
   rw [code_append_tail] at h
-  rw [h, dataBytes_eq_nil fun d hd => isData_eq_false_of_codeDirective
-    (hs.code_dir d hd), List.nil_append]
+  rw [h, dataBytes_eq_nil fun d hd => isData_eq_false_of_code
+    (isLabelOrInstr_of_codeOk hs.code_ok d hd), List.nil_append]
 
 section
 variable {p : Program} [L : WellFormedLayout p]

@@ -33,7 +33,7 @@ work on usability is still to come.
    integer and eight floating-point arguments in registers (up to 16 more
    on the stack), and one result. Other type arguments, {name}`Unit`, closures, monadic types, owned
    objects, object results and other boxed values are rejected.
- * *Leaf routines*: no calls, no indirect jumps, no stack frame beyond the 128-byte red zone.
+ * *Leaf routines*: no calls, no indirect jumps, a stack frame of at most 4096 bytes.
    Memory operands are the routine's constants, its stack slots at `disp(%rsp)`, and loads
    from borrowed objects.
  * *{name}`USize` specs may assume a 64-bit platform, and nothing more.* A spec stated as

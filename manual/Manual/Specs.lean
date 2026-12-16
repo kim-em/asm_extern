@@ -61,11 +61,12 @@ A few details make the statement precise:
    of `rax`. A {name}`Bool` is a `uint8_t` that is 0 or 1.
  * *The stack budget.* {name}`Implements` takes an optional stack budget, `Implements (stack := d) prog
    "entry" f`, with a default of 0. It is the number of bytes below the return address that the
-   routine may use. It must be at most 128, the size of the System V ABI's _red zone_, which
-   signal handlers leave alone. A routine never moves `rsp` (except by its final `ret`), and a
-   budget above 128 makes the theorem unprovable, so no choice of budget makes the statement
-   vacuous. A routine may store into this reservation and load from it, at
-   `disp(%rsp)`.
+   routine may use. It must be at most 4096, one page, the smallest guard below a thread's
+   stack, so a call with less stack left faults instead of reaching other memory. A routine may
+   move `rsp` down into the reservation with `push` and `sub`, and back with `pop` and `add`, by
+   the {ref "profile-admits"}[frame rules], and a budget above 4096 makes the theorem unprovable,
+   so no choice of budget makes the statement vacuous. A routine may store into this reservation
+   and load from it, at `disp(%rsp)`.
  * *Nothing else is touched.* Since the caller's memory is an arbitrary frame that must come back
    unchanged, a routine can only read and write its own return slot and stack budget, and
    read its stack arguments.
@@ -77,7 +78,7 @@ A few details make the statement precise:
    admits]).
 
 The library also proves that the statement is not vacuous.
-For every budget up to 128 there is a machine state satisfying the call precondition, and the
+For every budget up to 4096 there is a machine state satisfying the call precondition, and the
 attribute builds a concrete layout of the program, so a proof of {name}`Implements` describes at least
 one real run of the model.
 

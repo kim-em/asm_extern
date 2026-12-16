@@ -312,32 +312,53 @@ def stackDisp (a : AddrExpr) : Except String Int := do
     pure i.toInt
   | _ => throw "the displacement of a stack operand must be an integer (no labels)"
 
-/-- An `n`-byte stack load `disp(%rsp)` inside the reservation `[rsp - stack, rsp)` or the stack
-arguments `[rsp + 8, rsp + 8 + 8 * args)`: `Profile.stackRead`, with a reason. -/
-def stackLoad (stack args n : Nat) (a : AddrExpr) : Except String Unit := do
-  let o ← stackDisp a
+/-- The position of `rsp` in frame `f`, for messages. -/
+def frameText (f : Profile.Frame) : String :=
+  let up := if f.up then ", after it has moved up" else ""
+  if f.depth == 0 then s!"`rsp` at the entry `rsp`{up}"
+  else s!"`rsp` {f.depth} bytes below the entry `rsp`{up}"
+
+/-- An `n`-byte stack load `disp(%rsp)` in frame `f`: at or above the load floor, and at an entry
+offset inside the reservation `[-stack, 0)` or the stack arguments `[8, 8 + 8 * args)`:
+`Profile.stackRead`, with a reason. -/
+def stackLoad (stack args : Nat) (f : Profile.Frame) (n : Nat) (a : AddrExpr) :
+    Except String Unit := do
+  let d ← stackDisp a
+  if f.up then
+    need (0 ≤ d) s!"the {n}-byte stack load at {d}(%rsp) lies below `rsp` after `rsp` has moved \
+      up (the frame is being torn down, so the space below `rsp` is not the routine's)"
+  else
+    need (-128 ≤ d) s!"the {n}-byte stack load at {d}(%rsp) lies below the red zone \
+      [rsp - 128, rsp)"
+  let o := d - f.depth
   need (Profile.inReserve stack n o || Profile.inArgs args n o)
-    s!"the {n}-byte stack load at {o}(%rsp) lies outside the reservation [rsp - {stack}, rsp) \
-      and the stack arguments [rsp + 8, rsp + {8 + 8 * args})"
-  need (Profile.stackRead stack args n a)
+    s!"the {n}-byte stack load at {d}(%rsp), with {frameText f}, lies at entry offset {o}, \
+      outside the reservation [{-(stack : Int)}, 0) and the stack arguments [8, {8 + 8 * args})"
+  need (Profile.stackRead stack args f n a)
     "internal error: `Profile.stackRead` rejects a stack load the emitter admits"
 
-/-- An `n`-byte stack store `disp(%rsp)` inside the reservation `[rsp - stack, rsp)`:
-`Profile.stackWrite`, with a reason. -/
-def stackStore (stack n : Nat) (a : AddrExpr) : Except String Unit := do
-  let o ← stackDisp a
+/-- An `n`-byte stack store `disp(%rsp)` in frame `f`: inside the red zone of the current `rsp` or
+above it, and at an entry offset inside the reservation `[-stack, 0)`: `Profile.stackWrite`, with
+a reason. -/
+def stackStore (stack : Nat) (f : Profile.Frame) (n : Nat) (a : AddrExpr) : Except String Unit := do
+  let d ← stackDisp a
+  need (-128 ≤ d) s!"the {n}-byte stack store at {d}(%rsp) lies below the red zone \
+    [rsp - 128, rsp)"
+  let o := d - f.depth
   need (Profile.inReserve stack n o)
-    s!"the {n}-byte stack store at {o}(%rsp) lies outside the reservation [rsp - {stack}, rsp) \
-      (the return address and the caller's frame are never written)"
-  need (Profile.stackWrite stack n a)
+    s!"the {n}-byte stack store at {d}(%rsp), with {frameText f}, lies at entry offset {o}, \
+      outside the reservation [{-(stack : Int)}, 0) (the return address and the caller's frame are never \
+      written)"
+  need (Profile.stackWrite stack f n a)
     "internal error: `Profile.stackWrite` rejects a stack store the emitter admits"
 
 /-- An `n`-byte memory source: a constant `L(%rip)`, an indexed address, or a stack load
 (`Profile.memOkS`), with a reason. -/
-def memAddr (t : Program) (stack args n : Nat) (a : AddrExpr) : Except String Unit :=
+def memAddr (t : Program) (stack args : Nat) (f : Profile.Frame) (n : Nat) (a : AddrExpr) :
+    Except String Unit :=
   match a.base with
   | some .rip => constAddr t n a
-  | some (.reg .rsp) => stackLoad stack args n a
+  | some (.reg .rsp) => stackLoad stack args f n a
   | _ => indexedAddr a
 
 def xr : AvxReg .W128 → Except String Unit
@@ -347,17 +368,19 @@ def xd : AvxRegOrMem .W128 → Except String Unit
   | .avx r => xr r
   | .mem _ => throw "stores are not allowed"
 
-def xs (t : Program) (stack args n : Nat) : AvxRegOrMem .W128 → Except String Unit
+def xs (t : Program) (stack args : Nat) (f : Profile.Frame) (n : Nat) :
+    AvxRegOrMem .W128 → Except String Unit
   | .avx r => xr r
-  | .mem a => memAddr t stack args n a
+  | .mem a => memAddr t stack args f n a
 
 def gs {n : Width} : RegOrMem n → Except String Unit
   | .reg r => rd r
   | .mem _ => throw "memory operands are not allowed here"
 
-def gsC (t : Program) (stack args : Nat) {n : Width} : RegOrMem n → Except String Unit
+def gsC (t : Program) (stack args : Nat) (f : Profile.Frame) {n : Width} :
+    RegOrMem n → Except String Unit
   | .reg r => rd r
-  | .mem a => memAddr t stack args n.bytes a
+  | .mem a => memAddr t stack args f n.bytes a
 
 def gd {n : Width} : RegOrMem n → Except String Unit
   | .reg r => wr r
@@ -391,22 +414,24 @@ def avxName {w} : AvxOperation w → String
 
 /-- `movss`/`movsd` of `n` bytes: a load into an xmm register, or a store of an xmm register
 into the reservation (`Profile.xstore`). -/
-def xmov (t : Program) (stack args n : Nat) (d s : AvxRegOrMem .W128) : Except String Unit :=
+def xmov (t : Program) (stack args : Nat) (f : Profile.Frame) (n : Nat) (d s : AvxRegOrMem .W128) :
+    Except String Unit :=
   match d with
   | .mem a => do
     unless a.base matches some (.reg .rsp) do xd d
-    stackStore stack n a
+    stackStore stack f n a
     match s with
     | .avx r => xr r
     | .mem _ => throw "the source of a store must be an xmm register"
-  | .avx r => do xr r; xs t stack args n s
+  | .avx r => do xr r; xs t stack args f n s
 
-/-- Accepts exactly the operations of `Profile.sseOp t stack args`, with a reason
+/-- Accepts exactly the operations of `Profile.sseOp t stack args f`, with a reason
 otherwise. -/
-def admitSse (t : Program) (stack args : Nat) (o : AvxOperation .W128) : Except String Unit :=
+def admitSse (t : Program) (stack args : Nat) (f : Profile.Frame) (o : AvxOperation .W128) :
+    Except String Unit :=
   match o with
-  | .movss d s => xmov t stack args 4 d s
-  | .movsd d s => xmov t stack args 8 d s
+  | .movss d s => xmov t stack args f 4 d s
+  | .movsd d s => xmov t stack args f 8 d s
   | .movaps d s | .movapd d s => do
       xd d
       match s with
@@ -416,23 +441,68 @@ def admitSse (t : Program) (stack args : Nat) (o : AvxOperation .W128) : Except 
           throw s!"`{avxName o}` from memory needs a 16-byte aligned operand, so its source must be a constant `L(%rip)`"
         alignedConstAddr t 16 a
   | .movq d s => do xr d; xr s
-  | .movIn n d s => do w3264 n; xr d; gsC t stack args s
+  | .movIn n d s => do w3264 n; xr d; gsC t stack args f s
   | .movOut n d s => do w3264 n; gd d; xr s
   | .addss d s | .subss d s | .mulss d s | .divss d s | .sqrtss d s | .minss d s | .maxss d s
-  | .cvtss2sd d s | .ucomiss d s | .comiss d s => do xr d; xs t stack args 4 s
+  | .cvtss2sd d s | .ucomiss d s | .comiss d s => do xr d; xs t stack args f 4 s
   | .addsd d s | .subsd d s | .mulsd d s | .divsd d s | .sqrtsd d s | .minsd d s | .maxsd d s
-  | .cvtsd2ss d s | .ucomisd d s | .comisd d s => do xr d; xs t stack args 8 s
+  | .cvtsd2ss d s | .ucomisd d s | .comisd d s => do xr d; xs t stack args f 8 s
   | .cvtsi2ss n d s | .cvtsi2sd n d s => do w3264 n; xr d; gs s
-  | .cvttss2si n d s => do w3264 n; wr d; xs t stack args 4 s
-  | .cvttsd2si n d s => do w3264 n; wr d; xs t stack args 8 s
+  | .cvttss2si n d s => do w3264 n; wr d; xs t stack args f 4 s
+  | .cvttsd2si n d s => do w3264 n; wr d; xs t stack args f 8 s
   | o => throw s!"`{avxName o}` is outside the profile (only the SSE/SSE2 scalar rows are admitted)"
 
-/-- An instruction of a program whose tail (constants) is `t`, with stack budget `stack` and
-`args` stack argument words: `Profile.instr t stack args`, with a reason. An integer
+/-- A change `c` of the frame depth in frame `f`: `Profile.adjust`, with a reason. -/
+def adjustFrame (stack : Nat) (f : Profile.Frame) (c : Int) : Except String Profile.Frame := do
+  if 0 < c then
+    need (!f.up) s!"`rsp` moves down after it has moved up (a routine builds its frame before \
+      it tears it down)"
+    need (f.depth + c.toNat ≤ stack) s!"`rsp` moves to {f.depth + c.toNat} bytes below the entry \
+      `rsp`, past the stack budget of {stack} bytes"
+  else if c < 0 then
+    need (c.natAbs ≤ f.depth) s!"`rsp` moves {c.natAbs - f.depth} bytes above the entry `rsp`"
+  else
+    throw "an adjustment of `rsp` by 0 is not admitted"
+  match Profile.adjust stack f c with
+  | some g => pure g
+  | none => throw "internal error: `Profile.adjust` rejects a move of `rsp` the emitter admits"
+
+/-- An instruction that writes `rsp`, `Profile.rspDelta`: its change of the frame depth, with a
+reason. `none` if the instruction does not name `rsp` as `push`, `pop` or the destination of
+`add` or `sub`. -/
+def rspMove {w} (o : Operation w) : Except String (Option Int) := do
+  let w64 : Except String Unit := need (w == .W64) s!"`{opName o}` of `rsp` must be 64-bit"
+  match o with
+  | .push s => do
+    need (w == .W64) "`push` must be 64-bit (`pushq`)"
+    match s with
+    | .regOrMem (.reg r) => do wr r; pure (some 8)
+    | .regOrMem (.mem _) => throw "`push` of a memory operand is not supported"
+    | .imm _ => throw "`push` of an immediate is not supported"
+  | .pop d => do
+    need (w == .W64) "`pop` must be 64-bit (`popq`)"
+    match d with
+    | .reg r => do wr r; pure (some (-8))
+    | .mem _ => throw "`pop` to a memory operand is not supported"
+  | .sub (.reg (.low .rsp _)) s | .add (.reg (.low .rsp _)) s => do
+    w64
+    match s with
+    | .imm (.int64 i) =>
+      need (Profile.immFits .W64 i) s!"immediate {i.toInt} does not fit in 32 bits"
+      pure (some (if o matches .sub .. then i.toInt else -i.toInt))
+    | _ => throw s!"`{opName o}` of `rsp` takes an integer immediate"
+  | _ => pure none
+
+/-- An instruction of a program whose tail (constants) is `t`, in frame `f`, with stack budget
+`stack` and `args` stack argument words: `Profile.instr t stack args f`, with a reason. An integer
 instruction is `admitOp`'s, and must not refer to a tail label. -/
-def admitInstr (t : Program) (stack args : Nat) (i : Instr) : Except String Unit := do
+def admitInstr (t : Program) (stack args : Nat) (f : Profile.Frame) (i : Instr) :
+    Except String Unit := do
   match i with
   | .regular .W64 w o =>
+    if let some c ← rspMove o then
+      let _ ← adjustFrame stack f c
+      return
     match o with
     | .lea d a =>
       if Profile.dataLabel t a then
@@ -441,17 +511,15 @@ def admitInstr (t : Program) (stack args : Nat) (i : Instr) : Except String Unit
         return
     | .mov d (.regOrMem (.mem a)) =>
       gd d
-      if a.base matches some (.reg .rsp) then
-        stackLoad stack args w.bytes a
-      else
-        memAddr t stack args w.bytes a
+      memAddr t stack args f w.bytes a
       return
     | .mov (.mem a) s =>
       unless a.base matches some (.reg .rsp) do admitOp o
-      stackStore stack w.bytes a
+      stackStore stack f w.bytes a
       match s with
       | .regOrMem (.reg r) => rd r
-      | _ => throw "the source of a store must be a register"
+      | .imm c => let _ ← imm w c
+      | _ => throw "the source of a store must be a register or an immediate"
       return
     | _ => pure ()
     admitOp o
@@ -459,7 +527,7 @@ def admitInstr (t : Program) (stack args : Nat) (i : Instr) : Except String Unit
       if (Profile.labelOffset t l).isSome then
         throw s!"label `{l}` follows the last instruction, so jumping to it falls off the end of the routine"
   | .regular .. => throw "only 64-bit addressing is supported"
-  | .avx .W64 .W128 o => admitSse t stack args o
+  | .avx .W64 .W128 o => admitSse t stack args f o
   | .avx .W64 _ o => throw s!"`{avxName o}` is outside the profile (256- and 512-bit forms)"
   | .avx .. => throw "only 64-bit addressing is supported"
 
@@ -543,6 +611,8 @@ def opText {w} (lbl : Label → String) (o : Operation w) : Except String String
   | .shld d r c => pure s!"shld{s}\t{← countText c}, {regText r}, {← rmText d}"
   | .shrd d r c => pure s!"shrd{s}\t{← countText c}, {regText r}, {← rmText d}"
   | .bswap d => pure s!"bswap{s}\t{regText d}"
+  | .push src => pure s!"push{s}\t{← operandText src}"
+  | .pop d => pure s!"pop{s}\t{← rmText d}"
   | .btc d src => bin "btc" (← operandText src) (← rmText d)
   | .cld => pure "cld"
   | .nop _ => pure "nop"
@@ -609,11 +679,11 @@ def sseText (lbl : Label → String) (o : AvxOperation .W128) : Except String St
   | .cvttsd2si _ d s => pure s!"cvttsd2si\t{← xmText lbl s}, {regText d}"
   | o => throw s!"`{avxName o}` is not emitted"
 
-/-- The text of an instruction of a program whose tail is `t` (checked with
-`admitInstr t stack args`). -/
-def instrText (t : Program) (stack args : Nat) (lbl : Label → String) (i : Instr) :
-    Except String String := do
-  admitInstr t stack args i
+/-- The text of an instruction of a program whose tail is `t`, in frame `f` (checked with
+`admitInstr t stack args f`). -/
+def instrText (t : Program) (stack args : Nat) (f : Profile.Frame) (lbl : Label → String)
+    (i : Instr) : Except String String := do
+  admitInstr t stack args f i
   match i with
   | .regular _ w (.lea d ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩) =>
       pure s!"lea{suffix w}\t{lbl l}(%rip), {regText d}"
@@ -621,6 +691,8 @@ def instrText (t : Program) (stack args : Nat) (lbl : Label → String) (i : Ins
       pure s!"mov{suffix w}\t{← constText lbl a}, {regText d}"
   | .regular _ w (.mov (.mem a) (.regOrMem (.reg r))) =>
       pure s!"mov{suffix w}\t{regText r}, {← addrText a}"
+  | .regular _ w (.mov (.mem a) (.imm (.int64 c))) =>
+      pure s!"mov{suffix w}\t{immText c}, {← addrText a}"
   | .regular _ _ o => opText lbl o
   | .avx _ .W128 o => sseText lbl o
   | .avx .. => throw "256- and 512-bit vector instructions are not emitted"
@@ -678,6 +750,25 @@ def labelNumbers (p : Program) : Except String (List (Label × Nat)) := do
       acc := acc ++ [(l, acc.length)]
   return acc
 
+/-- The frame of each directive of `p`, as `Profile.codeOk` checks it with the label annotation
+`Profile.labelFrames p stack`: a label has its annotated frame, and an instruction the frame that
+falls through into it, or `{}` if none does. -/
+def frames (p : Program) (stack : Nat) : List Profile.Frame := Id.run do
+  let L := Profile.labelFrames p stack
+  let mut cur : Option Profile.Frame := some {}
+  let mut out : Array Profile.Frame := #[]
+  for d in p do
+    match d with
+    | .label l =>
+      cur := some (Profile.labelFrame L l)
+      out := out.push (Profile.labelFrame L l)
+    | .instr i =>
+      let f := cur.getD {}
+      out := out.push f
+      cur := Profile.after stack f i
+    | _ => out := out.push (cur.getD {})
+  return out.toList
+
 /-- Whole-program admission: `Profile.admits p entry stack args`, with a reason for the first
 clause that fails. The reasons come from `admitInstr` and the checks below; the
 gate is `Profile.admits` itself, so a disagreement between the two is an error, never an
@@ -691,28 +782,48 @@ def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat :=
     throw s!"the entry label `{entry}` must be the first directive of the program"
   let c := Profile.code p
   let t := Profile.tail p
-  for (d, idx) in p.zipIdx do
+  let L := Profile.labelFrames p stack
+  let fs := frames p stack
+  let mut cur : Option Profile.Frame := some {}
+  for ((d, idx), f) in p.zipIdx.zip fs do
     match d with
     | .instr i =>
-      (admitInstr t stack args i).mapError (s!"directive {idx}: " ++ ·)
-      unless Profile.instr t stack args i do
+      (admitInstr t stack args f i).mapError (s!"directive {idx}: " ++ ·)
+      unless Profile.instr t stack args f i do
         throw s!"directive {idx}: internal error: `Profile.instr` rejects an instruction the emitter admits"
-      if i matches .regular .. && !(i matches .regular _ _ (.lea _ ⟨some .rip, _, _⟩)) && !(i matches .regular _ _ (.mov _ (.regOrMem (.mem _))))
-          && !(i matches .regular _ _ (.mov (.mem _) _)) then
+      if (Profile.rspDelta i).isNone && i matches .regular .. &&
+          !(i matches .regular _ _ (.lea _ ⟨some .rip, _, _⟩)) &&
+          !(i matches .regular _ _ (.mov _ (.regOrMem (.mem _)))) &&
+          !(i matches .regular _ _ (.mov (.mem _) _)) then
         unless Profile.intInstr i do
           throw s!"directive {idx}: internal error: `Profile.intInstr` rejects an instruction the emitter admits"
+      if Profile.isRetI i && f.depth != 0 then
+        throw s!"directive {idx}: `ret` with {frameText f} (the frame must be torn down before \
+          `ret`)"
+      for l in Instr.usedLabels i do
+        if (Profile.labelOffset t l).isNone && Profile.labelFrame L l != f then
+          throw s!"directive {idx}: the jump to `{l}` has {frameText f}, but `{l}` is reached \
+            elsewhere with {frameText (Profile.labelFrame L l)}"
+      cur := Profile.after stack f i
     | .byteArray _ =>
       unless idx ≥ c.length do
         throw s!"directive {idx}: data must follow the last instruction (the routine's constants)"
     | .word _ _ =>
       throw s!"directive {idx}: `word` directives are not supported (constants are `byteArray` data after the last instruction)"
-    | .label _ => pure ()
+    | .label l =>
+      if let some g := cur then
+        if g != Profile.labelFrame L l then
+          throw s!"directive {idx}: label `{l}` is reached by falling through with {frameText g}, \
+            but by a jump with {frameText (Profile.labelFrame L l)}"
+      cur := some (Profile.labelFrame L l)
   let _ ← labelNumbers p
   for l in Program.usedLabels p do
     unless l ∈ Kraken.Program.labels p do
       throw s!"the program refers to label `{l}`, which it does not define"
   unless ((c.reverse.head?.map Profile.isRet).getD false) do
     throw "the program must end in `ret`"
+  unless Profile.codeOk t stack args L c (some {}) do
+    throw "internal error: `Profile.codeOk` rejects a program the emitter admits"
   unless Profile.admits p entry stack args do
     throw "internal error: `Profile.admits` rejects a program the emitter admits"
 
@@ -734,6 +845,7 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
   let t := Profile.tail p
   let codeLen := (Profile.code p).length
   let align := constAlign p
+  let fs := (frames p stack).toArray
   let mut idx := 0
   for d in p do
     -- The padding before the constants: zero bytes up to the next multiple of their alignment.
@@ -745,8 +857,8 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
       -- Resolve the branch target first, so that an undefined label is an error.
       if let some l := branchLabel? i then
         let _ ← lname l
-      let text ← (instrText t stack args (fun l => (lname l).toOption.getD "") i).mapError
-        (s!"directive {idx}: " ++ ·)
+      let text ← (instrText t stack args (fs.getD idx {}) (fun l => (lname l).toOption.getD "")
+        i).mapError (s!"directive {idx}: " ++ ·)
       out := out ++ s!"\t{text}\n"
     | .byteArray a => out := out ++ byteLines a.toList
     | .word _ _ =>
