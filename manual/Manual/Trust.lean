@@ -249,7 +249,8 @@ The guarantee rests on the following trusted components and assumptions:
 :::
 
 Each admitted instruction's behaviour is cited to the Intel SDM and AMD APM in
-`AsmExtern/Access/Rows.lean`; those manuals are trusted.
+`AsmExtern/Access/Rows.lean` (the integer rows) and `AsmExtern/Access/ReadRows.lean` (the SSE and
+SSE2 rows); those manuals are trusted.
 
 The table does not include the assembly printer (a misprinted object fails the object check),
 the subset check (the kernel evaluates it), or the proof automation (the kernel checks the

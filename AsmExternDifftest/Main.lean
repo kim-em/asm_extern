@@ -19,6 +19,7 @@ import AsmExternTests.Exec
 import AsmExternTests.Float
 import AsmExternTests.Float64
 import AsmExternTests.FloatCanon
+import AsmExternTests.FloatConvert
 import AsmExternTests.FloatSubset
 import AsmExternTests.FloatTable
 import AsmExternTests.Frames
