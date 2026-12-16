@@ -3347,18 +3347,42 @@ constant, in `unfold`), with `simp_all` and the comparison lemmas of the fixed-w
 meta def tryClose (g : MVarId) (unfold : Array Ident) (enums : Array Name) :
     TacticM (List MVarId) := do
   let enumIds := enums.map mkIdent
+  -- The unfolding of the prototype (none for a lambda), then the fixed lemmas, as one list, so
+  -- that an empty `unfold` leaves no stray comma.
+  let unfoldL ← unfold.mapM fun n => `(Parser.Tactic.simpLemma| $n:ident)
+  let simpL := unfoldL ++ #[
+    ← `(Parser.Tactic.simpLemma| BitVec.add_comm), ← `(Parser.Tactic.simpLemma| BitVec.mul_comm),
+    ← `(Parser.Tactic.simpLemma| BitVec.and_comm), ← `(Parser.Tactic.simpLemma| BitVec.or_comm),
+    ← `(Parser.Tactic.simpLemma| BitVec.xor_comm),
+    ← `(Parser.Tactic.simpLemma| UInt64.toBitVec_ofNat'),
+    ← `(Parser.Tactic.simpLemma| UInt32.toBitVec_ofNat'),
+    ← `(Parser.Tactic.simpLemma| UInt16.toBitVec_ofNat'),
+    ← `(Parser.Tactic.simpLemma| UInt8.toBitVec_ofNat'),
+    ← `(Parser.Tactic.simpLemma| ByteArray.size_data)]
+  let simpAllL := unfoldL ++ #[
+    ← `(Parser.Tactic.simpLemma| ← UInt64.toBitVec_inj),
+    ← `(Parser.Tactic.simpLemma| ← UInt32.toBitVec_inj),
+    ← `(Parser.Tactic.simpLemma| ← UInt16.toBitVec_inj),
+    ← `(Parser.Tactic.simpLemma| ← UInt8.toBitVec_inj),
+    ← `(Parser.Tactic.simpLemma| apply_ite UInt64.toBitVec),
+    ← `(Parser.Tactic.simpLemma| apply_ite UInt32.toBitVec),
+    ← `(Parser.Tactic.simpLemma| apply_ite UInt16.toBitVec),
+    ← `(Parser.Tactic.simpLemma| apply_ite UInt8.toBitVec),
+    ← `(Parser.Tactic.simpLemma| UInt64.lt_iff_toBitVec_lt),
+    ← `(Parser.Tactic.simpLemma| UInt64.le_iff_toBitVec_le),
+    ← `(Parser.Tactic.simpLemma| UInt32.lt_iff_toBitVec_lt),
+    ← `(Parser.Tactic.simpLemma| UInt32.le_iff_toBitVec_le),
+    ← `(Parser.Tactic.simpLemma| UInt16.lt_iff_toBitVec_lt),
+    ← `(Parser.Tactic.simpLemma| UInt16.le_iff_toBitVec_le),
+    ← `(Parser.Tactic.simpLemma| UInt8.lt_iff_toBitVec_lt),
+    ← `(Parser.Tactic.simpLemma| UInt8.le_iff_toBitVec_le),
+    ← `(Parser.Tactic.simpLemma| AsmExtern.Exec.beq_uint8),
+    ← `(Parser.Tactic.simpLemma| AsmExtern.Exec.beq_uint16),
+    ← `(Parser.Tactic.simpLemma| AsmExtern.Exec.beq_uint32),
+    ← `(Parser.Tactic.simpLemma| AsmExtern.Exec.beq_uint64)]
   let tacs := #[
-    ← `(tactic| (simp [$[$unfold:ident],*, BitVec.add_comm, BitVec.mul_comm, BitVec.and_comm,
-        BitVec.or_comm, BitVec.xor_comm, UInt64.toBitVec_ofNat', UInt32.toBitVec_ofNat',
-        UInt16.toBitVec_ofNat', UInt8.toBitVec_ofNat', ByteArray.size_data]; done)),
-    ← `(tactic| (simp_all [$[$unfold:ident],*, ← UInt64.toBitVec_inj, ← UInt32.toBitVec_inj,
-        ← UInt16.toBitVec_inj, ← UInt8.toBitVec_inj, apply_ite UInt64.toBitVec,
-        apply_ite UInt32.toBitVec, apply_ite UInt16.toBitVec, apply_ite UInt8.toBitVec,
-        UInt64.lt_iff_toBitVec_lt, UInt64.le_iff_toBitVec_le, UInt32.lt_iff_toBitVec_lt,
-        UInt32.le_iff_toBitVec_le, UInt16.lt_iff_toBitVec_lt, UInt16.le_iff_toBitVec_le,
-        UInt8.lt_iff_toBitVec_lt, UInt8.le_iff_toBitVec_le, AsmExtern.Exec.beq_uint8,
-        AsmExtern.Exec.beq_uint16, AsmExtern.Exec.beq_uint32,
-        AsmExtern.Exec.beq_uint64]; done)),
+    ← `(tactic| (simp [$[$simpL],*]; done)),
+    ← `(tactic| (simp_all [$[$simpAllL],*]; done)),
     ← `(tactic| decide)]
   -- With enumeration arguments: one case per constructor.
   let mut tacs := tacs
