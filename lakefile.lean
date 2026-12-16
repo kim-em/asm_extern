@@ -1322,6 +1322,9 @@ input_dir asm_test_sources where
 @[default_target] lean_exe asm_extern_demo where
   srcDir := "tests"
   root := `AsmExternTests.Main
+  -- As in the library `AsmExternTests`, so that the root module has the same trace there and here
+  -- and `lake test` after `lake build` does not build it again.
+  needs := #[asm_test_sources]
 
 /-! ## The differential test (`AsmExternDifftest`)
 
