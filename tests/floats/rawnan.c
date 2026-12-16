@@ -4,13 +4,14 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 
 The raw-NaN harness. It calls the `Float32` fixtures of
-`tests/AsmExternTests/Float.lean`, the `Float` one of `Float64.lean`, and `fadd` and `fmul64` of
-`FloatCanon.lean`, through their C
+`tests/AsmExternTests/Float.lean`, the `Float` one of `Float64.lean`, `fadd` and `fmul64` of
+`FloatCanon.lean`, and `widen` and `narrow` of `FloatConvert.lean`, through their C
 symbols, linked from the modules' object-checked aggregates, with argument bit patterns that Lean's
 runtime cannot produce (signalling NaNs, NaNs with either sign and any payload), and checks the
 returned bits: exactly 0x7fc00000 for a NaN result (0x7ff8000000000000 for `Float`), bit-exact
-otherwise. Bits are moved with `memcpy`, so no floating-point operation touches them on the way in
-or out.
+otherwise. `widen` (`cvtss2sd`) and `narrow` (`cvtsd2ss`) return a NaN's converted bits, which are
+checked against the SDM's encoding (Vol. 1 Tables D-11 and D-12, p. D-8). Bits are moved with
+`memcpy`, so no floating-point operation touches them on the way in or out.
 */
 #include <stdint.h>
 #include <stdio.h>
@@ -22,6 +23,8 @@ float asm_extern_AsmExternTests_Float_fminOne(float);
 double asm_extern_AsmExternTests_Float64_fabs64(double);
 float asm_extern_AsmExternTests_FloatCanon_fadd(float, float);
 double asm_extern_AsmExternTests_FloatCanon_fmul64(double, double);
+uint64_t asm_extern_AsmExternTests_FloatConvert_widen(uint32_t);
+uint32_t asm_extern_AsmExternTests_FloatConvert_narrow(uint64_t);
 
 static float of_bits(uint32_t b) { float f; memcpy(&f, &b, 4); return f; }
 static uint32_t to_bits(float f) { uint32_t b; memcpy(&b, &f, 4); return b; }
@@ -61,6 +64,29 @@ static uint64_t exp_fmul64(uint64_t a, uint64_t b) {
   return (r & 0x7fffffffffffffffull) > 0x7ff0000000000000ull ? 0x7ff8000000000000ull : r;
 }
 
+/* `cvtss2sd` of a NaN keeps the sign, sets the quiet bit and appends 29 zero bits to the fraction
+(SDM Vol. 1 Table D-11); of any other value, the hardware's widening. */
+static uint64_t exp_widen(uint32_t a) {
+  if (!is_nan(a)) return to_bits64((double)of_bits(a));
+  return ((uint64_t)(a >> 31) << 63) | 0x7ff0000000000000ull |
+         ((uint64_t)((a & 0x007fffffu) | 0x00400000u) << 29);
+}
+
+/* `cvtsd2ss` of a NaN keeps the sign, sets the quiet bit and drops the low 29 bits of the fraction
+(SDM Vol. 1 Table D-12); of any other value, the hardware's narrowing (round to nearest even). */
+static uint32_t exp_narrow(uint64_t a) {
+  if ((a & 0x7fffffffffffffffull) <= 0x7ff0000000000000ull) return to_bits((float)of_bits64(a));
+  return ((uint32_t)(a >> 63) << 31) | 0x7f800000u |
+         ((uint32_t)((a & 0x000fffffffffffffull) >> 29) | 0x00400000u);
+}
+
+/* Binary64 NaNs for `narrow` whose payload is only in the dropped bits (28:0), or starts at the
+lowest kept bit (29), with either sign. */
+static const uint64_t drops64[] = {
+  0x7ff000001fffffffull, 0xfff000001fffffffull, 0x7ff8000010000000ull, 0xfff8000000000001ull,
+  0x7ff0000020000000ull, 0xfff0000020000000ull, 0x7ff800003fffffffull, 0xfff7ffffe0000000ull,
+};
+
 static uint32_t exp_fabs(uint32_t a) { return is_nan(a) ? 0x7fc00000u : (a & 0x7fffffffu); }
 
 static uint32_t exp_fmin(uint32_t a, uint32_t b) {
@@ -93,6 +119,13 @@ int main(void) {
     checks++;
     if (r != exp_fmin(a, 0x3f800000u)) {
       printf("fminOne(0x%08x) = 0x%08x, expected 0x%08x\n", a, r, exp_fmin(a, 0x3f800000u));
+      failures++;
+    }
+    uint64_t w = asm_extern_AsmExternTests_FloatConvert_widen(a);
+    checks++;
+    if (w != exp_widen(a)) {
+      printf("widen(0x%08x) = 0x%016llx, expected 0x%016llx\n", a, (unsigned long long)w,
+             (unsigned long long)exp_widen(a));
       failures++;
     }
     for (int j = 0; j < n; j++) {
@@ -130,6 +163,18 @@ int main(void) {
                (unsigned long long)exp_fmul64(a, b));
         failures++;
       }
+    }
+  }
+  const int m = (int)(sizeof pats64 / sizeof pats64[0]);
+  const int k = (int)(sizeof drops64 / sizeof drops64[0]);
+  for (int i = 0; i < m + k; i++) {
+    uint64_t a = i < m ? pats64[i] : drops64[i - m];
+    uint32_t r = asm_extern_AsmExternTests_FloatConvert_narrow(a);
+    checks++;
+    if (r != exp_narrow(a)) {
+      printf("narrow(0x%016llx) = 0x%08x, expected 0x%08x\n", (unsigned long long)a, r,
+             exp_narrow(a));
+      failures++;
     }
   }
   printf("rawnan: %d checks, %d failures\n", checks, failures);

@@ -105,7 +105,10 @@ value of the QNaN" and an SNaN source that value converted to a QNaN by setting 
 significant fraction bit (APM 1 Table 4-5, p. 128; Table 4-15, p. 226; §4.7.2.1, p. 190; APM 4
 pp. 124 and 134), and does not say how the fraction is carried between the two formats. This is
 read as the same sign and fraction, aligned at the most significant bit, which is the SDM's
-encoding, so the row is kept.
+encoding, so the row is kept. The AMD side of the row rests on this reading, which is tested: the
+raw-NaN harness (`tests/floats/rawnan.c`) runs both instructions (`AsmExternTests.FloatConvert`)
+on NaNs of both signs, quiet and signalling, with payloads in the top, bottom and dropped fraction
+bits, and checks the results bit for bit against Tables D-11 and D-12 on the machine that runs it.
 
 **Errata in the manuals that affect no row.**
 - The SDM's MINSS entry sends its legacy form to the Type 2 exception class (2B 4-25), whose
