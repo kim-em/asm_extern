@@ -34,6 +34,9 @@ import all Kraken.Mem
 * `byteAt`, the byte at an index of a `ByteArray` or `0` past the end, and `sizeXmm`, the size
   field read with an SSE load: loads from objects in `asm_exec`. `byteSize`, `length64`,
   `sizeSum` and `byteAt` are proved by `asm_exec`.
+* `elemAt` and `elemXmm`, the element at an index of an `Array UInt64` or `0` past the end, read
+  from its box with an integer or an SSE load, and `floatIn`, an SSE load at a scaled index of a
+  `FloatArray`: scaled indices and boxes in `asm_exec`.
 * The attribute's refusals of owned object arguments and of object results.
 -/
 
@@ -902,6 +905,94 @@ theorem sizeXmm_admits : Profile.admits sizeXmm.prog "sizeXmm" = true := by deci
 
 theorem sizeXmm.spec : Implements sizeXmm.prog "sizeXmm" sizeXmm.prototype := by
   asm_exec
+
+/-! ## Scaled indices and boxes
+
+An index scaled by 8 is read as `8 * i.toNat` where the bounds goal shows that the product does
+not wrap, so the element word `i` of an `Array` reads back as `ws[i.toNat]?.getD 0`. A load through
+it reads the box of the element, from the box facts of the array, with the index inside the array
+as two more bounds goals, here closed. -/
+
+def elemAt.prototype (a : @& Array UInt64) (i : UInt64) : UInt64 :=
+  if h : i.toNat < a.size then a[i.toNat] else 0
+
+def elemAt.prog : Program := ⸨prog|
+elemAt:
+  xorl %eax, %eax
+  movq 8(%rdi), %rcx
+  cmpq %rcx, %rsi
+  jae done
+  movq 24(%rdi,%rsi,8), %r9
+  movq 8(%r9), %rax
+done:
+  ret
+⸩
+
+theorem elemAt_admits : Profile.admits elemAt.prog "elemAt" = true := by decide +kernel
+
+/-- The functional goal of `elemAt` and `elemXmm`. -/
+theorem elemAt_close {a : Array UInt64} {i : UInt64} (hs : a.size < 2 ^ 64) :
+    (if ¬i.toBitVec < BitVec.ofNat 64 a.size then 0#64 else (a[i.toNat]?.getD 0).toBitVec) =
+      (elemAt.prototype a i).toBitVec := by
+  by_cases h : i.toNat < a.size
+  · have h1 : i.toBitVec < BitVec.ofNat 64 a.size := by
+      have := UInt64.toNat_toBitVec i; bv_omega
+    simp [elemAt.prototype, h, h1]
+  · have h1 : ¬ i.toBitVec < BitVec.ofNat 64 a.size := by
+      have := UInt64.toNat_toBitVec i; bv_omega
+    simp [elemAt.prototype, h, h1]
+
+theorem elemAt.spec : Implements elemAt.prog "elemAt" elemAt.prototype := by
+  asm_exec
+  exact elemAt_close (by lia)
+
+/-- The same, with the box read through `xmm0`: an SSE load from a box. -/
+def elemXmm.prog : Program := ⸨prog|
+elemXmm:
+  xorl %eax, %eax
+  movq 8(%rdi), %rcx
+  cmpq %rcx, %rsi
+  jae done
+  movq 24(%rdi,%rsi,8), %r9
+  movsd 8(%r9), %xmm0
+  movq %xmm0, %rax
+done:
+  ret
+⸩
+
+theorem elemXmm_admits : Profile.admits elemXmm.prog "elemXmm" = true := by decide +kernel
+
+theorem elemXmm.spec : Implements elemXmm.prog "elemXmm" elemAt.prototype := by
+  asm_exec
+  exact elemAt_close (by lia)
+
+def floatIn.prototype (a : @& FloatArray) (i : UInt64) : Bool := decide (i.toNat < a.data.size)
+
+/-- An SSE load of the element at a scaled index of a `FloatArray`, inside the array. -/
+def floatIn.prog : Program := ⸨prog|
+floatIn:
+  xorl %eax, %eax
+  movq 8(%rdi), %rcx
+  cmpq %rcx, %rsi
+  jae done
+  movsd 24(%rdi,%rsi,8), %xmm0
+  movl $1, %eax
+done:
+  ret
+⸩
+
+theorem floatIn_admits : Profile.admits floatIn.prog "floatIn" = true := by decide +kernel
+
+theorem floatIn.spec : Implements floatIn.prog "floatIn" floatIn.prototype := by
+  asm_exec
+  have hs : a.data.size < 2 ^ 64 := by lia
+  by_cases h : i.toNat < a.data.size
+  · have h1 : i.toBitVec < BitVec.ofNat 64 a.data.size := by
+      have := UInt64.toNat_toBitVec i; bv_omega
+    simp [floatIn.prototype, h, h1]
+  · have h1 : ¬ i.toBitVec < BitVec.ofNat 64 a.data.size := by
+      have := UInt64.toNat_toBitVec i; bv_omega
+    simp [floatIn.prototype, h, h1]
 
 @[asm_extern byteAt.spec] def byteAt := byteAt.prototype
 @[asm_extern byteSize.spec] def byteSize := byteSize.prototype
