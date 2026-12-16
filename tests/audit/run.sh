@@ -16,9 +16,12 @@ here="$repo/tests/audit"
 work="$(mktemp -d)"
 lib="$repo/.lake/build/lib/lean"
 fixture_oleans=("$lib/AsmExtern/AuditFixture.olean" "$lib/AsmExternTests/AuditFixture.olean")
-cleanup() { rm -rf "$work"; rm -f "${fixture_oleans[@]}"; }
+cleanup() {
+  kill $(jobs -p) 2> /dev/null || true
+  wait 2> /dev/null || true
+  rm -rf "$work"; rm -f "${fixture_oleans[@]}"
+}
 trap cleanup EXIT
-n=0
 
 # A copy of the tracked files, in `$work/$1`.
 copy_tree() {
@@ -31,7 +34,6 @@ copy_tree() {
 #   audit; EXPECT is `pass`, or a message the failing audit must print.
 run_case() {
   local name="$1" fixture="$2" dest="$3" srcroot="$4" only="$5" expect="$6"
-  n=$((n + 1))
   local t="$work/$name"
   copy_tree "$name"
   if [ -n "$fixture" ]; then
@@ -44,7 +46,8 @@ run_case() {
   fi
   local status=0
   "$repo/scripts/audit.sh" --root "$t" --only "$only" > "$work/$name.log" 2>&1 || status=$?
-  rm -f "${fixture_oleans[@]}"
+  # Only its own: the other Lean fixture module may be in use by a case running at the same time.
+  if [ "$only" = lean ]; then rm -f "$lib/${rel%.lean}.olean"; fi
   if [ "$expect" = pass ]; then
     if [ "$status" -ne 0 ]; then
       cat "$work/$name.log"
@@ -66,38 +69,90 @@ run_case() {
   echo "ok: $name ($( [ "$expect" = pass ] && echo passes || echo "rejected: $expect"))"
 }
 
+# The cases run in parallel, in the background (`bg`), and `collect` prints their output in order.
+# The source checks only read their own copy. A Lean check compiles its fixture into this
+# repository's build directory, at the path of the fixture's module, and builds and runs the audit
+# in this repository (`lean_cases`). So the cases of the same fixture module run one after the
+# other; and the case of the other module (`certificate`) starts only after the first Lean case has
+# finished, when its audit has built the repository, so that the two audits' builds have nothing
+# left to build.
+jobs_started=()
+bg() { # NAME FUNCTION
+  while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done
+  jobs_started+=("$1")
+  ( "$2"; echo 0 > "$work/$1.status" ) > "$work/$1.out" 2>&1 &
+}
+collect() {
+  wait
+  local j n=0 failed=0
+  for j in "${jobs_started[@]}"; do
+    cat "$work/$j.out"
+    [ "$(cat "$work/$j.status" 2> /dev/null)" = 0 ] || failed=1
+    n=$((n + $(grep -c '^ok: ' "$work/$j.out" || true)))
+  done
+  [ "$failed" = 0 ] || exit 1
+  echo "audit fixtures: $n case(s) passed"
+}
+
 # Source checks.
-run_case clean Clean.lean AsmExtern/AuditFixture.lean . sources pass
-run_case sorry Sorry.lean AsmExtern/AuditFixture.lean . sources \
-  "AsmExtern/AuditFixture.lean:8: \`sorry\` outside the allowed files (sorry check)"
-run_case native Native.lean tests/AsmExternTests/AuditFixture.lean tests sources \
-  "tests/AsmExternTests/AuditFixture.lean:9: \`native_""decide\` is not allowed anywhere (native check)"
-run_case extern-source Extern.lean AsmExtern/AuditFixture.lean . sources \
-  "AsmExtern/AuditFixture.lean:10: \`extern\` in the library (override check)"
-run_case implemented-by-source ImplementedBy.lean AsmExtern/AuditFixture.lean . sources \
-  "AsmExtern/AuditFixture.lean:12: \`implemented_by\` in the library (override check)"
+src_clean() { run_case clean Clean.lean AsmExtern/AuditFixture.lean . sources pass; }
+src_sorry() {
+  run_case sorry Sorry.lean AsmExtern/AuditFixture.lean . sources \
+    "AsmExtern/AuditFixture.lean:8: \`sorry\` outside the allowed files (sorry check)"
+}
+src_native() {
+  run_case native Native.lean tests/AsmExternTests/AuditFixture.lean tests sources \
+    "tests/AsmExternTests/AuditFixture.lean:9: \`native_""decide\` is not allowed anywhere (native check)"
+}
+src_extern() {
+  run_case extern-source Extern.lean AsmExtern/AuditFixture.lean . sources \
+    "AsmExtern/AuditFixture.lean:10: \`extern\` in the library (override check)"
+}
+src_implemented_by() {
+  run_case implemented-by-source ImplementedBy.lean AsmExtern/AuditFixture.lean . sources \
+    "AsmExtern/AuditFixture.lean:12: \`implemented_by\` in the library (override check)"
+}
 
 # A stale allow list: the rejection fixture no longer contains `sorry`.
-n=$((n + 1))
-copy_tree stale
-sed -i 's/:= sorry$/:= proof_elided/' "$work/stale/tests/AsmExternTests/Errors.lean"
-if "$repo/scripts/audit.sh" --root "$work/stale" --only sources > "$work/stale.log" 2>&1 \
-    || ! grep -qF "tests/AsmExternTests/Errors.lean: allowed to contain \`sorry\` but has none" \
-      "$work/stale.log"; then
-  cat "$work/stale.log"
-  echo "::error::audit fixture stale: a stale sorry allow list was not rejected"
-  exit 1
-fi
-echo "ok: stale (rejected: an allowed file without sorry)"
+src_stale() {
+  copy_tree stale
+  sed -i 's/:= sorry$/:= proof_elided/' "$work/stale/tests/AsmExternTests/Errors.lean"
+  if "$repo/scripts/audit.sh" --root "$work/stale" --only sources > "$work/stale.log" 2>&1 \
+      || ! grep -qF "tests/AsmExternTests/Errors.lean: allowed to contain \`sorry\` but has none" \
+        "$work/stale.log"; then
+    cat "$work/stale.log"
+    echo "::error::audit fixture stale: a stale sorry allow list was not rejected"
+    exit 1
+  fi
+  echo "ok: stale (rejected: an allowed file without sorry)"
+}
 
 # Lean checks.
-run_case extern Extern.lean AsmExtern/AuditFixture.lean . lean \
-  "the library declaration \`AsmExtern.AuditFixture.fixtureAdd\` (module \`AsmExtern.AuditFixture\`) has \`@[extern]\`"
-run_case implemented-by ImplementedBy.lean AsmExtern/AuditFixture.lean . lean \
-  "the library declaration \`AsmExtern.AuditFixture.fixtureSucc\` (module \`AsmExtern.AuditFixture\`) has \`@[implemented_by AsmExtern.AuditFixture.fixtureOther]\`"
-run_case certificate Certificate.lean tests/AsmExternTests/AuditFixture.lean tests lean \
-  "the certificate \`AsmExternTests.AuditFixture.fixtureRoutine._asm_verified\` depends on the axiom(s) [AsmExternTests.AuditFixture.fixtureCheat]"
-run_case theorem Theorem.lean AsmExtern/AuditFixture.lean . lean \
-  "the theorem \`AsmExtern.AuditFixture.fixtureLemma\` depends on the axiom(s) [AsmExtern.AuditFixture.fixtureCheat]"
+lean_cases() {
+  local cert
+  run_case extern Extern.lean AsmExtern/AuditFixture.lean . lean \
+    "the library declaration \`AsmExtern.AuditFixture.fixtureAdd\` (module \`AsmExtern.AuditFixture\`) has \`@[extern]\`"
+  ( run_case certificate Certificate.lean tests/AsmExternTests/AuditFixture.lean tests lean \
+      "the certificate \`AsmExternTests.AuditFixture.fixtureRoutine._asm_verified\` depends on the axiom(s) [AsmExternTests.AuditFixture.fixtureCheat]"
+  ) > "$work/certificate.out" 2>&1 &
+  cert=$!
+  # If a case below fails (and exits), the certificate case is stopped first.
+  trap 'kill "$cert" 2> /dev/null; wait "$cert" 2> /dev/null' EXIT
+  run_case implemented-by ImplementedBy.lean AsmExtern/AuditFixture.lean . lean \
+    "the library declaration \`AsmExtern.AuditFixture.fixtureSucc\` (module \`AsmExtern.AuditFixture\`) has \`@[implemented_by AsmExtern.AuditFixture.fixtureOther]\`"
+  trap - EXIT
+  wait "$cert" || { cat "$work/certificate.out"; exit 1; }
+  cat "$work/certificate.out"
+  run_case theorem Theorem.lean AsmExtern/AuditFixture.lean . lean \
+    "the theorem \`AsmExtern.AuditFixture.fixtureLemma\` depends on the axiom(s) [AsmExtern.AuditFixture.fixtureCheat]"
+}
 
-echo "audit fixtures: $n case(s) passed"
+bg lean lean_cases
+bg clean src_clean
+bg sorry src_sorry
+bg native src_native
+bg extern-source src_extern
+bg implemented-by-source src_implemented_by
+bg stale src_stale
+collect
+

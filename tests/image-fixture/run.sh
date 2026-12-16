@@ -16,14 +16,21 @@ use=.lake/build/ir/Caller/Use.c.o.export
 # The incompatible→clean case leaves a caller object built with other options; if the script stops
 # before it is cleaned, it is removed on exit, so that the next run starts from a clean build.
 # Cases that change a build output in place save it first (`save`); it is restored on exit too.
+# The checks of `accept` and `reject` run in the background (see below); `save` and `restore`
+# first wait for those started so far (`settle`), so that each check sees the files as they were
+# when it was started.
 saved=()
-save() { cp "$1" "$work/saved.${#saved[@]}"; saved+=("$1"); }
+save() { settle; cp "$1" "$work/saved.${#saved[@]}"; saved+=("$1"); }
 restore() {
   local i
+  settle
   for i in "${!saved[@]}"; do cp "$work/saved.$i" "${saved[$i]}"; done
   saved=()
 }
 cleanup() {
+  kill $(jobs -p) 2> /dev/null || true
+  wait 2> /dev/null || true
+  checks=()
   [ -e "$work/incompatible" ] && rm -f "$use"
   restore
   rm -rf "$work"
@@ -73,23 +80,45 @@ relink() {
     "linkerOutput=\"$work/$name/link.out\""
 }
 
-accept() { # NAME EXPECTED-OUTPUT
-  local out
-  if out=$("$check" "$work/$1.json" 2>&1) && grep -qF -- "$2" <<< "$out"; then
-    echo "ok: $1"
-  else
-    echo "FAIL: $1 (expected acceptance with \`$2\`):"; echo "$out"; fail=1
-  fi
+# `accept NAME EXPECTED-OUTPUT` and `reject NAME EXPECTED-MESSAGE` start the checker on the request
+# `$work/NAME.json` in the background, at most `nproc` at a time (`start_check` starts any command
+# so); `settle` waits for every check started so far and prints, in the order they were started,
+# whether each was accepted with its expected output, or rejected with its expected message.
+checks=()
+started=0
+start_check() { # accept|reject NAME EXPECTED CMD...
+  while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done
+  local k=$started
+  started=$((k + 1))
+  checks+=("$k" "$1" "$2" "$3")
+  shift 3
+  ( code=0; "$@" > "$work/check.$k.out" 2>&1 || code=$?
+    echo "$code" > "$work/check.$k.code" ) &
 }
-reject() { # NAME EXPECTED-MESSAGE
-  local out
-  if out=$("$check" "$work/$1.json" 2>&1); then
-    echo "FAIL: $1 was accepted:"; echo "$out"; fail=1
-  elif grep -qF -- "$2" <<< "$out"; then
-    echo "ok: $1"
-  else
-    echo "FAIL: $1 (expected \`$2\`):"; echo "$out"; fail=1
-  fi
+accept() { start_check accept "$1" "$2" "$check" "$work/$1.json"; }
+reject() { start_check reject "$1" "$2" "$check" "$work/$1.json"; }
+settle() {
+  wait
+  local i k kind name want out code
+  for ((i = 0; i < ${#checks[@]}; i += 4)); do
+    k=${checks[i]} kind=${checks[i + 1]} name=${checks[i + 2]} want=${checks[i + 3]}
+    out=$(cat "$work/check.$k.out")
+    code=$(cat "$work/check.$k.code" 2> /dev/null || echo "not run")
+    if [ "$kind" = accept ]; then
+      if [ "$code" = 0 ] && grep -qF -- "$want" <<< "$out"; then
+        echo "ok: $name"
+      else
+        echo "FAIL: $name (expected acceptance with \`$want\`):"; echo "$out"; fail=1
+      fi
+    elif [ "$code" = 0 ]; then
+      echo "FAIL: $name was accepted:"; echo "$out"; fail=1
+    elif [ "$code" != "not run" ] && grep -qF -- "$want" <<< "$out"; then
+      echo "ok: $name"
+    else
+      echo "FAIL: $name (expected \`$want\`):"; echo "$out"; fail=1
+    fi
+  done
+  checks=()
 }
 
 sym=asm_extern_Routines_inc
@@ -394,6 +423,10 @@ done
 reject plt "references \`$sym\` from another component (a R_X86_64_JUMP_SLOT"
 reject got "references \`$sym\` from another component (a R_X86_64_GLOB_DAT"
 
+# Every check started above has finished before the replay and the builds below change the build
+# outputs that they read.
+settle
+
 # Replay binding: the replay of `app` is bound to its image record, its inventory and the
 # `.olean` files its reader run read.
 lake run asm_extern_replay --image app > /dev/null
@@ -444,27 +477,28 @@ replay=(lake env ../../.lake/build/bin/asm_extern_replay --sysroot "$(lean --pri
   --base "$PWD/../../.lake/packages/hardwarefloat/.lake/build/lib/lean"
   --base "$PWD/../../.lake/packages/Kraken/.lake/build/lib/lean"
   --base "$PWD/../../.lake/build/lib/lean")
-"${replay[@]}" --inventory "$inv" Routines.Inc > /dev/null && echo "ok: replay Routines.Inc" ||
-  { echo "FAIL: replay Routines.Inc"; fail=1; }
+# These replays only read the inventories, so they run in the background (`start_check`), and the
+# `save` below waits for them.
+start_check accept "replay Routines.Inc" "" "${replay[@]}" --inventory "$inv" Routines.Inc
 edit_inventory() { # OUT PYTHON-STATEMENT (on `r`, the inventory)
   python3 -I -c "import json,sys; r=json.load(open(sys.argv[1])); $2; \
 json.dump(r, open(sys.argv[3], 'w'))" "$inv" "" "$1"
 }
 edit_inventory "$work/inv-nocert.json" \
   "r['routines'] = [x for x in r['routines'] if x['symbol'] != 'asm_extern_Routines_inc']"
-replay_rejects replay-unlisted "\`Routines.inc._asm_verified\` of Routines.Inc is not a certificate of the inventory" \
+start_check reject replay-unlisted "\`Routines.inc._asm_verified\` of Routines.Inc is not a certificate of the inventory" \
   "${replay[@]}" --inventory "$work/inv-nocert.json" Routines.Inc
 edit_inventory "$work/inv-hash.json" \
   "[x.update(typeHash='1') for x in r['routines'] if x['symbol'] == 'asm_extern_Routines_inc']"
-replay_rejects replay-type-hash "the type of \`Routines.inc._asm_verified\` does not have the hash the inventory records" \
+start_check reject replay-type-hash "the type of \`Routines.inc._asm_verified\` does not have the hash the inventory records" \
   "${replay[@]}" --inventory "$work/inv-hash.json" Routines.Inc
 edit_inventory "$work/inv-unaudited.json" \
   "r['records'] = [x for x in r['records'] if x['module'] != ['Routines', 'Inc']]"
-replay_rejects replay-unaudited "Routines.Inc is not a module that the inventory" \
+start_check reject replay-unaudited "Routines.Inc is not a module that the inventory" \
   "${replay[@]}" --inventory "$work/inv-unaudited.json" Routines.Inc
 edit_inventory "$work/inv-olean.json" \
   "[x.update(sha256='0' * 64) for x in r['imports'] if x['path'].endswith('/Routines/Inc.olean')]"
-replay_rejects replay-olean "Routines/Inc.olean is not the file the reader read" \
+start_check reject replay-olean "Routines/Inc.olean is not the file the reader read" \
   "${replay[@]}" --inventory "$work/inv-olean.json" Routines.Inc
 
 # The replay wrapper (`--image`): the image record's inventory, and its routine set, are checked
@@ -611,4 +645,5 @@ lake run asm_extern_imagecheck app > /dev/null
 ./$app/elf/app > /dev/null
 echo "ok: clean"
 
+settle
 exit $fail

@@ -22,8 +22,13 @@ restore() {
       "$ir/USizeOk.c.hash"; do
     [ -e "$work/saved/$f" ] && cp "$work/saved/$f" "$f"
   done
+  # The copies of `in_copy`, and their processes if the script stops early.
+  kill $(jobs -p) 2> /dev/null || true
+  wait 2> /dev/null || true
+  for c in "${copies[@]}"; do rm -rf "../.reader-fixture.$c"; done
   rm -rf "$work"
 }
+copies=()
 trap restore EXIT
 save() { mkdir -p "$work/saved/$(dirname "$1")"; cp "$1" "$work/saved/$1"; }
 for f in "${saved[@]}"; do save "$f"; done
@@ -64,138 +69,328 @@ notf() { ! "$@"; }
 facet() { echo "+Cases.$1:asm_extern.o"; }
 hash_of() { printf %s "$(lean --run lake_hash.lean "$1")"; }
 
+# Cases that need no configuration of their own and leave nothing that another case reads are
+# built together, by one `lake build` of all their targets (`batch_run`): `batch_fail NAME MESSAGE
+# TARGET` records a case of `expect_fail`, whose target is the `asm_extern.o` facet of the module
+# of a library of its own. Each case must then fail in a job of its own (its module's, or its
+# library's), with the message in that job's log, and no job that is not a case's may fail
+# (tests/lake_batch.py).
+batch=()
+batch_fail() {
+  local name=$1 msg=$2 target=$3 mod
+  mod=${target#+}; mod=${mod%%:*}
+  batch+=("$target")
+  printf '%s\t%s %s\t%s\n' "$name" "$mod" "asm_extern_reader_fixture/${mod#Cases.}" "$msg" \
+    >> "$work/batch.cases"
+}
+batch_run() {
+  lake build "${batch[@]}" > "$work/batch.log" 2>&1 || true
+  python3 -I ../lake_batch.py "$work/batch.log" "$work/batch.cases" || fail=1
+}
+
+# `in_copy NAME <<'CASE' … CASE`: run the shell code CASE in a copy of this directory, with its
+# build as `snapshot` left it, in the background, at most `nproc` at a time; `collect` waits for
+# them all and prints their output in order. The copy is a sibling of this directory, so that its
+# paths to the repository (`require`, `packagesDir`) are this directory's, and it has its own
+# Lake configuration (`-R`, `-K`). The code runs with the functions and variables of this script.
+snapshot() { cp -a --reflink=auto . "$work/snapshot"; }
+in_copy() {
+  local name=$1 code
+  code=$(cat)
+  while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done
+  copies+=("$name")
+  ( dir="../.reader-fixture.$name"
+    rm -rf "$dir"; cp -a --reflink=auto "$work/snapshot" "$dir"; cd "$dir"
+    fail=0
+    eval "$code"
+    echo "$fail" > "$work/copy.$name.status"
+  ) > "$work/copy.$name.out" 2>&1 &
+}
+collect() {
+  wait
+  local c
+  for c in "${copies[@]}"; do
+    cat "$work/copy.$c.out"
+    case "$(cat "$work/copy.$c.status" 2> /dev/null)" in
+      0) ;;
+      1) fail=1 ;;
+      *) echo "FAIL: $c: the case stopped before its end"; fail=1 ;;
+    esac
+    rm -rf "../.reader-fixture.$c"
+  done
+}
+
 # --- Accepted ------------------------------------------------------------------------------------
-# `-R`: start from the default configuration (no `-K` option left by an earlier run).
-expect_ok Ok -R "$(facet Ok)"
-expect_ok AllowedFlags "$(facet AllowedFlags)"
-# `USize`: the final signature has `USize`, and the C prototype `size_t`.
-expect_ok USizeOk "$(facet USizeOk)"
+# `-R`: start from the default configuration (no `-K` option left by an earlier run). `USize`: the
+# final signature of `Cases.USizeOk.f` has `USize`, and the C prototype `size_t`.
+expect_ok "Ok, AllowedFlags, USizeOk" -R "$(facet Ok)" "$(facet AllowedFlags)" "$(facet USizeOk)"
 
 # --- Correspondence ------------------------------------------------------------------------------
-expect_fail JointFault \
+batch_fail JointFault \
   'asm_extern: the certificate type of `Cases.JointFault.f` does not match its manifest (directive 2)' \
   "$(facet JointFault)"
-expect_fail WrongPrototype \
+batch_fail WrongPrototype \
   'asm_extern: `Cases.WrongPrototype.f` is defined as `AsmExternTests.Inc.inc.prototype`, but its manifest records the prototype `AsmExternTests.Inc.prog`' \
   "$(facet WrongPrototype)"
-expect_fail DropCertificate \
+batch_fail DropCertificate \
   'asm_extern: `Cases.DropCertificate.f` is registered as `asm_extern_Cases_DropCertificate_f`, which uses the reserved prefix `asm_extern_`, but has no certificate' \
   "$(facet DropCertificate)"
-expect_fail ReservedPrefix \
+batch_fail ReservedPrefix \
   'asm_extern: `Cases.ReservedPrefix.x` is registered as `asm_extern_x`, which uses the reserved prefix `asm_extern_`, but has no certificate' \
   "$(facet ReservedPrefix)"
-expect_fail NonCanonical \
+batch_fail NonCanonical \
   'asm_extern: `Cases.NonCanonical.x` has the extern entry `" asm_extern_x"`, which is not a canonical C identifier' \
   "$(facet NonCanonical)"
-expect_fail ExportPrefix \
+batch_fail ExportPrefix \
   'asm_extern: `Cases.ExportPrefix.y` is exported as `asm_extern_y`, which uses the reserved prefix `asm_extern_`' \
   "$(facet ExportPrefix)"
 # An export entry added by hand, whose stored name is not an identifier.
-expect_fail ExportRaw \
+batch_fail ExportRaw \
   'asm_extern: `Cases.ExportRaw.z` has the export name `«lean_z /*»`, which is not a single canonical C identifier' \
   "$(facet ExportRaw)"
-expect_fail InlinePrefix \
+batch_fail InlinePrefix \
   'asm_extern: `Cases.InlinePrefix.x` has an inline extern entry that mentions the reserved prefix `asm_extern_`' \
   "$(facet InlinePrefix)"
-expect_fail InlineDigraph \
+batch_fail InlineDigraph \
   'asm_extern: `Cases.InlineDigraph.trick` has an inline extern entry that contains `%:`, which is not allowed' \
   "$(facet InlineDigraph)"
-expect_fail InlineHash \
+batch_fail InlineHash \
   'asm_extern: `Cases.InlineHash.trick` has an inline extern entry that contains `#` other than an argument placeholder `#N`, which is not allowed' \
   "$(facet InlineHash)"
-expect_fail InlineTrigraph \
+batch_fail InlineTrigraph \
   'asm_extern: `Cases.InlineTrigraph.trick` has an inline extern entry that contains `??=`, which is not allowed' \
   "$(facet InlineTrigraph)"
-expect_fail InlineSplice \
+batch_fail InlineSplice \
   'asm_extern: `Cases.InlineSplice.trick` has an inline extern entry that contains a backslash, which is not allowed' \
   "$(facet InlineSplice)"
-expect_fail InlineNewline \
+batch_fail InlineNewline \
   'asm_extern: `Cases.InlineNewline.trick` has an inline extern entry that contains a newline, which is not allowed' \
   "$(facet InlineNewline)"
-expect_fail InlinePragma \
+batch_fail InlinePragma \
   'asm_extern: `Cases.InlinePragma.trick` has an inline extern entry that contains `_Pragma`, which is not allowed' \
   "$(facet InlinePragma)"
-expect_fail InlineAsm \
+batch_fail InlineAsm \
   'asm_extern: `Cases.InlineAsm.trick` has an inline extern entry that contains `asm`, which is not allowed' \
   "$(facet InlineAsm)"
 # An inline pattern must stay one C expression: the red team's pattern that closes the caller's
 # function and declares a `weakref` alias of a routine, spelled in two string literals, and each
 # rule alone.
-expect_fail InlineStatement \
+batch_fail InlineStatement \
   'asm_extern: `Cases.InlineStatement.trick` has an inline extern entry that contains `{`, which is not allowed' \
   "$(facet InlineStatement)"
-expect_fail InlineSemicolon \
+batch_fail InlineSemicolon \
   'asm_extern: `Cases.InlineSemicolon.trick` has an inline extern entry that contains `;`, which is not allowed' \
   "$(facet InlineSemicolon)"
-expect_fail InlineString \
+batch_fail InlineString \
   'asm_extern: `Cases.InlineString.trick` has an inline extern entry that contains a string literal, which is not allowed' \
   "$(facet InlineString)"
-expect_fail InlineAttribute \
+batch_fail InlineAttribute \
   'asm_extern: `Cases.InlineAttribute.trick` has an inline extern entry that contains `__attribute__`, which is not allowed' \
   "$(facet InlineAttribute)"
-expect_fail InlineParen \
+batch_fail InlineParen \
   'asm_extern: `Cases.InlineParen.trick` has an inline extern entry that contains unbalanced parentheses, which is not allowed' \
   "$(facet InlineParen)"
 # Modules imported from a library without the facet are checked as the library's own are.
-expect_fail ClosureExtern \
+batch_fail ClosureExtern \
   'asm_extern: `Sibling.BadExtern.badF` is registered as `asm_extern_Cases_Ok_f`, which uses the reserved prefix `asm_extern_`, but has no certificate' \
   "$(facet ClosureExtern)"
-expect_fail ClosureInline \
+batch_fail ClosureInline \
   'asm_extern: `Sibling.BadInline.trick` has an inline extern entry that contains `%:`, which is not allowed' \
   "$(facet ClosureInline)"
-expect_fail DropManifest \
+batch_fail DropManifest \
   'asm_extern: `Cases.DropManifest.f` has a certificate `Cases.DropManifest.f._asm_verified` but no manifest' \
   "$(facet DropManifest)"
-expect_fail DropExtern \
+batch_fail DropExtern \
   'asm_extern: `Cases.DropExtern.f` has a certificate but no extern registration with the prefix `asm_extern_`' \
   "$(facet DropExtern)"
-expect_fail ManifestOnly \
+batch_fail ManifestOnly \
   'asm_extern: `Cases.ManifestOnly.f` has a manifest `Cases.ManifestOnly.f._asm_manifest` but no certificate' \
   "$(facet ManifestOnly)"
-expect_fail ManifestDecl \
+batch_fail ManifestDecl \
   'asm_extern: the manifest `Cases.ManifestDecl.f._asm_manifest` records the declaration `Cases.ManifestDecl.f.other`' \
   "$(facet ManifestDecl)"
-expect_fail ManifestModule \
+batch_fail ManifestModule \
   'asm_extern: the manifest of `Cases.ManifestModule.f` records the module `Other.Module`, but it is in `Cases.ManifestModule`' \
   "$(facet ManifestModule)"
-expect_fail ManifestCertificate \
+batch_fail ManifestCertificate \
   'asm_extern: the manifest of `Cases.ManifestCertificate.f` records the certificate `Cases.ManifestCertificate.f._asm_other`' \
   "$(facet ManifestCertificate)"
-expect_fail ManifestSymbol \
+batch_fail ManifestSymbol \
   'asm_extern: the manifest of `Cases.ManifestSymbol.f` records the symbol `asm_extern_Cases_ManifestSymbol_f_other`, but `Cases.ManifestSymbol.f` maps to `asm_extern_Cases_ManifestSymbol_f`' \
   "$(facet ManifestSymbol)"
-expect_fail ExternBackend \
+batch_fail ExternBackend \
   'asm_extern: `Cases.ExternBackend.f` must have exactly one extern entry, `standard all asm_extern_Cases_ExternBackend_f`' \
   "$(facet ExternBackend)"
-expect_fail NonTheorem \
+batch_fail NonTheorem \
   'asm_extern: the certificate `Cases.NonTheorem.f._asm_verified` is not a theorem' \
   "$(facet NonTheorem)"
-expect_fail USizeNoPremise \
+batch_fail USizeNoPremise \
   'asm_extern: the certificate type of `Cases.USizeNoPremise.f` does not match its manifest (the signature has `USize` or `ISize`, but it is not under `System.Platform.numBits = 64`)' \
   "$(facet USizeNoPremise)"
-expect_fail ForbiddenAxiom \
+batch_fail ForbiddenAxiom \
   'asm_extern: the certificate `Cases.ForbiddenAxiom.f._asm_verified` depends on the axiom `Cases.ForbiddenAxiom.cheat`' \
   "$(facet ForbiddenAxiom)"
-expect_fail DropInputs \
+batch_fail DropInputs \
   'asm_extern: the manifest of `Cases.DropInputs.f` records the `include_asm` inputs [], but its spec reads [d.s]' \
   "$(facet DropInputs)"
 
 # --- Signatures and the object check, in the build -----------------------------------------------
-expect_fail PerturbSignature \
+batch_fail PerturbSignature \
   'asm_extern: the manifest of `Cases.PerturbSignature.f` records the parameters as (borrowed), but the binders of `Cases.PerturbSignature.f` declare (owned)' \
   "$(facet PerturbSignature)"
-expect_fail Lowering \
+batch_fail Lowering \
   'asm_extern: the final signature of `Cases.Lowering.f` is `(UInt64, owned) → UInt64`, but the manifest expects `(UInt64, borrowed) → UInt64`' \
   "$(facet Lowering)"
-expect_fail FinalParam \
+batch_fail FinalParam \
   'asm_extern: the final signature of `Cases.FinalParam.f` is `(UInt32, owned) → UInt64`, but the manifest expects `(UInt64, owned) → UInt64`' \
   "$(facet FinalParam)"
-expect_fail FinalResult \
+batch_fail FinalResult \
   'asm_extern: the final signature of `Cases.FinalResult.f` is `(UInt64, owned) → UInt32`, but the manifest expects `(UInt64, owned) → UInt64`' \
   "$(facet FinalResult)"
-expect_fail PerturbPrototype \
+batch_fail PerturbPrototype \
   'asm_extern: the manifest of `Cases.PerturbPrototype.f` records the C prototype `uint32_t asm_extern_Cases_PerturbPrototype_f(uint64_t);`, but its final signature gives `uint64_t asm_extern_Cases_PerturbPrototype_f(uint64_t);`' \
   "$(facet PerturbPrototype)"
+# The LLVM backend.
+batch_fail Llvm 'asm_extern: the LLVM backend is not supported (C backend only)' "$(facet Llvm)"
+batch_run
+
+# --- The supported configuration -----------------------------------------------------------------
+# Each case here needs a configuration or an environment of its own, so each runs in a copy of
+# this directory (`in_copy`), in parallel with the next sections and with the others.
+snapshot
+# Each unsupported library option is set only under `-K cfg=<Library>` (the check covers every
+# library of the package).
+in_copy WeakArgs <<'CASE'
+expect_fail WeakArgs 'asm_extern: `weakLeancArgs` must be empty (library `WeakArgs` has `-fno-builtin`)' \
+  -R -K cfg=WeakArgs "$(facet WeakArgs)"
+CASE
+in_copy DefineFlag <<'CASE'
+expect_fail DefineFlag 'asm_extern: C compiler option `-Dasm_extern_foo=other` is not allowed' \
+  -R -K cfg=DefineFlag "$(facet DefineFlag)"
+CASE
+in_copy WrapLink <<'CASE'
+expect_fail WrapLink 'asm_extern: `moreLinkArgs` must be empty (library `WrapLink` has `-Wl,--wrap=asm_extern_foo`)' \
+  -R -K cfg=WrapLink "$(facet WrapLink)"
+CASE
+in_copy WeakLink <<'CASE'
+expect_fail WeakLink 'asm_extern: `weakLinkArgs` must be empty (library `WeakLink` has `-Wl,-z,now`)' \
+  -R -K cfg=WeakLink "$(facet WeakLink)"
+CASE
+in_copy ProbeM32 <<'CASE'
+expect_fail ProbeM32 \
+  'asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of library `ProbeM32`' \
+  -R -K cfg=ProbeM32 "$(facet ProbeM32)"
+CASE
+# A 32-bit `size_t` with 64-bit pointers: the probe's own `size_t` assertion (B7).
+in_copy ProbeSizeT <<'CASE'
+expect_fail ProbeSizeT 'asm_extern: size_t must be 64 bits' -R -K cfg=ProbeSizeT "$(facet ProbeSizeT)"
+grep -qF 'asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of library `ProbeSizeT`' \
+  "$work/ProbeSizeT.log" || { echo "FAIL: ProbeSizeT: not reported by the probe"; fail=1; }
+CASE
+# A `size_t` typedef of 32 bits with `__SIZE_TYPE__` left at 64: an assertion on the macro would
+# pass, so this fails only because the probe asserts on `size_t` itself.
+in_copy ProbeTypedef <<'CASE'
+expect_fail ProbeTypedef \
+  "static assertion failed due to requirement 'sizeof(unsigned int) * 8 == 64': asm_extern: size_t must be 64 bits" \
+  -R -K cfg=ProbeTypedef "$(facet ProbeTypedef)"
+CASE
+# `LAKE_OVERRIDE_LEAN` makes Lake select another Lean installation than the one it is co-located
+# with, whose runtime the `numBits` check below would not measure.
+in_copy LakeOverrideLean <<'CASE'
+LAKE_OVERRIDE_LEAN=1 expect_fail LakeOverrideLean \
+  'asm_extern: the environment variables `LAKE_OVERRIDE_LEAN` must be unset' -R "$(facet Ok)"
+CASE
+# A runtime whose `System.Platform.numBits` is not 64, simulated (the variable can only make the
+# check fail).
+in_copy NumBits <<'CASE'
+ASM_EXTERN_TESTING_ASSUME_32BIT=1 expect_fail NumBits \
+  'asm_extern: the toolchain'"'"'s Lean runtime reports `System.Platform.numBits = 32`, but the supported configuration requires 64' \
+  -R "$(facet Ok)"
+CASE
+# A sibling library without the facet, with a macro that renames `Cases.Ok`'s routine in its own
+# callers: the check of library `Ok` covers it.
+in_copy SiblingFlag <<'CASE'
+expect_fail SiblingFlag \
+  'asm_extern: C compiler option `-Dasm_extern_Cases_Ok_f=evil_f` is not allowed (library `Sibling` has it in `moreLeancArgs`' \
+  -R -K cfg=Sibling "$(facet Ok)"
+CASE
+in_copy PackageFlag <<'CASE'
+expect_fail PackageFlag \
+  'asm_extern: C compiler option `-DPKG_FLAG=1` is not allowed (package `asm_extern_reader_fixture` has it in `moreLeancArgs`' \
+  -R -K pkgFlag=1 "$(facet Ok)"
+CASE
+in_copy ExecutableFlag <<'CASE'
+expect_fail ExecutableFlag \
+  'asm_extern: `weakLeancArgs` must be empty (executable `needs_demo` has `-mabi=ms`)' \
+  -R -K exeFlag=1 "$(facet Ok)"
+CASE
+# Then `-R` starts again from the default configuration.
+in_copy Bootstrap <<'CASE'
+expect_fail Bootstrap \
+  'asm_extern: package `asm_extern_reader_fixture` sets `bootstrap := true`, so Lake compiles its C against the headers in' \
+  -R -K bootstrap=1 "$(facet Ok)"
+expect_ok Ok-reconfigured -R "$(facet Ok)"
+CASE
+# A cross-target C compiler: the toolchain's own clang, targeting AArch64.
+in_copy CrossTarget <<'CASE'
+clang="$(lean --print-prefix)/bin/clang"
+printf '#!/bin/sh\nexec "%s" --target=aarch64-unknown-linux-gnu "$@"\n' "$clang" > "$work/aarch64-cc"
+chmod +x "$work/aarch64-cc"
+LEAN_CC="$work/aarch64-cc" expect_fail CrossTarget \
+  'asm_extern: target `aarch64-unknown-linux-gnu` is not supported (x86-64 Linux LP64 SysV, C backend only)' \
+  "$(facet Ok)"
+CASE
+# Any `LEAN_CC`, even one that runs the toolchain's own `leanc` (the right target, and the probe
+# compiles; `leanc` itself would run `LEAN_CC`, so the wrapper unsets it); and options passed
+# through the environment.
+in_copy LeanCc <<'CASE'
+printf '#!/bin/sh\nunset LEAN_CC\nexec "%s" "$@"\n' "$(lean --print-prefix)/bin/leanc" > "$work/leanc-cc"
+chmod +x "$work/leanc-cc"
+LEAN_CC="$work/leanc-cc" expect_fail LeanCc 'asm_extern: the environment variables `LEAN_CC` must be unset' \
+  "$(facet Ok)"
+CASE
+in_copy CccOverride <<'CASE'
+CCC_OVERRIDE_OPTIONS='+-Dasm_extern_Cases_Ok_f=other' expect_fail CccOverride \
+  'asm_extern: the environment variables `CCC_OVERRIDE_OPTIONS` must be unset' "$(facet Ok)"
+CASE
+# Other tools than GNU `as` and LLVM 15, on a warm build; each case has a directory of wrappers of
+# its own.
+in_copy OtherAs <<'CASE'
+mkdir -p "$work/bin-OtherAs"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "Other assembler 1.0"; exit 0; }\nexec %s "$@"\n' \
+  "$(command -v as)" > "$work/bin-OtherAs/as"
+chmod +x "$work/bin-OtherAs/as"
+PATH="$work/bin-OtherAs:$PATH" expect_fail OtherAs \
+  'is not supported: it reports `Other assembler 1.0`, but the build requires GNU as' "$(facet Ok)"
+CASE
+in_copy OtherLlvm <<'CASE'
+mkdir -p "$work/bin-OtherLlvm"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "LLVM version 14.0.6"; exit 0; }\nexec %s "$@"\n' \
+  "$(command -v llvm-objdump)" > "$work/bin-OtherLlvm/llvm-objdump"
+chmod +x "$work/bin-OtherLlvm/llvm-objdump"
+PATH="$work/bin-OtherLlvm:$PATH" expect_fail OtherLlvm \
+  "is not supported: it reports \`LLVM version 14.0.6\`, but the build requires LLVM 15's \`llvm-objdump\`" \
+  "$(facet Ok)"
+CASE
+in_copy OtherLd <<'CASE'
+mkdir -p "$work/bin-OtherLd"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "LLD 15.0.7 (compatible with GNU linkers)"; exit 0; }\nexec %s "$@"\n' \
+  "$(command -v ld)" > "$work/bin-OtherLd/ld"
+chmod +x "$work/bin-OtherLd/ld"
+PATH="$work/bin-OtherLd:$PATH" expect_fail OtherLd \
+  'is not supported: it reports `LLD 15.0.7 (compatible with GNU linkers)`, but the build requires GNU ld' \
+  "$(facet Ok)"
+CASE
+in_copy OtherReadobj <<'CASE'
+mkdir -p "$work/bin-OtherReadobj"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "LLVM version 16.0.6"; exit 0; }\nexec %s "$@"\n' \
+  "$(command -v llvm-readobj)" > "$work/bin-OtherReadobj/llvm-readobj"
+chmod +x "$work/bin-OtherReadobj/llvm-readobj"
+PATH="$work/bin-OtherReadobj:$PATH" expect_fail OtherReadobj \
+  "is not supported: it reports \`LLVM version 16.0.6\`, but the build requires LLVM 15's \`llvm-readobj\`" \
+  "$(facet Ok)"
+CASE
+
 # The emitter fault, starting from a warm build of the same module without the fault: the
 # elaboration is a cache hit before the edit, and the edit changes only the recorded source (not the
 # inventory's routines, nor the C file). The facet still assembles and checks the new source.
@@ -323,100 +518,6 @@ LEAN_PATH="$(cd ../.. && pwd)/.lake/build/lib/lean" \
   "asm_extern: the library's modules cannot be imported from exactly the parts in the request" \
   "$work/nodep.json"
 
-# --- The supported configuration -----------------------------------------------------------------
-expect_fail Llvm 'asm_extern: the LLVM backend is not supported (C backend only)' "$(facet Llvm)"
-# Each unsupported library option is set only under `-K cfg=<Library>` (the check covers every
-# library of the package).
-expect_fail WeakArgs 'asm_extern: `weakLeancArgs` must be empty (library `WeakArgs` has `-fno-builtin`)' \
-  -R -K cfg=WeakArgs "$(facet WeakArgs)"
-expect_fail DefineFlag 'asm_extern: C compiler option `-Dasm_extern_foo=other` is not allowed' \
-  -R -K cfg=DefineFlag "$(facet DefineFlag)"
-expect_fail WrapLink 'asm_extern: `moreLinkArgs` must be empty (library `WrapLink` has `-Wl,--wrap=asm_extern_foo`)' \
-  -R -K cfg=WrapLink "$(facet WrapLink)"
-expect_fail WeakLink 'asm_extern: `weakLinkArgs` must be empty (library `WeakLink` has `-Wl,-z,now`)' \
-  -R -K cfg=WeakLink "$(facet WeakLink)"
-expect_fail ProbeM32 \
-  'asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of library `ProbeM32`' \
-  -R -K cfg=ProbeM32 "$(facet ProbeM32)"
-# A 32-bit `size_t` with 64-bit pointers: the probe's own `size_t` assertion (B7).
-expect_fail ProbeSizeT 'asm_extern: size_t must be 64 bits' -R -K cfg=ProbeSizeT "$(facet ProbeSizeT)"
-grep -qF 'asm_extern: the configuration probe (LP64 x86-64 Linux) fails with the C flags of library `ProbeSizeT`' \
-  "$work/ProbeSizeT.log" || { echo "FAIL: ProbeSizeT: not reported by the probe"; fail=1; }
-# A `size_t` typedef of 32 bits with `__SIZE_TYPE__` left at 64: an assertion on the macro would
-# pass, so this fails only because the probe asserts on `size_t` itself.
-expect_fail ProbeTypedef \
-  "static assertion failed due to requirement 'sizeof(unsigned int) * 8 == 64': asm_extern: size_t must be 64 bits" \
-  -R -K cfg=ProbeTypedef "$(facet ProbeTypedef)"
-# `LAKE_OVERRIDE_LEAN` makes Lake select another Lean installation than the one it is co-located
-# with, whose runtime the `numBits` check below would not measure.
-LAKE_OVERRIDE_LEAN=1 expect_fail LakeOverrideLean \
-  'asm_extern: the environment variables `LAKE_OVERRIDE_LEAN` must be unset' -R "$(facet Ok)"
-# A runtime whose `System.Platform.numBits` is not 64, simulated (the variable can only make the
-# check fail).
-ASM_EXTERN_TESTING_ASSUME_32BIT=1 expect_fail NumBits \
-  'asm_extern: the toolchain'"'"'s Lean runtime reports `System.Platform.numBits = 32`, but the supported configuration requires 64' \
-  -R "$(facet Ok)"
-# A sibling library without the facet, with a macro that renames `Cases.Ok`'s routine in its own
-# callers: the check of library `Ok` covers it.
-expect_fail SiblingFlag \
-  'asm_extern: C compiler option `-Dasm_extern_Cases_Ok_f=evil_f` is not allowed (library `Sibling` has it in `moreLeancArgs`' \
-  -R -K cfg=Sibling "$(facet Ok)"
-expect_fail PackageFlag \
-  'asm_extern: C compiler option `-DPKG_FLAG=1` is not allowed (package `asm_extern_reader_fixture` has it in `moreLeancArgs`' \
-  -R -K pkgFlag=1 "$(facet Ok)"
-expect_fail ExecutableFlag \
-  'asm_extern: `weakLeancArgs` must be empty (executable `needs_demo` has `-mabi=ms`)' \
-  -R -K exeFlag=1 "$(facet Ok)"
-expect_fail Bootstrap \
-  'asm_extern: package `asm_extern_reader_fixture` sets `bootstrap := true`, so Lake compiles its C against the headers in' \
-  -R -K bootstrap=1 "$(facet Ok)"
-expect_ok Ok-reconfigured -R "$(facet Ok)"
-# A cross-target C compiler: the toolchain's own clang, targeting AArch64.
-clang="$(lean --print-prefix)/bin/clang"
-printf '#!/bin/sh\nexec "%s" --target=aarch64-unknown-linux-gnu "$@"\n' "$clang" > "$work/aarch64-cc"
-chmod +x "$work/aarch64-cc"
-LEAN_CC="$work/aarch64-cc" expect_fail CrossTarget \
-  'asm_extern: target `aarch64-unknown-linux-gnu` is not supported (x86-64 Linux LP64 SysV, C backend only)' \
-  "$(facet Ok)"
-# Any `LEAN_CC`, even one that runs the toolchain's own `leanc` (the right target, and the probe
-# compiles; `leanc` itself would run `LEAN_CC`, so the wrapper unsets it); and options passed
-# through the environment.
-printf '#!/bin/sh\nunset LEAN_CC\nexec "%s" "$@"\n' "$(lean --print-prefix)/bin/leanc" > "$work/leanc-cc"
-chmod +x "$work/leanc-cc"
-LEAN_CC="$work/leanc-cc" expect_fail LeanCc 'asm_extern: the environment variables `LEAN_CC` must be unset' \
-  "$(facet Ok)"
-CCC_OVERRIDE_OPTIONS='+-Dasm_extern_Cases_Ok_f=other' expect_fail CccOverride \
-  'asm_extern: the environment variables `CCC_OVERRIDE_OPTIONS` must be unset' "$(facet Ok)"
-# Other tools than GNU `as` and LLVM 15, on a warm build.
-mkdir -p "$work/bin"
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "Other assembler 1.0"; exit 0; }\nexec %s "$@"\n' \
-  "$(command -v as)" > "$work/bin/as"
-chmod +x "$work/bin/as"
-PATH="$work/bin:$PATH" expect_fail OtherAs \
-  'is not supported: it reports `Other assembler 1.0`, but the build requires GNU as' "$(facet Ok)"
-rm "$work/bin/as"
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "LLVM version 14.0.6"; exit 0; }\nexec %s "$@"\n' \
-  "$(command -v llvm-objdump)" > "$work/bin/llvm-objdump"
-chmod +x "$work/bin/llvm-objdump"
-PATH="$work/bin:$PATH" expect_fail OtherLlvm \
-  "is not supported: it reports \`LLVM version 14.0.6\`, but the build requires LLVM 15's \`llvm-objdump\`" \
-  "$(facet Ok)"
-rm "$work/bin/llvm-objdump"
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "LLD 15.0.7 (compatible with GNU linkers)"; exit 0; }\nexec %s "$@"\n' \
-  "$(command -v ld)" > "$work/bin/ld"
-chmod +x "$work/bin/ld"
-PATH="$work/bin:$PATH" expect_fail OtherLd \
-  'is not supported: it reports `LLD 15.0.7 (compatible with GNU linkers)`, but the build requires GNU ld' \
-  "$(facet Ok)"
-rm "$work/bin/ld"
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "LLVM version 16.0.6"; exit 0; }\nexec %s "$@"\n' \
-  "$(command -v llvm-readobj)" > "$work/bin/llvm-readobj"
-chmod +x "$work/bin/llvm-readobj"
-PATH="$work/bin:$PATH" expect_fail OtherReadobj \
-  "is not supported: it reports \`LLVM version 16.0.6\`, but the build requires LLVM 15's \`llvm-readobj\`" \
-  "$(facet Ok)"
-rm "$work/bin/llvm-readobj"
-
 # --- include_asm inputs: fixtures 9a and 9b ------------------------------------------------------
 evidence=.lake/build/asm_extern/Needs.F/asm_extern_Needs_f.evidence.json
 lake build needs_demo > "$work/9a-1.log" 2>&1 || { cat "$work/9a-1.log"; exit 1; }
@@ -458,4 +559,5 @@ grep -qxF 'lean_lib NoFacet where' "$work/NoFacet.log" ||
   { echo "FAIL: NoFacet: no lakefile lines"; fail=1; }
 check "NoFacet: the linker did not run" notf grep -qE 'undefined (reference|symbol)' "$work/NoFacet.log"
 
+collect
 exit $fail
