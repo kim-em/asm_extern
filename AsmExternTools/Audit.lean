@@ -22,8 +22,10 @@ private level, so theorem bodies are visible. For every module:
 - every certificate `X._asm_verified` that the module declares, and every spec that a manifest
   `X._asm_manifest` of the module names (with the certificate it names), is audited: the axioms of
   its dependency closure, walked in the imported environment, must be among `propext`,
-  `Classical.choice` and `Quot.sound`. This is `#print axioms` for each of them (the closure is
-  walked afresh for each, with no cached summary), and the result is printed;
+  `Classical.choice` and `Quot.sound`. This is `#print axioms` for each of them, and the result is
+  printed. The axioms of a constant's closure are computed once per imported environment and kept
+  for the rest of that environment's audit, so a constant shared by several closures is walked
+  once; nothing is kept from one environment to the next, nor across runs;
 - for a `--library` module, in addition, every theorem it declares is audited in the same way, and
   no declaration of the module may carry `@[extern]` or `@[implemented_by]`, except a routine
   of the attribute's own output (an `asm_extern_` registration with a manifest beside it) and the
@@ -50,27 +52,78 @@ def deps (ci : ConstantInfo) : List Name :=
   | .recInfo r => r.all ++ used
   | _ => used
 
-/-- The axioms in the dependency closure of `root`, walked in `env`, and the closure. Constants in
-`skip` are not walked: their closures are known to use only the standard axioms. -/
-def closureAxioms (env : Environment) (skip : NameHashSet) (root : Name) :
-    Except String (Array Name × NameHashSet) := do
-  let mut todo := [root]
-  let mut seen : NameHashSet := {}
-  let mut axioms := #[]
-  while !todo.isEmpty do
-    let n := todo.head!
-    todo := todo.tail!
-    if seen.contains n || skip.contains n then continue
-    seen := seen.insert n
-    let some ci := env.find? n | throw s!"unknown constant `{n}` in the closure of `{root}`"
-    if ci matches .axiomInfo _ then axioms := axioms.push n
-    todo := deps ci ++ todo
-  return (axioms.qsort (·.toString < ·.toString), seen)
+/-- The axioms of the dependency closures of the constants walked so far in one environment,
+each sorted by name. -/
+abbrev Memo := Std.HashMap Name (Array Name)
+
+/-- The axioms in the dependency closure of `root`, walked in `env`, sorted by name, and `memo`
+with an entry for every constant walked. A constant's axioms are itself, if it is an axiom, and
+those of the constants it depends on. Constants that depend on each other (an inductive type, its
+constructors and its recursor) form a strongly connected component of the dependency graph, and
+all its members have the same axioms: the components are found by Tarjan's algorithm, with an
+explicit stack, and each gets its entry when it is complete, after every component it depends
+on. -/
+def closureAxioms (env : Environment) (memo : Memo) (root : Name) :
+    Except String (Array Name × Memo) := do
+  if let some axioms := memo[root]? then return (axioms, memo)
+  let find (n : Name) : Except String ConstantInfo :=
+    match env.find? n with
+    | some ci => pure ci
+    | none => throw s!"unknown constant `{n}` in the closure of `{root}`"
+  let mut memo := memo
+  let mut index : Std.HashMap Name Nat := {}
+  let mut low : Std.HashMap Name Nat := {}
+  let mut onStack : NameHashSet := {}
+  let mut stack : Array Name := #[root]
+  -- The walk: each constant being visited, with the dependencies still to visit.
+  let mut calls : Array (Name × List Name) := #[(root, deps (← find root))]
+  index := index.insert root 0
+  low := low.insert root 0
+  onStack := onStack.insert root
+  let mut next := 1
+  while h : 0 < calls.size do
+    let (v, todo) := calls[calls.size - 1]
+    match todo with
+    | w :: rest =>
+      calls := calls.pop.push (v, rest)
+      if memo.contains w then continue
+      if let some iw := index[w]? then
+        -- Visited and not complete: in the component being built.
+        if onStack.contains w then low := low.insert v (min low[v]! iw)
+        continue
+      let ci ← find w
+      index := index.insert w next
+      low := low.insert w next
+      next := next + 1
+      stack := stack.push w
+      onStack := onStack.insert w
+      calls := calls.push (w, deps ci)
+    | [] =>
+      calls := calls.pop
+      if let some (u, _) := calls.back? then low := low.insert u (min low[u]! low[v]!)
+      if low[v]! == index[v]! then
+        -- `v` and the constants above it on `stack` are a complete component: every dependency
+        -- outside it has its entry.
+        let mut members := #[]
+        repeat
+          let w := stack.back!
+          stack := stack.pop
+          onStack := onStack.erase w
+          members := members.push w
+          if w == v then break
+        let mut axioms : NameHashSet := {}
+        for w in members do
+          let ci ← find w
+          if ci matches .axiomInfo _ then axioms := axioms.insert w
+          for d in deps ci do
+            for a in memo.getD d #[] do axioms := axioms.insert a
+        let sorted := axioms.toArray.qsort (·.toString < ·.toString)
+        for w in members do memo := memo.insert w sorted
+  return (memo[root]!, memo)
 
 structure State where
-  /-- Constants whose closure uses only the standard axioms. Every environment of a run imports
-  the same build, so a name means the same declaration in each. -/
-  clean : NameHashSet := {}
+  /-- The axioms of the closures walked in the current environment (`closureAxioms`). -/
+  memo : Memo := {}
   failures : Array String := #[]
   certificates : Nat := 0
   specs : Nat := 0
@@ -82,20 +135,16 @@ def failure (msg : String) : AuditM Unit := do
   IO.eprintln s!"asm_extern_audit: error: {msg}"
   modify fun s => { s with failures := s.failures.push msg }
 
-/-- Audit the axioms of `n`. When `verbose` is set, the whole closure is walked afresh and its
-axioms are printed (`#print axioms`); otherwise constants already found clean are skipped. -/
+/-- Audit the axioms of `n`. When `verbose` is set, its axioms are printed (`#print axioms`). -/
 def auditAxioms (env : Environment) (what : String) (n : Name) (verbose : Bool) : AuditM Unit := do
-  let clean := (← get).clean
-  let skip := if verbose then {} else clean
-  match closureAxioms env skip n with
+  match closureAxioms env (← get).memo n with
   | .error e => failure e
-  | .ok (axioms, closure) =>
+  | .ok (axioms, memo) =>
+    modify fun st => { st with memo }
     let bad := axioms.filter (!standardAxioms.contains ·)
     if verbose then
       IO.println s!"  {what} {n}: axioms {axioms.toList}"
-    if bad.isEmpty then
-      modify fun st => { st with clean := closure.fold (·.insert ·) st.clean }
-    else
+    unless bad.isEmpty do
       failure s!"the {what} `{n}` depends on the axiom(s) {bad.toList}; only {standardAxioms} \
         are allowed"
 
@@ -185,7 +234,10 @@ def main (args : List String) : IO UInt32 := do
   let groups := (if batch.isEmpty then #[] else #[batch]) ++ alone
   let run : AuditM Unit := groups.forM fun group => do
     match ← (importModules (group.map ({ module := ·.1 })) {} (loadExts := false)).toBaseIO with
-    | .ok env => group.forM fun (m, lib) => auditModule env m lib
+    | .ok env =>
+      -- The memo is of this environment only.
+      modify fun st => { st with memo := {} }
+      group.forM fun (m, lib) => auditModule env m lib
     | .error e => failure s!"cannot import {group.toList.map (·.1)}: {e}"
   let ((), st) ← run.run {}
   if requireCerts && st.certificates == 0 then
