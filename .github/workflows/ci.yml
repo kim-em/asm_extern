@@ -152,6 +152,14 @@ jobs:
           git diff --exit-code tests/AsmExternTests/Det3.s
       # ---- end of example 2 -------------------------------------------------------------------
 
+      # The provenance of tests/AsmExternTests/clang/is_elf64.s: clang 15 regenerates it byte for
+      # byte from is_elf64.c.
+      - name: "Clang test routine: regenerate the assembly"
+        run: |
+          sudo apt-get install -y --no-install-recommends clang-15
+          CLANG=clang-15 tests/AsmExternTests/clang/regenerate.sh
+          git diff --exit-code tests/AsmExternTests/clang/is_elf64.s
+
       # ---- Example 4: FNV-1a over a borrowed ByteArray (examples/FNV1a) -------------------------
       # Built, proved and object-checked by `lake build`, replayed by "Replay certificates". Here:
       # the demo (including arrays in a compacted region), the image check and the replay bound to

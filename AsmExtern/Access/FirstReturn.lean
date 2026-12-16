@@ -162,22 +162,33 @@ def NextF [Labels] (t : Program) (S : Nat) (L : List (Kraken.Label × Frame)) (f
       (∃ l ∈ i.usedLabels, labelOffset t l = none ∧ labelFrame L l = f ∧ st.pc = label! l ∧
         st.data.regs.rsp.toBitVec = r - .ofNat 64 f.depth))
 
-/-- The four kinds of admitted general-purpose instruction that do not move `rsp`. -/
+/-- The five kinds of admitted general-purpose instruction that do not move `rsp`. -/
 theorem regularOp_cases {t : Program} {S K : Nat} {f : Frame} {w : Width} {o : Operation w}
     (h : regularOp t S K f o = true) :
     (∃ d a, o = .lea d a ∧ Profile.wr d = true) ∨
     (∃ d a, o = .mov d (.regOrMem (.mem a)) ∧ movLoad t S K f w d a = true) ∨
     (∃ a src, o = .mov (.mem a) src ∧ movStore S f w a src = true) ∨
+    aluLoad t S K f o = true ∨
     intRow t o = true := by
   unfold regularOp at h
   split at h
   · split at h
     · simp only [Bool.and_eq_true] at h
       exact .inl ⟨_, _, rfl, h.2⟩
-    · exact .inr (.inr (.inr h))
+    · exact .inr (.inr (.inr (.inr h)))
   · exact .inr (.inl ⟨_, _, rfl, h⟩)
   · exact .inr (.inr (.inl ⟨_, _, rfl, h⟩))
-  · exact .inr (.inr (.inr h))
+  · exact .inr (.inr (.inr (Bool.or_eq_true _ _ ▸ h)))
+
+/-- An integer row with a memory source is not a `jmp`. -/
+theorem aluLoad_not_jmp {t : Program} {S K : Nat} {f : Frame} {w : Width} {o : Operation w}
+    (h : aluLoad t S K f o = true) : isJmpI (.regular .W64 w o) = false := by
+  cases o <;> cases w <;> first | rfl | simp [aluLoad] at h
+
+/-- An integer row with a memory source is not `ret`. -/
+theorem aluLoad_not_ret {t : Program} {S K : Nat} {f : Frame} {w : Width} {o : Operation w}
+    (h : aluLoad t S K f o = true) : Instr.regular .W64 w o ≠ retI := by
+  cases o <;> cases w <;> intro he <;> cases he <;> simp [aluLoad] at h
 
 /-- A `jmp` never falls through: its tree does not depend on `next`. -/
 theorem jmp_interp [Labels] {i : Instr} (h : isJmpI i = true) (s : MachineData)
@@ -237,10 +248,12 @@ theorem instr_safeR [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : Bi
         fun st h => ⟨h.1, h.2.2.1, .inl ⟨f, hafter hj hr, h.2.2.2, by rw [h.2.1]; exact hs.rsp⟩⟩
     split at hin
     · rename_i w o
-      rcases regularOp_cases hin with ⟨d, a, rfl, hd⟩ | ⟨d, a, rfl, hm⟩ | ⟨a, src, rfl, hm⟩ | hi
+      rcases regularOp_cases hin with
+        ⟨d, a, rfl, hd⟩ | ⟨d, a, rfl, hm⟩ | ⟨a, src, rfl, hm⟩ | hm | hi
       · exact .inr (ofA (stepOKA_lea hd) (by cases w <;> rfl) (by cases w <;> simp [retI]))
       · exact .inr (ofA (stepOKA_movLoad hm) (by cases w <;> rfl) (by cases w <;> simp [retI]))
       · exact .inr (ofW (stepOKW_movStore hm) (by cases w <;> rfl) (by cases w <;> simp [retI]))
+      · exact .inr (ofA (stepOKA_aluLoad hm) (aluLoad_not_jmp hm) (aluLoad_not_ret hm))
       · simp only [intRow, Bool.and_eq_true] at hi
         by_cases hret : Instr.regular .W64 w o = retI
         · exact .inl hret

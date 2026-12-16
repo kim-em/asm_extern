@@ -31,6 +31,8 @@ import AsmExternTests.SignBits
 import AsmExternTests.Signatures
 import AsmExternTests.StackMem
 import AsmExternTests.Frames
+import AsmExternTests.AluMem
+import AsmExternTests.IsElf64
 import AsmExternTests.Objects
 import AsmExternTests.Arrays
 import AsmExternTests.Command
@@ -159,6 +161,20 @@ unsafe def main : IO UInt32 := do
   check "wsum 1..8" (StackMem.wsum 1 2 3 4 5 6 7 8) 204
   check "wsum stack args" (StackMem.wsum 0 0 0 0 0 0 1 (2^61)) 7
   check "xspill 1 2 (2^32 + 3)" (StackMem.xspill 1 2 (2^32 + 3)) 6
+  check "constOps 0" (AluMem.constOps 0) 0x80000010
+  check "constOps 0xffffffff" (AluMem.constOps 0xffffffff) 0x8f0f0f1d
+  check "stackOps 3 1 .. 2 10" (AluMem.stackOps 3 1 0 0 0 0 2 10) 16
+  check "stackOps 3 5 .. 2 6" (AluMem.stackOps 3 5 0 0 0 0 2 6) 25
+  check "sizeOps [1, 2, 3]" (AluMem.sizeOps ⟨#[1, 2, 3]⟩) 9
+  check "sizeOps [1, 2]" (AluMem.sizeOps ⟨#[1, 2]⟩) 4
+  check "sizeOps empty" (AluMem.sizeOps .empty) 0
+  -- An ELF64 x86-64 header, the same with another class or machine, and one byte short.
+  let elf : ByteArray := ⟨#[0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 62, 0]⟩
+  check "isElf64 header" (IsElf64.isElf64 elf) true
+  check "isElf64 ELFCLASS32" (IsElf64.isElf64 (elf.set! 4 1)) false
+  check "isElf64 EM_AARCH64" (IsElf64.isElf64 (elf.set! 18 183)) false
+  check "isElf64 19 bytes" (IsElf64.isElf64 (elf.extract 0 19)) false
+  check "isElf64 this executable" (IsElf64.isElf64 (← IO.FS.readBinFile (← IO.appPath))) true
   check "succ 41" (Command.succ 41) 42
   check "succ 0xFFFFFFFFFFFFFFFF" (Command.succ 0xFFFFFFFFFFFFFFFF) 0
   check "ident 0x8000000000000001" (Command.ident 0x8000000000000001) 0x8000000000000001

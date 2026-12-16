@@ -21,9 +21,10 @@ An admitted program is `code ++ tail`:
   instructions (`Profile.intInstr`) and the SSE/SSE2 rows of `sseOp`;
 - `tail` contains only labels and `byteArray` directives: the routine's read-only constants,
   one contiguous block right after the code;
-- a memory operand is a source of an SSE row or of a `mov` to a register, and is
-  either a constant `L(%rip)`, with `L` a label of the tail whose access span lies inside the data
-  block (`constOk`), or an indexed address `disp(%base,%index,scale)` (`indexedOk`), whose value is
+- a memory operand is a source of an SSE row, of a `mov` to a register, or of an integer row
+  (`aluLoad`: `add`, `sub`, `and`, `or`, `xor`, `cmp`, `test`, `imul`), and is either a constant
+  `L(%rip)`, with `L` a label of the tail whose access span lies inside the data block
+  (`constOk`), or an indexed address `disp(%base,%index,scale)` (`indexedOk`), whose value is
   not known here: that its span lies in the data is proved with the routine;
 - the source of `movaps`, `movapd`, `movdqa` and `pcmpeqb` is an xmm register or a 16-byte
   constant `L(%rip)` at an offset that is a multiple of 16 (`alignedConstOk`), which is then
@@ -246,9 +247,17 @@ def gIdx {n} : RegOrMem n → Bool
   | .mem a => idxM a
   | .reg _ => false
 
+def oIdx {n} : Operand n → Bool
+  | .regOrMem s => gIdx s
+  | .imm _ => false
+
 /-- The instruction reads through an indexed address. -/
 def instrIndexed : Instr → Bool
   | .regular .W64 _ (.mov _ (.regOrMem s)) => gIdx s
+  | .regular .W64 _ (.add _ s) | .regular .W64 _ (.sub _ s) | .regular .W64 _ (.and _ s)
+  | .regular .W64 _ (.or _ s) | .regular .W64 _ (.xor _ s) => oIdx s
+  | .regular .W64 _ (.cmp a b) | .regular .W64 _ (.test a b) | .regular .W64 _ (.imul _ a b) =>
+    gIdx a || oIdx b
   | .avx .W64 .W128 o =>
     match o with
     | .movScalar _ _ s | .adds _ _ s | .subs _ _ s | .muls _ _ s | .divs _ _ s | .sqrts _ _ s
@@ -279,19 +288,46 @@ def movStore (stack : Nat) (f : Frame) (w : Width) (a : AddrExpr) (s : Operand w
     | .imm c => Profile.imm w c
     | _ => false)
 
+/-- A readable register or an immediate that fits the width: the other operand of an integer
+row with a memory source. -/
+def regImm {w : Width} : Operand w → Bool
+  | .regOrMem (.reg r) => Profile.rd r
+  | .imm c => Profile.imm w c
+  | .regOrMem (.mem _) => false
+
+/-- The integer rows with a memory source, `n` bytes at the operation width from a constant, an
+indexed address or a stack load (`memOkS`): `add`, `sub`, `and`, `or` and `xor` into a writable
+register; `cmp` of a register with memory, and `cmp` and `test` of memory with a register or an
+immediate; `imul` of a writable register by memory, and `imul` of memory by an immediate into a
+writable register (16, 32 or 64 bits). The destination is a register: none of these rows
+writes memory. -/
+def aluLoad (t : Program) (stack args : Nat) (f : Frame) {w : Width} (o : Operation w) : Bool :=
+  match o with
+  | .add d (.regOrMem (.mem a)) | .sub d (.regOrMem (.mem a)) | .and d (.regOrMem (.mem a))
+  | .or d (.regOrMem (.mem a)) | .xor d (.regOrMem (.mem a)) =>
+    gdst d && memOkS t stack args f w.bytes a
+  | .cmp (.reg r) (.regOrMem (.mem a)) => Profile.rd r && memOkS t stack args f w.bytes a
+  | .cmp (.mem a) b | .test (.mem a) b => memOkS t stack args f w.bytes a && regImm b
+  | .imul none d (.regOrMem (.mem a)) =>
+    Profile.wide w && gdst d && memOkS t stack args f w.bytes a
+  | .imul (some d) (.mem a) (.imm c) =>
+    Profile.wide w && gdst d && memOkS t stack args f w.bytes a && Profile.imm w c
+  | _ => false
+
 /-- An integer row that names no tail label (so no jump goes past the last instruction). -/
 def intRow (t : Program) {w : Width} (o : Operation w) : Bool :=
   Profile.intInstr (.regular .W64 w o) &&
     (Operation.usedLabels o).all fun l => (labelOffset t l).isNone
 
 /-- An admitted general-purpose instruction that does not write `rsp`: `lea` of a tail label, a
-load into a register, a store to the stack, or an integer row. -/
+load into a register, a store to the stack, an integer row with a memory source, or an integer
+row. -/
 def regularOp (t : Program) (stack args : Nat) (f : Frame) {w : Width} (o : Operation w) : Bool :=
   match o with
   | .lea d a => if dataLabel t a then w == .W64 && Profile.wr d else intRow t (.lea d a)
   | .mov d (.regOrMem (.mem a)) => movLoad t stack args f w d a
   | .mov (.mem a) s => movStore stack f w a s
-  | o => intRow t o
+  | o => aluLoad t stack args f o || intRow t o
 
 /-! ### Moving `rsp` -/
 

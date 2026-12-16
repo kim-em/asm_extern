@@ -12,14 +12,14 @@ public import AsmExtern.Access.Rows
 # The float access rule, row by row
 
 One `StepOKA` lemma per admitted row of `Profile` that is not an integer row: the SSE/SSE2
-rows of `sseOp`, the integer load `mov` (`movLoad`) and `lea` of a tail label
-(`dataLabel`), each under exactly the operand premises that the profile imposes. Each says: in a
-state whose memory holds the constants, if every successful outcome of the instruction satisfies
-`Q`, then the instruction issues no write and no `nonmem` effect, reads only what `ReadOK` allows (a
-constant `L(%rip)` reads constant bytes, `load_const_eq`; an indexed address reads bytes of data
-memory, `load_inMem`), keeps `rsp` and data memory, and continues at `next`. None of these rows
-transfers control, so `StepOKA` has no `jmp` premise: in particular, the label of a constant operand
-or of a `lea` is never a successor.
+rows of `sseOp`, the integer load `mov` (`movLoad`), the integer rows with a memory source
+(`aluLoad`) and `lea` of a tail label (`dataLabel`), each under exactly the operand premises that
+the profile imposes. Each says: in a state whose memory holds the constants, if every successful
+outcome of the instruction satisfies `Q`, then the instruction issues no write and no `nonmem`
+effect, reads only what `ReadOK` allows (a constant `L(%rip)` reads constant bytes,
+`load_const_eq`; an indexed address reads bytes of data memory, `load_inMem`), keeps `rsp` and data
+memory, and continues at `next`. None of these rows transfers control, so `StepOKA` has no `jmp`
+premise: in particular, the label of a constant operand or of a `lea` is never a successor.
 
 ## Citations (verified)
 
@@ -513,6 +513,65 @@ theorem stepOKA_movLoad {w d a} (h : movLoad t S K f w d a = true) :
       Kraken.Effects.All] at hall ⊢
     exact memOkS_load hC hm hG s0 hs p _ P Q
       (fun _ h => hn _ (Profile.setReg_rsp _ _ hd _) rfl h) hall
+
+set_option hygiene false in
+/-- The step after the load of an integer row with a memory source: a register write and the
+flags (some of them `undefined` choices), then `next` with `rsp` and data memory unchanged. -/
+local macro "alu_tail" : tactic => `(tactic| (
+  first
+    | exact hn _ (Profile.setReg_rsp _ _ hq _) rfl hx
+    | exact hn _ rfl rfl hx
+    | (intro v; exact hn _ (Profile.setReg_rsp _ _ hq _) rfl (hx v))
+    | (intro v; exact hn _ rfl rfl (hx v))
+    | (intro v1 v2 v3 v4; exact hn _ (Profile.setReg_rsp _ _ hq _) rfl (hx v1 v2 v3 v4))))
+
+theorem regOrMem_interp_reg {w} (q : Reg w) (s : MachineData) (p : Std.Rco Int64)
+    (ret : w.type → MachineData → Effects) :
+    @RegOrMem.interp w _ ⟨.W64⟩ (.reg q) s p ret = ret (s.regs.get q) s := rfl
+
+set_option hygiene false in
+/-- The load of an integer row with a memory source, then `alu_tail`. -/
+local macro "alu_row" : tactic => `(tactic| (
+  simp only [Instr.interp, Operation.interp, Operand.interp, regOrMem_interp_reg, safeR_exec,
+    Kraken.Effects.All] at hall ⊢
+  exact memOkS_load hC hm (fun hx => hG (by simp [instrIndexed, oIdx, gIdx, hx])) s0 hs p _ P Q
+    (fun _ hx => by alu_tail) hall))
+
+/-- An integer row with a memory source (`aluLoad`): one load from a constant, an indexed address
+or a stack slot, then a register write and the flags, and `next`. -/
+theorem stepOKA_aluLoad {w} {o : Operation w} (h : aluLoad t S K f o = true) :
+    StepOKA t base G r S K f (.regular .W64 w o) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  unfold aluLoad at h
+  split at h
+  -- `add`, `sub`, `and`, `or`, `xor`: a writable register, and the source.
+  iterate 5
+    rename_i d a
+    obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h
+    match d, hd with
+    | .reg q, hq => alu_row
+  -- `cmp` of a register with memory.
+  · obtain ⟨-, hm⟩ := Bool.and_eq_true _ _ ▸ h
+    alu_row
+  -- `cmp` and `test` of memory with a register or an immediate.
+  iterate 2
+    rename_i a b
+    obtain ⟨hm, hb⟩ := Bool.and_eq_true _ _ ▸ h
+    match b, hb with
+    | .regOrMem (.reg q), _ => alu_row
+    | .imm c, _ => alu_row
+  -- `imul` by memory, and `imul` of memory by an immediate.
+  · rename_i d a
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨⟨-, hd⟩, hm⟩ := h
+    match d, hd with
+    | .reg q, hq => alu_row
+  · rename_i d a c
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨⟨⟨-, hd⟩, hm⟩, -⟩ := h
+    match d, hd with
+    | .reg q, hq => alu_row
+  · cases h
 
 /-- A store of `w` bytes into the reservation: the span lies in `InRes`, and the continuation
 sees memory changed only inside the reservation. -/

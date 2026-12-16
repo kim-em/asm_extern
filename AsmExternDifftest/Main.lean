@@ -6,6 +6,7 @@ Authors: Kim Morrison
 import AsmExternTests.Access
 import AsmExternTests.Aligned
 import AsmExternTests.AllBelow
+import AsmExternTests.AluMem
 import AsmExternTests.Arrays
 import AsmExternTests.BitScan
 import AsmExternTests.Blocks
@@ -29,6 +30,7 @@ import AsmExternTests.FreezeHelper
 import AsmExternTests.Inc
 import AsmExternTests.Include
 import AsmExternTests.Info
+import AsmExternTests.IsElf64
 import AsmExternTests.IsZero
 import AsmExternTests.Manifest
 import AsmExternTests.Max

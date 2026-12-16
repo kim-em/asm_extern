@@ -282,7 +282,7 @@ f:
 theorem memId.spec : Implements memId.prog "f" id.prototype := by id_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: memory operands are not allowed
+error: asm_extern: the program is outside the profile: directive 3: memory destinations are not allowed
 -/
 #guard_msgs in
 @[asm_extern memId.spec] def memId := id.prototype
