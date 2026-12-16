@@ -37,15 +37,20 @@ lean_lib Caller where
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
 /-- Fixture 4e: a routine whose prototype has a compiler override, with the attribute's override
-check disabled. -/
+check disabled; fixture 4f: a routine whose prototype a later `@[csimp]` lemma replaces by the
+routine. -/
 lean_lib Override where
   globs := #[.submodules `Override]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
-/-- Fixture 4e: compares the routine with its compiled prototype; must report a mismatch. -/
+/-- Fixture 4e: the difftest over `Override.Inc`; must report a mismatch. -/
 lean_exe difftest where
   root := `Difftest
+
+/-- Fixture 4f: the difftest over `Override.Csimp`; its probe must stop it. -/
+lean_exe difftest_csimp where
+  root := `DifftestCsimp
 
 /-- The aggregate of `Stale.Inc` as an earlier build left it. -/
 target staleAggregate pkg : FilePath :=

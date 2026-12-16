@@ -1322,6 +1322,29 @@ input_dir asm_test_sources where
   srcDir := "tests"
   root := `AsmExternTests.Main
 
+/-! ## The differential test (`AsmExternDifftest`)
+
+`lake exe asm_extern_difftest` calls every routine of the test modules and the examples through a
+trampoline that puts garbage in the unused argument bits and canaries in the callee-saved
+registers, and compares each result with the routine's compiled prototype. The command
+`asm_extern_difftest_main` (`AsmExternDifftest.Generate`) generates the harness from the
+manifests of the environment; the library links the trampoline into every executable that
+imports it. -/
+
+/-- The difftest's trampoline and probe, compiled by the toolchain's C compiler. -/
+target difftest_trampoline pkg : FilePath := do
+  let src ← inputTextFile <| pkg.dir / "AsmExternDifftest" / "trampoline.c"
+  let lean ← getLeanInstall
+  buildO (pkg.buildDir / "difftest" / "trampoline.o") src
+    (#["-I", lean.includeDir.toString] ++ lean.ccFlags) #["-O2", "-Wall", "-Werror"] lean.cc
+
+lean_lib AsmExternDifftest where
+  roots := #[`AsmExternDifftest.Runtime, `AsmExternDifftest.Generate]
+  moreLinkObjs := #[difftest_trampoline]
+
+@[default_target] lean_exe asm_extern_difftest where
+  root := `AsmExternDifftest.Main
+
 /-! ## Example 2: SipHash-1-3 from clang's output (`examples/SipHash/README.md`) -/
 
 /-- The `include_asm` source of the SipHash example. -/

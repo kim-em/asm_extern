@@ -69,6 +69,15 @@ jobs:
       - name: Run tests
         run: lake test
 
+      # Every routine of the tests and the examples, called on edge cases through a trampoline that
+      # puts garbage in the unused argument bits and canaries in the callee-saved registers, and
+      # compared with its compiled prototype (AsmExternDifftest/); first the trampoline's
+      # self-test, on functions that break each rule it checks.
+      - name: Differential tests
+        run: |
+          lake exe asm_extern_difftest --self-test
+          lake exe asm_extern_difftest
+
       # The reader's cost per library, as measured by `asm_extern_read`.
       - name: Reader timing
         run: cat .lake/build/asm_extern/lib/*/timing.json

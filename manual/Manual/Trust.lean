@@ -246,3 +246,37 @@ Each admitted instruction's behaviour is cited to the Intel SDM and AMD APM in
 The table does not include the assembly printer (a misprinted object fails the object check),
 the subset check (the kernel evaluates it), or the proof automation (the kernel checks the
 proofs).
+
+# Testing the assumptions: the difftest
+
+Kraken's semantics, `as`, Lean's C ABI and Lean's compiler are trusted, not proved.
+`lake exe asm_extern_difftest` tests them end to end on this repository's routines, those of the
+tests and the examples, and CI runs it. The command `asm_extern_difftest_main`
+(`AsmExternDifftest/Generate.lean`) generates the harness from the manifest of every
+`@[asm_extern]` routine in the environment of the file that contains it. For each routine it draws
+a few thousand inputs, mostly edge cases (zero, the largest values, powers of two and their
+neighbours, both zeros, subnormals, infinities, signalling and quiet NaNs, objects with sizes on
+both sides of word, vector and allocator boundaries), and compares the routine with its compiled
+prototype:
+
+ * The routine is called through a trampoline that puts garbage in the bits of each argument
+   register above the argument, in the unused argument registers and in the rest of a stack
+   argument's word, and random canaries in `rbx`, `rbp` and `r12`–`r15`. After the call it checks
+   the canaries, `rsp`, the direction flag, the MXCSR and x87 control bits and the x87 stack.
+ * An integer result is compared in its low bits, and a {name}`Float32` or {name}`Float` result
+   bit for bit, where a NaN that the prototype returns stands for the canonical NaN. A float
+   argument reaches the routine as the bits drawn, and the prototype as the value they denote.
+ * While the prototype runs, the routine's first byte is `int3`, so a prototype whose compiled
+   code reaches the routine, through a `@[csimp]` lemma or `@[implemented_by]` added after the
+   attribute, stops the test instead of having the routine compared with itself.
+ * An input on which an erased hypothesis, or the invariant of a structure argument, does not
+   hold is skipped.
+
+`lake exe asm_extern_difftest --self-test` checks the trampoline on functions that each break one
+of these rules. To test the routines of another package, give an executable a root that imports
+their modules and `AsmExternDifftest.Generate` and contains `asm_extern_difftest_main`; the library
+`AsmExternDifftest` links the trampoline into it.
+
+The difftest is evidence, not part of the guarantee: it rewrites the routine's first byte while it
+runs, and its executable links the trampoline, so the image check would not accept it. It does not
+test each instruction separately; a routine's inputs only reach the instructions on its own paths.
