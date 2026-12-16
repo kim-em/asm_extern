@@ -235,6 +235,8 @@ def admitOp {w} (o : Operation w) : Except String Unit :=
       need (wide w) "double shifts need a 16-, 32- or 64-bit operand"
       rmWr d; rd s; count w c
   | .bswap d => do wr d; need (w == .W32 || w == .W64) "`bswap` needs a 32- or 64-bit operand"
+  | .bsf d s | .bsr d s => do
+      wr d; rmRd s; need (wide w) s!"`{opName o}` needs a 16-, 32- or 64-bit operand"
   | .btc .. => throw "`btc` is not supported (the AMD APM leaves ZF undefined after it, but Kraken keeps ZF)"
   | .cld | .jcc _ _ | .jrcxz _ | .ret => need (w == .W64) "this instruction takes no width"
   | .nop n => do
@@ -250,7 +252,6 @@ def admitOp {w} (o : Operation w) : Except String Unit :=
   | .call .. => throw "`call` is not allowed (leaf routines only)"
   | .movs .. | .stos .. | .prefetch .. => throw s!"`{opName o}` accesses memory"
   | .std => throw "`std` is not allowed"
-  | .bsf .. | .bsr .. => throw s!"`{opName o}` is not supported (its result for a zero input is undefined in the SDM, but defined in Kraken)"
   | .adcx .. | .adox .. | .mulx .. | .tzcnt .. | .lzcnt .. | .popcnt .. | .rorx .. | .shlx ..
   | .shrx .. | .sarx .. => throw s!"`{opName o}` is not in the x86-64-v1 baseline"
 
@@ -634,6 +635,8 @@ def opText {w} (lbl : Label → String) (o : Operation w) : Except String String
   | .bswap d => pure s!"bswap{s}\t{regText d}"
   | .push src => pure s!"push{s}\t{← operandText src}"
   | .pop d => pure s!"pop{s}\t{← rmText d}"
+  | .bsf d src => bin "bsf" (← rmText src) (regText d)
+  | .bsr d src => bin "bsr" (← rmText src) (regText d)
   | .btc d src => bin "btc" (← operandText src) (← rmText d)
   | .cld => pure "cld"
   | .nop _ => pure "nop"

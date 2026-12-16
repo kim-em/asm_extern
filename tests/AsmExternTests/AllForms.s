@@ -71,6 +71,12 @@
   movswq %r8w, %r8
   bswapl %eax
   bswapq %r15
+  bsfw %r9w, %ax
+  bsfl %eax, %r10d
+  bsfq %r15, %rdi
+  bsrw %ax, %r11w
+  bsrl %r8d, %ecx
+  bsrq %rsp, %r12
   testb $-128, %al
   testq %rax, %rax
   testw $-1, %r14w

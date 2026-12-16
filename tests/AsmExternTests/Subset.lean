@@ -577,21 +577,36 @@ error: asm_extern: the program is outside the profile: directive 3: `adcx` is no
 #guard_msgs in
 @[asm_extern adcxId.spec] def adcxId := id.prototype
 
--- `bsf`/`bsr` leave the destination of a zero input undefined in the SDM.
-def bsfId.prog : Program := ⸨prog|
+-- `bsf` and `bsr` take a register source and a writable register destination.
+def bsfMemId.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
   ret
-  bsfq %rdi, %rax
+  bsfq (%rdi), %rax
   ret⸩
 
-theorem bsfId.spec : Implements bsfId.prog "f" id.prototype := by id_proof
+theorem bsfMemId.spec : Implements bsfMemId.prog "f" id.prototype := by id_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `bsf` is not supported (its result for a zero input is undefined in the SDM, but defined in Kraken)
+error: asm_extern: the program is outside the profile: directive 3: memory operands are not allowed
 -/
 #guard_msgs in
-@[asm_extern bsfId.spec] def bsfId := id.prototype
+@[asm_extern bsfMemId.spec] def bsfMemId := id.prototype
+
+def bsrRspId.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  bsrq %rdi, %rsp
+  ret⸩
+
+theorem bsrRspId.spec : Implements bsrRspId.prog "f" id.prototype := by id_proof
+
+/--
+error: asm_extern: the program is outside the profile: directive 3: `rsp` may not be written
+-/
+#guard_msgs in
+@[asm_extern bsrRspId.spec] def bsrRspId := id.prototype
 
 -- Vector instructions.
 def avxId.prog : Program := ⸨prog|

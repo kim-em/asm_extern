@@ -114,6 +114,8 @@ inductive NInstr
   | sh (op : ShOp) (w : Width) (d : NReg) (c : NCount)
   | dsh (left : Bool) (w : Width) (d s : NReg) (c : NCount)
   | bswap (w : Width) (d : NReg)
+  /-- `bsf` (`reverse` false) or `bsr` (`reverse` true). -/
+  | bitScan (reverse : Bool) (w : Width) (d s : NReg)
   | cld
   | nop
   | ret
@@ -215,6 +217,8 @@ def canonOp {w} (addr : Label → Except String Nat) (o : Operation w) : Except 
   | .shld d s c => return .dsh true w (← nrm d) (← nreg s) (← ncount c)
   | .shrd d s c => return .dsh false w (← nrm d) (← nreg s) (← ncount c)
   | .bswap d => return .bswap w (← nreg d)
+  | .bsf d s => return .bitScan false w (← nreg d) (← nrm s)
+  | .bsr d s => return .bitScan true w (← nreg d) (← nrm s)
   | .cld => return .cld
   | .nop _ => return .nop
   | .ret => return .ret
