@@ -10,14 +10,13 @@ package asm_extern where
   testDriver := "asm_extern_demo"
   leanOptions := #[⟨`warningAsError, true⟩]
 
--- The pin is `kim-em/kraken` `asm-external/instruction-classes-v4.37.0` (`combined/asm-external-open-premises`
--- and `Program.instructions` with classes of instructions, on Lean v4.37.0): #359, #360, #361 and
--- #363 (SSE scalar); switch to AeneasVerif main once all are merged (see DEPENDENCIES.md).
--- TRACKING: AeneasVerif/kraken#359
+-- The pin is `kim-em/kraken` `asm-external/combined`: #363 (SSE scalar) with #380 (`kstep` on spec
+-- lemmas that leave premises open), #360 (immediate shift counts) and fork-only commits of ours
+-- (see DEPENDENCIES.md); switch to AeneasVerif main once all are merged.
 -- TRACKING: AeneasVerif/kraken#360
--- TRACKING: AeneasVerif/kraken#361
 -- TRACKING: AeneasVerif/kraken#363
-require Kraken from git "https://github.com/kim-em/kraken" @ "5168790bad678570d566a25081e04ffe1d756fcb"
+-- TRACKING: AeneasVerif/kraken#380
+require Kraken from git "https://github.com/kim-em/kraken" @ "2ce5576563460b95f16cf781f69eb775ec57d708"
 
 -- The native facets of `AsmExtern`'s modules: Lake's C object, returned by a facet that also
 -- diagnoses a library that omits `asm_extern.o` (see "The missing-facet diagnosis" below).
@@ -1045,12 +1044,13 @@ script asm_extern_imagecheck (args) do
 
 `lake run asm_extern_replay [MODULE…]` re-runs kernel type checking on the dependency closure of
 the certificates of the given modules, against the pinned trusted modules (`Init`, `Std`, `Lean`,
-`X86Float`, `Kraken`, `AsmExtern`), one process per module. The certificates are those the reader's
-inventory of the module's library lists (the `asm_extern.read` facet, run afresh), not theorems
-selected by name, and the `.olean` files replayed must be the ones the reader read. The pinned
-modules are loaded from the toolchain and the build directories of the `x86float`, `Kraken` and
-`asm_extern` packages, not through `LEAN_PATH`. Without arguments, it checks every module of the
-root package that has been built, except those under `AsmExtern`, so run it after `lake build`.
+`IEEEFloat`, `X86Float`, `Kraken`, `AsmExtern`), one process per module. The certificates are those
+the reader's inventory of the module's library lists (the `asm_extern.read` facet, run afresh),
+not theorems selected by name, and the `.olean` files replayed must be the ones the reader read.
+The pinned modules are loaded from the toolchain and the build directories of the
+`hardwarefloat`, `Kraken` and `asm_extern` packages, not through `LEAN_PATH`. Without arguments,
+it checks every module of the root package that has been built, except those under `AsmExtern`,
+so run it after `lake build`.
 Each module's replay record is written to `.lake/build/asm_extern/replay/<module>.json`.
 
 `lake run asm_extern_replay --image TARGET…` replays an image-checked image (after `lake run
@@ -1202,10 +1202,11 @@ def pinnedDep (ws : Workspace) (pkg owner : Package) (name : Lean.Name) : IO Pac
 /-- The pinned `Kraken` that `asm_extern` requires. -/
 def pinnedKraken (ws : Workspace) (pkg : Package) : IO Package := pinnedDep ws pkg pkg `Kraken
 
-/-- The pinned `x86float` (the package of `kim-em/lean-hardware-float`) that `Kraken` requires:
-`Kraken.X64.Semantics` imports its `X86Float` modules. -/
-def pinnedX86Float (ws : Workspace) (pkg kraken : Package) : IO Package :=
-  pinnedDep ws pkg kraken `x86float
+/-- The pinned `hardwarefloat` (the package of `kim-em/lean-hardware-float`) that `Kraken`
+requires: `Kraken.X64.Semantics` imports its `X86Float` modules, which import its `IEEEFloat`
+ones. -/
+def pinnedHardwareFloat (ws : Workspace) (pkg kraken : Package) : IO Package :=
+  pinnedDep ws pkg kraken `hardwarefloat
 
 /-- Replay the certificates of the given modules (default: every built module of the root
 package), or of the given image-checked images (`--image`), against the pinned modules, one
@@ -1217,7 +1218,7 @@ script asm_extern_replay (args) do
     | error "asm_extern_replay: the package `asm_extern` has no `asm_extern_replay` executable"
   -- The pinned Kraken, checked before anything is built.
   let kraken ← pinnedKraken ws pkg
-  let x86float ← pinnedX86Float ws pkg kraken
+  let hardwarefloat ← pinnedHardwareFloat ws pkg kraken
   let images := if args.head? == some "--image" then args.tail else []
   if args.head? == some "--image" && images.isEmpty then
     IO.eprintln "usage: lake run asm_extern_replay [MODULE…] | --image TARGET…"
@@ -1266,7 +1267,7 @@ script asm_extern_replay (args) do
     jobs := jobs.push (m.name, inv, ws.root.buildDir / "asm_extern" / "replay" / s!"{m.name}.json")
   -- The pinned modules are loaded from these locations only, not through `LEAN_PATH`.
   let mut base := #[]
-  for p in [x86float, kraken, pkg] do
+  for p in [hardwarefloat, kraken, pkg] do
     base := base ++ #["--base", p.leanLibDir.toString]
   let sysroot := ws.lakeEnv.lean.sysroot
   let env ← getAugmentedEnv

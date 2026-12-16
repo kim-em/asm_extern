@@ -212,6 +212,13 @@ attribute [simp] AsmExtern.FloatBridge.F32.ofBits_add AsmExtern.FloatBridge.F32.
   AsmExtern.FloatBridge.F64.ofBits_sqrt AsmExtern.FloatBridge.F64.ofBits_min
   AsmExtern.FloatBridge.F64.ofBits_max
 
+-- Kraken's semantics computes a scalar operation at its precision `fw : FloatWidth`
+-- (`FloatWidth.add`, …), defined by cases on `fw` as x86's binary32 or binary64 operation; at a
+-- known precision, `simp` reduces it to that operation, which the lemmas above are about.
+attribute [simp] FloatWidth.add FloatWidth.sub FloatWidth.mul FloatWidth.div FloatWidth.sqrt
+  FloatWidth.min FloatWidth.max FloatWidth.convert FloatWidth.cmpRflags FloatWidth.ofInt32
+  FloatWidth.ofInt64 FloatWidth.cvtt32 FloatWidth.cvtt64
+
 namespace AsmExtern.F64
 
 /-- Two `Float`s with the same bits are equal. -/

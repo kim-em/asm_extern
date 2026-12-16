@@ -15,9 +15,6 @@ public import Kraken.Tactics
 
 The lemmas a proof uses where `kstep` (Kraken's symbolic execution) leaves an SSE instruction:
 
-* `movScalar_rip_load`: `movss L(%rip), %xmm` reads the four bytes at `L` from a separation-logic
-  premise. It is applied with `rw` where `kstep` stops (`MachineData.movScalar` is deliberately
-  not unfolded by `kstep`, so that the load stays in this form).
 * `load_consts`: a load at any address `addr` whose offset from the start of the constants leaves
   room for the access reads the constants at that offset. Its one side condition,
   `(addr - base).toNat + n ≤ length`, is the bounds obligation of an indexed load:
@@ -124,28 +121,6 @@ theorem dataBytes_cons_label (l : Kraken.Label) (p : Program) :
 
 theorem dataBytes_nil : dataBytes ([] : Program) = [] := rfl
 
-/-- The address of `L(%rip)` is `L`. -/
-theorem rip_addr [Labels] (s : Reg64s) (l : Kraken.Label) (p : Std.Rco Int64) :
-    ((@AddrExpr.interp _ ⟨.W64⟩ ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩ s p)
-      ).zeroExtend 64 = (label! l).toBitVec := by
-  simp only [AddrExpr.interp, ConstExpr.interp!, Int.add_zero, BitVec.ofInt_add,
-    ← Int64.toInt_toBitVec, BitVec.ofInt_toInt, Int64.toBitVec_sub]
-  rw [BitVec.add_comm, BitVec.sub_add_cancel]
-  simp
-
-/-- `movss L(%rip), %xmm`: a 4-byte load from `L`, given the bytes there. -/
-theorem movScalar_rip_load {_ : Labels} (s : MachineData) (d : AvxReg .W128) (l : Kraken.Label)
-    (p : Std.Rco Int64) (next : MachineData → Effects) (bs : List UInt8) (R : DataMem → Prop)
-    (m : DataMem) (h_mem : m =⋆ Eq (bs.At (label! l).toBitVec) ⋆ R) (h_len : bs.length = 4)
-    (hm : s.dmem = m) :
-    @MachineData.movScalar _ ⟨.W64⟩ s .W32 (.avx d)
-        (.mem ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩) p next =
-      require_access require_read_access (label! l).toBitVec (UInt64.ofNat 4) (fun _ =>
-        next (s.setAvxLegacyReg d ((BitVec.ofInt 32 (Int.ofBytes bs)).zeroExtend 128))) := by
-  simp only [MachineData.movScalar, RegOrMem.interp]
-  subst hm
-  rw [rip_addr, load_sep s _ .W32 _ bs R h_mem h_len]
-
 /-- `Consts p` is the data bytes at the address of the first data directive. -/
 theorem consts_eq (p : Program) [Kraken.WellFormedLayout p] :
     Consts p = Eq ((dataBytes p).At (p.toExecutable.addrOf (dataIdx p)).toBitVec) := by
@@ -228,13 +203,6 @@ theorem consts_slice {bs : List UInt8} {base : BitVec 64} {R : DataMem → Prop}
 theorem slice_length {bs : List UInt8} {o n : Nat} (h : o + n ≤ bs.length) :
     ((bs.drop o).take n).length = n := by
   simp only [List.length_take, List.length_drop]; lia
-
-/-- `movss`/`movsd` from memory, as the load it performs. -/
-theorem movScalar_mem {_ : Labels} (s : MachineData) (n : Width) (d : AvxReg .W128)
-    (a : AddrExpr) (p : Std.Rco Int64) (next : MachineData → Effects) :
-    @MachineData.movScalar _ ⟨.W64⟩ s n (.avx d) (.mem a) p next =
-      s.load (((@AddrExpr.interp _ ⟨.W64⟩ a s.regs p)).zeroExtend 64) n
-        (fun v s => next (s.setAvxLegacyReg d (v.zeroExtend _))) := rfl
 
 /-- The address `disp(%base,%index,scale)` at 64-bit addressing. -/
 theorem addr_base_index {_ : Labels} (regs : Reg64s) (b i : Reg64) (sc : Width) (d : Int64)

@@ -56,11 +56,11 @@ jobs:
 
       # Our own modules build with `warningAsError`. Any other warning (from Lake, such as an
       # out-of-date manifest) also fails the build; only warnings inside the sources of Kraken and
-      # hardwarefloat (`X86Float/`) are allowed.
+      # hardwarefloat (`IEEEFloat/`, `X86Float/`) are allowed.
       - name: Build library and tests
         run: |
           lake build 2>&1 | tee build.log
-          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|X86Float)/'; then
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|IEEEFloat|X86Float)/'; then
             echo "::error::unexpected warnings in the build"
             exit 1
           fi
@@ -179,9 +179,9 @@ jobs:
           mkdir -p "$shadow"
           cp -r .lake/build/lib/lean/AsmExtern .lake/build/lib/lean/AsmExtern.olean* "$shadow"
           kraken="$(lake env printenv LEAN_PATH | tr ':' '\n' | grep -m1 '/Kraken/')"
-          x86float="$(lake env printenv LEAN_PATH | tr ':' '\n' | grep -m1 '/x86float/')"
+          hardwarefloat="$(lake env printenv LEAN_PATH | tr ':' '\n' | grep -m1 '/hardwarefloat/')"
           if lake env sh -c "LEAN_PATH=$shadow:\$LEAN_PATH .lake/build/bin/asm_extern_replay \
-              --sysroot $(lean --print-prefix) --base $x86float --base $kraken \
+              --sysroot $(lean --print-prefix) --base $hardwarefloat --base $kraken \
               --base $PWD/.lake/build/lib/lean \
               --inventory $PWD/.lake/build/asm_extern/lib/AsmExternTests/inventory.json \
               AsmExternTests.Inc" > shadow.log 2>&1; then
@@ -196,7 +196,7 @@ jobs:
         working-directory: tests/downstream
         run: |
           lake build 2>&1 | tee build.log
-          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|X86Float)/'; then
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|IEEEFloat|X86Float)/'; then
             echo "::error::unexpected warnings in the downstream build"
             exit 1
           fi
@@ -300,12 +300,12 @@ jobs:
           key: manual-packages-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('manual/lean-toolchain', 'manual/lake-manifest.json', 'lake-manifest.json') }}
 
       # The manual's own modules build with `warningAsError`; only warnings inside the sources of Kraken
-      # and hardwarefloat (`X86Float/`) are allowed.
+      # and hardwarefloat (`IEEEFloat/`, `X86Float/`) are allowed.
       - name: Build the manual
         working-directory: manual
         run: |
           lake build 2>&1 | tee build.log
-          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|X86Float)/'; then
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|IEEEFloat|X86Float)/'; then
             echo "::error::unexpected warnings in the manual build"
             exit 1
           fi
@@ -318,7 +318,7 @@ jobs:
   # Mathlib's build comes from its cache (`lake exe cache get`), in `mathlib/.lake/packages`, which
   # the package of example 3 shares. The packages' own modules build with `warningAsError`, and
   # `MathlibFloat` with Mathlib's style linters; only warnings inside the sources of Kraken and
-  # hardwarefloat (`X86Float/`), which `MathlibFloat.AsmExtern` needs, are allowed.
+  # hardwarefloat (`IEEEFloat/`, `X86Float/`), which `MathlibFloat.AsmExtern` needs, are allowed.
   mathlib:
     runs-on: ubuntu-24.04
     steps:
@@ -345,7 +345,7 @@ jobs:
         working-directory: mathlib
         run: |
           lake build 2>&1 | tee build.log
-          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|X86Float)/'; then
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|IEEEFloat|X86Float)/'; then
             echo "::error::unexpected warnings in the mathlib build"
             exit 1
           fi
@@ -367,7 +367,7 @@ jobs:
         working-directory: Challenge
         run: |
           lake build 2>&1 | tee build.log
-          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|X86Float)/'; then
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|IEEEFloat|X86Float)/'; then
             echo "::error::unexpected warnings in the build of example 3"
             exit 1
           fi

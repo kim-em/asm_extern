@@ -134,7 +134,7 @@ error: omega could not prove the goal:
 a possible counterexample may satisfy the constraints
   13 ≤ a ≤ 18446744073709551615
 where
- a := ↑(BitVec.toNat (t.regs.rdi.toBitVec * 4#64))
+ a := ↑(t.regs.rdi.toBitVec * 4#64).toNat
 ---
 error: unsolved goals
 x : WellFormedLayout prog

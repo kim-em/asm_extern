@@ -19,8 +19,9 @@ re-checks, in the kernel, the certificates that the reader's inventory `FILE` li
 1. It builds a *base environment* by importing only the pinned trusted modules, `Init`, `Std`,
    `Lean`, `Kraken` and `AsmExtern`, from explicit locations: the toolchain at `--sysroot`, and
    the build directories given by `--base` (`lake run asm_extern_replay` passes those of the
-   `x86float`, `Kraken` and `asm_extern` packages of the workspace, built from the revisions
-   pinned in `lake-manifest.json`; `Kraken` imports `x86float`'s `X86Float` modules). `LEAN_PATH` plays no part in this.
+   `hardwarefloat`, `Kraken` and `asm_extern` packages of the workspace, built from the revisions
+   pinned in `lake-manifest.json`; `Kraken` imports `hardwarefloat`'s `X86Float` modules, which
+   import its `IEEEFloat` ones). `LEAN_PATH` plays no part in this.
 2. It imports `MODULE` separately (all parts, private ones included): with `--parts FILE` (the
    reader request beside the inventory, which `lake run asm_extern_replay` passes), from exactly
    the `.olean` files of Lake's build results that the request names, and otherwise through

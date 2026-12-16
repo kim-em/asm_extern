@@ -157,9 +157,17 @@ theorem fmin.spec : Implements prog "fmin" fmin.prototype := by
     exact hmem
   sym => kstep; tactic =>
   split <;> rename_i h1
-  · sym => kstep; tactic =>
-    rw [movScalar_rip_load (h_mem := hc) (h_len := rfl)]; rotate_left; · rfl
-    sym => kstep; tactic =>
+  · sym =>
+    kstep
+    case h_mem =>
+      tactic =>
+        simp only [BitVec.setWidth_eq, ofInt_int64]
+        asm_exec_norm
+        rw [rip_base]
+        rw [Kraken.Labels.label!_of_label? (Kraken.label?_eq_some_addrOf (k := 26) rfl)] at hc
+        exact hc
+    case h_len => tactic => rfl
+    kstep; tactic =>
     refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
     · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
     · simp (config := { zetaDelta := true })
@@ -182,9 +190,17 @@ theorem fmin.spec : Implements prog "fmin" fmin.prototype := by
         Bool.true_or]
   · sym => kstep; tactic =>
     split <;> rename_i h2
-    · sym => kstep; tactic =>
-      rw [movScalar_rip_load (h_mem := hc) (h_len := rfl)]; rotate_left; · rfl
-      sym => kstep; tactic =>
+    · sym =>
+      kstep
+      case h_mem =>
+        tactic =>
+          simp only [BitVec.setWidth_eq, ofInt_int64]
+          asm_exec_norm
+          rw [rip_base]
+          rw [Kraken.Labels.label!_of_label? (Kraken.label?_eq_some_addrOf (k := 26) rfl)] at hc
+          exact hc
+      case h_len => tactic => rfl
+      kstep; tactic =>
       refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
       · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
       · simp (config := { zetaDelta := true })
@@ -316,13 +332,29 @@ theorem fminOne.spec : Implements prog "fminOne" fminOne.prototype := by
     exact hmem
   have hc' := hc
   rw [Std.ExtHashMap.sep_comm_l] at hc'
-  sym => kstep; tactic =>
-  rw [movScalar_rip_load (h_mem := hc) (h_len := rfl)]; rotate_left; · rfl
-  sym => kstep; tactic =>
+  sym =>
+  kstep
+  case h_mem =>
+    tactic =>
+      simp only [BitVec.setWidth_eq, ofInt_int64]
+      asm_exec_norm
+      rw [rip_base]
+      rw [Kraken.Labels.label!_of_label? (Kraken.label?_eq_some_addrOf (k := 27) rfl)] at hc
+      exact hc
+  case h_len => tactic => rfl
+  kstep; tactic =>
   split <;> rename_i h1
-  · sym => kstep; tactic =>
-    rw [movScalar_rip_load (h_mem := hc') (h_len := rfl)]; rotate_left; · rfl
-    sym => kstep; tactic =>
+  · sym =>
+    kstep
+    case h_mem =>
+      tactic =>
+        simp only [BitVec.setWidth_eq, ofInt_int64]
+        asm_exec_norm
+        rw [rip_base]
+        rw [Kraken.Labels.label!_of_label? (Kraken.label?_eq_some_addrOf (k := 29) rfl)] at hc'
+        exact hc'
+    case h_len => tactic => rfl
+    kstep; tactic =>
     refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
     · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
     · simp (config := { zetaDelta := true })
@@ -344,9 +376,17 @@ theorem fminOne.spec : Implements prog "fminOne" fminOne.prototype := by
       simp only [h1, hk, hn1, decide_true, decide_false, ite_true, Bool.true_or]
   · sym => kstep; tactic =>
     split <;> rename_i h2
-    · sym => kstep; tactic =>
-      rw [movScalar_rip_load (h_mem := hc') (h_len := rfl)]; rotate_left; · rfl
-      sym => kstep; tactic =>
+    · sym =>
+      kstep
+      case h_mem =>
+        tactic =>
+          simp only [BitVec.setWidth_eq, ofInt_int64]
+          asm_exec_norm
+          rw [rip_base]
+          rw [Kraken.Labels.label!_of_label? (Kraken.label?_eq_some_addrOf (k := 29) rfl)] at hc'
+          exact hc'
+      case h_len => tactic => rfl
+      kstep; tactic =>
       refine Eventually.done _ ⟨?_, ⟨?_, hdf, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩, ?_⟩
       · rw [BitVec.ofInt_ofBytes_toBytes 64 8 rfl, Int64.ofBitVec_toBitVec]
       · simp (config := { zetaDelta := true })

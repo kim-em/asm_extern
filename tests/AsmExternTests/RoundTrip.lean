@@ -30,6 +30,7 @@ namespace AsmExternTests.RoundTrip
 
 instance : Gen Width := ⟨gen_ctors% Width⟩
 instance : Gen AvxWidth := ⟨gen_ctors% AvxWidth⟩
+instance : Gen FloatWidth := ⟨gen_ctors% FloatWidth⟩
 instance : Gen RegMm := ⟨gen_ctors% RegMm⟩
 instance : Gen Reg64 := ⟨gen_ctors% Reg64⟩
 instance : Gen CondCode := ⟨gen_ctors% CondCode⟩
@@ -57,6 +58,7 @@ instance : Gen RelRegOrMem := ⟨gen_ctors% RelRegOrMem⟩
 instance {w} : Gen (RegOrMem w) := ⟨gen_ctors% RegOrMem⟩
 instance {w} : Gen (Operand w) := ⟨gen_ctors% Operand⟩
 instance {w} : Gen (AvxRegOrMem w) := ⟨gen_ctors% AvxRegOrMem⟩
+instance : Gen AvxShiftCount := ⟨gen_ctors% AvxShiftCount⟩
 instance {w} : Gen (Operation w) := ⟨gen_ctors% Operation⟩
 instance {w} : Gen (AvxOperation w) := ⟨gen_ctors% AvxOperation⟩
 instance : Gen Instr := ⟨gen_ctors% Instr⟩

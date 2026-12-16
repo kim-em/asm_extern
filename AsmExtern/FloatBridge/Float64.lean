@@ -12,6 +12,7 @@ public import AsmExtern.FloatBridge.Sqrt
 public import X86Float.API
 public import AsmExtern.ABI.FloatBits
 public import X86Float.Theory.Compare
+import X86Float.Theory.ToIntBasic
 import all Init.Data.SInt.Float
 
 @[expose] public section
@@ -304,8 +305,8 @@ theorem F64.toInt32_ofBits (a : BitVec 64) (t : Int)
     have hr : t ≤ Int32.maxValue.toInt := by rw [Int32.toInt_maxValue]; lia
     simp only [Int32.ofIntClamp, Int32.ofIntLE, hl, hr, ↓reduceDIte]
   rw [hc, Int32.toBitVec_ofInt]
-  simp only [X86Float.F64.cvtt32, X86Float.F64.cvtt32With, Spec.cvtt]
-  rw [show (-(2 ^ (32 - 1) : Int)) = -2 ^ 31 from rfl, show ((2 : Int) ^ (32 - 1) - 1) = 2 ^ 31 - 1 from rfl, h]
+  simp only [X86Float.F64.cvtt32, X86Float.F64.cvtt32With]
+  rw [Spec.cvtt_of_toInt?_some 32 h]
 
 /-- Out of range (NaN, infinity, or a truncation outside `Int32`), `cvttsd2si` to a 32-bit register
 gives the integer indefinite value `0x80000000`, while Lean's `Float.toInt32` gives `0` for a NaN
@@ -317,9 +318,8 @@ theorem F64.toInt32_ofBits_of_none (a : BitVec 64)
         if (Float.ofBits (.ofBitVec a)).isNaN then 0
         else if a.msb then Int32.minValue else Int32.maxValue := by
   refine ⟨?_, ?_⟩
-  · simp only [X86Float.F64.cvtt32, X86Float.F64.cvtt32With, Spec.cvtt]
-    rw [show (-(2 ^ (32 - 1) : Int)) = -2 ^ 31 from rfl,
-      show ((2 : Int) ^ (32 - 1) - 1) = 2 ^ 31 - 1 from rfl, h]
+  · simp only [X86Float.F64.cvtt32, X86Float.F64.cvtt32With]
+    rw [Spec.cvtt_of_toInt?_none 32 h]
   · have hn := toInt_unpack_none .binary64 (-2 ^ 31) (2 ^ 31 - 1) (by decide) (by decide) a
       (by rw [toX_binary64]; exact h)
     rw [toX_binary64] at hn
@@ -358,8 +358,8 @@ theorem F64.toInt64_ofBits (a : BitVec 64) (t : Int)
     have hr : t ≤ Int64.maxValue.toInt := by rw [Int64.toInt_maxValue]; lia
     simp only [Int64.ofIntClamp, Int64.ofIntLE, hl, hr, ↓reduceDIte]
   rw [hc, Int64.toBitVec_ofInt]
-  simp only [X86Float.F64.cvtt64, X86Float.F64.cvtt64With, Spec.cvtt]
-  rw [show (-(2 ^ (64 - 1) : Int)) = -2 ^ 63 from rfl, show ((2 : Int) ^ (64 - 1) - 1) = 2 ^ 63 - 1 from rfl, h]
+  simp only [X86Float.F64.cvtt64, X86Float.F64.cvtt64With]
+  rw [Spec.cvtt_of_toInt?_some 64 h]
 
 /-- Out of range (NaN, infinity, or a truncation outside `Int64`), `cvttsd2si` to a 64-bit register
 gives the integer indefinite value `0x8000000000000000`, while Lean's `Float.toInt64` gives `0` for a NaN
@@ -371,9 +371,8 @@ theorem F64.toInt64_ofBits_of_none (a : BitVec 64)
         if (Float.ofBits (.ofBitVec a)).isNaN then 0
         else if a.msb then Int64.minValue else Int64.maxValue := by
   refine ⟨?_, ?_⟩
-  · simp only [X86Float.F64.cvtt64, X86Float.F64.cvtt64With, Spec.cvtt]
-    rw [show (-(2 ^ (64 - 1) : Int)) = -2 ^ 63 from rfl,
-      show ((2 : Int) ^ (64 - 1) - 1) = 2 ^ 63 - 1 from rfl, h]
+  · simp only [X86Float.F64.cvtt64, X86Float.F64.cvtt64With]
+    rw [Spec.cvtt_of_toInt?_none 64 h]
   · have hn := toInt_unpack_none .binary64 (-2 ^ 63) (2 ^ 63 - 1) (by decide) (by decide) a
       (by rw [toX_binary64]; exact h)
     rw [toX_binary64] at hn

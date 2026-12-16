@@ -878,9 +878,8 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
   let ty ← instantiateMVars (← g.getType)
   unless ty.isAppOfArity ``Kraken.Effects.All 3 do return none
   let e := ty.getArg! 2
-  let isMov := e.isAppOf ``MachineData.movScalar
   let isAvx := e.isAppOf ``MachineData.loadAvx
-  unless isMov || isAvx || e.isAppOf ``MachineData.load do return none
+  unless isAvx || e.isAppOf ``MachineData.load do return none
   unless (← g.withContext do return ((← getLCtx).findFromUserName? `h_consts).isSome) do
     return none
   if isAvx then
@@ -892,7 +891,6 @@ meta def loadStep (g : MVarId) (objs : Array Name := #[]) :
   withMsg m!"could not rewrite a load from memory with the routine's constants. asm_exec \
       handles loads from the constants, at `L(%rip)` or at `disp(%base,%index,scale)`, and from \
       object arguments. The goal:{indentExpr ty}" do
-    if isMov then evalTactic (← `(tactic| rw [AsmExtern.FloatStep.movScalar_mem]))
     evalTactic (← `(tactic| first
       | rw [AsmExtern.FloatStep.addr_base_index]
       | rw [AsmExtern.FloatStep.addr_base]
@@ -1399,26 +1397,18 @@ meta def stackAccess (gs : List MVarId) (st : StackState) : TacticM StackStep :=
     main ← getMainGoal
   return .done main st
 
-/-- A stack load or store of an SSE row (`movss`/`movsd` to or from `disp(%rsp)`, or a scalar
-operation with a stack source), where `kstep` stops: rewrite it as the load or store it performs
-and frame it. Returns `none` if `g` is not at one. -/
+/-- A stack load of an SSE row (`movss`/`movsd` from `disp(%rsp)`, or a scalar operation with a
+stack source), where `kstep` stops: frame it. Returns `none` if `g` is not at one. -/
 meta partial def sseStack (g : MVarId) (st : StackState) :
     TacticM (Option (List MVarId × StackState)) := do
   let ty ← instantiateMVars (← g.getType)
   unless ty.isAppOfArity ``Kraken.Effects.All 3 do return none
   let e := ty.getArg! 2
-  let isMov := e.isAppOf ``MachineData.movScalar
-  unless isMov || e.isAppOf ``MachineData.load do return none
+  unless e.isAppOf ``MachineData.load do return none
   unless (e.find? (·.isConstOf ``Reg64.rsp)).isSome do return none
   let s ← saveState
   setGoals [g]
-  let isStore := isMov && e.getAppNumArgs ≥ 5 && (e.getArg! 4).isAppOf ``AvxRegOrMem.mem
-  let gs ← if isStore then do
-      evalTactic (← `(tactic| rw [AsmExtern.StackStep.movScalar_store]))
-      runKStep (← getMainGoal)
-    else do
-      if isMov then evalTactic (← `(tactic| rw [AsmExtern.FloatStep.movScalar_mem]))
-      runKStep (← getMainGoal)
+  let gs ← runKStep (← getMainGoal)
   match ← stackAccess gs st with
   | .openFirst o n =>
     s.restore

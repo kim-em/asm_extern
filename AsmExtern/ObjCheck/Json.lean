@@ -25,7 +25,8 @@ with the program as its constructor tree (each node
 This version covers the constructors that can occur in an admitted routine, plus `xchg` and
 `nopalign` so that the checker, not the decoder, reports them: the integer instructions, the admitted SSE/SSE2 scalar operations as
 `["Instr.avx", aw, ["AvxWidth.W128"], ["AvxOperation.<k>", ["AvxWidth.W128"], args…]]`, with
-`["AvxReg.xmm", ["RegMm.mm<n>"]]` and `["AvxRegOrMem.avx" | "AvxRegOrMem.mem", …]` operands, and
+`["AvxReg.xmm", ["RegMm.mm<n>"]]` and `["AvxRegOrMem.avx" | "AvxRegOrMem.mem", …]` operands and a
+scalar operation's precision as `["FloatWidth.W32"]` or `["FloatWidth.W64"]`, and
 data as `["Kraken.Directive.byteArray", [{"u8": "n"}, …]]`. Every other constructor is a decoding
 error. Unknown fields are errors.
 -/
@@ -189,6 +190,9 @@ def regMmNames : List (String × RegMm) := [
 def encMm (r : RegMm) : Json :=
   enc s!"RegMm.{((regMmNames.find? (·.2 == r)).map (·.1)).getD "?"}" []
 
+def encFW : FloatWidth → Json
+  | .W32 => enc "FloatWidth.W32" [] | .W64 => enc "FloatWidth.W64" []
+
 def encAW : AvxWidth → Json
   | .W128 => enc "AvxWidth.W128" [] | .W256 => enc "AvxWidth.W256" []
   | .W512 => enc "AvxWidth.W512" []
@@ -204,28 +208,24 @@ def encXM : AvxRegOrMem .W128 → Json
 def encAvxOp (o : AvxOperation .W128) : Except String Json := do
   let op (k : String) (args : List Json) := pure (enc s!"AvxOperation.{k}" (encAW .W128 :: args))
   match o with
-  | .movss d s => op "movss" [encXM d, encXM s]
-  | .movsd d s => op "movsd" [encXM d, encXM s]
+  | .movScalar fw d s => op "movScalar" [encFW fw, encXM d, encXM s]
   | .movaps d s => op "movaps" [encXM d, encXM s]
   | .movapd d s => op "movapd" [encXM d, encXM s]
   | .movq d s => op "movq" [encX d, encX s]
   | .movIn n d s => op "movIn" [encW n, encX d, encRM s]
   | .movOut n d s => op "movOut" [encW n, encRM d, encX s]
-  | .addss d s => op "addss" [encX d, encXM s] | .addsd d s => op "addsd" [encX d, encXM s]
-  | .subss d s => op "subss" [encX d, encXM s] | .subsd d s => op "subsd" [encX d, encXM s]
-  | .mulss d s => op "mulss" [encX d, encXM s] | .mulsd d s => op "mulsd" [encX d, encXM s]
-  | .divss d s => op "divss" [encX d, encXM s] | .divsd d s => op "divsd" [encX d, encXM s]
-  | .sqrtss d s => op "sqrtss" [encX d, encXM s] | .sqrtsd d s => op "sqrtsd" [encX d, encXM s]
-  | .minss d s => op "minss" [encX d, encXM s] | .minsd d s => op "minsd" [encX d, encXM s]
-  | .maxss d s => op "maxss" [encX d, encXM s] | .maxsd d s => op "maxsd" [encX d, encXM s]
-  | .cvtss2sd d s => op "cvtss2sd" [encX d, encXM s]
-  | .cvtsd2ss d s => op "cvtsd2ss" [encX d, encXM s]
-  | .ucomiss a b => op "ucomiss" [encX a, encXM b] | .ucomisd a b => op "ucomisd" [encX a, encXM b]
-  | .comiss a b => op "comiss" [encX a, encXM b] | .comisd a b => op "comisd" [encX a, encXM b]
-  | .cvtsi2ss n d s => op "cvtsi2ss" [encW n, encX d, encRM s]
-  | .cvtsi2sd n d s => op "cvtsi2sd" [encW n, encX d, encRM s]
-  | .cvttss2si n d s => op "cvttss2si" [encW n, encReg d, encXM s]
-  | .cvttsd2si n d s => op "cvttsd2si" [encW n, encReg d, encXM s]
+  | .adds fw d s => op "adds" [encFW fw, encX d, encXM s]
+  | .subs fw d s => op "subs" [encFW fw, encX d, encXM s]
+  | .muls fw d s => op "muls" [encFW fw, encX d, encXM s]
+  | .divs fw d s => op "divs" [encFW fw, encX d, encXM s]
+  | .sqrts fw d s => op "sqrts" [encFW fw, encX d, encXM s]
+  | .mins fw d s => op "mins" [encFW fw, encX d, encXM s]
+  | .maxs fw d s => op "maxs" [encFW fw, encX d, encXM s]
+  | .cvts2s fw d s => op "cvts2s" [encFW fw, encX d, encXM s]
+  | .ucomis fw a b => op "ucomis" [encFW fw, encX a, encXM b]
+  | .comis fw a b => op "comis" [encFW fw, encX a, encXM b]
+  | .cvtsi2s fw n d s => op "cvtsi2s" [encFW fw, encW n, encX d, encRM s]
+  | .cvtts2si fw n d s => op "cvtts2si" [encFW fw, encW n, encReg d, encXM s]
   | _ => throw "this vector operation is not representable in a record (it is outside the profile)"
 
 def encDirective : Directive → Except String Json
@@ -400,6 +400,12 @@ def decAW (j : Json) : Except String AvxWidth := do
   | ("AvxWidth.W512", []) => pure .W512
   | _ => bad "a vector width" j
 
+def decFW (j : Json) : Except String FloatWidth := do
+  match ← unnode j with
+  | ("FloatWidth.W32", []) => pure .W32
+  | ("FloatWidth.W64", []) => pure .W64
+  | _ => bad "a floating-point width" j
+
 def decX (j : Json) : Except String (AvxReg .W128) := do
   match ← unnode j with
   | ("AvxReg.xmm", [r]) => .xmm <$> decMm r
@@ -416,32 +422,25 @@ def decAvxOp (j : Json) : Except String (AvxOperation .W128) := do
   let some k := k.dropPrefix? "AvxOperation." | bad "a vector operation" j
   let w0 :: args := args | bad "a vector operation" j
   unless (← decAW w0) == .W128 do throw s!"vector operation {j.compress} does not have width 128"
-  let xx (mk : AvxReg .W128 → AvxRegOrMem .W128 → AvxOperation .W128) :
+  let xx (mk : FloatWidth → AvxReg .W128 → AvxRegOrMem .W128 → AvxOperation .W128) :
       Except String (AvxOperation .W128) := do
-    let [d, s] := args | bad "a vector operation" j
-    return mk (← decX d) (← decXM s)
+    let [fw, d, s] := args | bad "a vector operation" j
+    return mk (← decFW fw) (← decX d) (← decXM s)
   match k.toString, args with
-  | "movss", [d, s] => return .movss (← decXM d) (← decXM s)
-  | "movsd", [d, s] => return .movsd (← decXM d) (← decXM s)
+  | "movScalar", [fw, d, s] => return .movScalar (← decFW fw) (← decXM d) (← decXM s)
   | "movaps", [d, s] => return .movaps (← decXM d) (← decXM s)
   | "movapd", [d, s] => return .movapd (← decXM d) (← decXM s)
   | "movq", [d, s] => return .movq (← decX d) (← decX s)
   | "movIn", [n, d, s] => do let n ← decW n; return .movIn n (← decX d) (← decRM n s)
   | "movOut", [n, d, s] => do let n ← decW n; return .movOut n (← decRM n d) (← decX s)
-  | "addss", _ => xx .addss | "addsd", _ => xx .addsd
-  | "subss", _ => xx .subss | "subsd", _ => xx .subsd
-  | "mulss", _ => xx .mulss | "mulsd", _ => xx .mulsd
-  | "divss", _ => xx .divss | "divsd", _ => xx .divsd
-  | "sqrtss", _ => xx .sqrtss | "sqrtsd", _ => xx .sqrtsd
-  | "minss", _ => xx .minss | "minsd", _ => xx .minsd
-  | "maxss", _ => xx .maxss | "maxsd", _ => xx .maxsd
-  | "cvtss2sd", _ => xx .cvtss2sd | "cvtsd2ss", _ => xx .cvtsd2ss
-  | "ucomiss", _ => xx .ucomiss | "ucomisd", _ => xx .ucomisd
-  | "comiss", _ => xx .comiss | "comisd", _ => xx .comisd
-  | "cvtsi2ss", [n, d, s] => do let n ← decW n; return .cvtsi2ss n (← decX d) (← decRM n s)
-  | "cvtsi2sd", [n, d, s] => do let n ← decW n; return .cvtsi2sd n (← decX d) (← decRM n s)
-  | "cvttss2si", [n, d, s] => do let n ← decW n; return .cvttss2si n (← decReg n d) (← decXM s)
-  | "cvttsd2si", [n, d, s] => do let n ← decW n; return .cvttsd2si n (← decReg n d) (← decXM s)
+  | "adds", _ => xx .adds | "subs", _ => xx .subs | "muls", _ => xx .muls
+  | "divs", _ => xx .divs | "sqrts", _ => xx .sqrts | "mins", _ => xx .mins
+  | "maxs", _ => xx .maxs | "cvts2s", _ => xx .cvts2s | "ucomis", _ => xx .ucomis
+  | "comis", _ => xx .comis
+  | "cvtsi2s", [fw, n, d, s] => do
+    let n ← decW n; return .cvtsi2s (← decFW fw) n (← decX d) (← decRM n s)
+  | "cvtts2si", [fw, n, d, s] => do
+    let n ← decW n; return .cvtts2si (← decFW fw) n (← decReg n d) (← decXM s)
   | _, _ => bad "a vector operation of the profile" j
 
 def decU8 (j : Json) : Except String UInt8 := do

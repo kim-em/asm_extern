@@ -254,29 +254,17 @@ def canonSse (addr : Label → Except String Nat) (o : AvxOperation .W128) :
     return .sse m (← nx d) (← nxm addr s)
   let mv (n : Width) : String := if n == .W64 then "movq" else "movd"
   match o with
-  | .movss (.avx d) s => xx "movss" d s
-  | .movsd (.avx d) s => xx "movsd" d s
-  | .movss (.mem a) (.avx s) => return .sse "movss" (← nconst addr a) (← nx s)
-  | .movsd (.mem a) (.avx s) => return .sse "movsd" (← nconst addr a) (← nx s)
+  | .movScalar _ (.avx d) s => xx (avxName o) d s
+  | .movScalar _ (.mem a) (.avx s) => return .sse (avxName o) (← nconst addr a) (← nx s)
   | .movaps (.avx d) s => xx "movaps" d s
   | .movapd (.avx d) s => xx "movapd" d s
   | .movq d s => return .sse "movq" (← nx d) (← nx s)
   | .movIn n d s => return .sse (mv n) (← nx d) (← ngm addr s)
   | .movOut n (.reg d) s => return .sse (mv n) (.gpr (← nreg d)) (← nx s)
-  | .addss d s => xx "addss" d s | .addsd d s => xx "addsd" d s
-  | .subss d s => xx "subss" d s | .subsd d s => xx "subsd" d s
-  | .mulss d s => xx "mulss" d s | .mulsd d s => xx "mulsd" d s
-  | .divss d s => xx "divss" d s | .divsd d s => xx "divsd" d s
-  | .sqrtss d s => xx "sqrtss" d s | .sqrtsd d s => xx "sqrtsd" d s
-  | .minss d s => xx "minss" d s | .minsd d s => xx "minsd" d s
-  | .maxss d s => xx "maxss" d s | .maxsd d s => xx "maxsd" d s
-  | .cvtss2sd d s => xx "cvtss2sd" d s | .cvtsd2ss d s => xx "cvtsd2ss" d s
-  | .ucomiss a b => xx "ucomiss" a b | .ucomisd a b => xx "ucomisd" a b
-  | .comiss a b => xx "comiss" a b | .comisd a b => xx "comisd" a b
-  | .cvtsi2ss _ d (.reg s) => return .sse "cvtsi2ss" (← nx d) (.gpr (← nreg s))
-  | .cvtsi2sd _ d (.reg s) => return .sse "cvtsi2sd" (← nx d) (.gpr (← nreg s))
-  | .cvttss2si _ d s => return .sse "cvttss2si" (.gpr (← nreg d)) (← nxm addr s)
-  | .cvttsd2si _ d s => return .sse "cvttsd2si" (.gpr (← nreg d)) (← nxm addr s)
+  | .adds _ d s | .subs _ d s | .muls _ d s | .divs _ d s | .sqrts _ d s | .mins _ d s
+  | .maxs _ d s | .cvts2s _ d s | .ucomis _ d s | .comis _ d s => xx (avxName o) d s
+  | .cvtsi2s _ _ d (.reg s) => return .sse (avxName o) (← nx d) (.gpr (← nreg s))
+  | .cvtts2si _ _ d s => return .sse (avxName o) (.gpr (← nreg d)) (← nxm addr s)
   | o => throw s!"`{avxName o}` is outside the profile"
 
 def canonInstr (addr : Label → Except String Nat) : Instr → Except String NInstr
