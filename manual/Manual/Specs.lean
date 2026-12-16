@@ -276,7 +276,8 @@ values such as {name}`Nat` or {lean}`Option UInt64` ({ref "roadmap"}[Limitations
 The program must be in the _profile_: a leaf routine in x86-64-v1 with no calls or indirect jumps,
 unique labels and a final `ret`, that never writes `rsp` other than by `ret`. It may use the
 integer instructions with register operands, SSE and SSE2 scalar instructions, the packed SSE2
-byte instructions `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb`, and three kinds of memory operand:
+byte instructions `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb`, the SSE bitwise instructions
+between registers, and three kinds of memory operand:
 constants in a data block after the code, `disp(%rsp)` (stores within the stack budget, loads
 also from the stack arguments), and loads from borrowed objects. The attribute checks the profile
 with a decision procedure that the kernel evaluates, and the check can be stated directly:

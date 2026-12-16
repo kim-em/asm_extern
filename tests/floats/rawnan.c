@@ -3,15 +3,15 @@ Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 
-The raw-NaN harness. It calls the `Float32` fixtures of
-`tests/AsmExternTests/Float.lean`, the `Float` one of `Float64.lean`, `fadd` and `fmul64` of
-`FloatCanon.lean`, and `widen` and `narrow` of `FloatConvert.lean`, through their C
-symbols, linked from the modules' object-checked aggregates, with argument bit patterns that Lean's
-runtime cannot produce (signalling NaNs, NaNs with either sign and any payload), and checks the
-returned bits: exactly 0x7fc00000 for a NaN result (0x7ff8000000000000 for `Float`), bit-exact
-otherwise. `widen` (`cvtss2sd`) and `narrow` (`cvtsd2ss`) return a NaN's converted bits, which are
-checked against the SDM's encoding (Vol. 1 Tables D-11 and D-12, p. D-8). Bits are moved with
-`memcpy`, so no floating-point operation touches them on the way in or out.
+The raw-NaN harness. It calls the `Float32` fixtures of `tests/AsmExternTests/Float.lean`, the
+`Float` one of `Float64.lean`, `fadd` and `fmul64` of `FloatCanon.lean`, `widen` and `narrow` of
+`FloatConvert.lean`, and `fabs`, `fneg` and `copysign` of `SignBits.lean`, through their C symbols,
+linked from the modules' object-checked aggregates, with argument bit patterns that Lean's runtime
+cannot produce (signalling NaNs, NaNs with either sign and any payload), and checks the returned
+bits: exactly 0x7fc00000 for a NaN result (0x7ff8000000000000 for `Float`), bit-exact otherwise.
+`widen` (`cvtss2sd`) and `narrow` (`cvtsd2ss`) return a NaN's converted bits, which are checked
+against the SDM's encoding (Vol. 1 Tables D-11 and D-12, p. D-8). Bits are moved with `memcpy`, so
+no floating-point operation touches them on the way in or out.
 */
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +25,9 @@ float asm_extern_AsmExternTests_FloatCanon_fadd(float, float);
 double asm_extern_AsmExternTests_FloatCanon_fmul64(double, double);
 uint64_t asm_extern_AsmExternTests_FloatConvert_widen(uint32_t);
 uint32_t asm_extern_AsmExternTests_FloatConvert_narrow(uint64_t);
+double asm_extern_AsmExternTests_SignBits_fabs(double);
+double asm_extern_AsmExternTests_SignBits_fneg(double);
+double asm_extern_AsmExternTests_SignBits_copysign(double, double);
 
 static float of_bits(uint32_t b) { float f; memcpy(&f, &b, 4); return f; }
 static uint32_t to_bits(float f) { uint32_t b; memcpy(&b, &f, 4); return b; }
@@ -37,6 +40,19 @@ static uint64_t to_bits64(double f) { uint64_t b; memcpy(&b, &f, 8); return b; }
 static uint64_t exp_fabs64(uint64_t a) {
   uint64_t m = a & 0x7fffffffffffffffull;
   return m > 0x7ff0000000000000ull ? 0x7ff8000000000000ull : m;
+}
+
+static int is_nan64(uint64_t b) { return (b & 0x7fffffffffffffffull) > 0x7ff0000000000000ull; }
+
+static uint64_t exp_fneg(uint64_t a) {
+  return is_nan64(a) ? 0x7ff8000000000000ull : a ^ 0x8000000000000000ull;
+}
+
+/* A NaN `y` has the sign of Lean's NaN: clear. */
+static uint64_t exp_copysign(uint64_t a, uint64_t b) {
+  if (is_nan64(a)) return 0x7ff8000000000000ull;
+  uint64_t s = is_nan64(b) ? 0 : (b & 0x8000000000000000ull);
+  return (a & 0x7fffffffffffffffull) | s;
 }
 
 /* The same for `Float` (binary64): any NaN in, exactly 0x7ff8000000000000 out. */
@@ -153,8 +169,30 @@ int main(void) {
              (unsigned long long)r, (unsigned long long)exp_fabs64(a));
       failures++;
     }
+    r = to_bits64(asm_extern_AsmExternTests_SignBits_fabs(of_bits64(a)));
+    checks++;
+    if (r != exp_fabs64(a)) {
+      printf("SignBits fabs(0x%016llx) = 0x%016llx, expected 0x%016llx\n", (unsigned long long)a,
+             (unsigned long long)r, (unsigned long long)exp_fabs64(a));
+      failures++;
+    }
+    r = to_bits64(asm_extern_AsmExternTests_SignBits_fneg(of_bits64(a)));
+    checks++;
+    if (r != exp_fneg(a)) {
+      printf("fneg(0x%016llx) = 0x%016llx, expected 0x%016llx\n", (unsigned long long)a,
+             (unsigned long long)r, (unsigned long long)exp_fneg(a));
+      failures++;
+    }
     for (int j = 0; j < (int)(sizeof pats64 / sizeof pats64[0]); j++) {
       uint64_t b = pats64[j];
+      r = to_bits64(asm_extern_AsmExternTests_SignBits_copysign(of_bits64(a), of_bits64(b)));
+      checks++;
+      if (r != exp_copysign(a, b)) {
+        printf("copysign(0x%016llx, 0x%016llx) = 0x%016llx, expected 0x%016llx\n",
+               (unsigned long long)a, (unsigned long long)b, (unsigned long long)r,
+               (unsigned long long)exp_copysign(a, b));
+        failures++;
+      }
       r = to_bits64(asm_extern_AsmExternTests_FloatCanon_fmul64(of_bits64(a), of_bits64(b)));
       checks++;
       if (r != exp_fmul64(a, b)) {

@@ -264,13 +264,15 @@ def immBits (w : Width) (v : Int) (full : Bool := false) : Except String Nat := 
 
 /-! ## SSE rows -/
 
-/-- The SSE/SSE2 mnemonics of the profile, as LLVM prints them. -/
+/-- The SSE/SSE2 mnemonics of the profile (the scalar rows, the packed rows and the bitwise rows),
+as LLVM prints them. -/
 def sseMnemonics : List String := [
   "movss", "movsd", "movaps", "movapd", "movq", "movd", "movdqu", "movdqa", "pcmpeqb", "pmovmskb",
   "addss", "subss", "mulss", "divss", "sqrtss", "minss", "maxss",
   "addsd", "subsd", "mulsd", "divsd", "sqrtsd", "minsd", "maxsd",
   "cvtss2sd", "cvtsd2ss", "ucomiss", "comiss", "ucomisd", "comisd",
-  "cvtsi2ss", "cvtsi2sd", "cvttss2si", "cvttsd2si"]
+  "cvtsi2ss", "cvtsi2sd", "cvttss2si", "cvttsd2si",
+  "andps", "andpd", "andnps", "andnpd", "orps", "orpd", "xorps", "xorpd"]
 
 /-- `%xmm0` … `%xmm15`. -/
 def parseXmm? (s : String) : Option Nat := do
@@ -456,8 +458,9 @@ def NInstr.width? : NInstr → Option Width
 GNU `as` 2.41 and LLVM 15 (pinned in `tests/AsmExternTests/ObjCheck.lean`). `f3`: the `ss`
 rows, `movss`, `cvtss2sd`, `cvtsi2ss`, `cvttss2si`, `movdqu`, and `movq` to xmm from xmm or memory
 (`f3 0f 7e`, also with an indexed source); `f2`: the `sd` rows, `movsd`, `cvtsd2ss`, `cvtsi2sd`, `cvttsd2si`; `66`: `movapd`,
-`ucomisd`, `comisd`, `movdqa`, `pcmpeqb`, `pmovmskb`, and `movd`/`movq` with a general-purpose
-register (and `movd` from memory); none: `movaps`, `ucomiss`, `comiss`. -/
+`ucomisd`, `comisd`, `movdqa`, `pcmpeqb`, `pmovmskb`, `andpd`, `andnpd`, `orpd`, `xorpd`, and
+`movd`/`movq` with a general-purpose register (and `movd` from memory); none: `movaps`, `ucomiss`,
+`comiss`, `andps`, `andnps`, `orps`, `xorps`. -/
 def ssePrefix (op : String) (d s : NX) : Option (List UInt8) :=
   let f3 := ["movss", "addss", "subss", "mulss", "divss", "sqrtss", "minss", "maxss", "cvtss2sd",
     "cvtsi2ss", "cvttss2si", "movdqu"]
@@ -465,9 +468,11 @@ def ssePrefix (op : String) (d s : NX) : Option (List UInt8) :=
     "cvtsi2sd", "cvttsd2si"]
   if f3.contains op then some [0xf3]
   else if f2.contains op then some [0xf2]
-  else if ["movapd", "ucomisd", "comisd", "movd", "movdqa", "pcmpeqb", "pmovmskb"].contains op then
+  else if ["movapd", "ucomisd", "comisd", "movd", "movdqa", "pcmpeqb", "pmovmskb", "andpd",
+      "andnpd", "orpd", "xorpd"].contains op then
     some [0x66]
-  else if ["movaps", "ucomiss", "comiss"].contains op then some []
+  else if ["movaps", "ucomiss", "comiss", "andps", "andnps", "orps", "xorps"].contains op then
+    some []
   else if op == "movq" then
     match d, s with
     | .xmm _, .xmm _ | .xmm _, .rip _ | .xmm _, .mem _ => some [0xf3]

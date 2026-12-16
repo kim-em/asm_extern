@@ -27,6 +27,7 @@ import AsmExternTests.Aligned
 import AsmExternTests.Exec
 import AsmExternTests.Float64
 import AsmExternTests.FloatCanon
+import AsmExternTests.SignBits
 import AsmExternTests.Signatures
 import AsmExternTests.StackMem
 import AsmExternTests.Frames
@@ -239,6 +240,20 @@ unsafe def main : IO UInt32 := do
       (Float.abs x).toBits
   check "fabs64 (-0.5)" (Float64.fabs64 (-0.5)).toBits 0x3fe0000000000000
   check "fabs64 nan" (Float64.fabs64 (0 / 0)).toBits 0x7ff8000000000000
+  -- `fabs`, `fneg` and `copysign` (`AsmExternTests.SignBits`), against their prototypes.
+  for a in pats64 do
+    let x := Float.ofBits a
+    check s!"SignBits.fabs 0x{String.ofList (Nat.toDigits 16 a.toNat)}" (SignBits.fabs x).toBits
+      (Float.abs x).toBits
+    check s!"SignBits.fneg 0x{String.ofList (Nat.toDigits 16 a.toNat)}" (SignBits.fneg x).toBits
+      (-x).toBits
+    for b in pats64 do
+      let y := Float.ofBits b
+      check s!"SignBits.copysign 0x{String.ofList (Nat.toDigits 16 a.toNat)} 0x{String.ofList (Nat.toDigits 16 b.toNat)}"
+        (SignBits.copysign x y).toBits (SignBits.Copysign.copysign.prototype x y).toBits
+  check "SignBits.fneg 0" (SignBits.fneg 0).toBits 0x8000000000000000
+  check "SignBits.copysign 3 (-0)" (SignBits.copysign 3 (-0)).toBits (-3 : Float).toBits
+  check "SignBits.copysign (-3) nan" (SignBits.copysign (-3) (0 / 0)).toBits (3 : Float).toBits
   -- `fadd` and `fmul64` (`AsmExternTests.FloatCanon`), against Lean's `+` and `*`.
   for a in pats do
     for b in pats do

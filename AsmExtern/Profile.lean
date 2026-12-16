@@ -213,14 +213,17 @@ def gdst {n} : RegOrMem n → Bool
 
 def w32or64 (n : Width) : Bool := n == .W32 || n == .W64
 
-/-- The admitted SSE/SSE2 rows, at operation width `W128`: the scalar rows, and the packed
-rows `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb`. -/
+/-- The admitted SSE/SSE2 rows, at operation width `W128`: the scalar rows, the packed rows
+`movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb`, and the bitwise rows (`andps`, `andnps`, `orps`,
+`xorps` and the `pd` forms) between xmm registers. -/
 def sseOp (t : Program) (stack args : Nat) (f : Frame) : AvxOperation .W128 → Bool
   | .movScalar fw d s =>
     (xdst d && xsrc t stack args f fw.toWidth.bytes s) || xstore stack f fw.toWidth.bytes d s
   | .movaps d s | .movapd d s | .movdqa d s | .pcmpeqb d s => xdst d && xsrcA t 16 s
   | .movdqu d s => xdst d && xsrc t stack args f 16 s
   | .pmovmskb n d s => n == .W32 && Profile.wr d && xmm s
+  | .andps d s | .andpd d s | .andnps d s | .andnpd d s | .orps d s | .orpd d s | .xorps d s
+  | .xorpd d s => xdst d && xdst s
   | .movq d s => xmm d && xmm s
   | .movIn n d s => w32or64 n && xmm d && gsrcC t stack args f s
   | .movOut n d s => w32or64 n && gdst d && xmm s

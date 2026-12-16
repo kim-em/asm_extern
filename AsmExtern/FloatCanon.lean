@@ -316,6 +316,35 @@ theorem ofBits_of_isNaNBits {b : BitVec 64} (h : isNaNBits b = true) :
   have h := ofBits_and_abs u.toBitVec
   rwa [UInt64.ofBitVec_and, UInt64.ofBitVec_toBitVec] at h
 
+/-- Flipping the sign bit (`xorpd` with `0x8000000000000000`) is negation. -/
+@[simp] theorem ofBits_xor_neg (b : BitVec 64) :
+    Float.ofBits (.ofBitVec (b ^^^ 0x8000000000000000#64)) = -Float.ofBits (.ofBitVec b) := by
+  apply toBits_inj
+  rw [toBits_neg, toBits_ofBits_ofBitVec, toBits_ofBits_ofBitVec]
+  unfold canon
+  rw [isNaNBits_xor_sign]
+  cases h : isNaNBits b
+  · simp only [Bool.false_eq_true, ite_false, isNaNBits_xor_sign, h]
+  · simp only [ite_true]; decide
+
+/-- `isNaN` of the value of a pattern is `isNaNBits` of the pattern. -/
+theorem isNaN_ofBits (b : BitVec 64) : (Float.ofBits (.ofBitVec b)).isNaN = isNaNBits b := by
+  rw [isNaN_eq_isNaNBits, toBits_ofBits_ofBitVec]
+  unfold canon
+  split <;> simp_all
+
+/-- The parity flag of `ucomisd`/`comisd`: set exactly when an operand is a NaN pattern. -/
+theorem pf_cmpRflags (a b : BitVec 64) :
+    (StatusFlags.ofRflags (FloatWidth.W64.cmpRflags a b)).pf =
+      (isNaNBits a || isNaNBits b) := by
+  rw [FloatWidth.cmpRflags, FloatBridge.F64.cmpRflags_eq, isNaN_ofBits, isNaN_ofBits]
+  cases isNaNBits a || isNaNBits b
+  · simp only [Bool.false_eq_true, ite_false]
+    split
+    · rfl
+    · split <;> rfl
+  · rw [ite_eq_left rfl]; rfl
+
 theorem eq_toBits_iff (r : BitVec 64) (y : Float) :
     r = y.toBits.toBitVec ↔ canon r = r ∧ Float.ofBits (.ofBitVec r) = y := by
   constructor

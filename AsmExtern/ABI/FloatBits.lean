@@ -187,4 +187,92 @@ theorem toBits_abs (x : Float) :
     simp [this]
   · simp only [ite_true] at hv; subst hv; decide
 
+private theorem isNaN_unpack (b : BitVec 64) :
+    (UnpackedFloat.unpack .binary64 b).isNaN = isNaNBits b := by
+  have hE := uE b; have hM := uM b; have hN := isNaNBits_iff b
+  simp only [UnpackedFloat.unpack]
+  generalize unpackExponent (spec := .binary64) b = E at *
+  by_cases h1 : E = -1#11
+  · have he : E.toNat = 2047 := by simp [h1]
+    by_cases h2 : unpackMantissa (spec := .binary64) b = 0#52
+    · have hm : (unpackMantissa (spec := .binary64) b).toNat = 0 := by simp [h2]
+      simp only [h1, h2, ite_true, UnpackedFloat.isNaN]
+      cases h : isNaNBits b; rfl; exact absurd (hN.1 h) (by lia)
+    · have hm : (unpackMantissa (spec := .binary64) b).toNat ≠ 0 :=
+        fun h => h2 (BitVec.eq_of_toNat_eq (by simp [h]))
+      simp only [h1, h2, ite_true, ite_false, UnpackedFloat.isNaN]
+      exact (hN.2 ⟨by lia, by lia⟩).symm
+  · have he : E.toNat ≠ 2047 := fun h => h1 (BitVec.eq_of_toNat_eq (by simp [h]))
+    have hnan : isNaNBits b = false := by
+      cases h : isNaNBits b; rfl; exact absurd (hN.1 h).1 (by lia)
+    rw [hnan]
+    simp only [h1, ite_false]
+    split
+    · split <;> rfl
+    · rfl
+
+/-- `isNaN` of a `Float` is `isNaNBits` of its bits. -/
+theorem isNaN_eq_isNaNBits (x : Float) : x.isNaN = isNaNBits x.toBits.toBitVec :=
+  isNaN_unpack _
+
+private theorem xor_sign_and_mask (b : BitVec 64) :
+    (b ^^^ 0x8000000000000000#64) &&& 0x7fffffffffffffff#64 = b &&& 0x7fffffffffffffff#64 := by
+  have h : ∀ m k : BitVec 64, (b ^^^ m) &&& k = (b &&& k) ^^^ (m &&& k) := by
+    intro m k; ext i hi; simp [Bool.and_xor_distrib_right]
+  rw [h, show (0x8000000000000000#64 &&& 0x7fffffffffffffff#64) = 0#64 by decide, BitVec.xor_zero]
+
+/-- A sign flip keeps a NaN pattern a NaN pattern. -/
+theorem isNaNBits_xor_sign (b : BitVec 64) :
+    isNaNBits (b ^^^ 0x8000000000000000#64) = isNaNBits b := by
+  simp only [isNaNBits, xor_sign_and_mask]
+
+private theorem unpack_xor_sign (b : BitVec 64) :
+    UnpackedFloat.unpack .binary64 (b ^^^ 0x8000000000000000#64) =
+      (UnpackedFloat.unpack .binary64 b).neg := by
+  have h := congrArg BitVec.toNat (xor_sign_and_mask b)
+  rw [and_mask_toNat, and_mask_toNat] at h
+  have hb := b.isLt
+  have hb' := (b ^^^ 0x8000000000000000#64).isLt
+  have hmsb : (b ^^^ 0x8000000000000000#64).msb = !b.msb := by
+    rw [BitVec.msb_xor]; simp [show (0x8000000000000000#64).msb = true by decide]
+  rw [BitVec.msb_eq_decide, BitVec.msb_eq_decide] at hmsb
+  have hE : unpackExponent (spec := .binary64) (b ^^^ 0x8000000000000000#64) =
+      unpackExponent (spec := .binary64) b :=
+    BitVec.eq_of_toNat_eq (by rw [uE, uE]; lia)
+  have hM : unpackMantissa (spec := .binary64) (b ^^^ 0x8000000000000000#64) =
+      unpackMantissa (spec := .binary64) b :=
+    BitVec.eq_of_toNat_eq (by rw [uM, uM]; lia)
+  have hS : Sign.ofBitVec (unpackSign (spec := .binary64) (b ^^^ 0x8000000000000000#64)) =
+      -Sign.ofBitVec (unpackSign (spec := .binary64) b) := by
+    have h1 := uS b; have h2 := uS (b ^^^ 0x8000000000000000#64)
+    have hm : (2 ^ 63 ≤ (b ^^^ 0x8000000000000000#64).toNat) ↔ ¬ 2 ^ 63 ≤ b.toNat := by
+      have := congrArg (· = true) hmsb
+      simpa using this
+    simp only [Sign.ofBitVec]
+    by_cases hs : 2 ^ 63 ≤ b.toNat
+    · have : unpackSign (spec := .binary64) b ≠ 0#1 := fun h0 => by
+        have := congrArg BitVec.toNat h0; simp at this; lia
+      have : unpackSign (spec := .binary64) (b ^^^ 0x8000000000000000#64) = 0#1 :=
+        BitVec.eq_of_toNat_eq (by
+          simp only [BitVec.toNat_ofNat, Nat.zero_mod, h2]
+          have : ¬ 2 ^ 63 ≤ (b ^^^ 0x8000000000000000#64).toNat := fun h' => hm.1 h' hs
+          lia)
+      simp_all; rfl
+    · have : unpackSign (spec := .binary64) b = 0#1 := BitVec.eq_of_toNat_eq (by simp; lia)
+      have : unpackSign (spec := .binary64) (b ^^^ 0x8000000000000000#64) ≠ 0#1 := fun h0 => by
+        have := congrArg BitVec.toNat h0; have := hm.2 hs; simp at this; lia
+      simp_all; rfl
+  simp only [UnpackedFloat.unpack, hE, hM, hS]
+  split
+  · split <;> rfl
+  · split
+    · split <;> rfl
+    · rfl
+
+theorem toBits_neg (x : Float) :
+    (-x).toBits.toBitVec = canon (x.toBits.toBitVec ^^^ 0x8000000000000000#64) := by
+  simp only [Neg.neg, Float.neg, Float.toBits, Float.Model.neg, Float.Model.pack,
+    Float.Model.unpack, UInt64.toBitVec_ofBitVec]
+  rw [← unpack_xor_sign, pack_unpack]
+
 end AsmExtern.F64

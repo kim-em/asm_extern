@@ -35,6 +35,7 @@ import AsmExternTests.Max
 import AsmExternTests.ObjCheck
 import AsmExternTests.Objects
 import AsmExternTests.RoundTrip
+import AsmExternTests.SignBits
 import AsmExternTests.Signatures
 import AsmExternTests.Stack
 import AsmExternTests.StackMem

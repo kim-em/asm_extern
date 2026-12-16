@@ -266,6 +266,14 @@ def canonSse (addr : Label → Except String Nat) (o : AvxOperation .W128) :
   | .movdqa (.avx d) s => xx "movdqa" d s
   | .pcmpeqb (.avx d) s => xx "pcmpeqb" d s
   | .pmovmskb _ d s => return .sse "pmovmskb" (.gpr (← nreg d)) (← nx s)
+  | .andps (.avx d) (.avx s) => return .sse "andps" (← nx d) (← nx s)
+  | .andpd (.avx d) (.avx s) => return .sse "andpd" (← nx d) (← nx s)
+  | .andnps (.avx d) (.avx s) => return .sse "andnps" (← nx d) (← nx s)
+  | .andnpd (.avx d) (.avx s) => return .sse "andnpd" (← nx d) (← nx s)
+  | .orps (.avx d) (.avx s) => return .sse "orps" (← nx d) (← nx s)
+  | .orpd (.avx d) (.avx s) => return .sse "orpd" (← nx d) (← nx s)
+  | .xorps (.avx d) (.avx s) => return .sse "xorps" (← nx d) (← nx s)
+  | .xorpd (.avx d) (.avx s) => return .sse "xorpd" (← nx d) (← nx s)
   | .movq d s => return .sse "movq" (← nx d) (← nx s)
   | .movIn n d s => return .sse (mv n) (← nx d) (← ngm addr s)
   | .movOut n (.reg d) s => return .sse (mv n) (.gpr (← nreg d)) (← nx s)
