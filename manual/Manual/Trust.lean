@@ -172,8 +172,8 @@ The guarantee rests on the following trusted components and assumptions:
 *
   * Kraken's x86-64 semantics
   * The spec is stated in it. The semantics of the SSE scalar instructions, of the bitwise `ps`
-    and `pd` forms, and of `pcmpeqb` and `pmovmskb` are commits of the pinned fork that are not
-    upstream yet (`DEPENDENCIES.md`).
+    and `pd` forms, of `pcmpeqb` and `pmovmskb`, and of `bsf` and `bsr` with a zero source are
+    commits of the pinned fork that are not upstream yet (`DEPENDENCIES.md`).
 *
   * Provenance of `.olean` files
   * Every contributing `.olean` was produced with kernel checking on. A replay reduces this to
