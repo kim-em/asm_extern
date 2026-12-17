@@ -31,7 +31,9 @@ case_() {
     echo "shadow: replay accepted a shadowed copy of the pinned module $mod" >&2
     exit 1
   fi
-  if ! grep -F "imports \`$mod" "$out/$name.log" | grep -qF "but the pinned module is"; then
+  # Without `-q`, so that the first `grep` is not cut off by a closed pipe (`pipefail`).
+  if ! grep -F "imports \`$mod" "$out/$name.log" | grep -F "but the pinned module is" \
+      > /dev/null; then
     cat "$out/$name.log"
     echo "shadow: the replay of a shadowed $mod failed, but not on the shadowed module" >&2
     exit 1

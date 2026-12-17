@@ -587,21 +587,20 @@ theorem array_box : SysVObj.At objAddr (#[0] : Array UInt64) boxMem := by
   obtain ⟨_, hs⟩ := boxMem_size
   obtain ⟨_, hw⟩ := boxMem_word
   obtain ⟨_, hb⟩ := boxMem_box
-  refine ⟨.ofList [(2 ^ 33, (⟨1, 0, 0, LeanFFI.Layout.tagArray⟩, .array 1 [2 ^ 33 + 64])),
-      (2 ^ 33 + 64, (⟨1, 16, 0, 0⟩, .ctor [] (LeanFFI.leBytes 8 0)))],
-    encodesView_ofList (by decide) (by decide) ?_, by decide, _, 1, [2 ^ 33 + 64], rfl, rfl, rfl,
-    fun i hw _ => ?_⟩
-  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
-      LeanFFI.FootAt, LeanFFI.Obj.footprint]
-    refine ⟨⟨?_, ?_⟩, ?_⟩
-    · rw [leBytes_eq_toBytes]; exact bytesAt_of_sep hs (by decide)
-    · have : LeanFFI.wordBytes [2 ^ 33 + 64] = Int.toBytes 8 boxPtr.toNat := by
-        simp [LeanFFI.wordBytes, leBytes_eq_toBytes, boxPtr, objAddr]
-      rw [this]; exact bytesAt_of_sep hw (by decide)
-    · simp only [LeanFFI.wordBytes, List.flatMap_nil, List.nil_append]
-      rw [leBytes_eq_toBytes]; exact bytesAt_of_sep hb (by decide)
+  refine LeanFFI.IsArray.ofView_uint64 [2 ^ 33 + 64] rfl (by decide) ?_ ?_ (fun i hw _ => ?_)
+    (fun i j hi hj hne => absurd (by simp at hi hj; subst hi hj; rfl) hne)
+    (fun i hi => by
+      simp at hi; subst hi; exact .inr (by simp [objAddr, LeanFFI.Layout.arrayDataOff]))
+  · show LeanFFI.BytesAt _ _ (LeanFFI.leBytes 8 1)
+    rw [leBytes_eq_toBytes]; exact bytesAt_of_sep hs (by decide)
+  · have : LeanFFI.wordBytes [2 ^ 33 + 64] = Int.toBytes 8 boxPtr.toNat := by
+      simp [LeanFFI.wordBytes, leBytes_eq_toBytes, boxPtr, objAddr]
+    show LeanFFI.BytesAt _ _ (LeanFFI.wordBytes _)
+    rw [this]; exact bytesAt_of_sep hw (by decide)
   · obtain rfl : i = 0 := by simp at hw; lia
-    exact ⟨show LeanFFI.IsObjPtr (2 ^ 33 + 64) by decide, _, rfl, rfl, rfl⟩
+    refine ⟨show LeanFFI.ObjAddrOK (2 ^ 33 + 64) 16 by decide, ?_⟩
+    show LeanFFI.BytesAt _ _ (LeanFFI.leBytes 8 _)
+    rw [leBytes_eq_toBytes]; exact bytesAt_of_sep hb (by decide)
 
 theorem eventually_cases {σ : Type} {trans : σ → (σ → Prop) → Prop} {post : σ → Prop} {s : σ}
     (h : Eventually trans post s) :

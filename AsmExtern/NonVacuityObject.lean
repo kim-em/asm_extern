@@ -32,8 +32,8 @@ open Kraken (WellFormedLayout)
 open Kraken.X64
 open Kraken.X64.Stack
 open Std.ExtHashMap
-open LeanFFI (BytesAt ByteReader EncodesView FootAt HeapListOK IsByteArray LeanRepr Obj
-  ObjHdr encodesView_ofList_iff leBytes)
+open LeanFFI (BytesAt ByteReader EncodesView FootAt HeapListOK IsByteArray IsFloatArray IsString
+  LeanRepr Obj ObjHdr encodesView_ofList_iff leBytes)
 
 universe u
 
@@ -175,12 +175,8 @@ theorem Implements.eventually_obj {α : Type} {β : Sort u} [SysVObj α] [SysVFn
     (List.replicate k 0) (by simp) _
     (objCall_pre x0 hx0 hO prog hl d k hd hk ra hpre)⟩
 
-theorem floatArray_empty : SysVObj.At objAddr (⟨#[]⟩ : FloatArray) emptyObjMem := by
-  refine ⟨.ofList [(2 ^ 33, (⟨1, 0, 8, LeanFFI.Layout.tagScalarArray⟩, .sarray 0 []))],
-    encodesView_single (by decide) ?_, by decide, _, 0, [], rfl, rfl, rfl, rfl⟩
-  simp only [FootAt, Obj.footprint, ObjHdr.elemSize, LeanFFI.Layout.linearMarkMask, List.mem_cons,
-    List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
-  exact ⟨emptyObjMem_size, by intro i h; simp at h⟩
+theorem floatArray_empty : SysVObj.At objAddr (⟨#[]⟩ : FloatArray) emptyObjMem :=
+  IsFloatArray.ofView [] rfl (by decide) emptyObjMem_size (by intro i h; simp at h)
 
 /-- An empty `Array` of any element type has the footprint of an empty `ByteArray`. -/
 theorem array_empty {α : Type} [LeanRepr α] [SysVBoxed α] :
@@ -214,14 +210,12 @@ theorem string_empty : SysVObj.At objAddr "" emptyStringMem := by
   have h := sep_union_of_disjoint (P := Eq ((Int.toBytes 8 1).At (objAddr + 8))) rfl hd
   have h' := h
   rw [sep_comm] at h'
-  refine ⟨.ofList [(2 ^ 33, (⟨1, 0, 0, LeanFFI.Layout.tagString⟩, .string 1 0 []))],
-    encodesView_single (by decide) ?_, by decide, _, 1, rfl, rfl⟩
-  simp only [FootAt, Obj.footprint, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
-    forall_eq]
-  refine ⟨?_, ?_, by intro i h; simp at h⟩
-  · rw [leBytes_eq_toBytes]
+  refine IsString.ofView (by decide) ?_ ?_ (by intro i h; simp at h)
+  · show BytesAt _ _ (leBytes 8 1)
+    rw [leBytes_eq_toBytes]
     exact bytesAt_of_sep h (by decide)
-  · rw [leBytes_eq_toBytes]
+  · show BytesAt _ _ (leBytes 8 0)
+    rw [leBytes_eq_toBytes]
     exact bytesAt_of_sep h' (by decide)
 
 /-- **Non-vacuity of the float statement with a borrowed `ByteArray`.** A proof of

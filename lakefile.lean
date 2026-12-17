@@ -24,7 +24,7 @@ require Kraken from git "https://github.com/kim-em/kraken" @ "26985920eca49ea6a6
 -- arguments are stated in: `kim-em/lean-ffi-proofs` `main`, library `LeanFFICore` in `core/`
 -- (see DEPENDENCIES.md).
 require leanffi_core from git "https://github.com/kim-em/lean-ffi-proofs" @
-  "3a993e54a93321d7a62a95faaf64378a78ecc40a" / "core"
+  "ca783cb9d1d1cc89a0aabca5b15c1488e1852294" / "core"
 
 -- The native facets of `AsmExtern`'s modules: Lake's C object, returned by a facet that also
 -- diagnoses a library that omits `asm_extern.o` (see "The missing-facet diagnosis" below).
