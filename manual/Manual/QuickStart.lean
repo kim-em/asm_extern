@@ -28,16 +28,28 @@ example package that CI builds and runs on every change.
 # What you need
 
  * x86-64 Linux.
- * The Lean toolchain `leanprover/lean4:v4.37.0` (put it in your `lean-toolchain` file).
+ * The Lean toolchain `leanprover/lean4:v4.37.0`, installed with `elan`; `lake new` below writes
+   it to your `lean-toolchain` file.
  * GNU `as` and `ld` (binutils) on your `PATH`.
  * `llvm-objdump` and `llvm-readobj` from LLVM 15 on your `PATH`. The object check refuses other
    versions. On Ubuntu 24.04, `apt install llvm-15` and put `/usr/lib/llvm-15/bin` first on
    `PATH`.
 
+# Creating the package
+
+```
+lake +leanprover/lean4:v4.37.0 new my_package .lean
+cd my_package
+```
+
+This creates a package with the toolchain in `lean-toolchain`, a `lakefile.lean`, a `Main.lean`
+and a library `MyPackage`. The next sections replace `lakefile.lean` and `Main.lean`;
+`MyPackage.lean` and the directory `MyPackage/` are not used, and can be deleted.
+
 # The lakefile
 
-Add the dependency, declare the facet's data type, and add the facet to your library's native
-facets:
+Replace `lakefile.lean` with the following, which adds the dependency, declares the facet's data
+type, and adds the facet to the library's native facets:
 
 ```fileListing "lakefile.lean"
 import Lake
@@ -115,7 +127,7 @@ prototype and binds the assembly as its compiled code.
 remaining equation `rax = a ^^^ b`. {ref "specs"}[Writing specs and proofs] shows what it does
 step by step.
 
-Then create a `Main.lean` that calls it:
+Then replace `Main.lean` with one that calls it:
 
 ```leanFile "tests/downstream/Main.lean" (name := "Main.lean")
 def main : IO Unit :=
@@ -150,9 +162,18 @@ lake run asm_extern_replay --image my_exe
 
 # Assembly in a separate file
 
-To keep the assembly in a `.s` file next to the Lean file, write
-`def myXor.prog : Program := include_asm "Xor.s"` instead, and make every module of the library
-depend on the directory of assembly files, so that editing a `.s` file rebuilds what uses it:
+To keep the assembly in a `.s` file next to the Lean file, put it in `MyLib/Xor.s`:
+
+```
+xor_entry:
+  movq %rdi, %rax
+  xorq %rsi, %rax
+  ret
+```
+
+Then write `def myXor.prog : Program := include_asm "Xor.s"` instead, and make every module of
+the library depend on the directory of assembly files, so that editing a `.s` file rebuilds what
+uses it:
 
 ```fileListing "lakefile.lean"
 input_dir asm_sources where
