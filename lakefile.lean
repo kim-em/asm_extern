@@ -20,6 +20,12 @@ package asm_extern where
 require Kraken from git "https://github.com/kim-em/kraken" @ "26985920eca49ea6a6be8d0422a4f4f97f2f2907"
 
 
+-- The shared model of Lean objects (`EncodesView`, `IsByteArray`, …) that the specs of object
+-- arguments are stated in: `kim-em/lean-ffi-proofs` `main`, library `LeanFFICore` in `core/`
+-- (see DEPENDENCIES.md).
+require leanffi_core from git "https://github.com/kim-em/lean-ffi-proofs" @
+  "3a993e54a93321d7a62a95faaf64378a78ecc40a" / "core"
+
 -- The native facets of `AsmExtern`'s modules: Lake's C object, returned by a facet that also
 -- diagnoses a library that omits `asm_extern.o` (see "The missing-facet diagnosis" below).
 module_data asm_extern.facetcheck : FilePath
@@ -1135,12 +1141,13 @@ script asm_extern_imagecheck (args) do
 
 `lake run asm_extern_replay [MODULE…]` re-runs kernel type checking on the dependency closure of
 the certificates of the given modules, against the pinned trusted modules (`Init`, `Std`, `Lean`,
-`IEEEFloat`, `X86Float`, `Kraken`, `AsmExtern`), one process per module, several at a time. The
-certificates are those the reader's inventory of the module's library lists (the `asm_extern.read`
-facet, run afresh), not theorems selected by name, and the `.olean` files replayed must be the
-ones the reader read. The pinned modules are loaded from the toolchain and from Lake's build
-results of the modules of the `hardwarefloat`, `Kraken` and `asm_extern` packages (with Lake's
-artifact cache, files of the cache), not through `LEAN_PATH`. Without arguments, it checks every
+`IEEEFloat`, `X86Float`, `Kraken`, `LeanFFICore`, `AsmExtern`), one process per module, several at
+a time. The certificates are those the reader's inventory of the module's library lists (the
+`asm_extern.read` facet, run afresh), not theorems selected by name, and the `.olean` files
+replayed must be the ones the reader read. The pinned modules are loaded from the toolchain and
+from Lake's build results of the modules of the `hardwarefloat`, `Kraken`, `leanffi_core` and
+`asm_extern` packages (with Lake's artifact cache, files of the cache), not through `LEAN_PATH`.
+Without arguments, it checks every
 module of the root package that has been built, except those under `AsmExtern`, so run it after
 `lake build`.
 Each module's replay record is written to `.lake/build/asm_extern/replay/<module>.json`.
@@ -1253,7 +1260,7 @@ def imageReplayPlan (ws : Workspace) (t : String) :
 
 /-- The package `name` that `owner` requires, found through its dependency edge (not by name in
 the workspace), and checked to be the pinned one: not the root package, a git checkout of its own
-at the revision that `asm_extern`'s `lake-manifest.json` (`pkg`) pins, with no change to a
+(or the directory of it that the manifest's `subDir` names) at the revision that `asm_extern`'s `lake-manifest.json` (`pkg`) pins, with no change to a
 tracked file. (Lake resolves a dependency to any package of the workspace with its name,
 `Lake.Load.Resolve`, so a root package named `Kraken` would otherwise be taken as the base.) -/
 def pinnedDep (ws : Workspace) (pkg owner : Package) (name : Lean.Name) : IO Package := do
@@ -1267,12 +1274,12 @@ def pinnedDep (ws : Workspace) (pkg owner : Package) (name : Lean.Name) : IO Pac
   let manifest ← match Lean.Json.parse (← IO.FS.readFile (pkg.dir / "lake-manifest.json")) with
     | .ok j => pure j
     | .error e => fail s!"cannot read the manifest of `asm_extern`: {e}"
-  let pinned : Except String String := do
+  let pinned : Except String (String × Option String) := do
     let ps ← (← manifest.getObjVal? "packages").getArr?
     let some e := ps.find? (fun e => (e.getObjValAs? String "name").toOption == some name.toString)
       | throw s!"no entry for `{name}`"
-    e.getObjValAs? String "rev"
-  let rev ← match pinned with
+    return (← e.getObjValAs? String "rev", (e.getObjValAs? String "subDir").toOption)
+  let (rev, subDir) ← match pinned with
     | .ok r => pure r
     | .error e => fail s!"the manifest of `asm_extern`: {e}"
   let git (args : Array String) : IO String := do
@@ -1281,6 +1288,9 @@ def pinnedDep (ws : Workspace) (pkg owner : Package) (name : Lean.Name) : IO Pac
       fail s!"`git {" ".intercalate args.toList}` failed in {dep.dir}: {out.stderr}"
     return out.stdout.trimAscii.toString
   let top ← git #["rev-parse", "--show-toplevel"]
+  let top := match subDir with
+    | some d => FilePath.mk top / d
+    | none => FilePath.mk top
   unless (← IO.FS.realPath top) == (← IO.FS.realPath dep.dir) do
     fail s!"the dependency `{name}` ({dep.dir}) is not a git checkout of its own"
   let head ← git #["rev-parse", "HEAD"]
@@ -1328,6 +1338,12 @@ def modulePartsJob (mods : Array Module) (file : FilePath) : FetchM (Job FilePat
     IO.FS.rename tmp file
     return file
 
+/-- The pinned `leanffi_core` (the library `LeanFFICore` of `kim-em/lean-ffi-proofs`, in its
+`core/` directory) that `asm_extern` requires: the model of Lean objects that `AsmExtern` states
+object arguments in. -/
+def pinnedLeanFFICore (ws : Workspace) (pkg : Package) : IO Package :=
+  pinnedDep ws pkg pkg `leanffi_core
+
 /-- Replay the certificates of the given modules (default: every built module of the root
 package), or of the given image-checked images (`--image`), against the pinned modules, one
 process per module, in parallel. -/
@@ -1339,6 +1355,7 @@ script asm_extern_replay (args) do
   -- The pinned Kraken, checked before anything is built.
   let kraken ← pinnedKraken ws pkg
   let hardwarefloat ← pinnedHardwareFloat ws pkg kraken
+  let leanffiCore ← pinnedLeanFFICore ws pkg
   let images := if args.head? == some "--image" then args.tail else []
   if args.head? == some "--image" && images.isEmpty then
     IO.eprintln "usage: lake run asm_extern_replay [MODULE…] | --image TARGET…"
@@ -1384,7 +1401,10 @@ script asm_extern_replay (args) do
     | error s!"asm_extern_replay: the pinned `Kraken` ({kraken.dir}) has no module `Kraken`"
   let some asmRoot := pkg.findModule? `AsmExtern
     | error s!"asm_extern_replay: `asm_extern` ({pkg.dir}) has no module `AsmExtern`"
-  let pinnedPkgs := #[hardwarefloat, kraken, pkg]
+  let some coreRoot := leanffiCore.findModule? `LeanFFICore
+    | error s!"asm_extern_replay: the pinned `leanffi_core` ({leanffiCore.dir}) has no module \
+        `LeanFFICore`"
+  let pinnedPkgs := #[hardwarefloat, kraken, leanffiCore, pkg]
   -- The pinned modules are loaded from the toolchain and exactly the parts of this file (Lake's
   -- build results, which with its artifact cache are files of the cache), not through `LEAN_PATH`.
   let baseFile := ws.root.buildDir / "asm_extern" / "replay" / "base.json"
@@ -1395,11 +1415,12 @@ script asm_extern_replay (args) do
     let invJobs ← libMods.mapM fun m => (m.lib.facet `asm_extern.read).fetch
     -- The pinned modules outside the toolchain: the roots and every module they import, each of
     -- a pinned package.
-    let pinnedMods ← importClosure #[krakenRoot, asmRoot]
+    let pinnedMods ← importClosure #[krakenRoot, coreRoot, asmRoot]
     for m in pinnedMods do
       unless pinnedPkgs.contains m.pkg do
         error s!"asm_extern_replay: the pinned module `{m.name}` is of the package \
-          `{m.pkg.baseName}` ({m.pkg.dir}), not of `hardwarefloat`, `Kraken` or `asm_extern`"
+          `{m.pkg.baseName}` ({m.pkg.dir}), not of `hardwarefloat`, `Kraken`, `leanffi_core` or \
+          `asm_extern`"
     let baseJob ← modulePartsJob pinnedMods baseFile
     return exeJob.mix (Job.mixArray artJobs)
       |>.zipWith (fun _ (invs, base) => (exe.file, invs, base))

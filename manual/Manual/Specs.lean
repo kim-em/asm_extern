@@ -210,7 +210,9 @@ eta-expansion), with each argument and the result of one of these types:
   * borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array T` for `T` one of {name}`UInt8`,
     {name}`UInt32`, {name}`UInt64`, {name}`Float`
   * general-purpose, a pointer `p`
-  * `leanByteArray p bs`, `leanFloatArray p xs`, `leanString p s`, `leanArray p xs`
+  * {name}`AsmExtern.SysVObj.At`: a heap `H` that `memReader m` is a view of from `p`, with
+    {name}`LeanFFI.IsByteArray`, {name}`LeanFFI.IsFloatArray`, {name}`LeanFFI.IsString` or
+    {name}`LeanFFI.IsArray` at `p`
 :::
 
 Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9` and an integer result in `rax`;
@@ -221,9 +223,27 @@ number, `Implements (stackArgs := k) prog "entry" f`, which the attribute checks
 signature. There must be at least one argument that is not erased (a `Prop` or a type).
 
 A borrowed object is a read-only fact about the memory at entry, which a proof obtains from the
-call precondition. The routine may read the object's size fields and data
-({ref "object-layouts"}[Object layouts]) and nothing else: not the header, whose reference count
-other threads may change, and it may not write the object. Each load from an object leaves a goal
+call precondition. It is stated with the model of Lean objects of `leanffi_core` (the library
+`LeanFFICore` of kim-em/lean-ffi-proofs, which other FFI proofs share):
+`SysVObj.At p x m` for a {name}`ByteArray` `x` is
+`∃ H, EncodesView H (· = p.toNat) (memReader m) ∧ IsByteArray H p.toNat x`, and likewise with
+{name}`LeanFFI.IsFloatArray`, {name}`LeanFFI.IsString` and {name}`LeanFFI.IsArray`. Here `H` is a heap
+of Lean objects, `IsByteArray H p x` says that `H` holds a `ByteArray` with value `x` at `p`, and
+{name}`AsmExtern.memReader` `m` is the byte reader of the entry memory, the byte `m` holds at each
+address below `2 ^ 64`. {name}`LeanFFI.EncodesView` says that this reader agrees with some byte
+encoding of all of `H`, as the runtime lays it out, on the footprint
+({name}`LeanFFI.Obj.footprint`) of every object reached from `p` through array elements; outside
+the footprints the memory need hold nothing. The footprint is the size fields and the data
+({ref "object-layouts"}[Object layouts]), and for an {name}`Array` of boxed elements the value in
+each box. It contains no header byte, in particular not the reference count, which other threads
+may change, nor `m_capacity`, nor the NUL after a string's bytes. So the routine may read the
+footprint and nothing else, and it may not write the object. The encoding places each object
+inside the address space with its whole extent, so for a {name}`String` the fact also says that
+the NUL's address, `p + 32 + n` for `n` bytes, is below `2 ^ 64`, as it is in a real string.
+
+{tactic}`asm_exec` reads an object through {name}`AsmExtern.SysVObj.Foot`, the footprint as separating
+facts about Kraken's memory and the bounds of the pointer, which
+{name}`AsmExtern.SysVObj.Lawful.foot` proves from the object fact; a proof by hand does the same. Each load from an object leaves a goal
 that the loaded bytes lie inside it; {tactic}`asm_exec` introduces the object under the argument's name
 with its facts and closes these goals with {tactic}`lia` and the branch conditions when it can, and
 otherwise leaves them, tagged `bound`. An index scaled by 8 is read as `8 * i.toNat` when its
@@ -342,7 +362,8 @@ tag := "object-layouts"
 %%%
 
 The layouts of the borrowed objects, from `lean.h` (offsets in bytes from the object pointer;
-the header, at 0, is never read):
+the header, at 0, is never read). These are the footprints of `leanffi_core`'s
+{name}`LeanFFI.Obj.footprint`:
 
 :::table +header
 *

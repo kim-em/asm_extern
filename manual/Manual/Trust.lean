@@ -83,8 +83,8 @@ lake run asm_extern_replay --image my_exe
 ```
 
 This re-runs Lean's kernel on everything each certificate of that image depends on, in a fresh
-process per module, against the pinned base modules (`Init`, `Std`, `Lean`, `Kraken` and
-`AsmExtern`), and checks the axioms again.
+process per module, against the pinned base modules (`Init`, `Std`, `Lean`, `Kraken`,
+`LeanFFICore` and `AsmExtern`), and checks the axioms again.
 It removes the assumption that every `.olean` file in the build was produced with kernel checking
 on.
 Its record, `replay.json`, sits next to `image.json`.
@@ -177,6 +177,14 @@ The guarantee rests on the following trusted components and assumptions:
   * The spec is stated in it. The semantics of the SSE scalar instructions, of the bitwise `ps`
     and `pd` forms, of `pcmpeqb` and `pmovmskb`, and of `bsf` and `bsr` with a zero source are
     commits of the pinned fork that are not upstream yet (`DEPENDENCIES.md`).
+*
+  * `leanffi_core`'s model of Lean objects
+  * The specs of object arguments are stated in it: the library `LeanFFICore` of
+    kim-em/lean-ffi-proofs, at the commit `DEPENDENCIES.md` pins, defines a heap of Lean objects,
+    its byte encoding as the runtime lays it out ({name}`LeanFFI.EncodesView`) and what it means
+    for an object to be a {name}`ByteArray`, {name}`FloatArray`, {name}`String` or {name}`Array`.
+    It is pinned like Kraken: replay, the image check and the audit reject a `LeanFFICore` module
+    other than the pinned one.
 *
   * Provenance of `.olean` files
   * Every contributing `.olean` was produced with kernel checking on. A replay reduces this to
