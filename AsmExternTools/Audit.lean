@@ -226,20 +226,30 @@ def main (args : List String) : IO UInt32 := do
   let mut alone := #[]
   let mut batch := #[]
   for (m, lib) in mods do
+    -- The region is freed at once: left mapped, it would hold the address at which the import
+    -- below maps the same file, which would then read it into memory instead.
     let isRoot ← try
-        let (data, _) ← readModuleData (← findOLean m)
-        pure (data.constNames.contains `main)
+        let (data, region) ← readModuleData (← findOLean m)
+        let isRoot := data.constNames.contains `main
+        unsafe region.free
+        pure isRoot
       catch _ => pure false
     if isRoot then alone := alone.push #[(m, lib)] else batch := batch.push (m, lib)
   let groups := (if batch.isEmpty then #[] else #[batch]) ++ alone
-  let run : AuditM Unit := groups.forM fun group => do
-    match ← (importModules (group.map ({ module := ·.1 })) {} (loadExts := false)).toBaseIO with
-    | .ok env =>
-      -- The memo is of this environment only.
-      modify fun st => { st with memo := {} }
-      group.forM fun (m, lib) => auditModule env m lib
-    | .error e => failure s!"cannot import {group.toList.map (·.1)}: {e}"
-  let ((), st) ← run.run {}
+  -- Each environment's regions are freed when its group is audited (`withImportModules`).
+  -- Otherwise every later import, which maps the same files of the toolchain, finds their
+  -- addresses taken and reads them into memory: about 2 GB per group, and there is one group per
+  -- executable root.
+  let st ← groups.foldlM (init := ({} : State)) fun (st : State) (group : Array (Name × Bool)) => do
+    try
+      unsafe withImportModules (group.map ({ module := ·.1 })) {} fun env => do
+        -- The memo is of this environment only, and is dropped before its regions are freed.
+        let ((), st) ← (group.forM fun (m, lib) => auditModule env m lib).run { st with memo := {} }
+        return { st with memo := {} }
+    catch e =>
+      let msg := s!"cannot import {group.toList.map (·.1)}: {e}"
+      IO.eprintln s!"asm_extern_audit: error: {msg}"
+      return { st with failures := st.failures.push msg }
   if requireCerts && st.certificates == 0 then
     IO.eprintln "asm_extern_audit: error: no certificate was found in the given modules"
     return 1
