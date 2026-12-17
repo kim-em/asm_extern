@@ -57,7 +57,7 @@ open Lake DSL System
 
 package my_package
 
-require asm_extern from git "https://github.com/kim-em/asm_extern" @ "main"
+require asm_extern from git "https://github.com/kim-em/asm_extern" @ "v1.0.0"
 
 module_data asm_extern.o : FilePath
 
@@ -82,6 +82,9 @@ a facet to your library; `module_data` gives the facet's name its type in your l
 cannot import code from `asm_extern`.
 If a library with routines omits the facet, linking an executable that calls them from another
 module fails before the linker runs, with an error that names the library and gives the lines to add.
+
+The release tag `v1.0.0` goes with the toolchain `leanprover/lean4:v4.37.0`. To move to a later
+release, change the tag and your `lean-toolchain` together, then run `lake update`.
 
 Then run `lake update` to fetch `asm_extern` and Kraken.
 
