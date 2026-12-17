@@ -94,9 +94,10 @@ For the strongest assurance, do all three in a fresh checkout, from a clean buil
 #asm_extern_info MyLib.myXor
 ```
 
-prints what the attribute recorded for `myXor`: its module, symbol, ISA, signature and C
-prototype, stack budget and stack argument words, entry label, prototype, spec, certificate and
-`include_asm` inputs, and the assembly the build emits.
+in a file that imports the routine's module, opened in the editor or run with
+`lake lean File.lean`, prints what the attribute recorded for `myXor`: its module, symbol, ISA,
+signature and C prototype, stack budget and stack argument words, entry label, prototype, spec,
+certificate and `include_asm` inputs, and the assembly the build emits.
 It then reports the build level that the build directories show: _object-checked_ if the facet's
 evidence for the symbol is there and matches the recorded source and program, _image-checked_ if
 an image record that is newer than the object lists the routine with its certificate, and
