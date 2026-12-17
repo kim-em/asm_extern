@@ -6,6 +6,9 @@ Authors: Kim Morrison
 module
 
 public import Cases.ImportedAxiomLemma
+public import AsmExternTests.Inc
+-- The program's body, which the attribute evaluates (as in `Cases.Ok`); not the lemma's module.
+import all AsmExternTests.Inc
 
 /-! # Proof policy: a non-standard axiom behind a theorem imported from a `module`
 
