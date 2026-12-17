@@ -73,11 +73,13 @@ The rest of this manual shows how to set this up in your own package ({ref "quic
 start]), worked {ref "examples"}[examples], from a branch-free maximum to the 86 instructions that
 clang writes for {ref "siphash"}[SipHash-1-3], an AI agent inventing and proving its own routines
 ({ref "agent"}[Programming languages are dead. Long live Lean + Assembly]), how to write the spec and its proof
-({ref "specs"}[Writing specs and proofs]), exactly what is checked and what you are trusting
-({ref "trust"}[What is checked, and what you trust]), and what is not supported yet
-({ref "roadmap"}[Limitations and roadmap]).
+({ref "specs"}[Writing specs and proofs]), how to prove a routine too large for one run of
+{tactic}`asm_exec` ({ref "large"}[Proving large routines]), exactly what is checked and what you
+are trusting ({ref "trust"}[What is checked, and what you trust]), what is not supported yet
+({ref "roadmap"}[Limitations and roadmap]), and the details the other chapters leave out
+({ref "odds-and-ends"}[Odds and ends]).
 
-`asm_extern` is pre-release software.
+`asm_extern` is at version 1.0.
 It supports x86-64 Linux only. Arguments and results can be integers, {name}`Bool`, {name}`Char`,
 {name}`Float32` and {name}`Float`, and arguments can also be borrowed {name}`ByteArray`,
 {name}`FloatArray`, {name}`String` and scalar {name}`Array` values; {ref "roadmap"}[Limitations and roadmap] has the full list.

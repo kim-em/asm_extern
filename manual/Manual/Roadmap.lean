@@ -19,8 +19,8 @@ file := "roadmap"
 open Kraken.X64 Kraken.X64.Stack AsmExtern
 ```
 
-`asm_extern` is pre-release. The soundness work of its first milestone is complete; most of the
-work on usability is still to come.
+The soundness work of the first release is complete; most of the work on usability is still to
+come.
 
 # Limitations today
 

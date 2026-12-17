@@ -422,7 +422,8 @@ object's header, so a proof cannot read it (its reference count may change while
 runs), and nothing about the bytes after the last one. Each load from the object leaves a goal
 that the loaded byte lies inside `bs`.
 
-{tactic}`asm_exec` does not handle loops, so the proof is written out with Kraken's
+{tactic}`asm_exec` proves a loop only from a block spec at its head
+({ref "large"}[Proving large routines]); this proof is written out instead, with Kraken's
 {name}`tailrec_loop` and
 an invariant: at `loop:`, `rdx` is an index `i ≤ bs.length` and `rax` is the hash of the first `i`
 bytes.
