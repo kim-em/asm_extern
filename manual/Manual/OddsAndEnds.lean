@@ -32,8 +32,9 @@ tag := "profile-admits"
 %%%
 
 The profile is a leaf routine in x86-64-v1, with the integer instructions on registers,
-immediates and memory sources, the SSE and SSE2 scalar instructions and packed SSE2 byte
-instructions `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb` on `xmm0`–`xmm15`, and the bitwise
+immediates and memory sources, the SSE and SSE2 scalar instructions, the 16-byte moves
+`movaps`, `movapd`, `movdqa` and `movdqu` and the packed SSE2 byte instructions `pcmpeqb` and
+`pmovmskb` on `xmm0`–`xmm15`, and the bitwise
 instructions `andps`, `andnps`, `orps`, `xorps` and their `pd` forms between those registers
 ({ref "specs"}[Writing specs and proofs]). Some exclusions are not implied by that summary:
 
@@ -71,11 +72,11 @@ instructions `andps`, `andnps`, `orps`, `xorps` and their `pd` forms between tho
   * Such an instruction leaves the flags alone and changes nothing but, at 32 bits, the upper
     half of the register. A count in `%cl` is admitted at every width.
 *
-  * packed SSE other than `movdqu`, `movdqa`, `pcmpeqb`, `pmovmskb` and the bitwise instructions,
-    the VEX and EVEX forms, `xmm16`–`xmm31`
-  * The profile is scalar SSE and SSE2, the packed byte instructions of a byte scan, and the
-    bitwise instructions; the VEX and EVEX encodings, which the upper registers need, are outside
-    x86-64-v1.
+  * packed SSE other than `movaps`, `movapd`, `movdqa`, `movdqu`, `pcmpeqb`, `pmovmskb` and the
+    bitwise instructions, the VEX and EVEX forms, `xmm16`–`xmm31`
+  * The profile is scalar SSE and SSE2, the 16-byte moves, the packed byte instructions of a byte
+    scan, and the bitwise instructions; the VEX and EVEX encodings, which the upper registers
+    need, are outside x86-64-v1.
 *
   * `ldmxcsr`, `stmxcsr`, x87 and MMX instructions
   * The pinned Kraken has no semantics for them, so no admitted instruction changes the control

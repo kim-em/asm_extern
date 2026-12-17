@@ -128,9 +128,10 @@ example : Implements prog "double" double.prototype := by
     rw [hx]
 ```
 
- 1. {name}`Implements.intro` fixes the stack budget at 0 and checks by {tactic}`decide` that it is at most 128,
-    that the label `double` exists and that the program has no constants. (A routine with
-    constants, stack arguments or object arguments starts from {name}`Implements.introConsts`,
+ 1. {name}`Implements.intro`, here with the stack budget 0, checks by {tactic}`decide` that the
+    budget is at most 4096, that the label `double` exists and that the program has no constants.
+    (A routine with constants, stack arguments or object arguments starts from
+    {name}`Implements.introConsts`,
     {name}`Implements.introArgs` or {name}`Implements.introObj` instead, whose frames also hold
     those, and one with object arguments and a stack budget or stack arguments from
     {name}`Implements.introObjArgs`.) The {tactic}`rw` unfolds the call specification, for an
@@ -217,7 +218,7 @@ Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9` and an integer
 `xmm0`. The arguments for which no register of their class is left go on
 the stack, one eight-byte word each in argument order from `8(%rsp)`, and the spec states their
 number, `Implements (stackArgs := k) prog "entry" f`, which the attribute checks against the
-signature. There must be at least one argument that is not a `Prop`.
+signature. There must be at least one argument that is not erased (a `Prop` or a type).
 
 A borrowed object is a read-only fact about the memory at entry, which a proof obtains from the
 call precondition. The routine may read the object's size fields and data
@@ -281,9 +282,9 @@ values such as {name}`Nat` or {lean}`Option UInt64` ({ref "roadmap"}[Limitations
 
 The program must be in the _profile_: a leaf routine in x86-64-v1 with no calls or indirect jumps,
 unique labels and a final `ret`, that never writes `rsp` other than by `ret`. It may use the
-integer instructions with register operands, SSE and SSE2 scalar instructions, the packed SSE2
-byte instructions `movdqu`, `movdqa`, `pcmpeqb` and `pmovmskb`, the SSE bitwise instructions
-between registers, and three kinds of memory operand:
+integer instructions with register operands, SSE and SSE2 scalar instructions, the 16-byte
+moves `movaps`, `movapd`, `movdqa` and `movdqu`, the packed SSE2 byte instructions `pcmpeqb` and
+`pmovmskb`, the SSE bitwise instructions between registers, and three kinds of memory operand:
 constants in a data block after the code, `disp(%rsp)` (stores within the stack budget, loads
 also from the stack arguments), and loads from borrowed objects. The attribute checks the profile
 with a decision procedure that the kernel evaluates, and the check can be stated directly:
@@ -312,10 +313,10 @@ def prog : Program := include_asm "Max.S"
 
 This suits assembly that a compiler printed, because `include_asm` accepts the directives that C
 compilers put around a single function. Before the entry label (the first label outside a
-`.section`) it allows
-`.text`, `.file`, `.ident`, alignment directives, `.globl` and `.type` for the entry, and the
-`.note.GNU-stack` section; inside the routine, `.cfi_*` directives; after `.size` for the entry,
-only `.cfi_endproc`, `.ident`, `.addrsig`, the stack note and read-only data.
+`.section`) it allows `.text`, `.file`, `.ident`, alignment directives, `.globl` (or `.global`)
+and `.type` for the entry, and the `.note.GNU-stack` section; inside the routine, `.cfi_*`
+directives; after `.size` for the entry, only `.cfi_endproc`, `.ident`, `.addrsig`, the stack
+note and read-only data.
 Any other directive, a `;` statement separator, or a directive on a label's line is an error that
 names the line.
 
