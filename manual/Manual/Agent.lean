@@ -31,7 +31,7 @@ We can write the logical model of a function in Lean, and then leave it to the a
 and prove that it is correct (perhaps also subject to benchmarking constraints).
 
 But more ambitiously, we even allow the agent to write the logical version,
-constrained by some Lean statements providing a specification. The agent has to chose a logical implementation, show that it satisfies the specification,
+constrained by some Lean statements providing a specification. The agent has to choose a logical implementation, show that it satisfies the specification,
 generate hand-tuned assembly code, 
 and then prove that its assembly code matches the Lean code!
 
@@ -96,9 +96,9 @@ every `Float32`: zeros, infinities, NaNs, negative and subnormal inputs included
 :::
 
 
-[This one](https://github.com/kim-em/asm_extern/blob/main/manual/solutions/CbrtExact.lean#L265-L473) is pretty impressive. We've told the agent it has to hit some performance targets: 3ns throughput and 14ns latency,
+[This one](https://github.com/kim-em/asm_extern/blob/main/manual/solutions/CbrtExact.lean#L265-L473) is pretty impressive. We've told the agent it has to hit some performance targets: 3 ns throughput and 14 ns latency,
 and it successfully does this. This means it handily beats the "state of the art" routine `cr_cbrtf` from CORE-MATH (shipped as `cbrtf` in glibc 2.41),
-which comes in at about 4.5ns throughput and 15ns latency.
+which comes in at about 4.5 ns throughput and 15 ns latency.
 
 # How the runs are done
 
@@ -106,7 +106,7 @@ Each agent works alone in a snapshot of a tagged commit of this repository, with
 fetch disabled, on the benchmark machine (an AMD EPYC (Zen 4), shared VM). The snapshot leaves out
 the plans, `docs/`, the benchmark protocol and the rest of this chapter. There is no time limit.
 
-`lake exe check` copies only the solution files into a fresh, pinned build, and checks that the
+`lake exe check`, run in `Challenge/`, copies only the solution files into a fresh, pinned build, and checks that the
 contracts are the frozen ones, that the theorems are about the routine `@[asm_extern]` registered,
 that only the standard axioms are used, and that the image check passes. We also read the proofs.
 The benchmark protocol (reference routine, inputs, repetitions, statistic) was fixed before the

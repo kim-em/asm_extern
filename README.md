@@ -7,11 +7,13 @@ the Lean definition; compiled code then calls the assembly.
 
 The documentation is the manual, at <https://kim-em.github.io/asm_extern/>. Its source is in
 [`manual/`](manual).
+To use `asm_extern` in your own package, start with the
+[Quick start](https://kim-em.github.io/asm_extern/quick-start/).
 
 ## Building
 
 ```
-lake build   # the library and the tests
+lake build   # the library, the tests and the examples
 lake test    # run the linked assembly and check the results
 ```
 
