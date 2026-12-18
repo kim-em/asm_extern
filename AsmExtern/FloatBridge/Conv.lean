@@ -19,7 +19,7 @@ indefinite value and core returns `0` for a NaN and saturates otherwise.
 -/
 
 open Float.Model UnpackedFloat
-open X86Float
+open X86Float IEEEFloat
 
 namespace AsmExtern.FloatBridge
 

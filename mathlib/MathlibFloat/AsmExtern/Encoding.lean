@@ -7,7 +7,7 @@ module
 
 public import MathlibFloat
 public import AsmExtern.FloatBridge
-public import X86Float.Theory.Characterisation
+public import IEEEFloat.Theory.Characterisation
 
 /-!
 # `X86Float` values as encodings with a real value
@@ -21,7 +21,7 @@ sign.
 
 @[expose] public section
 
-open X86Float Float.Model AsmExtern.FloatBridge
+open X86Float IEEEFloat Float.Model AsmExtern.FloatBridge
 
 namespace MathlibFloat.AsmExtern
 
@@ -69,7 +69,7 @@ theorem toNat_ofFields (s : Bool) {be m : ℕ} (hbe : be < 2 ^ F.exponentBits)
       (if s then 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) else 0) +
         (be * 2 ^ F.mantissaBitsWithoutImplicit + m) := by
   have h := Format.mul_add_lt (F := F) hbe hm
-  simp only [Bits.ofFields, BitVec.toNat_ofNat, x86_fracBits, x86_e, X86Float.Format.width]
+  simp only [Bits.ofFields, BitVec.toNat_ofNat, x86_fracBits, x86_e, IEEEFloat.Format.width]
   rw [Nat.mod_eq_of_lt] <;> [ring; skip]
   rw [show 1 + F.exponentBits + F.mantissaBitsWithoutImplicit =
     (F.exponentBits + F.mantissaBitsWithoutImplicit) + 1 by ring, pow_succ]
@@ -87,7 +87,8 @@ theorem toNat_encode_inf (s : Bool) :
     (encode (Value.inf s : Value (x86 F))).toNat =
       (if s then 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) else 0) + F.infEnc := by
   have := Nat.one_le_two_pow (n := F.exponentBits)
-  rw [encode, toNat_ofFields s (by simp only [X86Float.Format.maxBExp, x86_e]; lia)
+  rw [encode_eq_encodeFields, encodeFields,
+    toNat_ofFields s (by simp only [IEEEFloat.Format.maxBExp, x86_e]; lia)
     (Nat.two_pow_pos _), add_zero]
   rfl
 
@@ -97,20 +98,20 @@ theorem toReal_encode_finite {s : Bool} {be m : ℕ}
     F.toReal (encode (Value.finite s be m : Value (x86 F))).toNat =
       ((Value.finite s be m : Value (x86 F)).rat : ℝ) := by
   obtain ⟨hbe, hm⟩ := hv
-  simp only [X86Float.Format.maxBExp, x86_e, x86_fracBits] at hbe hm
+  simp only [IEEEFloat.Format.maxBExp, x86_e, x86_fracBits] at hbe hm
   have hbe' : be < 2 ^ F.exponentBits := by lia
   have hn := lt_infEnc_of_lt (F := F) hbe hm
-  rw [encode, toNat_ofFields s hbe' hm, rat_finite s hbe' hm]
+  rw [encode_eq_encodeFields, encodeFields, toNat_ofFields s hbe' hm, rat_finite s hbe' hm]
   cases s
   · simp [Format.toReal_of_lt_infEnc hn]
   · simp [Format.toReal_two_pow_add (hn.trans Format.infEnc_lt), Format.toReal_of_lt_infEnc hn]
 
 theorem isFinite_toNat_iff (a : Bits (x86 F)) : F.IsFinite a.toNat ↔ a.isFinite = true := by
-  simp only [Format.IsFinite, Format.biasedExp, Bits.isFinite, decode]
+  simp only [Format.IsFinite, Format.biasedExp, Bits.isFinite, decode_eq_decodeFields, decodeFields]
   have : a.bexp = a.toNat / 2 ^ F.mantissaBitsWithoutImplicit % 2 ^ F.exponentBits := by
     simp [Bits.bexp, x86_fracBits, x86_e]
   rw [this]
-  split_ifs with h₁ h₂ <;> simp_all [Value.isFinite, X86Float.Format.maxBExp, x86_e]
+  split_ifs with h₁ h₂ <;> simp_all [Value.isFinite, IEEEFloat.Format.maxBExp, x86_e]
 
 /-- The rational value of a finite encoding is its real value. -/
 theorem rat_decode {a : Bits (x86 F)} (ha : a.isFinite = true) :
@@ -133,7 +134,7 @@ theorem valid_valueOf (s : Bool) {k : ℕ} (hk : k < F.infEnc) :
   have h₁ := (Format.isFinite_iff_lt_infEnc (F := F) (hk.trans Format.infEnc_lt)).2 hk
   have h₂ := Format.biasedExp_lt (F := F) k
   refine ⟨?_, ?_⟩
-  · simp only [X86Float.Format.maxBExp, x86_e]
+  · simp only [IEEEFloat.Format.maxBExp, x86_e]
     exact lt_of_le_of_ne (by lia) h₁
   · rw [x86_fracBits]; exact Format.trailingSig_lt k
 
@@ -148,7 +149,7 @@ theorem representable_valueOf (s : Bool) {k : ℕ} (hk : k < F.infEnc) :
 
 theorem decode_of_isFinite {a : Bits (x86 F)} (ha : a.isFinite = true) :
     decode a = .finite a.sign a.bexp a.frac := by
-  unfold decode
+  rw [decode_eq_decodeFields]; unfold decodeFields
   rw [ite_eq_right ((Bits.isFinite_iff a).1 ha)]
 
 /-- A finite bit pattern is its sign bit and the encoding `bexp * 2 ^ t + frac` of its
@@ -160,9 +161,9 @@ theorem toNat_of_isFinite {a : Bits (x86 F)} (ha : a.isFinite = true) :
   have hv := decode_valid a
   rw [decode_of_isFinite ha] at hv
   obtain ⟨hbe, hm⟩ := hv
-  simp only [X86Float.Format.maxBExp, x86_e, x86_fracBits] at hbe hm
+  simp only [IEEEFloat.Format.maxBExp, x86_e, x86_fracBits] at hbe hm
   refine ⟨?_, lt_infEnc_of_lt hbe hm⟩
-  conv_lhs => rw [← encode_decode a, decode_of_isFinite ha]
+  conv_lhs => rw [← encode_decode a, decode_of_isFinite ha, encode_eq_encodeFields, encodeFields]
   exact toNat_ofFields _ (by lia) hm
 
 theorem isZero_iff_of_isFinite {a : Bits (x86 F)} (ha : a.isFinite = true) :

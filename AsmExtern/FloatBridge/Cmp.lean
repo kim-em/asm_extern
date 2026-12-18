@@ -17,7 +17,7 @@ core's `compare` on the unpacked operands, read through `toCmp`.
 -/
 
 open Float.Model UnpackedFloat
-open X86Float
+open X86Float IEEEFloat
 
 namespace AsmExtern.FloatBridge
 

@@ -17,7 +17,7 @@ public import AsmExtern.FloatBridge.Compress
 -/
 
 open Float.Model UnpackedFloat
-open X86Float
+open X86Float IEEEFloat
 
 namespace AsmExtern.FloatBridge
 
@@ -57,8 +57,8 @@ theorem rto_four_mul (m d : Nat) (hd : 0 < d) :
 theorem signOf_div (a b : Bool) : signOf a / signOf b = signOf (a != b) := by
   cases a <;> cases b <;> rfl
 
-/-- `Ref.div`'s result on two values that are not NaNs. -/
-def divV (f : X86Float.Format) (x y : Value f) : Bits f :=
+/-- `X86Float.Ref.div`'s result on two values that are not NaNs. -/
+def divV (f : IEEEFloat.Format) (x y : Value f) : Bits f :=
   match x, y with
   | .inf _, .inf _ => (NaN.invalid f).1
   | .inf _, _ => Spec.inf f (x.sign != y.sign)
@@ -67,11 +67,12 @@ def divV (f : X86Float.Format) (x y : Value f) : Bits f :=
       else if x.sig = 0 then encode (Value.zero (x.sign != y.sign))
       else (Ref.roundBits f .nearestEven (x.sign != y.sign) x.sig y.sig (x.qexp - y.qexp)).1
 
-theorem refDiv_fst (f : X86Float.Format) (A B : Bits f) :
-    (Ref.div f .nearestEven A B).1 =
+theorem refDiv_fst (f : IEEEFloat.Format) (A B : Bits f) :
+    (X86Float.Ref.div f .nearestEven A B).1 =
       if (decode A).isNaN then NaN.quiet A else if (decode B).isNaN then NaN.quiet B
       else divV f (decode A) (decode B) := by
-  simp only [Ref.div, NaN.propagate_two, ← Ref.decode_sign]
+  simp only [X86Float.Ref.div, IEEEFloat.Ref.div, x86_unpack2, x86_nan2, x86_invalid,
+    x86_roundBitsP, NaN.propagate_two, ← Ref.decode_sign]
   by_cases hA : (decode A).isNaN = true
   · have hA' : Bits.isNaN A = true := hA
     simp [hA, hA']

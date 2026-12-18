@@ -23,7 +23,7 @@ range. The same statements hold for hardwarefloat's `X86Float.F64`, the semantic
 
 @[expose] public section
 
-open X86Float Float.Model AsmExtern.FloatBridge
+open X86Float IEEEFloat Float.Model AsmExtern.FloatBridge
 
 namespace MathlibFloat.AsmExtern
 
