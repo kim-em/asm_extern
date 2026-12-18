@@ -28,7 +28,7 @@ example package that CI builds and runs on every change.
 # What you need
 
  * x86-64 Linux.
- * The Lean toolchain `leanprover/lean4:v4.37.0`, installed with `elan`; `lake new` below writes
+ * The Lean toolchain `leanprover/lean4:v4.38.0-rc1`, installed with `elan`; `lake new` below writes
    it to your `lean-toolchain` file.
  * GNU `as` and `ld` (binutils) on your `PATH`.
  * `llvm-objdump` and `llvm-readobj` from LLVM 15 on your `PATH`. The object check refuses other
@@ -38,7 +38,7 @@ example package that CI builds and runs on every change.
 # Creating the package
 
 ```
-lake +leanprover/lean4:v4.37.0 new my_package .lean
+lake +leanprover/lean4:v4.38.0-rc1 new my_package .lean
 cd my_package
 ```
 
@@ -57,7 +57,7 @@ open Lake DSL System
 
 package my_package
 
-require asm_extern from git "https://github.com/kim-em/asm_extern" @ "v1.0.0"
+require asm_extern from git "https://github.com/kim-em/asm_extern" @ "v1.0.1"
 
 module_data asm_extern.o : FilePath
 
@@ -83,7 +83,7 @@ cannot import code from `asm_extern`.
 If a library with routines omits the facet, linking an executable that calls them from another
 module fails before the linker runs, with an error that names the library and gives the lines to add.
 
-The release tag `v1.0.0` goes with the toolchain `leanprover/lean4:v4.37.0`. To move to a later
+The release tag `v1.0.1` goes with the toolchain `leanprover/lean4:v4.38.0-rc1`. To move to a later
 release, change the tag and your `lean-toolchain` together, then run `lake update`.
 
 Then run `lake update` to fetch `asm_extern` and Kraken.

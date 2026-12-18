@@ -24,7 +24,7 @@ come.
 
 # Limitations today
 
- * *x86-64 Linux only*, ELF images, with the toolchain `v4.37.0`.
+ * *x86-64 Linux only*, ELF images, with the toolchain `v4.38.0-rc1`.
  * *Scalar signatures, and borrowed objects*: the unsigned and signed integer types, {name}`Bool`,
    {name}`Char`, {name}`Float32`, {name}`Float`, enumerations, single-field structures and {name}`Subtype` over these,
    and erased {lean}`Prop` and `(α : Type)` arguments; borrowed `@& ByteArray`, `@& FloatArray`,

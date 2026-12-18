@@ -537,40 +537,103 @@ local macro "alu_row" : tactic => `(tactic| (
   exact memOkS_load hC hm (fun hx => hG (by simp [instrIndexed, oIdx, gIdx, hx])) s0 hs p _ P Q
     (fun _ hx => by alu_tail) hall))
 
+/-! The rows of `aluLoad`, one theorem each, so that each load and its tail is elaborated
+on its own. -/
+
+/-- `add`, `sub`, `and`, `or` or `xor` of a writable register and a memory source. -/
+theorem stepOKA_aluLoad_add {w d a} (hd : gdst d = true) (hm : memOkS t S K f w.bytes a = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.add d (.regOrMem (.mem a)))) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  match d, hd with
+  | .reg q, hq => alu_row
+
+theorem stepOKA_aluLoad_sub {w d a} (hd : gdst d = true) (hm : memOkS t S K f w.bytes a = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.sub d (.regOrMem (.mem a)))) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  match d, hd with
+  | .reg q, hq => alu_row
+
+theorem stepOKA_aluLoad_and {w d a} (hd : gdst d = true) (hm : memOkS t S K f w.bytes a = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.and d (.regOrMem (.mem a)))) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  match d, hd with
+  | .reg q, hq => alu_row
+
+theorem stepOKA_aluLoad_or {w d a} (hd : gdst d = true) (hm : memOkS t S K f w.bytes a = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.or d (.regOrMem (.mem a)))) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  match d, hd with
+  | .reg q, hq => alu_row
+
+theorem stepOKA_aluLoad_xor {w d a} (hd : gdst d = true) (hm : memOkS t S K f w.bytes a = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.xor d (.regOrMem (.mem a)))) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  match d, hd with
+  | .reg q, hq => alu_row
+
+/-- `cmp` of a register with memory. -/
+theorem stepOKA_aluLoad_cmpReg {w q a} (hm : memOkS t S K f w.bytes a = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.cmp (.reg q) (.regOrMem (.mem a)))) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  alu_row
+
+/-- `cmp` of memory with a register or an immediate. -/
+theorem stepOKA_aluLoad_cmpMem {w a b} (hm : memOkS t S K f w.bytes a = true)
+    (hb : regImm b = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.cmp (.mem a) b)) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  match b, hb with
+  | .regOrMem (.reg q), _ => alu_row
+  | .imm c, _ => alu_row
+
+/-- `test` of memory with a register or an immediate. -/
+theorem stepOKA_aluLoad_testMem {w a b} (hm : memOkS t S K f w.bytes a = true)
+    (hb : regImm b = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.test (.mem a) b)) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  match b, hb with
+  | .regOrMem (.reg q), _ => alu_row
+  | .imm c, _ => alu_row
+
+/-- `imul` of a writable register by memory. -/
+theorem stepOKA_aluLoad_imul {w d a} (hd : gdst d = true) (hm : memOkS t S K f w.bytes a = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.imul none d (.regOrMem (.mem a)))) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  match d, hd with
+  | .reg q, hq => alu_row
+
+/-- `imul` of memory by an immediate into a writable register. -/
+theorem stepOKA_aluLoad_imulImm {w d a c} (hd : gdst d = true)
+    (hm : memOkS t S K f w.bytes a = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.imul (some d) (.mem a) (.imm c))) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  match d, hd with
+  | .reg q, hq => alu_row
+
 /-- An integer row with a memory source (`aluLoad`): one load from a constant, an indexed address
 or a stack slot, then a register write and the flags, and `next`. -/
 theorem stepOKA_aluLoad {w} {o : Operation w} (h : aluLoad t S K f o = true) :
     StepOKA t base G r S K f (.regular .W64 w o) := by
-  intro hC hG s0 p next jmp P Q hs hn hall
   unfold aluLoad at h
   split at h
   -- `add`, `sub`, `and`, `or`, `xor`: a writable register, and the source.
-  iterate 5
-    rename_i d a
-    obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h
-    match d, hd with
-    | .reg q, hq => alu_row
+  · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_add hd hm
+  · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_sub hd hm
+  · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_and hd hm
+  · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_or hd hm
+  · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_xor hd hm
   -- `cmp` of a register with memory.
-  · obtain ⟨-, hm⟩ := Bool.and_eq_true _ _ ▸ h
-    alu_row
+  · obtain ⟨-, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_cmpReg hm
   -- `cmp` and `test` of memory with a register or an immediate.
-  iterate 2
-    rename_i a b
-    obtain ⟨hm, hb⟩ := Bool.and_eq_true _ _ ▸ h
-    match b, hb with
-    | .regOrMem (.reg q), _ => alu_row
-    | .imm c, _ => alu_row
+  · obtain ⟨hm, hb⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_cmpMem hm hb
+  · obtain ⟨hm, hb⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_testMem hm hb
   -- `imul` by memory, and `imul` of memory by an immediate.
-  · rename_i d a
-    simp only [Bool.and_eq_true] at h
+  · simp only [Bool.and_eq_true] at h
     obtain ⟨⟨-, hd⟩, hm⟩ := h
-    match d, hd with
-    | .reg q, hq => alu_row
-  · rename_i d a c
-    simp only [Bool.and_eq_true] at h
+    exact stepOKA_aluLoad_imul hd hm
+  · simp only [Bool.and_eq_true] at h
     obtain ⟨⟨⟨-, hd⟩, hm⟩, -⟩ := h
-    match d, hd with
-    | .reg q, hq => alu_row
+    exact stepOKA_aluLoad_imulImm hd hm
   · cases h
 
 /-- A store of `w` bytes into the reservation: the span lies in `InRes`, and the continuation

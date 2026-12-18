@@ -230,6 +230,12 @@ batch_fail USizeNoPremise \
 batch_fail ForbiddenAxiom \
   'asm_extern: the certificate `Cases.ForbiddenAxiom.f._asm_verified` depends on the axiom `Cases.ForbiddenAxiom.cheat`' \
   "$(facet ForbiddenAxiom)"
+# The attribute accepts it (its axiom check cannot see into a proof imported from a `module`), so
+# the module elaborates; the reader then rejects the build.
+expect_ok "ImportedAxiom elaborates" Cases.ImportedAxiom
+batch_fail ImportedAxiom \
+  'asm_extern: the certificate `Cases.ImportedAxiom.f._asm_verified` depends on the axiom `Cases.ImportedAxiomLemma.cheat`' \
+  "$(facet ImportedAxiom)"
 batch_fail DropInputs \
   'asm_extern: the manifest of `Cases.DropInputs.f` records the `include_asm` inputs [], but its spec reads [d.s]' \
   "$(facet DropInputs)"

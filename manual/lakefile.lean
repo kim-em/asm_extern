@@ -12,7 +12,7 @@ package asm_extern_manual where
   -- Applies to the manual's own modules only, as `asm_extern`'s setting applies to its own.
   leanOptions := #[⟨`warningAsError, true⟩]
 
-require verso from git "https://github.com/leanprover/verso" @ "v4.37.0"
+require verso from git "https://github.com/leanprover/verso" @ "v4.38.0-rc1"
 
 require asm_extern from ".."
 

@@ -4,7 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
 import AsmExtern.Spec
-import Lean.Elab.Deriving.ToExpr
+import Lean.Elab.Deriving.Meta.ToExpr
 import Std.Data.HashSet
 
 /-!
@@ -127,7 +127,7 @@ def bool? (a : Arg) : Option Bool := do
 
 def char? (a : Arg) : Option Char := do
   let v ← a.bits?
-  if v.toNat.isValidChar then some (Char.ofNat v.toNat) else none
+  if v.toNat.IsValidChar then some (Char.ofNat v.toNat) else none
 
 /-- A float argument as the prototype gets it: the value the bits denote, a NaN as the canonical
 one. -/
@@ -249,7 +249,7 @@ def charValues : GenM (Array UInt64) := do
     0xe000, 0xfffd, 0xfffe, 0xffff, 0x10000, 0x1f600, 0xfffff, 0x100000, 0x10fffe, 0x10ffff]
   for _ in [0:48] do
     let v := (← rand) % 0x110000
-    if v.toNat.isValidChar then vs := vs.push v
+    if v.toNat.IsValidChar then vs := vs.push v
   return dedup vs
 
 /-- Constructor indices: all of them, or for a large enumeration the first and last 256 and random
@@ -416,7 +416,7 @@ def fresh : Domain → Option (GenM Arg)
     return .bits (r &&& maskOf k)
   | .char => some do
     let v := (← rand) % 0x110000
-    return .bits (if v.toNat.isValidChar then v else v &&& 0xd7ff)
+    return .bits (if v.toNat.IsValidChar then v else v &&& 0xd7ff)
   | .enum n => if n ≤ 1024 then none else some (return .bits (← randBelow n).toUInt64)
   | .float32 => some do
     let r ← rand
