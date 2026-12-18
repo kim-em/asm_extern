@@ -181,10 +181,12 @@ The guarantee rests on the following trusted components and assumptions:
   * `leanffi_core`'s model of Lean objects
   * The specs of object arguments are stated in it: the library `LeanFFICore` of
     kim-em/lean-ffi-proofs, at the commit `DEPENDENCIES.md` pins, defines a heap of Lean objects,
-    its byte encoding as the runtime lays it out ({name}`LeanFFI.EncodesView`) and what it means
-    for an object to be a {name}`ByteArray`, {name}`FloatArray`, {name}`String` or {name}`Array`.
-    It is pinned like Kraken: replay, the image check and the audit reject a `LeanFFICore` module
-    other than the pinned one.
+    its byte encoding as the runtime lays it out ({name}`LeanFFI.EncodesView`), what it means
+    for an object to be a {name}`ByteArray`, {name}`FloatArray`, {name}`String` or {name}`Array`,
+    and the assertion `p ⇝[view] x` ({name}`LeanFFI.ValueAt`) that {name}`ByteArray.At` and the
+    other object facts are. Replay, with or without an image, pins it as it pins Kraken and
+    rejects a `LeanFFICore` module other than the pinned one, and the audit checks the axioms of
+    its theorems.
 *
   * Provenance of `.olean` files
   * Every contributing `.olean` was produced with kernel checking on. A replay reduces this to

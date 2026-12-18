@@ -583,11 +583,11 @@ theorem boxMem_box :
     hm' ▸ ⟨emp, by rw [sep_emp]⟩
 
 /-- `boxMem` holds the `Array UInt64` `#[0]` at `objAddr`: a heap of the array and its box. -/
-theorem array_box : SysVObj.At objAddr (#[0] : Array UInt64) boxMem := by
+theorem array_box : Array.At objAddr (#[0] : Array UInt64) boxMem := by
   obtain ⟨_, hs⟩ := boxMem_size
   obtain ⟨_, hw⟩ := boxMem_word
   obtain ⟨_, hb⟩ := boxMem_box
-  refine LeanFFI.IsArray.ofView_uint64 [2 ^ 33 + 64] rfl (by decide) ?_ ?_ (fun i hw _ => ?_)
+  refine LeanFFI.ValueAt.arrayUInt64_ofView [2 ^ 33 + 64] rfl (by decide) ?_ ?_ (fun i hw _ => ?_)
     (fun i j hi hj hne => absurd (by simp at hi hj; subst hi hj; rfl) hne)
     (fun i hi => by
       simp at hi; subst hi; exact .inr (by simp [objAddr, LeanFFI.Layout.arrayDataOff]))

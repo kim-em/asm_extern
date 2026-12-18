@@ -24,27 +24,31 @@ kim-em/lean-ffi-proofs), the model of Lean objects that the other FFI proofs sha
 
 * `memReader m`, the byte reader of a Kraken memory `m`: the byte at each address below `2 ^ 64`
   that `m` holds.
-* `SysVObj.At p x m`, for an object type: some heap `H` (`LeanHeap`) holds a representation of
-  `x` at `p` (`IsByteArray H p x`, `IsFloatArray`, `IsString`, `IsArray`), and `memReader m` is a
-  view of `H` from the root `p` (`EncodesView H (· = p) (memReader m)`): it agrees with a byte
-  encoding of `H` on the footprint of every object reached from `p` through array elements. The
-  footprint (`Obj.footprint`) is `m_size` at `p + 8`, `m_length` at `p + 24` for a string, the
+* `ByteArray.At p b m`, `FloatArray.At`, `String.At` and `Array.At`: `p.toNat ⇝[memReader m] b`,
+  `leanffi_core`'s assertion (`ValueAt`) that some heap `H` (`LeanHeap`) holds a representation of
+  `b` at `p` (`IsByteArray H p b`, `IsFloatArray`, `IsString`, `IsArray`), and that `memReader m`
+  is a view of `H` from the root `p` (`EncodesView H (· = p) (memReader m)`): it agrees with a
+  byte encoding of `H` on the footprint of every object reached from `p` through array elements.
+  The footprint (`Obj.footprint`) is `m_size` at `p + 8`, `m_length` at `p + 24` for a string, the
   data (at `p + 24`, or `p + 32` for a string), and the payload at offset 8 of each box an array
   element points to. It leaves out every header byte (in particular the reference count `m_rc`,
   which other threads may change), `m_capacity`, the bytes after the last element, and the NUL
   after a string's bytes. Outside the footprint the memory need hold nothing. The facts do not
   separate: two arguments may be the same object.
-* `SysVObj.Foot p x m`: what `asm_exec` reads from an object, the footprint as separating facts
-  about Kraken's memory (`m =⋆ Eq (bs.At a) ⋆ R`) and the bounds of the address, which
-  `SysVObj.Lawful.foot` proves from `SysVObj.At`. For a `ByteArray` with bytes `bs`: `p` is not
-  zero, 8-aligned, and `p + 24 + bs.length ≤ 2 ^ 64`; the eight little-endian bytes of
-  `bs.length` are at `p + 8` and `bs` at `p + 24`. A `FloatArray` has words `ws` there, one
-  binary64 encoding of each element (any NaN encoding may be stored, as for a `Float` argument);
-  a `String` has `m_size` (the number of bytes plus one) at `p + 8`, `m_length` at `p + 24` and
-  its UTF-8 bytes at `p + 32`; an `Array` has one word per element at `p + 24`, the boxed element
-  (`SysVBoxed.Foot`): `2 * x + 1` for a `UInt8` or a `UInt32`, and for a `UInt64` or a `Float` a
-  pointer to a box whose eight bytes at offset 8 are the value (for a `Float`, one of its
-  encodings).
+* The API of each fact: `.part`, the same fact about a memory that a part of it holds; `.unique`,
+  at most one value at `p`; and `.foot`, the footprint as separating facts about Kraken's memory
+  (`m =⋆ Eq (bs.At a) ⋆ R`) and the bounds of the address, which is what `kstep` reads. For a
+  `ByteArray` with bytes `bs`: `p` is not zero, 8-aligned, and `p + 24 + bs.length ≤ 2 ^ 64`; the
+  eight little-endian bytes of `bs.length` are at `p + 8` and `bs` at `p + 24`. A `FloatArray`
+  has words `ws` there, one binary64 encoding of each element (any NaN encoding may be stored, as
+  for a `Float` argument); a `String` has `m_size` (the number of bytes plus one) at `p + 8`,
+  `m_length` at `p + 24` and its UTF-8 bytes at `p + 32`; an `Array` has one word per element at
+  `p + 24`, the boxed element (`SysVBoxed.Foot`): `2 * x + 1` for a `UInt8` or a `UInt32`, and
+  for a `UInt64` or a `Float` a pointer to a box whose eight bytes at offset 8 are the value (for
+  a `Float`, one of its encodings). The read lemmas of `leanffi_core` (`ValueAt.byteArray_size`,
+  …) state the same footprint over `memReader m`.
+* `SysVObj` and `SysVObj.Lawful`, the ABI's dispatch from an argument type to its fact and its
+  API, used by `SysVFn` and `asm_exec`.
 
 An object argument contributes to both parts of `SysVFn`: `Pre` asks that the caller's frame
 holds some value of the type at the pointer, and `Spec` holds for every value the entry memory
@@ -53,7 +57,7 @@ holds there.
 
 open Kraken.X64
 open LeanFFI (ByteReader BytesAt WordAt EncodesView IsByteArray IsFloatArray IsString IsArray
-  LeanHeap LeanRepr leBytes)
+  LeanHeap LeanRepr ValueAt leBytes)
 
 universe u
 
@@ -64,7 +68,7 @@ namespace AsmExtern
 /-! ### The byte reader of a Kraken memory -/
 
 /-- The byte reader of the memory `m`: the byte `m` holds at each address below `2 ^ 64`. This is
-the reader that `SysVObj.At` gives to `leanffi_core`'s `EncodesView`. -/
+the reader that `ByteArray.At` and the other object facts give to `leanffi_core`'s `ValueAt`. -/
 def memReader (m : Mem 64) : ByteReader := fun a =>
   if a < 2 ^ 64 then m[BitVec.ofNat 64 a]? else none
 
@@ -262,101 +266,27 @@ structure SysVBoxed.Lawful (α : Type) [LeanRepr α] [SysVBoxed α] : Prop where
       SysVBoxed.Foot (UInt64.ofNat w) x m
   unique : LeanRepr.ViewUnique α
 
-/-- The representation of a Lean type that is passed as a borrowed object: `At p x m` says that
-the memory `m` holds, readable, an object at `p` representing `x`, and `Foot p x m` is what
-`asm_exec` reads from it (`SysVObj.Lawful.foot`). -/
-class SysVObj (α : Type) where
-  At : BitVec 64 → α → Mem 64 → Prop
-  Foot : BitVec 64 → α → Mem 64 → Prop
+/-! ### The object facts -/
 
-/-- A `ByteArray` is a `lean_sarray_object` of bytes (`IsByteArray`). -/
-instance instSysVObjByteArray : SysVObj ByteArray where
-  At p x m := ∃ H, EncodesView H (· = p.toNat) (memReader m) ∧ IsByteArray H p.toNat x
-  Foot p x m := (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (24 + x.data.toList.length) ≤ 2 ^ 64) ∧
-    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 x.data.toList.length).At (p + 8)) ⋆ R) ∧
-    ∃ R : Mem 64 → Prop, m =⋆ Eq (x.data.toList.At (p + 24)) ⋆ R
+/-- The memory `m` holds a `ByteArray` `b` at `p`: `p.toNat ⇝[memReader m] b`, `leanffi_core`'s
+assertion that the reader of `m` is a view, from `p`, of a heap holding `b` there. -/
+def _root_.ByteArray.At (p : BitVec 64) (b : ByteArray) (m : Mem 64) : Prop :=
+  p.toNat ⇝[memReader m] b
 
-/-- A `FloatArray` is a `lean_sarray_object` of binary64 values (`IsFloatArray`): one encoding of
-each element, any NaN encoding included. -/
-instance instSysVObjFloatArray : SysVObj FloatArray where
-  At p x m := ∃ H, EncodesView H (· = p.toNat) (memReader m) ∧ IsFloatArray H p.toNat x
-  Foot p x m :=
-    (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (24 + 8 * x.data.toList.length) ≤ 2 ^ 64) ∧
-    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 x.data.toList.length).At (p + 8)) ⋆ R) ∧
-    ∃ ws : List UInt64, ws.map Float.ofBits = x.data.toList ∧
-      ∃ R : Mem 64 → Prop, m =⋆ Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (p + 24)) ⋆ R
+/-- The memory `m` holds a `FloatArray` `a` at `p` (`p.toNat ⇝[memReader m] a`). -/
+def _root_.FloatArray.At (p : BitVec 64) (a : FloatArray) (m : Mem 64) : Prop :=
+  p.toNat ⇝[memReader m] a
 
-/-- A `String` is a `lean_string_object` (`IsString`): `m_size` (the bytes and the NUL),
-`m_length` (the number of characters) and the UTF-8 bytes. -/
-instance instSysVObjString : SysVObj String where
-  At p x m := ∃ H, EncodesView H (· = p.toNat) (memReader m) ∧ IsString H p.toNat x
-  Foot p s m := (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (32 + s.toByteArray.size) ≤ 2 ^ 64) ∧
-    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 (s.toByteArray.size + 1)).At (p + 8)) ⋆ R) ∧
-    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 s.length).At (p + 24)) ⋆ R) ∧
-    ∃ R : Mem 64 → Prop, m =⋆ Eq (s.toByteArray.data.toList.At (p + 32)) ⋆ R
+/-- The memory `m` holds a `String` `s` at `p` (`p.toNat ⇝[memReader m] s`). -/
+def _root_.String.At (p : BitVec 64) (s : String) (m : Mem 64) : Prop :=
+  p.toNat ⇝[memReader m] s
 
-/-- `SysVObj` for an `Array α` (`lean_array_object`, `IsArray`): one word per element, the boxed
-element. -/
-@[reducible] def SysVObj.array (α : Type) [LeanRepr α] [SysVBoxed α] : SysVObj (Array α) where
-  At p x m := ∃ H, EncodesView H (· = p.toNat) (memReader m) ∧ IsArray H p.toNat x
-  Foot p x m := (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (24 + 8 * x.toList.length) ≤ 2 ^ 64) ∧
-    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 x.toList.length).At (p + 8)) ⋆ R) ∧
-    ∃ ws : List UInt64, ws.length = x.toList.length ∧
-      (∃ R : Mem 64 → Prop, m =⋆ Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (p + 24)) ⋆ R) ∧
-      ∀ i (hw : i < ws.length) (hx : i < x.toList.length), SysVBoxed.Foot ws[i] x.toList[i] m
+/-- The memory `m` holds an `Array` `xs` at `p` (`p.toNat ⇝[memReader m] xs`): its elements as
+`LeanRepr` represents them, a boxed scalar or a pointer to a box. -/
+def _root_.Array.At {α : Type} [LeanRepr α] (p : BitVec 64) (xs : Array α) (m : Mem 64) : Prop :=
+  p.toNat ⇝[memReader m] xs
 
-/-- An `Array UInt8` is a `lean_array_object` of boxed scalars. -/
-instance instSysVObjArrayUInt8 : SysVObj (Array UInt8) := SysVObj.array UInt8
-
-/-- An `Array UInt32` is a `lean_array_object` of boxed scalars. -/
-instance instSysVObjArrayUInt32 : SysVObj (Array UInt32) := SysVObj.array UInt32
-
-/-- An `Array UInt64` is a `lean_array_object` of pointers to boxes. -/
-instance instSysVObjArrayUInt64 : SysVObj (Array UInt64) := SysVObj.array UInt64
-
-/-- An `Array Float` is a `lean_array_object` of pointers to boxes. -/
-instance instSysVObjArrayFloat : SysVObj (Array Float) := SysVObj.array Float
-
-/-- A borrowed object argument: the pointer in the next general-purpose argument register, or,
-when none is left, the next stack word. The caller's frame holds an object at it (`Pre`), and the
-result is `f` applied to the value the entry memory holds there (`Spec`). -/
-instance instSysVFnArgObj {α : Type} {β : Sort u} [SysVObj α] [SysVFn β] : SysVFn (α → β) :=
-  ⟨fun f a s => match a.gpr, a.stk with
-    | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFn.Spec (f x) { a with gpr := rs } s
-    | [], w :: ws => ∀ x : α, SysVObj.At w.toBitVec x a.mem → SysVFn.Spec (f x) { a with stk := ws } s
-    | [], [] => False,
-   fun a m => match a.gpr, a.stk with
-    | r :: rs, _ => (∃ x : α, SysVObj.At r.toBitVec x m) ∧ SysVFn.Pre β { a with gpr := rs } m
-    | [], w :: ws => (∃ x : α, SysVObj.At w.toBitVec x m) ∧ SysVFn.Pre β { a with stk := ws } m
-    | [], [] => True⟩
-
-/-- A borrowed object argument on which the rest of the type depends: as `instSysVFnArgObj`. -/
-instance (priority := low) instSysVFnArgObjPi {α : Type} {β : α → Sort u} [SysVObj α]
-    [∀ x, SysVFn (β x)] : SysVFn ((x : α) → β x) :=
-  ⟨fun f a s => match a.gpr, a.stk with
-    | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFn.Spec (f x) { a with gpr := rs } s
-    | [], w :: ws => ∀ x : α, SysVObj.At w.toBitVec x a.mem → SysVFn.Spec (f x) { a with stk := ws } s
-    | [], [] => False,
-   fun a m => match a.gpr, a.stk with
-    | r :: rs, _ => (∃ x : α, SysVObj.At r.toBitVec x m) ∧
-        ∀ x : α, SysVObj.At r.toBitVec x m → SysVFn.Pre (β x) { a with gpr := rs } m
-    | [], w :: ws => (∃ x : α, SysVObj.At w.toBitVec x m) ∧
-        ∀ x : α, SysVObj.At w.toBitVec x m → SysVFn.Pre (β x) { a with stk := ws } m
-    | [], [] => True⟩
-
-/-! ### Lemmas -/
-
-/-- What a proof needs of an object representation: a larger memory also holds it, it determines
-the value, and it gives what `asm_exec` reads (`SysVObj.Foot`). `asm_exec` uses it to carry the
-objects of `SysVFn.Pre` to the entry memory, to identify each argument with the value that memory
-holds, and to read the object's fields. -/
-class SysVObj.Lawful (α : Type) [SysVObj α] : Prop where
-  part : ∀ {p : BitVec 64} {x : α} {m m' : Mem 64}, SysVObj.At p x m' → Part m' m →
-    SysVObj.At p x m
-  unique : ∀ {p : BitVec 64} {x y : α} {m : Mem 64}, SysVObj.At p x m → SysVObj.At p y m → x = y
-  foot : ∀ {p : BitVec 64} {x : α} {m : Mem 64}, SysVObj.At p x m → SysVObj.Foot p x m
-
-/-- A word at `p + 8`, of an object whose footprint ends below `2 ^ 64`, as a separating fact. -/
+/-- A word at `p + k`, of an object whose footprint ends below `2 ^ 64`, as a separating fact. -/
 theorem sep_of_wordAt {p : BitVec 64} {n k : Nat} {m : Mem 64}
     (h : WordAt (memReader m) (p.toNat + k) n) (hn : p.toNat + k + 8 ≤ 2 ^ 64)
     (hk : k < 2 ^ 64 := by decide) :
@@ -365,72 +295,135 @@ theorem sep_of_wordAt {p : BitVec 64} {n k : Nat} {m : Mem 64}
   rw [leBytes_eq_toBytes] at h
   exact sep_of_bytesAt_off h (by rw [Int.toBytes_length]; exact hn) hk
 
-instance : SysVObj.Lawful ByteArray where
-  part := fun ⟨H, hV, h⟩ hp => ⟨H, hV.mono (memReader_part hp), h⟩
-  unique := fun ⟨_, hV, h⟩ ⟨_, hV', h'⟩ => IsByteArray.unique hV .self h hV' .self h' .refl
-  foot {p x m} := fun ⟨_, hV, h⟩ => by
-    obtain ⟨⟨h0, h8, hn⟩, hsz, hd⟩ := h.footprintView hV .self
-    simp only [LeanFFI.Layout.sarrayDataOff, LeanFFI.Layout.offSize, LeanFFI.addrSpace] at hn hsz hd
-    have hs : x.data.toList.length = x.size := by rw [Array.length_toList]; rfl
-    rw [← hs] at hn hsz
-    refine ⟨⟨fun e => h0 (by rw [e]; rfl), h8, hn⟩, sep_of_wordAt hsz (by lia),
-      sep_of_bytesAt_off hd (by lia)⟩
+section
+variable {p : BitVec 64} {m m' : Mem 64}
 
-instance : SysVObj.Lawful FloatArray where
-  part := fun ⟨H, hV, h⟩ hp => ⟨H, hV.mono (memReader_part hp), h⟩
-  unique := fun ⟨_, hV, h⟩ ⟨_, hV', h'⟩ => IsFloatArray.unique hV .self h hV' .self h' .refl
-  foot {p x m} := fun ⟨_, hV, h⟩ => by
-    obtain ⟨ws, hws, ⟨h0, h8, hn⟩, hsz, hd⟩ := h.footprintView hV .self
-    simp only [LeanFFI.Layout.sarrayDataOff, LeanFFI.Layout.offSize, LeanFFI.addrSpace] at hn hsz hd
-    have hl : x.data.toList.length = ws.length := by rw [← hws, List.length_map]
-    show (_ ∧ _ ∧ _) ∧ _
-    rw [hl]
-    refine ⟨⟨fun e => h0 (by rw [e]; rfl), h8, hn⟩, sep_of_wordAt hsz (by lia), ws, hws,
-      sep_of_bytesAt_off hd (by simp only [LeanFFI.wordBytes_length, List.length_map]; lia)⟩
+/-- A memory holds the `ByteArray` that one of its parts holds. -/
+theorem _root_.ByteArray.At.part {b : ByteArray} (h : ByteArray.At p b m') (hp : Part m' m) :
+    ByteArray.At p b m :=
+  ValueAt.mono h (memReader_part hp)
 
-instance : SysVObj.Lawful String where
-  part := fun ⟨H, hV, h⟩ hp => ⟨H, hV.mono (memReader_part hp), h⟩
-  unique := fun ⟨_, hV, h⟩ ⟨_, hV', h'⟩ => IsString.unique hV .self h hV' .self h' .refl
-  foot {p s m} := fun ⟨_, hV, h⟩ => by
-    obtain ⟨⟨h0, h8, hn⟩, hsz, hlen, hd⟩ := h.footprintView hV .self
-    simp only [LeanFFI.Layout.stringDataOff, LeanFFI.Layout.offSize, LeanFFI.Layout.offLength,
-      LeanFFI.addrSpace, String.toUTF8_eq_toByteArray] at hn hsz hlen hd
-    have hs : s.toByteArray.data.toList.length = s.toByteArray.size := Array.length_toList
-    refine ⟨⟨fun e => h0 (by rw [e]; rfl), h8, hn⟩, sep_of_wordAt hsz (by lia),
-      sep_of_wordAt hlen (by lia), sep_of_bytesAt_off hd (by rw [hs]; lia)⟩
+/-- A memory holds at most one `ByteArray` at `p`. -/
+theorem _root_.ByteArray.At.unique {b c : ByteArray} (h : ByteArray.At p b m)
+    (h' : ByteArray.At p c m) : b = c :=
+  ValueAt.byteArray_unique h h'
 
-/-- `SysVObj.Lawful` of an array of a lawful element type. -/
-theorem SysVObj.lawful_array (α : Type) [LeanRepr α] [SysVBoxed α] (L : SysVBoxed.Lawful α) :
-    @SysVObj.Lawful (Array α) (SysVObj.array α) :=
-  @SysVObj.Lawful.mk _ (SysVObj.array α)
-    (fun ⟨H, hV, h⟩ hp => ⟨H, hV.mono (memReader_part hp), h⟩)
-    (fun ⟨_, hV, h⟩ ⟨_, hV', h'⟩ => IsArray.unique L.unique hV .self h hV' .self h' .refl)
-    (fun {p x m} ⟨H, hV, h⟩ => by
-      obtain ⟨hp0, hdr, cap, ws, hH, htag, hl, hel⟩ := h
-      have h' : IsArray H p.toNat x := ⟨hp0, hdr, cap, ws, hH, htag, hl, hel⟩
-      obtain ⟨_, _, ⟨h0, h8, hn⟩, hsz, -, -⟩ := h'.footprintView hV .self
-      have hf := hV.footAt .self hH
-      simp only [LeanFFI.FootAt, LeanFFI.Obj.footprint, List.mem_cons, List.not_mem_nil, or_false,
-        forall_eq_or_imp, forall_eq] at hf
-      have hd := hf.2
-      obtain ⟨rd, hE⟩ := hV.encodes
-      have hlt : ∀ w ∈ ws, w < 2 ^ 64 := (hE.objAt hH).2.1.2.2.2.2.2.1
-      simp only [LeanFFI.Layout.arrayDataOff, LeanFFI.Layout.offSize, LeanFFI.addrSpace] at hn hsz hd
-      have hxs : x.toList.length = x.size := Array.length_toList
-      rw [← hxs] at hn hsz
-      have hmap : (ws.map UInt64.ofNat).map UInt64.toNat = ws := by
-        rw [List.map_map]
-        conv => rhs; rw [← List.map_id ws]
-        exact List.map_congr_left fun w hw => by
-          simp only [Function.comp, UInt64.toNat_ofNat', id]; exact Nat.mod_eq_of_lt (hlt w hw)
-      refine ⟨⟨fun e => h0 (by rw [e]; rfl), h8, hn⟩, sep_of_wordAt hsz (by lia),
-        ws.map UInt64.ofNat, by simp [hl, hxs], ?_, fun i hw hx => ?_⟩
-      · rw [hmap]
-        exact sep_of_bytesAt_off hd (by rw [LeanFFI.wordBytes_length, hl, ← hxs]; lia)
-      · simp only [List.length_map] at hw
-        simp only [List.getElem_map, Array.getElem_toList]
-        exact L.foot hV (LeanHeap.Reaches.self.elem hH hw) (hlt _ (List.getElem_mem hw))
-          (hel i hw (by rw [← hxs]; exact hx)))
+/-- The footprint of a `ByteArray` with bytes `bs = b.data.toList`, as separating facts: `p` is
+not zero, 8-aligned, and `p + 24 + bs.length ≤ 2 ^ 64`; the eight little-endian bytes of
+`bs.length` are at `p + 8`, and `bs` at `p + 24`. -/
+theorem _root_.ByteArray.At.foot {b : ByteArray} (h : ByteArray.At p b m) :
+    (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (24 + b.data.toList.length) ≤ 2 ^ 64) ∧
+    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 b.data.toList.length).At (p + 8)) ⋆ R) ∧
+    ∃ R : Mem 64 → Prop, m =⋆ Eq (b.data.toList.At (p + 24)) ⋆ R := by
+  obtain ⟨h0, h8, hn⟩ := ValueAt.byteArray_addr h
+  have hsz := ValueAt.byteArray_size h
+  have hd := ValueAt.byteArray_bytes h
+  simp only [LeanFFI.Layout.sarrayDataOff, LeanFFI.Layout.offSize, LeanFFI.addrSpace] at hn hsz hd
+  have hs : b.data.toList.length = b.size := by rw [Array.length_toList]; rfl
+  rw [← hs] at hn hsz
+  exact ⟨⟨fun e => h0 (by rw [e]; rfl), h8, hn⟩, sep_of_wordAt hsz (by lia),
+    sep_of_bytesAt_off hd (by lia)⟩
+
+/-- A memory holds the `FloatArray` that one of its parts holds. -/
+theorem _root_.FloatArray.At.part {a : FloatArray} (h : FloatArray.At p a m') (hp : Part m' m) :
+    FloatArray.At p a m :=
+  ValueAt.mono h (memReader_part hp)
+
+/-- A memory holds at most one `FloatArray` at `p`. -/
+theorem _root_.FloatArray.At.unique {a c : FloatArray} (h : FloatArray.At p a m)
+    (h' : FloatArray.At p c m) : a = c :=
+  ValueAt.floatArray_unique h h'
+
+/-- The footprint of a `FloatArray`, as separating facts: the bounds of `p`, `m_size` at `p + 8`,
+and at `p + 24` words `ws`, one binary64 encoding of each element (any NaN encoding included). -/
+theorem _root_.FloatArray.At.foot {a : FloatArray} (h : FloatArray.At p a m) :
+    (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (24 + 8 * a.data.toList.length) ≤ 2 ^ 64) ∧
+    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 a.data.toList.length).At (p + 8)) ⋆ R) ∧
+    ∃ ws : List UInt64, ws.map Float.ofBits = a.data.toList ∧
+      ∃ R : Mem 64 → Prop, m =⋆ Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (p + 24)) ⋆ R := by
+  obtain ⟨ws, hl, hws, ⟨h0, h8, hn⟩, hsz, hd⟩ := ValueAt.floatArray_words h
+  simp only [LeanFFI.Layout.sarrayDataOff, LeanFFI.Layout.offSize, LeanFFI.addrSpace,
+    LeanFFI.WordsAt] at hn hsz hd
+  have hs : a.data.toList.length = a.data.size := Array.length_toList
+  rw [← hs] at hn hsz hl
+  refine ⟨⟨fun e => h0 (by rw [e]; rfl), h8, hn⟩, sep_of_wordAt hsz (by lia), ws, hws,
+    sep_of_bytesAt_off hd (by simp only [LeanFFI.wordBytes_length, List.length_map]; lia)⟩
+
+/-- A memory holds the `String` that one of its parts holds. -/
+theorem _root_.String.At.part {s : String} (h : String.At p s m') (hp : Part m' m) :
+    String.At p s m :=
+  ValueAt.mono h (memReader_part hp)
+
+/-- A memory holds at most one `String` at `p`. -/
+theorem _root_.String.At.unique {s t : String} (h : String.At p s m) (h' : String.At p t m) :
+    s = t :=
+  ValueAt.string_unique h h'
+
+/-- The footprint of a `String`, as separating facts: the bounds of `p`, `m_size` (the bytes and
+the NUL) at `p + 8`, `m_length` at `p + 24` and the UTF-8 bytes at `p + 32`. -/
+theorem _root_.String.At.foot {s : String} (h : String.At p s m) :
+    (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (32 + s.toByteArray.size) ≤ 2 ^ 64) ∧
+    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 (s.toByteArray.size + 1)).At (p + 8)) ⋆ R) ∧
+    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 s.length).At (p + 24)) ⋆ R) ∧
+    ∃ R : Mem 64 → Prop, m =⋆ Eq (s.toByteArray.data.toList.At (p + 32)) ⋆ R := by
+  obtain ⟨h0, h8, hn⟩ := ValueAt.string_addr h
+  have hsz := ValueAt.string_size h
+  have hlen := ValueAt.string_length h
+  have hd := ValueAt.string_bytes h
+  simp only [LeanFFI.Layout.stringDataOff, LeanFFI.Layout.offSize, LeanFFI.Layout.offLength,
+    LeanFFI.addrSpace, String.toUTF8_eq_toByteArray] at hn hsz hlen hd
+  have hs : s.toByteArray.data.toList.length = s.toByteArray.size := Array.length_toList
+  exact ⟨⟨fun e => h0 (by rw [e]; rfl), h8, hn⟩, sep_of_wordAt hsz (by lia),
+    sep_of_wordAt hlen (by lia), sep_of_bytesAt_off hd (by rw [hs]; lia)⟩
+
+/-- A memory holds the `Array` that one of its parts holds. -/
+theorem _root_.Array.At.part {α : Type} [LeanRepr α] {xs : Array α} (h : Array.At p xs m')
+    (hp : Part m' m) : Array.At p xs m :=
+  ValueAt.mono h (memReader_part hp)
+
+/-- A memory holds at most one `Array` at `p`, of an element type that a view determines. -/
+theorem _root_.Array.At.unique {α : Type} [LeanRepr α] (hα : LeanRepr.ViewUnique α)
+    {xs ys : Array α} (h : Array.At p xs m) (h' : Array.At p ys m) : xs = ys :=
+  ValueAt.unique (LeanFFI.viewUnique_array hα) h h'
+
+/-- The footprint of an `Array`, as separating facts: the bounds of `p`, `m_size` at `p + 8`, and
+at `p + 24` one word per element, the boxed element (`SysVBoxed.Foot`). -/
+theorem _root_.Array.At.foot {α : Type} [LeanRepr α] [SysVBoxed α] (L : SysVBoxed.Lawful α)
+    {xs : Array α} (h : Array.At p xs m) :
+    (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (24 + 8 * xs.toList.length) ≤ 2 ^ 64) ∧
+    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 xs.toList.length).At (p + 8)) ⋆ R) ∧
+    ∃ ws : List UInt64, ws.length = xs.toList.length ∧
+      (∃ R : Mem 64 → Prop, m =⋆ Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (p + 24)) ⋆ R) ∧
+      ∀ i (hw : i < ws.length) (hx : i < xs.toList.length),
+        SysVBoxed.Foot ws[i] xs.toList[i] m := by
+  obtain ⟨H, hV, hb⟩ := h
+  obtain ⟨hp0, hdr, cap, ws, hH, htag, hl, hel⟩ := hb
+  have h' : IsArray H p.toNat xs := ⟨hp0, hdr, cap, ws, hH, htag, hl, hel⟩
+  obtain ⟨_, _, ⟨h0, h8, hn⟩, hsz, -, -⟩ := h'.footprintView hV .self
+  have hf := hV.footAt .self hH
+  simp only [LeanFFI.FootAt, LeanFFI.Obj.footprint, List.mem_cons, List.not_mem_nil, or_false,
+    forall_eq_or_imp, forall_eq] at hf
+  have hd := hf.2
+  obtain ⟨rd, hE⟩ := hV.encodes
+  have hlt : ∀ w ∈ ws, w < 2 ^ 64 := (hE.objAt hH).2.1.2.2.2.2.2.1
+  simp only [LeanFFI.Layout.arrayDataOff, LeanFFI.Layout.offSize, LeanFFI.addrSpace] at hn hsz hd
+  have hxs : xs.toList.length = xs.size := Array.length_toList
+  rw [← hxs] at hn hsz
+  have hmap : (ws.map UInt64.ofNat).map UInt64.toNat = ws := by
+    rw [List.map_map]
+    conv => rhs; rw [← List.map_id ws]
+    exact List.map_congr_left fun w hw => by
+      simp only [Function.comp, UInt64.toNat_ofNat', id]; exact Nat.mod_eq_of_lt (hlt w hw)
+  refine ⟨⟨fun e => h0 (by rw [e]; rfl), h8, hn⟩, sep_of_wordAt hsz (by lia),
+    ws.map UInt64.ofNat, by simp [hl, hxs], ?_, fun i hw hx => ?_⟩
+  · rw [hmap]
+    exact sep_of_bytesAt_off hd (by rw [LeanFFI.wordBytes_length, hl, ← hxs]; lia)
+  · simp only [List.length_map] at hw
+    simp only [List.getElem_map, Array.getElem_toList]
+    exact L.foot hV (LeanHeap.Reaches.self.elem hH hw) (hlt _ (List.getElem_mem hw))
+      (hel i hw (by rw [← hxs]; exact hx))
+
+end
 
 /-- A boxed scalar, `lean_box x` for `x < 2 ^ 32`, is the word `2 * x + 1`. -/
 theorem foot_boxScalar {w n : Nat} (hn : n < 2 ^ 32) (h : w = LeanFFI.box n) :
@@ -467,6 +460,99 @@ theorem SysVBoxed.lawfulUInt64 : SysVBoxed.Lawful UInt64 :=
 
 theorem SysVBoxed.lawfulFloat : SysVBoxed.Lawful Float :=
   ⟨fun hV hr hw ⟨v, hv, h⟩ => ⟨v, hv, foot_boxWord hV hr hw h⟩, LeanFFI.viewUnique_float⟩
+
+/-! ### The type dispatch of the ABI
+
+`SysVObj` and `SysVObj.Lawful` are how `SysVFn` and `asm_exec` find the object fact of an
+argument type and its API; proofs use the facts (`ByteArray.At`, …) and their lemmas directly. -/
+
+/-- The object fact of a Lean type that is passed as a borrowed object (`At`, such as
+`ByteArray.At`), and the footprint that `asm_exec` reads from it (`Foot`, the conclusion of
+`ByteArray.At.foot`, …). -/
+class SysVObj (α : Type) where
+  At : BitVec 64 → α → Mem 64 → Prop
+  Foot : BitVec 64 → α → Mem 64 → Prop
+
+instance instSysVObjByteArray : SysVObj ByteArray where
+  At := ByteArray.At
+  Foot p x m := (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (24 + x.data.toList.length) ≤ 2 ^ 64) ∧
+    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 x.data.toList.length).At (p + 8)) ⋆ R) ∧
+    ∃ R : Mem 64 → Prop, m =⋆ Eq (x.data.toList.At (p + 24)) ⋆ R
+
+instance instSysVObjFloatArray : SysVObj FloatArray where
+  At := FloatArray.At
+  Foot p x m :=
+    (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (24 + 8 * x.data.toList.length) ≤ 2 ^ 64) ∧
+    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 x.data.toList.length).At (p + 8)) ⋆ R) ∧
+    ∃ ws : List UInt64, ws.map Float.ofBits = x.data.toList ∧
+      ∃ R : Mem 64 → Prop, m =⋆ Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (p + 24)) ⋆ R
+
+instance instSysVObjString : SysVObj String where
+  At := String.At
+  Foot p s m := (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (32 + s.toByteArray.size) ≤ 2 ^ 64) ∧
+    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 (s.toByteArray.size + 1)).At (p + 8)) ⋆ R) ∧
+    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 s.length).At (p + 24)) ⋆ R) ∧
+    ∃ R : Mem 64 → Prop, m =⋆ Eq (s.toByteArray.data.toList.At (p + 32)) ⋆ R
+
+/-- `SysVObj` for an `Array α` (`Array.At`). -/
+@[reducible] def SysVObj.array (α : Type) [LeanRepr α] [SysVBoxed α] : SysVObj (Array α) where
+  At := Array.At
+  Foot p x m := (p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + (24 + 8 * x.toList.length) ≤ 2 ^ 64) ∧
+    (∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 x.toList.length).At (p + 8)) ⋆ R) ∧
+    ∃ ws : List UInt64, ws.length = x.toList.length ∧
+      (∃ R : Mem 64 → Prop, m =⋆ Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (p + 24)) ⋆ R) ∧
+      ∀ i (hw : i < ws.length) (hx : i < x.toList.length), SysVBoxed.Foot ws[i] x.toList[i] m
+
+instance instSysVObjArrayUInt8 : SysVObj (Array UInt8) := SysVObj.array UInt8
+instance instSysVObjArrayUInt32 : SysVObj (Array UInt32) := SysVObj.array UInt32
+instance instSysVObjArrayUInt64 : SysVObj (Array UInt64) := SysVObj.array UInt64
+instance instSysVObjArrayFloat : SysVObj (Array Float) := SysVObj.array Float
+
+/-- A borrowed object argument: the pointer in the next general-purpose argument register, or,
+when none is left, the next stack word. The caller's frame holds an object at it (`Pre`), and the
+result is `f` applied to the value the entry memory holds there (`Spec`). -/
+instance instSysVFnArgObj {α : Type} {β : Sort u} [SysVObj α] [SysVFn β] : SysVFn (α → β) :=
+  ⟨fun f a s => match a.gpr, a.stk with
+    | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFn.Spec (f x) { a with gpr := rs } s
+    | [], w :: ws => ∀ x : α, SysVObj.At w.toBitVec x a.mem → SysVFn.Spec (f x) { a with stk := ws } s
+    | [], [] => False,
+   fun a m => match a.gpr, a.stk with
+    | r :: rs, _ => (∃ x : α, SysVObj.At r.toBitVec x m) ∧ SysVFn.Pre β { a with gpr := rs } m
+    | [], w :: ws => (∃ x : α, SysVObj.At w.toBitVec x m) ∧ SysVFn.Pre β { a with stk := ws } m
+    | [], [] => True⟩
+
+/-- A borrowed object argument on which the rest of the type depends: as `instSysVFnArgObj`. -/
+instance (priority := low) instSysVFnArgObjPi {α : Type} {β : α → Sort u} [SysVObj α]
+    [∀ x, SysVFn (β x)] : SysVFn ((x : α) → β x) :=
+  ⟨fun f a s => match a.gpr, a.stk with
+    | r :: rs, _ => ∀ x : α, SysVObj.At r.toBitVec x a.mem → SysVFn.Spec (f x) { a with gpr := rs } s
+    | [], w :: ws => ∀ x : α, SysVObj.At w.toBitVec x a.mem → SysVFn.Spec (f x) { a with stk := ws } s
+    | [], [] => False,
+   fun a m => match a.gpr, a.stk with
+    | r :: rs, _ => (∃ x : α, SysVObj.At r.toBitVec x m) ∧
+        ∀ x : α, SysVObj.At r.toBitVec x m → SysVFn.Pre (β x) { a with gpr := rs } m
+    | [], w :: ws => (∃ x : α, SysVObj.At w.toBitVec x m) ∧
+        ∀ x : α, SysVObj.At w.toBitVec x m → SysVFn.Pre (β x) { a with stk := ws } m
+    | [], [] => True⟩
+
+/-- The API of an object fact that `asm_exec` uses: to carry the objects of `SysVFn.Pre` to the
+entry memory (`part`), to identify each argument with the value that memory holds (`unique`), and
+to read the object's fields (`foot`). -/
+class SysVObj.Lawful (α : Type) [SysVObj α] : Prop where
+  part : ∀ {p : BitVec 64} {x : α} {m m' : Mem 64}, SysVObj.At p x m' → Part m' m →
+    SysVObj.At p x m
+  unique : ∀ {p : BitVec 64} {x y : α} {m : Mem 64}, SysVObj.At p x m → SysVObj.At p y m → x = y
+  foot : ∀ {p : BitVec 64} {x : α} {m : Mem 64}, SysVObj.At p x m → SysVObj.Foot p x m
+
+instance : SysVObj.Lawful ByteArray := ⟨ByteArray.At.part, ByteArray.At.unique, ByteArray.At.foot⟩
+instance : SysVObj.Lawful FloatArray :=
+  ⟨FloatArray.At.part, FloatArray.At.unique, FloatArray.At.foot⟩
+instance : SysVObj.Lawful String := ⟨String.At.part, String.At.unique, String.At.foot⟩
+
+/-- `SysVObj.Lawful` of an array of a lawful element type. -/
+theorem SysVObj.lawful_array (α : Type) [LeanRepr α] [SysVBoxed α] (L : SysVBoxed.Lawful α) :
+    @SysVObj.Lawful (Array α) (SysVObj.array α) :=
+  @SysVObj.Lawful.mk _ (SysVObj.array α) Array.At.part (Array.At.unique L.unique) (Array.At.foot L)
 
 instance : SysVObj.Lawful (Array UInt8) := SysVObj.lawful_array UInt8 SysVBoxed.lawfulUInt8
 instance : SysVObj.Lawful (Array UInt32) := SysVObj.lawful_array UInt32 SysVBoxed.lawfulUInt32

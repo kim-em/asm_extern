@@ -20,11 +20,13 @@ package asm_extern where
 require Kraken from git "https://github.com/kim-em/kraken" @ "26985920eca49ea6a6be8d0422a4f4f97f2f2907"
 
 
--- The shared model of Lean objects (`EncodesView`, `IsByteArray`, …) that the specs of object
--- arguments are stated in: `kim-em/lean-ffi-proofs` `main`, library `LeanFFICore` in `core/`
--- (see DEPENDENCIES.md).
+-- The shared model of Lean objects (`ValueAt`, `EncodesView`, `IsByteArray`, …) that the specs of
+-- object arguments are stated in: `kim-em/lean-ffi-proofs` `core-points-to` (#28, the value-level
+-- assertion `p ⇝[view] x`), library `LeanFFICore` in `core/` (see DEPENDENCIES.md); switch to
+-- `main` once #28 is merged.
+-- TRACKING: kim-em/lean-ffi-proofs#28
 require leanffi_core from git "https://github.com/kim-em/lean-ffi-proofs" @
-  "ca783cb9d1d1cc89a0aabca5b15c1488e1852294" / "core"
+  "110000a98a0feda152db70e664796f2a339a70f3" / "core"
 
 -- The native facets of `AsmExtern`'s modules: Lake's C object, returned by a facet that also
 -- diagnoses a library that omits `asm_extern.o` (see "The missing-facet diagnosis" below).

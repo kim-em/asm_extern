@@ -25,9 +25,9 @@ four parts:
    of the bytes before it), one iteration at a time (`loop_body`);
 4. the one-line `@[asm_extern fnv1a.spec] def ByteArray.fnv1a := fnv1a.prototype`.
 
-The object is a read-only fact about memory (`SysVObj.At`): the proof reads the size and the
-bytes from its footprint (`SysVObj.Lawful.foot`), and every load's bounds goal (that the byte at
-`rdx` lies inside the data) comes from the loop condition `rdx < m_size`.
+The object is a read-only fact about memory (`leanByteArray`): the proof reads the size and the
+bytes from it, and every load's bounds goal (that the byte at `rdx` lies inside the data) comes
+from the loop condition `rdx < m_size`.
 -/
 
 open Kraken (WellFormedLayout)
@@ -157,7 +157,7 @@ theorem loop_body [WellFormedLayout prog] (s : MachineData) (bs : List UInt8) (i
 /-- The routine computes `fnv1a.prototype`: the prologue reads the size, the loop runs
 `tailrec_loop` with the invariant `rax = hashTake bs i`, and the epilogue returns. The value of
 the argument is read from the entry memory, and the memory holds at most one `ByteArray` at `rdi`
-(`SysVObj.Lawful.unique`). -/
+(`leanByteArray.unique`). -/
 theorem fnv1a.spec : Implements prog "fnv1a" fnv1a.prototype := by
   refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa
@@ -165,11 +165,11 @@ theorem fnv1a.spec : Implements prog "fnv1a" fnv1a.prototype := by
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   intro t hcall
   obtain ⟨m0, ⟨⟨b0, hb0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
-  have hb := SysVObj.Lawful.part hb0 hpart
+  have hb := (hb0.part hpart).foot
   obtain ⟨hal, hdf, hmem⟩ := hcall
   simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
-  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, ⟨R0, hdat⟩⟩ := SysVObj.Lawful.foot hb
-  generalize hbs : b0.data.toList = bs at hpn hsz hdat
+  generalize hbs : b0.data.toList = bs at hb
+  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, ⟨R0, hdat⟩⟩ := hb
   have hn : bs.length < 2 ^ 64 := by have := t.regs.rdi.toBitVec.isLt; lia
   let Q (st : MachineState) : Prop :=
     st.pc = prog.toExecutable.addrOf 13 ∧ st.data.regs.rax = hashTake bs bs.length ∧
@@ -236,7 +236,7 @@ theorem fnv1a.spec : Implements prog "fnv1a" fnv1a.prototype := by
       rw [← hrsp]
       exact Owned.intro h_ret (Int.toBytes_length _ _)
     · intro x hx
-      have hxb : x.data.toList = bs := by rw [SysVObj.Lawful.unique hx hb, hbs]
+      have hxb : x.data.toList = bs := by rw [hx.unique (hb0.part hpart), hbs]
       change Holds _ _
       rw [holds_uint64]
       show s.regs.rax = _

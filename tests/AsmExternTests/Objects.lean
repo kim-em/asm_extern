@@ -66,7 +66,7 @@ theorem size_of_bytes (n : Nat) (_hn : n < 2 ^ 64) :
   simp only [Int.take, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
   lia
 
-/-- `sizeSum` adds the two size fields. `asm_exec` reads each from its own `SysVObj.At` fact;
+/-- `sizeSum` adds the two size fields. `asm_exec` reads each from its own `ByteArray.At` fact;
 nothing relates the two pointers. -/
 theorem sizeSum.spec : Implements sizeSumProg "sizeSum" sizeSum.prototype := by asm_exec
 
@@ -78,12 +78,12 @@ theorem sizeSum_spec_by_hand : Implements sizeSumProg "sizeSum" sizeSum.prototyp
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   intro t hcall
   obtain ⟨m0, ⟨⟨a0, ha0⟩, ⟨b0, hb0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
-  have ha := SysVObj.Lawful.part ha0 hpart
-  have hb := SysVObj.Lawful.part hb0 hpart
+  have ha := ha0.part hpart
+  have hb := hb0.part hpart
   obtain ⟨hal, hdf, hmem⟩ := hcall
   simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
-  obtain ⟨⟨-, -, hpa⟩, ⟨Ra, hsza⟩, -⟩ := SysVObj.Lawful.foot ha
-  obtain ⟨⟨-, -, hpb⟩, ⟨Rb, hszb⟩, -⟩ := SysVObj.Lawful.foot hb
+  obtain ⟨⟨-, -, hpa⟩, ⟨Ra, hsza⟩, -⟩ := ha.foot
+  obtain ⟨⟨-, -, hpb⟩, ⟨Rb, hszb⟩, -⟩ := hb.foot
   have h_ret : t.dmem =⋆ RetCell ra t.regs.rsp.toBitVec ⋆
       (Owned 0 (t.regs.rsp.toBitVec - 0#64) ⋆ (Consts sizeSumProg ⋆ R)) :=
     Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono
@@ -104,8 +104,8 @@ theorem sizeSum_spec_by_hand : Implements sizeSumProg "sizeSum" sizeSum.prototyp
   · simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
     exact Owned.intro h_ret (Int.toBytes_length _ _)
   · intro x hx y hy
-    have hxa : x.data.toList = a0.data.toList := by rw [SysVObj.Lawful.unique hx ha]
-    have hyb : y.data.toList = b0.data.toList := by rw [SysVObj.Lawful.unique hy hb]
+    have hxa : x.data.toList = a0.data.toList := by rw [hx.unique ha]
+    have hyb : y.data.toList = b0.data.toList := by rw [hy.unique hb]
     change Holds _ _
     rw [holds_uint64]
     have hla : a0.data.toList.length < 2 ^ 64 := by lia
@@ -464,7 +464,7 @@ theorem xorTake_succ (xs : List Float) (i : Nat) (h : i < xs.length) :
     List.foldl_append, List.foldl_cons, List.foldl_nil]
 
 /-- The routine computes `xorBits.prototype`, with the invariant `rax = xorTake xs i`. The
-elements are stored as words `ws` with `ws.map Float.ofBits = xs` (`SysVObj.Foot`), any NaN
+elements are stored as words `ws` with `ws.map Float.ofBits = xs` (`FloatArray.At.foot`), any NaN
 encoding among them, and `(Float.ofBits w).toBits` is `F64.canon w`, which the routine computes. -/
 theorem xorBits.spec : Implements xorBits.prog "xorBits" xorBits.prototype := by
   refine Implements.introPre (by decide) (by decide) (by decide) ?_
@@ -473,10 +473,10 @@ theorem xorBits.spec : Implements xorBits.prog "xorBits" xorBits.prototype := by
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   intro t hcall
   obtain ⟨m0, ⟨⟨a0, ha0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
-  have ha := SysVObj.Lawful.part ha0 hpart
+  have ha := ha0.part hpart
   obtain ⟨hal, hdf, hmem⟩ := hcall
   simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
-  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, ⟨ws, hws, R0, hdat⟩⟩ := SysVObj.Lawful.foot ha
+  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, ⟨ws, hws, R0, hdat⟩⟩ := ha.foot
   generalize hxs : a0.data.toList = xs at hpn hsz hws
   have hlen : xs.length = ws.length := by rw [← hws, List.length_map]
   have hn : 8 * ws.length < 2 ^ 64 := by have := t.regs.rdi.toBitVec.isLt; lia
@@ -556,7 +556,7 @@ theorem xorBits.spec : Implements xorBits.prog "xorBits" xorBits.prototype := by
       rw [← hrsp]
       exact Owned.intro h_ret (Int.toBytes_length _ _)
     · intro x hx
-      have hxa : x.data.toList = xs := by rw [SysVObj.Lawful.unique hx ha, hxs]
+      have hxa : x.data.toList = xs := by rw [hx.unique ha, hxs]
       change Holds _ _
       rw [holds_uint64]
       show s.regs.rax = _
@@ -709,11 +709,11 @@ theorem leadBytes.spec : Implements leadBytes.prog "leadBytes" leadBytes.prototy
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   intro t hcall
   obtain ⟨m0, ⟨⟨s0, hs0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
-  have hs := SysVObj.Lawful.part hs0 hpart
+  have hs := hs0.part hpart
   obtain ⟨hal, hdf, hmem⟩ := hcall
   simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
   have L : s0.toByteArray.size = s0.toByteArray.data.toList.length := Array.length_toList.symm
-  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, -, ⟨R0, hdat⟩⟩ := SysVObj.Lawful.foot hs
+  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, -, ⟨R0, hdat⟩⟩ := hs.foot
   rw [L] at hpn hsz
   generalize hbs : s0.toByteArray.data.toList = bs at hpn hsz hdat
   have hn : bs.length < 2 ^ 64 := by have := t.regs.rdi.toBitVec.isLt; lia
@@ -793,7 +793,7 @@ theorem leadBytes.spec : Implements leadBytes.prog "leadBytes" leadBytes.prototy
       rw [← hrsp]
       exact Owned.intro h_ret (Int.toBytes_length _ _)
     · intro x hx
-      have hxs : x = s0 := SysVObj.Lawful.unique hx hs
+      have hxs : x = s0 := hx.unique hs
       subst hxs
       change Holds _ _
       rw [holds_uint64]

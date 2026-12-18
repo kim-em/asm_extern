@@ -210,9 +210,8 @@ eta-expansion), with each argument and the result of one of these types:
   * borrowed `@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array T` for `T` one of {name}`UInt8`,
     {name}`UInt32`, {name}`UInt64`, {name}`Float`
   * general-purpose, a pointer `p`
-  * {name}`AsmExtern.SysVObj.At`: a heap `H` that `memReader m` is a view of from `p`, with
-    {name}`LeanFFI.IsByteArray`, {name}`LeanFFI.IsFloatArray`, {name}`LeanFFI.IsString` or
-    {name}`LeanFFI.IsArray` at `p`
+  * {name}`ByteArray.At`, {name}`FloatArray.At`, {name}`String.At` or {name}`Array.At` of `p`:
+    `p.toNat ⇝[memReader m] x`
 :::
 
 Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9` and an integer result in `rax`;
@@ -225,10 +224,11 @@ signature. There must be at least one argument that is not erased (a `Prop` or a
 A borrowed object is a read-only fact about the memory at entry, which a proof obtains from the
 call precondition. It is stated with the model of Lean objects of `leanffi_core` (the library
 `LeanFFICore` of kim-em/lean-ffi-proofs, which other FFI proofs share):
-`SysVObj.At p x m` for a {name}`ByteArray` `x` is
-`∃ H, EncodesView H (· = p.toNat) (memReader m) ∧ IsByteArray H p.toNat x`, and likewise with
-{name}`LeanFFI.IsFloatArray`, {name}`LeanFFI.IsString` and {name}`LeanFFI.IsArray`. Here `H` is a heap
-of Lean objects, `IsByteArray H p x` says that `H` holds a `ByteArray` with value `x` at `p`, and
+`ByteArray.At p b m` is `p.toNat ⇝[memReader m] b` ({name}`LeanFFI.ValueAt`), which for a
+{name}`ByteArray` unfolds to
+`∃ H, EncodesView H (· = p.toNat) (memReader m) ∧ IsByteArray H p.toNat b`, and likewise
+{name}`FloatArray.At`, {name}`String.At` and {name}`Array.At` with {name}`LeanFFI.IsFloatArray`,
+{name}`LeanFFI.IsString` and {name}`LeanFFI.IsArray`. Here `H` is a heap of Lean objects, `IsByteArray H p x` says that `H` holds a `ByteArray` with value `x` at `p`, and
 {name}`AsmExtern.memReader` `m` is the byte reader of the entry memory, the byte `m` holds at each
 address below `2 ^ 64`. {name}`LeanFFI.EncodesView` says that this reader agrees with some byte
 encoding of all of `H`, as the runtime lays it out, on the footprint
@@ -241,9 +241,13 @@ footprint and nothing else, and it may not write the object. The encoding places
 inside the address space with its whole extent, so for a {name}`String` the fact also says that
 the NUL's address, `p + 32 + n` for `n` bytes, is below `2 ^ 64`, as it is in a real string.
 
-{tactic}`asm_exec` reads an object through {name}`AsmExtern.SysVObj.Foot`, the footprint as separating
-facts about Kraken's memory and the bounds of the pointer, which
-{name}`AsmExtern.SysVObj.Lawful.foot` proves from the object fact; a proof by hand does the same. Each load from an object leaves a goal
+A proof uses three lemmas of each fact. {name}`ByteArray.At.part` carries the fact from the part
+of the entry memory that the precondition gives to the whole memory, {name}`ByteArray.At.unique`
+says that a memory holds at most one value at `p`, and {name}`ByteArray.At.foot` gives the
+footprint as separating facts about Kraken's memory, with the bounds of the pointer, which is what
+the steps of a proof read: `m_size` at `p + 8` and the bytes at `p + 24`. {tactic}`asm_exec` reads
+an object the same way. `leanffi_core`'s read lemmas, such as
+{name}`LeanFFI.ValueAt.byteArray_size`, state the same footprint over the reader. Each load from an object leaves a goal
 that the loaded bytes lie inside it; {tactic}`asm_exec` introduces the object under the argument's name
 with its facts and closes these goals with {tactic}`lia` and the branch conditions when it can, and
 otherwise leaves them, tagged `bound`. An index scaled by 8 is read as `8 * i.toNat` when its

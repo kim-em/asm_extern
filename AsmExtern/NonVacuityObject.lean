@@ -32,8 +32,8 @@ open Kraken (WellFormedLayout)
 open Kraken.X64
 open Kraken.X64.Stack
 open Std.ExtHashMap
-open LeanFFI (BytesAt ByteReader EncodesView FootAt HeapListOK IsByteArray IsFloatArray IsString
-  LeanRepr Obj ObjHdr encodesView_ofList_iff leBytes)
+open LeanFFI (BytesAt ByteReader EncodesView FootAt HeapListOK IsByteArray LeanRepr Obj ObjHdr
+  ValueAt encodesView_ofList_iff leBytes)
 
 universe u
 
@@ -69,8 +69,8 @@ theorem encodesView_single {p : Nat} {o : Obj} {view : ByteReader} {roots : Nat 
     EncodesView (.ofList [(p, o)]) roots view :=
   encodesView_ofList (by simp) hok (by simpa using hf)
 
-theorem byteArray_empty : SysVObj.At objAddr ByteArray.empty emptyObjMem :=
-  IsByteArray.ofView (by decide) (emptyObjMem_size) (by intro i h; simp at h)
+theorem byteArray_empty : ByteArray.At objAddr ByteArray.empty emptyObjMem :=
+  ValueAt.byteArray_ofView (by decide) (emptyObjMem_size) (by intro i h; simp at h)
 
 /-- An object memory at or above `objAddr`, where `entryState` has nothing. -/
 def ObjMemAbove (O : Mem 64) : Prop := ∀ a ∈ O, 2 ^ 33 ≤ a.toNat
@@ -175,12 +175,12 @@ theorem Implements.eventually_obj {α : Type} {β : Sort u} [SysVObj α] [SysVFn
     (List.replicate k 0) (by simp) _
     (objCall_pre x0 hx0 hO prog hl d k hd hk ra hpre)⟩
 
-theorem floatArray_empty : SysVObj.At objAddr (⟨#[]⟩ : FloatArray) emptyObjMem :=
-  IsFloatArray.ofView [] rfl (by decide) emptyObjMem_size (by intro i h; simp at h)
+theorem floatArray_empty : FloatArray.At objAddr (⟨#[]⟩ : FloatArray) emptyObjMem :=
+  ValueAt.floatArray_ofView [] rfl (by decide) emptyObjMem_size (by intro i h; simp at h)
 
 /-- An empty `Array` of any element type has the footprint of an empty `ByteArray`. -/
-theorem array_empty {α : Type} [LeanRepr α] [SysVBoxed α] :
-    (SysVObj.array α).At objAddr (#[] : Array α) emptyObjMem := by
+theorem array_empty {α : Type} [LeanRepr α] :
+    Array.At objAddr (#[] : Array α) emptyObjMem := by
   refine ⟨.ofList [(2 ^ 33, (⟨1, 0, 0, LeanFFI.Layout.tagArray⟩, .array 0 []))],
     encodesView_single (by decide) ?_, by decide, _, 0, [], rfl, rfl, rfl,
     fun _ h => absurd h (Nat.not_lt_zero _)⟩
@@ -199,7 +199,7 @@ theorem emptyStringMem_above : ObjMemAbove emptyStringMem := by
     Int.toBytes_length] at ha
   rcases ha with ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩ <;> bv_omega
 
-theorem string_empty : SysVObj.At objAddr "" emptyStringMem := by
+theorem string_empty : String.At objAddr "" emptyStringMem := by
   have hd :
       ((Int.toBytes 8 1).At (objAddr + 8)).inter ((Int.toBytes 8 0).At (objAddr + 24)) = ∅ := by
     rw [eq_empty_iff_forall_not_mem]; intro a
@@ -210,7 +210,7 @@ theorem string_empty : SysVObj.At objAddr "" emptyStringMem := by
   have h := sep_union_of_disjoint (P := Eq ((Int.toBytes 8 1).At (objAddr + 8))) rfl hd
   have h' := h
   rw [sep_comm] at h'
-  refine IsString.ofView (by decide) ?_ ?_ (by intro i h; simp at h)
+  refine ValueAt.string_ofView (by decide) ?_ ?_ (by intro i h; simp at h)
   · show BytesAt _ _ (leBytes 8 1)
     rw [leBytes_eq_toBytes]
     exact bytesAt_of_sep h (by decide)
@@ -231,7 +231,7 @@ theorem Implements.exists_run_byteArray {β : Sort u} [SysVFn β] {prog : Progra
     (hpre : ∀ a m, SysVFn.Pre β a m := by intros; trivial) :
     ∃ (_ : WellFormedLayout prog) (hm : entry ∈ Kraken.Program.labels prog) (t : MachineData)
       (sa : List UInt64) (O : Mem 64), sa.length = k ∧
-      SysVObj.At t.regs.rdi.toBitVec ByteArray.empty O ∧
+      ByteArray.At t.regs.rdi.toBitVec ByteArray.empty O ∧
       SysV.Call d (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ Eq O)) ra t ∧
       Eventually (step1 prog.toExecutable)
         (fun st => st.pc = ra ∧

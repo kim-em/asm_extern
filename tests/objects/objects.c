@@ -12,10 +12,11 @@ scalars, linked by `run.sh` with the object-checked aggregates of `FNV1a`,
 1. For objects allocated by the runtime (`lean_alloc_sarray`) with sizes on both sides of
    mimalloc's small-size limit `MI_SMALL_SIZE_MAX` and of `LEAN_MAX_SMALL_OBJECT_SIZE`, so through
    each of the runtime's allocation paths, the bytes in memory are those of the model
-   `SysVObj.At p x` (`leanffi_core`'s `IsByteArray` or `IsFloatArray`, in a heap that the memory
-   is a view of, `EncodesView`): a nonzero 8-aligned `p`, `m_size` as eight little-endian bytes
-   at `p + 8` and the data at `p + 24` (for a `FloatArray`, the bit pattern of each element as
-   eight little-endian bytes), none wrapping around the address space; and `fnv1a`, `sizeSum` (with an aliased pair),
+   `ByteArray.At p x` or `FloatArray.At p x` (`leanffi_core`'s `p ⇝[memReader m] x`:
+   `IsByteArray` or `IsFloatArray`, in a heap that the memory is a view of, `EncodesView`): a
+   nonzero 8-aligned `p`, `m_size` as eight little-endian bytes at `p + 8` and the data at
+   `p + 24` (for a `FloatArray`, the bit pattern of each element as eight little-endian bytes),
+   none wrapping around the address space; and `fnv1a`, `sizeSum` (with an aliased pair),
    `byteAt` (at each index and past the end) and `xorBits` agree with reference implementations
    in C.
 2. Strings from the runtime's constructors and string operations, checked against the model
