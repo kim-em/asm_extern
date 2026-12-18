@@ -346,11 +346,12 @@ jobs:
 
       # The manual's own modules build with `warningAsError`; only warnings inside the sources of Kraken
       # and hardwarefloat (`IEEEFloat/`, `X86Float/`) are allowed.
+      # Also Verso's (`src/verso-manual/`): dependency source; the filter targets our code.
       - name: Build the manual
         working-directory: manual
         run: |
           lake build 2>&1 | tee build.log
-          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|IEEEFloat|X86Float)/'; then
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|IEEEFloat|X86Float|src/verso-manual)/'; then
             echo "::error::unexpected warnings in the manual build"
             exit 1
           fi
