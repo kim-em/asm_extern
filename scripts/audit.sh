@@ -22,26 +22,31 @@
 # files scanned here), the recorded agent sessions in manual/transcripts/ (published verbatim) and
 # the audit's own files (this script, scripts/audit_sources.py, and the negative fixtures in
 # tests/audit/, which must contain what they test). In Lean files, comments
-# and literal text are skipped. The Lean checks (axioms, extern) need a built tree: `lake build`
-# here and in tests/downstream.
+# and literal text are skipped. The Lean checks (axioms, extern) run `lake run asm_extern_audit`
+# here and in tests/downstream, which builds the modules and imports them from exactly the
+# `.olean` parts of Lake's build results (with Lake's artifact cache, files of the cache).
 #
-#   scripts/audit.sh [--root DIR] [--only sources|lean]
+#   scripts/audit.sh [--root DIR] [--only sources|lean] [--parts FILE]
 #
 # --root DIR       check the sources and the module list of the tree DIR instead of this
-#                  repository (the Lean checks still run in this repository's build, under
-#                  `lake env`); used by tests/audit/run.sh on a copy with one fixture added,
-#                  whose module it has built.
+#                  repository (the Lean checks still import this repository's build results);
+#                  used by tests/audit/run.sh on a copy with one fixture added, whose module it
+#                  has compiled.
 # --only CHECKS    run only the source checks or only the Lean checks.
+# --parts FILE     a module parts file (`asm_extern.module-parts`) with the `.olean` parts of the
+#                  modules of `--root` that are not this repository's (the fixture's).
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 root="$repo"
 only=""
+parts=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) root="$(cd "$2" && pwd)"; shift 2 ;;
     --only) only="$2"; shift 2 ;;
-    *) echo "usage: scripts/audit.sh [--root DIR] [--only sources|lean]" >&2
+    --parts) parts+=(--parts "$(realpath "$2")"); shift 2 ;;
+    *) echo "usage: scripts/audit.sh [--root DIR] [--only sources|lean] [--parts FILE]" >&2
        exit 2 ;;
   esac
 done
@@ -128,49 +133,34 @@ example_modules() {
 }
 
 if [ "$only" != "sources" ]; then
-  audit_exe="$repo/.lake/build/bin/asm_extern_audit"
   lib_mods="$(modules "$root" . AsmExtern.lean AsmExtern AsmExternTools)"
   test_mods="$(modules "$root" tests AsmExternTests)"
   # The examples: each is a library of this package whose source directory is examples/NAME.
   example_mods="$(example_modules "$root")"
   ds_mods="$(modules "$root" tests/downstream MyLib Downstream Main.lean Checks.lean)"
-  # Every module of this repository's lists is built (the executable roots are not default
-  # targets); a fixture module of `--root` is built by its caller.
-  build_targets() {
-    for m in $1; do
-      if printf '%s\n' $2 | grep -qxF "$m"; then printf '+%s\n' "$m"; fi
-    done
-  }
-  repo_mods="$(modules "$repo" . AsmExtern.lean AsmExtern AsmExternTools)
-$(modules "$repo" tests AsmExternTests)
-$(example_modules "$repo")"
-  repo_ds="$(modules "$repo" tests/downstream MyLib Downstream Main.lean Checks.lean)"
-  # shellcheck disable=SC2046
-  (cd "$repo" && lake build asm_extern_audit $(build_targets "$lib_mods $test_mods $example_mods" "$repo_mods") \
-    > /dev/null)
-  # shellcheck disable=SC2046
-  (cd "$repo/tests/downstream" && lake build $(build_targets "$ds_mods" "$repo_ds") > /dev/null)
+  # `lake run asm_extern_audit` builds every module of this repository's lists (the executable
+  # roots too, which are not default targets); a fixture module of `--root` is in `--parts`.
+  audit() { lake run asm_extern_audit ${parts[@]+"${parts[@]}"} --require-certificates "$@"; }
 
   args=()
   for m in $lib_mods; do args+=(--library "$m"); done
   echo "== audit: axioms and overrides of the library and the tests"
   for m in $test_mods; do args+=(--module "$m"); done
-  if ! (cd "$repo" && lake env "$audit_exe" --require-certificates "${args[@]}"); then
+  if ! (cd "$repo" && audit "${args[@]}"); then
     failed=1
   fi
 
   echo "== audit: axioms of the examples"
   args=()
   for m in $example_mods; do args+=(--module "$m"); done
-  if ! (cd "$repo" && lake env "$audit_exe" --require-certificates "${args[@]}"); then
+  if ! (cd "$repo" && audit "${args[@]}"); then
     failed=1
   fi
 
   echo "== audit: axioms of the downstream fixture"
   args=()
   for m in $ds_mods; do args+=(--module "$m"); done
-  if ! (cd "$repo/tests/downstream" && lake env "$audit_exe" --require-certificates \
-      "${args[@]}"); then
+  if ! (cd "$repo/tests/downstream" && audit "${args[@]}"); then
     failed=1
   fi
 fi

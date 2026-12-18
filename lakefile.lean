@@ -1160,9 +1160,9 @@ lean_exe asm_extern_replay_exe where
   exeName := "asm_extern_replay"
   root := `AsmExternTools.Replay
 
-/-- The axiom and override audit of `scripts/audit.sh`: `asm_extern_audit (--library M | --module
-M)…`, run under `lake env`. See `AsmExternTools/Audit.lean`. -/
-lean_exe asm_extern_audit where
+/-- The audit executable, `asm_extern_audit`, run by the script of the same name. -/
+lean_exe asm_extern_audit_exe where
+  exeName := "asm_extern_audit"
   root := `AsmExternTools.Audit
 
 /-- The image mode of `asm_extern_replay`, for the image of `t`: the modules to replay with the
@@ -1300,6 +1300,34 @@ ones. -/
 def pinnedHardwareFloat (ws : Workspace) (pkg kraken : Package) : IO Package :=
   pinnedDep ws pkg kraken `hardwarefloat
 
+/-- The modules `roots` and every module they import, each once. -/
+def importClosure (roots : Array Module) : FetchM (Array Module) := do
+  let mut seen : Lean.NameSet := {}
+  let mut mods := #[]
+  for r in roots do
+    for m in #[r] ++ (← (← r.transImports.fetch).await) do
+      unless seen.contains m.name do
+        seen := seen.insert m.name
+        mods := mods.push m
+  return mods
+
+/-- Write `file`, a module parts file (`asm_extern.module-parts`, version 1): for each of `mods`,
+the `.olean` parts of its build result. The replay (`--base`) and the audit (`--parts`) import
+these modules from exactly these files, not through the search path; with Lake's artifact cache,
+they are files of the cache, not of the packages' build directories. -/
+def modulePartsJob (mods : Array Module) (file : FilePath) : FetchM (Job FilePath) := do
+  let jobs ← mods.mapM fun m => return (← m.elabArts.fetch).map (sync := true) (m, ·)
+  (Job.collectArray jobs).mapM fun arts => do
+    let entries ← arts.mapM fun (m, a) => do
+      return Lean.Json.mkObj [("module", encodeName m.name), ("parts", .arr (← partsOf m a))]
+    IO.FS.createDirAll (file.parent.getD ".")
+    -- Written whole, then moved into place, so that a concurrent reader never sees a partial file.
+    let tmp := file.addExtension s!"tmp{← IO.Process.getPID}"
+    IO.FS.writeFile tmp <| (Lean.Json.mkObj [("schema", "asm_extern.module-parts"),
+      ("version", (1 : Nat)), ("modules", .arr entries)]).pretty ++ "\n"
+    IO.FS.rename tmp file
+    return file
+
 /-- Replay the certificates of the given modules (default: every built module of the root
 package), or of the given image-checked images (`--image`), against the pinned modules, one
 process per module, in parallel. -/
@@ -1357,36 +1385,27 @@ script asm_extern_replay (args) do
   let some asmRoot := pkg.findModule? `AsmExtern
     | error s!"asm_extern_replay: `asm_extern` ({pkg.dir}) has no module `AsmExtern`"
   let pinnedPkgs := #[hardwarefloat, kraken, pkg]
-  let (exeFile, invs, baseMods) ← runBuild (cfg := { verbosity := .quiet }) do
+  -- The pinned modules are loaded from the toolchain and exactly the parts of this file (Lake's
+  -- build results, which with its artifact cache are files of the cache), not through `LEAN_PATH`.
+  let baseFile := ws.root.buildDir / "asm_extern" / "replay" / "base.json"
+  let (exeFile, invs, _) ← runBuild (cfg := { verbosity := .quiet }) do
     let exeJob ← exe.fetch
     let artJobs ← (targets ++ libMods).mapM (·.elabArts.fetch)
     -- The inventory of each module's library, run afresh.
     let invJobs ← libMods.mapM fun m => (m.lib.facet `asm_extern.read).fetch
     -- The pinned modules outside the toolchain: the roots and every module they import, each of
-    -- a pinned package, with the parts of its build result.
-    let mut pinnedMods := #[krakenRoot, asmRoot]
-    for r in [krakenRoot, asmRoot] do
-      for d in ← (← r.transImports.fetch).await do
-        unless pinnedMods.any (·.name == d.name) do pinnedMods := pinnedMods.push d
-    let mut baseJobs := #[]
+    -- a pinned package.
+    let pinnedMods ← importClosure #[krakenRoot, asmRoot]
     for m in pinnedMods do
       unless pinnedPkgs.contains m.pkg do
         error s!"asm_extern_replay: the pinned module `{m.name}` is of the package \
           `{m.pkg.baseName}` ({m.pkg.dir}), not of `hardwarefloat`, `Kraken` or `asm_extern`"
-      baseJobs := baseJobs.push <| (← m.elabArts.fetch).map (sync := true) (m, ·)
-    let baseJob ← (Job.collectArray baseJobs).mapM fun arts => arts.mapM fun (m, a) => do
-      return Lean.Json.mkObj [("module", encodeName m.name), ("parts", .arr (← partsOf m a))]
+    let baseJob ← modulePartsJob pinnedMods baseFile
     return exeJob.mix (Job.mixArray artJobs)
       |>.zipWith (fun _ (invs, base) => (exe.file, invs, base))
         ((Job.collectArray invJobs).zipWith (·, ·) baseJob)
   for (m, inv) in libMods.zip invs do
     jobs := jobs.push (m.name, inv, ws.root.buildDir / "asm_extern" / "replay" / s!"{m.name}.json")
-  -- The pinned modules are loaded from the toolchain and exactly these parts (Lake's build
-  -- results, which with its artifact cache are files of the cache), not through `LEAN_PATH`.
-  let baseFile := ws.root.buildDir / "asm_extern" / "replay" / "base.json"
-  IO.FS.createDirAll (ws.root.buildDir / "asm_extern" / "replay")
-  IO.FS.writeFile baseFile <| (Lean.Json.mkObj [("schema", "asm_extern.replay-base"),
-    ("version", (1 : Nat)), ("modules", .arr baseMods)]).pretty ++ "\n"
   let base := #["--base", baseFile.toString]
   let sysroot := ws.lakeEnv.lean.sysroot
   let env ← getAugmentedEnv
@@ -1438,6 +1457,72 @@ script asm_extern_replay (args) do
       replayed against the pinned modules, with the image's inventory; the record is {out}"
   IO.println s!"asm_extern_replay: {jobs.size} module(s) replayed"
   return 0
+
+/-- The modules that a module parts file names (`asm_extern.module-parts`, see
+`modulePartsJob`). -/
+def modulePartsNames (file : FilePath) : IO (Array Lean.Name) := do
+  let j ← IO.ofExcept <| Lean.Json.parse (← IO.FS.readFile file)
+  let names : Except String (Array Lean.Name) := do
+    unless (← j.getObjValAs? String "schema") == "asm_extern.module-parts" do
+      throw "not a module parts file"
+    (← (← j.getObjVal? "modules").getArr?).mapM fun m => do
+      (← (← m.getObjVal? "module").getArr?).foldlM (init := .anonymous) fun n c => do
+        match c with
+        | .str s => pure (n.str s)
+        | _ =>
+          let some k := (← c.getObjValAs? String "num").toNat? | throw "bad name component"
+          pure (n.num k)
+  IO.ofExcept (names.mapError (s!"asm_extern_audit: {file}: " ++ ·))
+
+/-- The axiom and override audit of `scripts/audit.sh` (`AsmExternTools/Audit.lean`):
+
+```
+lake run asm_extern_audit [--parts FILE]… [--require-certificates] (--library M | --module M)…
+```
+
+builds the given modules, and runs `asm_extern_audit` on them with the parts of the build results
+of these modules and of every module they import (a module parts file in
+`.lake/build/asm_extern/audit/`, one per run): it imports them from exactly those files (with
+Lake's artifact cache, files of the cache), and only the toolchain's modules through the search
+path. A module that is not one of the workspace's (a fixture of `tests/audit/run.sh`) is not
+built: its parts, and those of its imports that are not audited with it, must be in a module parts
+file given by `--parts`. -/
+script asm_extern_audit (args) do
+  let ws ← getWorkspace
+  let pkg ← findAsmPackage ws
+  let some exe := pkg.findLeanExe? `asm_extern_audit_exe
+    | error "asm_extern_audit: the package `asm_extern` has no `asm_extern_audit` executable"
+  let usage := "usage: lake run asm_extern_audit [--parts FILE]… [--require-certificates] \
+    (--library MODULE | --module MODULE)…"
+  let mut given : Lean.NameSet := {}
+  let mut names := #[]
+  let mut rest := args
+  while !rest.isEmpty do
+    match rest with
+    | "--parts" :: f :: r =>
+      given := (← modulePartsNames f).foldl (·.insert ·) given
+      rest := r
+    | "--library" :: m :: r | "--module" :: m :: r => names := names.push m.toName; rest := r
+    | "--require-certificates" :: r => rest := r
+    | _ => IO.eprintln usage; return 2
+  let mut roots := #[]
+  for m in names do
+    if given.contains m then continue
+    let some mod := ws.findTargetModule? m | error s!"asm_extern_audit: unknown module `{m}`"
+    roots := roots.push mod
+  -- One file per run, since audits of other modules may run at the same time (tests/audit/run.sh).
+  let pid ← IO.Process.getPID
+  let partsFile := ws.root.buildDir / "asm_extern" / "audit" / s!"parts-{pid}.json"
+  let exeFile ← runBuild (cfg := { verbosity := .quiet }) do
+    let exeJob ← exe.fetch
+    let partsJob ← modulePartsJob (← importClosure roots) partsFile
+    return exeJob.mix partsJob |>.map fun _ => exe.file
+  let exeArgs := #["--sysroot", ws.lakeEnv.lean.sysroot.toString, "--parts", partsFile.toString]
+    ++ args.toArray
+  let child ← IO.Process.spawn { cmd := exeFile.toString, args := exeArgs }
+  let code ← child.wait
+  IO.FS.removeFile partsFile
+  return code
 
 /-! ## Tests: proved examples, `#guard_msgs` rejection tests, and an executable that runs them -/
 

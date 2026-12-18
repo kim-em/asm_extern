@@ -5,21 +5,18 @@
 #
 # The negative fixtures of scripts/audit.sh: each is added to a temporary copy of the tracked
 # files, and the audit of that copy (`--root`) must fail with the fixture's message. The Lean
-# fixtures are compiled first, into this repository's build directory (Lean finds a module's
-# `.olean` in the search-path entry of its root namespace, so it cannot live elsewhere), and
-# removed afterwards. One fixture must pass. Needs a built tree (`lake build` here and in
-# tests/downstream).
+# fixtures are compiled first, each into the temporary directory, and given to the audit in a
+# module parts file (`--parts`). One fixture must pass. Needs a built tree (`lake build` here and
+# in tests/downstream).
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 here="$repo/tests/audit"
 work="$(mktemp -d)"
-lib="$repo/.lake/build/lib/lean"
-fixture_oleans=("$lib/AsmExtern/AuditFixture.olean" "$lib/AsmExternTests/AuditFixture.olean")
 cleanup() {
   kill $(jobs -p) 2> /dev/null || true
   wait 2> /dev/null || true
-  rm -rf "$work"; rm -f "${fixture_oleans[@]}"
+  rm -rf "$work"
 }
 trap cleanup EXIT
 
@@ -30,8 +27,9 @@ copy_tree() {
 }
 
 # run_case NAME FIXTURE DEST SRCROOT ONLY EXPECT
-#   copy, add FIXTURE at DEST; for ONLY=lean compile it with the module root SRCROOT; run the
-#   audit; EXPECT is `pass`, or a message the failing audit must print.
+#   copy, add FIXTURE at DEST; for ONLY=lean compile it with the module root SRCROOT, and give
+#   the audit its `.olean`; run the audit; EXPECT is `pass`, or a message the failing audit must
+#   print.
 run_case() {
   local name="$1" fixture="$2" dest="$3" srcroot="$4" only="$5" expect="$6"
   local t="$work/$name"
@@ -40,14 +38,19 @@ run_case() {
     mkdir -p "$(dirname "$t/$dest")"
     sed "s/NATIVE_TACTIC/native""_decide/" "$here/$fixture" > "$t/$dest"
   fi
+  local parts=()
   if [ "$only" = lean ]; then
-    local rel="${dest#"$srcroot"/}"
-    (cd "$repo" && lake env lean -R "$t/$srcroot" -o "$lib/${rel%.lean}.olean" "$t/$dest")
+    local rel="${dest#"$srcroot"/}" olean="$work/$name.olean" mod
+    (cd "$repo" && lake env lean -R "$t/$srcroot" -o "$olean" "$t/$dest")
+    # The module parts file of the fixture's module, whose name is an array of components.
+    mod="$(printf '%s' "${rel%.lean}" | sed 's|/|", "|g')"
+    printf '{"schema": "asm_extern.module-parts", "version": 1, "modules": [{"module": ["%s"], "parts": [{"kind": "olean", "path": "%s"}]}]}\n' \
+      "$mod" "$olean" > "$work/$name.parts.json"
+    parts=(--parts "$work/$name.parts.json")
   fi
   local status=0
-  "$repo/scripts/audit.sh" --root "$t" --only "$only" > "$work/$name.log" 2>&1 || status=$?
-  # Only its own: the other Lean fixture module may be in use by a case running at the same time.
-  if [ "$only" = lean ]; then rm -f "$lib/${rel%.lean}.olean"; fi
+  "$repo/scripts/audit.sh" --root "$t" --only "$only" ${parts[@]+"${parts[@]}"} \
+    > "$work/$name.log" 2>&1 || status=$?
   if [ "$expect" = pass ]; then
     if [ "$status" -ne 0 ]; then
       cat "$work/$name.log"
@@ -70,12 +73,10 @@ run_case() {
 }
 
 # The cases run in parallel, in the background (`bg`), and `collect` prints their output in order.
-# The source checks only read their own copy. A Lean check compiles its fixture into this
-# repository's build directory, at the path of the fixture's module, and builds and runs the audit
-# in this repository (`lean_cases`). So the cases of the same fixture module run one after the
-# other; and the cases of the other module (`certificate`, `shared`) start only after the first
-# Lean case has finished, when its audit has built the repository, so that the two audits' builds
-# have nothing left to build.
+# The source checks only read their own copy. A Lean check compiles its fixture into its own file
+# of the temporary directory, and builds and runs the audit in this repository (`lean_cases`). The
+# other Lean cases start only after the first has finished, when its audit has built the
+# repository, so that the concurrent audits' builds have nothing left to build.
 jobs_started=()
 bg() { # NAME FUNCTION
   while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done

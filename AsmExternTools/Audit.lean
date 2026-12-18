@@ -12,12 +12,18 @@ import Lean.Util.Path
 # `asm_extern_audit`: the axiom and override audit of `scripts/audit.sh`
 
 ```
-asm_extern_audit [--require-certificates] (--library MODULE | --module MODULE)…
+asm_extern_audit --sysroot DIR --parts FILE… [--require-certificates]
+  (--library MODULE | --module MODULE)…
 ```
 
-Run under `lake env`, so that `LEAN_PATH` finds the built modules. The modules are imported
-together, except executable roots (which each declare `main`), each imported on its own; at the
-private level, so theorem bodies are visible. For every module:
+Run by `lake run asm_extern_audit`, which builds the modules and writes a module parts file
+(`asm_extern.module-parts`) with the `.olean` parts of their build results and of those of every
+module they import. Every module outside the toolchain at `--sysroot` is imported from exactly the
+parts that a `--parts` file names (with Lake's artifact cache, files of the cache, not of the
+packages' build directories); only the toolchain's modules are found through the search path, and
+`LEAN_PATH` plays no part. The modules are imported together, except executable roots (which each
+declare `main`), each imported on its own; at the private level, so theorem bodies are visible.
+For every module:
 
 - every certificate `X._asm_verified` that the module declares, and every spec that a manifest
   `X._asm_manifest` of the module names (with the certificate it names), is audited: the axioms of
@@ -206,46 +212,88 @@ def auditModule (env : Environment) (mod : Name) (library : Bool) : AuditM Unit 
     {after.specs - before.specs} spec(s){if library then
       s!", {after.theorems - before.theorems} theorem(s)" else ""} audited"
 
+/-- The `.olean` parts of each module that the module parts file `file` names
+(`asm_extern.module-parts`, version 1, which `lake run asm_extern_audit` writes from Lake's build
+results), in the order `importModules` expects. Decoding is strict. -/
+def readParts (file : System.FilePath) : IO (Array (Name × Array System.FilePath)) := do
+  let text ← IO.FS.readFile file
+  let r : Except String _ := do
+    let f ← Manifest.fields "a module parts file" (← Json.parse text) ["schema", "version", "modules"]
+    unless (← Manifest.str "schema" (f "schema")) == "asm_extern.module-parts" do
+      throw "not a module parts file"
+    unless (← Manifest.natField "version" (f "version")) == 1 do
+      throw "the module parts file is not version 1"
+    (← Manifest.arrField "modules" (f "modules")).mapM fun m => do
+      let g ← Manifest.fields "a module" m ["module", "parts"]
+      let parts ← (← Manifest.arrField "parts" (g "parts")).mapM fun p => do
+        let h ← Manifest.fields "a part" p ["kind", "path"]
+        return System.FilePath.mk (← Manifest.str "path" (h "path"))
+      return (← Manifest.decName (g "module"), parts)
+  IO.ofExcept (r.mapError (s!"the module parts file {file}: " ++ ·))
+
 def usage : String :=
-  "usage: asm_extern_audit [--require-certificates] (--library MODULE | --module MODULE)…"
+  "usage: asm_extern_audit --sysroot DIR --parts FILE… [--require-certificates] \
+    (--library MODULE | --module MODULE)…"
 
 def main (args : List String) : IO UInt32 := do
   let mut mods : Array (Name × Bool) := #[]
   let mut requireCerts := false
+  let mut sysroot? : Option System.FilePath := none
+  let mut partsFiles : Array System.FilePath := #[]
   let mut rest := args
   while !rest.isEmpty do
     match rest with
     | "--require-certificates" :: r => requireCerts := true; rest := r
+    | "--sysroot" :: d :: r => sysroot? := some d; rest := r
+    | "--parts" :: f :: r => partsFiles := partsFiles.push f; rest := r
     | "--library" :: m :: r => mods := mods.push (m.toName, true); rest := r
     | "--module" :: m :: r => mods := mods.push (m.toName, false); rest := r
     | _ => IO.eprintln usage; return 2
-  if mods.isEmpty then IO.eprintln usage; return 2
-  initSearchPath (← findSysroot)
+  let some sysroot := sysroot? | IO.eprintln usage; return 2
+  if mods.isEmpty || partsFiles.isEmpty then IO.eprintln usage; return 2
+  -- Every module outside the toolchain is imported from exactly the parts the files name; only
+  -- the toolchain's modules are found through the search path.
+  let mut parts : Std.HashMap Name (Array System.FilePath) := {}
+  for f in partsFiles do
+    for (m, ps) in ← readParts f do
+      if let some ps' := parts[m]? then
+        unless ps' == ps do
+          IO.eprintln s!"asm_extern_audit: error: the module `{m}` is given with different parts \
+            ({ps'.toList} and {ps.toList})"
+          return 1
+      parts := parts.insert m ps
+  let arts : NameMap ImportArtifacts :=
+    parts.fold (init := {}) fun a m ps => a.insert m (.ofArrays #[ps])
+  searchPathRef.set [← getLibDir sysroot]
   -- Executable roots each declare `main`, so they cannot share an environment: each is imported
   -- on its own, and all other modules together.
   let mut alone := #[]
   let mut batch := #[]
   for (m, lib) in mods do
+    let some olean := parts[m]?.bind (·[0]?)
+      | IO.eprintln s!"asm_extern_audit: error: no module parts file gives the parts of `{m}`"
+        return 1
     -- The region is freed at once: left mapped, it would hold the address at which the import
     -- below maps the same file, which would then read it into memory instead.
     let isRoot ← try
-        let (data, region) ← readModuleData (← findOLean m)
+        let (data, region) ← readModuleData olean
         let isRoot := data.constNames.contains `main
         unsafe region.free
         pure isRoot
       catch _ => pure false
     if isRoot then alone := alone.push #[(m, lib)] else batch := batch.push (m, lib)
   let groups := (if batch.isEmpty then #[] else #[batch]) ++ alone
-  -- Each environment's regions are freed when its group is audited (`withImportModules`).
-  -- Otherwise every later import, which maps the same files of the toolchain, finds their
-  -- addresses taken and reads them into memory: about 2 GB per group, and there is one group per
-  -- executable root.
+  -- Each environment's regions are freed when its group is audited. Otherwise every later import,
+  -- which maps the same files of the toolchain, finds their addresses taken and reads them into
+  -- memory: about 2 GB per group, and there is one group per executable root.
   let st ← groups.foldlM (init := ({} : State)) fun (st : State) (group : Array (Name × Bool)) => do
     try
-      unsafe withImportModules (group.map ({ module := ·.1 })) {} fun env => do
+      let env ← importModules (group.map ({ module := ·.1 })) {} (loadExts := false) (arts := arts)
+      try
         -- The memo is of this environment only, and is dropped before its regions are freed.
         let ((), st) ← (group.forM fun (m, lib) => auditModule env m lib).run { st with memo := {} }
         return { st with memo := {} }
+      finally unsafe env.freeRegions
     catch e =>
       let msg := s!"cannot import {group.toList.map (·.1)}: {e}"
       IO.eprintln s!"asm_extern_audit: error: {msg}"

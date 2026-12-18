@@ -37,8 +37,8 @@ lean_lib Downstream where
   root := `Checks
 
 /-! Executables with the names of `asm_extern`'s checkers. The facets resolve their checkers in
-the `asm_extern` package, and so do the scripts `asm_extern_imagecheck` and `asm_extern_replay`, so these
-are never built or run: if they were, the build would fail. -/
+the `asm_extern` package, and so do the scripts `asm_extern_imagecheck`, `asm_extern_replay` and
+`asm_extern_audit`, so these are never built or run: if they were, the build would fail. -/
 
 lean_exe asm_extern_read where
   root := `Shadow
@@ -53,3 +53,7 @@ lean_exe asm_extern_imagecheck_exe where
 lean_exe asm_extern_replay_exe where
   exeName := "asm_extern_replay"
   root := `ShadowReplay
+
+lean_exe asm_extern_audit_exe where
+  exeName := "asm_extern_audit"
+  root := `ShadowAudit
