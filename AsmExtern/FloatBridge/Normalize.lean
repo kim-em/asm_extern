@@ -17,13 +17,13 @@ addition, subtraction and integer conversion) to `Ref.finiteInt`.
 -/
 
 open Float.Model UnpackedFloat
-open X86Float
+open X86Float IEEEFloat
 
 namespace AsmExtern.FloatBridge
 
 /-- `Ref.round` depends on the value only: scaling the numerator by `2 ^ j` and the exponent by
 `2 ^ (-j)` changes nothing. -/
-theorem refRound_mul_two_pow (f : X86Float.Format) (rm : RoundingMode) (neg : Bool) (n d : Nat)
+theorem refRound_mul_two_pow (f : IEEEFloat.Format) (rm : RoundingMode) (neg : Bool) (n d : Nat)
     (k : Int) (j : Nat) (hd : 0 < d) :
     Ref.round f rm neg (n * 2 ^ j) d (k - j) = Ref.round f rm neg n d k := by
   rw [Ref.round_eq _ _ _ _ _ _ hd, Ref.round_eq _ _ _ _ _ _ hd]

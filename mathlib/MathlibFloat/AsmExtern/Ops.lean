@@ -25,7 +25,7 @@ bit) is the encoding of `-0`.
 
 @[expose] public section
 
-open X86Float Float.Model AsmExtern.FloatBridge
+open X86Float IEEEFloat Float.Model AsmExtern.FloatBridge
 
 namespace MathlibFloat.AsmExtern
 
@@ -244,7 +244,7 @@ theorem isNaN_div_zero {a b : Bits (x86 F)} (hM : 2 ≤ F.mantissaBitsWithoutImp
     (Spec.div (x86 F) .nearestEven a b).1.isNaN = true := by
   rw [Spec.div_zero_zero ((isZero_iff_toReal_eq_zero ha).2 ha0)
     ((isZero_iff_toReal_eq_zero hb).2 hb0)]
-  exact Bits.defaultNaN_isNaN (x86_wf F hM)
+  exact NaN.default_isNaN (x86_wf F hM)
 
 /-- The square root of a positive number is the rounding of its real square root. -/
 theorem toNat_sqrt (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (x86 F)}
@@ -268,7 +268,7 @@ theorem isNaN_sqrt_of_neg (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (
   have hz := isZero_eq_false ha h.ne
   have hs := sign_eq_true_of_neg ha h
   rw [Spec.sqrt_neg_finite ha hz hs]
-  exact Bits.defaultNaN_isNaN (x86_wf F hM)
+  exact NaN.default_isNaN (x86_wf F hM)
 
 /-! ### Conversions -/
 

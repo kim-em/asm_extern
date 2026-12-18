@@ -22,7 +22,7 @@ midpoint, which `√x` never equals (`X86Float.Spec.sqrtNoTie`).
 
 @[expose] public section
 
-open X86Float Float.Model AsmExtern.FloatBridge
+open X86Float IEEEFloat Float.Model AsmExtern.FloatBridge
 
 namespace MathlibFloat.AsmExtern
 
@@ -58,7 +58,7 @@ theorem toNat_sqrtPos (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (x86 
     rw [hxR, ← absValue_infEnc_eq]
     exact (Format.absValue_lt_absValue_iff (by lia) hI).2 hN
   obtain ⟨hE1, hE2⟩ := Spec.sqrtNoTie_E_bounds hx0
-  generalize hEdef : Int.fdiv (Rat'.log2 x) 2 = E at hE1 hE2
+  generalize hEdef : Int.fdiv (floorLog2 x) 2 = E at hE1 hE2
   have hE1' : (2 : ℝ) ^ (2 * E) ≤ x := by simpa using (Rat.cast_le (K := ℝ)).2 hE1
   have hE2' : (x : ℝ) < 2 ^ (2 * E + 2) := by simpa using (Rat.cast_lt (K := ℝ)).2 hE2
   have hsq : ∀ k : ℤ, (2 : ℝ) ^ (2 * k) = (2 ^ k) ^ 2 := fun k => by
@@ -78,7 +78,7 @@ theorem toNat_sqrtPos (hM : 2 ≤ F.mantissaBitsWithoutImplicit) {a : Bits (x86 
     simp only [Format.exponentBias]; lia
   generalize hQdef : (x86 F).quantumExp E = Q
   have hQ' : Q = max E (1 - (F.exponentBias : ℤ)) - F.mantissaBitsWithoutImplicit := by
-    rw [← hQdef, X86Float.Format.quantumExp, hemin, x86_fracBits]
+    rw [← hQdef, IEEEFloat.Format.quantumExp, hemin, x86_fracBits]
   obtain ⟨j, hj⟩ : ∃ j : ℕ, (j : ℤ) = max E (1 - (F.exponentBias : ℤ)) - (1 - F.exponentBias) :=
     ⟨_, Int.toNat_of_nonneg (by lia)⟩
   have hQj : Q = (j : ℤ) + 1 - F.exponentBias - F.mantissaBitsWithoutImplicit := by lia

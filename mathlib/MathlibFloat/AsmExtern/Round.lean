@@ -20,7 +20,7 @@ second.
 
 @[expose] public section
 
-open X86Float Float.Model AsmExtern.FloatBridge
+open X86Float IEEEFloat Float.Model AsmExtern.FloatBridge
 
 namespace MathlibFloat.AsmExtern
 
@@ -35,9 +35,9 @@ theorem absValue_infEnc_sub_one (hM : 2 ≤ F.mantissaBitsWithoutImplicit) :
   have hE := Nat.one_lt_two_pow (n := F.exponentBits) (by have := F.he; lia)
   have hbe : 2 ^ F.exponentBits - 1 - 1 < 2 ^ F.exponentBits := by lia
   have hm : 2 ^ F.mantissaBitsWithoutImplicit - 1 < 2 ^ F.mantissaBitsWithoutImplicit := by lia
-  rw [← hr, Value.maxFinite, rat_finite false (by simpa [X86Float.Format.maxBExp, x86_e] using hbe)
+  rw [← hr, Value.maxFinite, rat_finite false (by simpa [IEEEFloat.Format.maxBExp, x86_e] using hbe)
     (by simp [x86_fracBits])]
-  simp only [X86Float.Format.maxBExp, x86_e, x86_fracBits, Bool.false_eq_true, ite_false,
+  simp only [IEEEFloat.Format.maxBExp, x86_e, x86_fracBits, Bool.false_eq_true, ite_false,
     one_mul]
   congr 1
   unfold Format.infEnc
@@ -53,7 +53,7 @@ theorem absValue_infEnc_eq :
   congr 1
   have h := two_pow_exponentBits F
   have := one_le_two_pow_exponentBits_sub_one F
-  simp only [X86Float.Format.emax, x86_bias, Format.exponentBias]
+  simp only [IEEEFloat.Format.emax, x86_bias, Format.exponentBias]
   lia
 
 /-- hardwarefloat's overflow threshold is `MathlibFloat`'s. -/
@@ -62,7 +62,7 @@ theorem overflowThreshold_eq (hM : 2 ≤ F.mantissaBitsWithoutImplicit) :
       (F.absValue (F.infEnc - 1) + F.absValue F.infEnc) / 2 := by
   have h := congrArg (fun q : ℚ => (q : ℝ)) (Grid.pow_emax_succ_sub (x86_wf F hM))
   simp only [Rat.cast_sub, Rat.cast_zpow, Rat.cast_ofNat] at h
-  rw [absValue_infEnc_sub_one hM, absValue_infEnc_eq, X86Float.Format.overflowThreshold]
+  rw [absValue_infEnc_sub_one hM, absValue_infEnc_eq, IEEEFloat.Format.overflowThreshold]
   have e : (2 : ℝ) ^ (x86 F).maxQuantumExp = 2 * 2 ^ ((x86 F).maxQuantumExp - 1) := by
     rw [← zpow_one_add₀ (by norm_num)]; ring_nf
   push_cast
@@ -84,7 +84,8 @@ theorem even_mul_add_iff {be m : ℕ} (hM : 1 ≤ F.mantissaBitsWithoutImplicit)
 theorem toNat_encode_zero (s : Bool) :
     (encode (Value.zero s : Value (x86 F))).toNat =
       if s then 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) else 0 := by
-  rw [Value.zero, encode, toNat_ofFields s (Nat.two_pow_pos _) (Nat.two_pow_pos _)]
+  rw [Value.zero, encode_eq_encodeFields, encodeFields,
+    toNat_ofFields s (Nat.two_pow_pos _) (Nat.two_pow_pos _)]
   simp
 
 /-- **Rounding to nearest, ties to even, is `Real.toNearest`.** hardwarefloat's rounding of a
@@ -126,12 +127,12 @@ theorem toNat_encode_round (hM : 2 ≤ F.mantissaBitsWithoutImplicit) (q : ℚ) 
   | nan => simp [Value.toRat?] at hr
   | finite s be m =>
     obtain ⟨hbe, hm⟩ := hvalid
-    simp only [X86Float.Format.maxBExp, x86_e, x86_fracBits] at hbe hm
+    simp only [IEEEFloat.Format.maxBExp, x86_e, x86_fracBits] at hbe hm
     have hbe' : be < 2 ^ F.exponentBits := by lia
     have hn := lt_infEnc_of_lt (F := F) hbe hm
     simp only [Value.sign] at hsign
     subst hsign
-    rw [encode, toNat_ofFields _ hbe' hm]
+    rw [encode_eq_encodeFields, encodeFields, toNat_ofFields _ hbe' hm]
     congr 1
     symm
     have hr' : r = (Value.finite (decide (q < 0)) be m : Value (x86 F)).rat := by

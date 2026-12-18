@@ -6,7 +6,8 @@ Authors: Kim Morrison
 module
 
 public import AsmExtern.FloatBridge.Round
-public import X86Float.Fast.Round
+public import IEEEFloat.Fast.Round
+public import X86Float.Ref.Correct
 
 @[expose] public section
 
@@ -20,7 +21,7 @@ least `2 ^ (j + 2)`. Division uses it to pass from core's truncated quotient and
 -/
 
 open Float.Model UnpackedFloat
-open X86Float
+open X86Float IEEEFloat
 
 namespace AsmExtern.FloatBridge
 
@@ -94,7 +95,7 @@ theorem log2_rto (N D : Nat) (hD : 0 < D) (hc : 2 ≤ Fast.rto N D) :
 
 /-- The value a round-to-odd compression at quantum `2 ^ j` gives under round-to-nearest-even
 matches that of the exact value, provided the result quantum is at least `2 ^ (j + 2)`. -/
-theorem round_fst_rto (f : X86Float.Format) (neg : Bool) (n d : Nat) (k j : Int)
+theorem round_fst_rto (f : IEEEFloat.Format) (neg : Bool) (n d : Nat) (k j : Int)
     (hn : 0 < n) (hd : 0 < d)
     (hQ : j + 2 ≤ f.quantumExp (((Fast.rtoAt n d (k - j)).log2 : Int) + j)) :
     (Ref.round f .nearestEven neg n d k).1 =
@@ -132,7 +133,7 @@ theorem round_fst_rto (f : X86Float.Format) (neg : Bool) (n d : Nat) (k j : Int)
         · have := (Nat.le_div_iff_mul_le hD0).2 (by lia : 2 * D ≤ N); lia
       have h1 := refLog2_le N D j hN0 hD0 hle
       have h3 := log2_lt_two (c := Fast.rto N D) (by lia)
-      unfold X86Float.Format.quantumExp at hQ ⊢
+      unfold IEEEFloat.Format.quantumExp at hQ ⊢
       lia
     · obtain ⟨hDN, hl⟩ := log2_rto N D hD0 h2
       rw [refLog2_nat N D j hD0 hDN, hl]

@@ -5,7 +5,8 @@ Authors: Kim Morrison
 -/
 module
 
-public import X86Float.Fast.Round
+public import IEEEFloat.Fast.Round
+public import X86Float.Ref.Correct
 
 @[expose] public section
 
@@ -20,7 +21,7 @@ right is round-to-odd of that code (`Fast.rto`), and that core's rounded mantiss
 -/
 
 open Float.Model UnpackedFloat
-open X86Float
+open X86Float IEEEFloat
 
 namespace AsmExtern.FloatBridge
 

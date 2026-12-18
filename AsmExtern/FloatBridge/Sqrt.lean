@@ -20,7 +20,7 @@ positive finite value is never a midpoint (`Spec.sqrtNoTie_core`).
 -/
 
 open Float.Model UnpackedFloat
-open X86Float
+open X86Float IEEEFloat
 
 namespace AsmExtern.FloatBridge
 
@@ -227,21 +227,21 @@ theorem sqrt_choice (neg : Bool) (X N D P : Nat) (hD : 0 < D) (hP : 0 < P)
 
 /-- Rounding a value that already lies on its quantum `2 ^ Q` (possibly one unit past the top
 of the binade) gives `refFinal` directly. -/
-theorem refRound_onQuantum (f : X86Float.Format) (neg : Bool) (r : Nat) (Q E : Int)
+theorem refRound_onQuantum (f : IEEEFloat.Format) (neg : Bool) (r : Nat) (Q E : Int)
     (hp : 1 ≤ f.p) (hQ : Q = f.quantumExp E) (hr0 : 0 < r) (hr : r ≤ 2 ^ f.p)
     (hsub : r < 2 ^ f.fracBits → Q = f.emin - f.fracBits) :
     (Ref.round f .nearestEven neg r 1 Q).1 = refFinal f neg r Q := by
   rw [refRound_fst _ _ _ _ _ (by lia), Fast.log2_c _ _ hr0]
-  have hfb : f.p = f.fracBits + 1 := by unfold X86Float.Format.fracBits; lia
+  have hfb : f.p = f.fracBits + 1 := by unfold IEEEFloat.Format.fracBits; lia
   have hQmin : f.emin - f.fracBits ≤ Q := by
-    rw [hQ]; unfold X86Float.Format.quantumExp; lia
+    rw [hQ]; unfold IEEEFloat.Format.quantumExp; lia
   have l1 := Nat.log2_self_le (Nat.ne_of_gt hr0)
   have l2 := @Nat.lt_log2_self r
   by_cases htop : r = 2 ^ f.p
   · have hl : r.log2 = f.fracBits + 1 := by
       rw [htop, hfb, Nat.log2_two_pow]
     have hQ' : f.quantumExp ((r.log2 : Int) + Q) = Q + 1 := by
-      rw [hl]; unfold X86Float.Format.quantumExp; push_cast; lia
+      rw [hl]; unfold IEEEFloat.Format.quantumExp; push_cast; lia
     rw [hQ', show Q - (Q + 1) = -1 by lia, Fast.scale_eq]
     simp only [show (-1 : Int).toNat = 0 from rfl, show (-(-1 : Int)).toNat = 1 from rfl,
       Nat.pow_zero, Nat.mul_one, Nat.one_mul, Nat.pow_one]
@@ -256,7 +256,7 @@ theorem refRound_onQuantum (f : X86Float.Format) (neg : Bool) (r : Nat) (Q E : I
     simp only [hne, htop, ite_false, ite_true]
   · have hlt : r < 2 ^ f.p := by lia
     have hQ' : f.quantumExp ((r.log2 : Int) + Q) = Q := by
-      unfold X86Float.Format.quantumExp
+      unfold IEEEFloat.Format.quantumExp
       by_cases hs : r < 2 ^ f.fracBits
       · have := hsub hs
         have : r.log2 < f.fracBits := (Nat.log2_lt (by lia)).2 hs
@@ -285,7 +285,7 @@ theorem sqrt_noTie_nat (s : Nat) (q te Q : Int) (k : Nat) (hs : 0 < s)
   intro h
   have hmin := minExponent_eq F
   have hemin := x86_emin F
-  have hlog : Rat'.log2 ((s : Rat) * 2 ^ q) = (s.log2 : Int) + q := by
+  have hlog : floorLog2 ((s : Rat) * 2 ^ q) = (s.log2 : Int) + q := by
     have h1 := Ref.log2_eq s 1 q hs Nat.one_pos
     rw [Fast.log2_c _ _ hs] at h1
     rw [h1]; congr 2; grind
@@ -330,14 +330,14 @@ theorem pack_sqrt_finite (s : Nat) (q : Int) (hs : 0 < s)
   generalize hE : ((s.log2 : Int) + q) / 2 = E
   have hT : F.targetExponent ((totalExponent s q + 1).ediv 2) = (x86 F).quantumExp E := by
     simp only [Float.Model.Format.targetExponent, totalExponent, Float.Model.Format.mantissaBits,
-      X86Float.Format.quantumExp, x86_fracBits]
+      IEEEFloat.Format.quantumExp, x86_fracBits]
     show max ((((s.log2 : Int) + 1 + q + 1) / 2) - ((1 + F.mantissaBitsWithoutImplicit : Nat) : Int))
       F.minExponent = _
     lia
   rw [hT]
   generalize hQ : (x86 F).quantumExp E = Q
   have hQE : Q = max E (x86 F).emin - F.mantissaBitsWithoutImplicit := by
-    rw [← hQ]; simp only [X86Float.Format.quantumExp, x86_fracBits]
+    rw [← hQ]; simp only [IEEEFloat.Format.quantumExp, x86_fracBits]
   have hEQ : Q ≤ E := by lia
   generalize hte : min (q.ediv 2) Q = te
   have hte' : te = min (q / 2) Q := by rw [← hte]; rfl
@@ -431,18 +431,19 @@ theorem pack_sqrt_finite (s : Nat) (q : Int) (hs : 0 < s)
       lia)]
   rfl
 
-/-- `Ref.sqrt`'s result on an operand that is not a NaN. -/
-def sqrtV (f : X86Float.Format) (A : Bits f) (x : Value f) : Bits f :=
+/-- `X86Float.Ref.sqrt`'s result on an operand that is not a NaN. -/
+def sqrtV (f : IEEEFloat.Format) (A : Bits f) (x : Value f) : Bits f :=
   match x with
   | .inf false => Spec.inf f false
   | .inf true => (NaN.invalid f).1
   | x => if x.isZero then A else if x.sign then (NaN.invalid f).1
       else (Ref.sqrtPos f .nearestEven x.sig x.qexp).1
 
-theorem refSqrt_fst (f : X86Float.Format) (A : Bits f) :
-    (Ref.sqrt f .nearestEven A).1 =
+theorem refSqrt_fst (f : IEEEFloat.Format) (A : Bits f) :
+    (X86Float.Ref.sqrt f .nearestEven A).1 =
       if (decode A).isNaN then NaN.quiet A else sqrtV f A (decode A) := by
-  simp only [Ref.sqrt, NaN.propagate_one]
+  simp only [X86Float.Ref.sqrt, IEEEFloat.Ref.sqrt, x86_unpack1, x86_nan1, x86_invalid,
+    x86_sqrtPosP, NaN.propagate_one]
   by_cases hA : (decode A).isNaN = true
   · have hA' : Bits.isNaN A = true := hA
     simp [hA, hA']

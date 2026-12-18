@@ -17,7 +17,7 @@ package asm_extern where
 -- TRACKING: AeneasVerif/kraken#360
 -- TRACKING: AeneasVerif/kraken#363
 -- TRACKING: AeneasVerif/kraken#380
-require Kraken from git "https://github.com/kim-em/kraken" @ "775ac6fbba2e65796a74bc91f847b2dcaceaa44c"
+require Kraken from git "https://github.com/kim-em/kraken" @ "26985920eca49ea6a6be8d0422a4f4f97f2f2907"
 
 
 -- The native facets of `AsmExtern`'s modules: Lake's C object, returned by a facet that also

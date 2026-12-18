@@ -28,7 +28,7 @@ bit-exact. The list of statements is in the manual, "Float instructions in Lean'
 -/
 
 open Float.Model UnpackedFloat
-open X86Float
+open X86Float IEEEFloat
 
 namespace AsmExtern.FloatBridge
 

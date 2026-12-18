@@ -25,7 +25,7 @@ The binary64 counterpart of `AsmExtern.FloatBridge.Float32`, for `X86Float.F64` 
 -/
 
 open Float.Model UnpackedFloat
-open X86Float
+open X86Float IEEEFloat
 
 namespace AsmExtern.FloatBridge
 

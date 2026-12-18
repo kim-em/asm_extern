@@ -6,7 +6,7 @@ Authors: Kim Morrison
 module
 
 public import AsmExtern.FloatBridge.Shift
-public import X86Float.Spec.Bijection
+public import IEEEFloat.Spec.Bijection
 
 @[expose] public section
 
@@ -20,12 +20,12 @@ The format `x86 F` is the `X86Float` format with the field widths of the core fo
 -/
 
 open Float.Model UnpackedFloat
-open X86Float
+open X86Float IEEEFloat
 
 namespace AsmExtern.FloatBridge
 
 /-- The `X86Float` format with the field widths of a core `Float.Model.Format`. -/
-def x86 (F : Float.Model.Format) : X86Float.Format :=
+def x86 (F : Float.Model.Format) : IEEEFloat.Format :=
   ⟨F.exponentBits, F.mantissaBitsWithoutImplicit + 1⟩
 
 /-- The sign bit of a core sign, as `X86Float` writes it. -/
@@ -36,7 +36,7 @@ def signBool : Sign → Bool
 variable (F : Float.Model.Format)
 
 theorem x86_fracBits : (x86 F).fracBits = F.mantissaBitsWithoutImplicit := by
-  simp [x86, X86Float.Format.fracBits]
+  simp [x86, IEEEFloat.Format.fracBits]
 
 theorem x86_p : (x86 F).p = F.mantissaBitsWithoutImplicit + 1 := rfl
 theorem x86_e : (x86 F).e = F.exponentBits := rfl
@@ -54,13 +54,13 @@ theorem toNat_packComponents (s : Sign) (e : BitVec F.exponentBits)
 
 /-- The value `Ref.round` gives (to nearest even) once the rounded significand `r` at
 quantum `2 ^ Q` is known. -/
-def refFinal (f : X86Float.Format) (neg : Bool) (r : Nat) (Q : Int) : Value f :=
+def refFinal (f : IEEEFloat.Format) (neg : Bool) (r : Nat) (Q : Int) : Value f :=
   let mQ : Nat × Int := if r = 2 ^ f.p then (2 ^ f.fracBits, Q + 1) else (r, Q)
   if f.maxQuantumExp < mQ.2 then .inf neg
   else if mQ.1 < 2 ^ f.fracBits then .finite neg 0 mQ.1
   else .finite neg (mQ.2 - (f.emin - f.fracBits) + 1).toNat (mQ.1 - 2 ^ f.fracBits)
 
-theorem refRound_fst (f : X86Float.Format) (neg : Bool) (n d : Nat) (k : Int) (hn : n ≠ 0) :
+theorem refRound_fst (f : IEEEFloat.Format) (neg : Bool) (n d : Nat) (k : Int) (hn : n ≠ 0) :
     (Ref.round f .nearestEven neg n d k).1 =
       refFinal f neg
         (Ref.roundDiv .nearestEven neg (Ref.scale n d (k - f.quantumExp (Ref.log2 n d k))).1
@@ -90,14 +90,14 @@ theorem minExponent_eq :
 theorem x86_emin :
     (x86 F).emin = 2 - ((2 ^ (F.exponentBits - 1) : Nat) : Int) := by
   have := one_le_two_pow_exponentBits_sub_one F
-  simp only [X86Float.Format.emin, x86_bias, Float.Model.Format.exponentBias]
+  simp only [IEEEFloat.Format.emin, x86_bias, Float.Model.Format.exponentBias]
   lia
 
 theorem x86_maxQuantumExp :
     (x86 F).maxQuantumExp =
       ((2 ^ (F.exponentBits - 1) : Nat) : Int) - 1 - F.mantissaBitsWithoutImplicit := by
   have := one_le_two_pow_exponentBits_sub_one F
-  simp only [X86Float.Format.maxQuantumExp, X86Float.Format.emax, x86_bias, x86_fracBits,
+  simp only [IEEEFloat.Format.maxQuantumExp, IEEEFloat.Format.emax, x86_bias, x86_fracBits,
     Float.Model.Format.exponentBias]
   lia
 
@@ -125,7 +125,7 @@ theorem quantumExp_eq_targetExponent {t c : Nat} {e : Int} (hc : c < 4) (hpos : 
   have hmin := minExponent_eq F
   have hemin := x86_emin F
   have hM := F.hm
-  simp only [X86Float.Format.quantumExp, x86_fracBits, Float.Model.Format.targetExponent,
+  simp only [IEEEFloat.Format.quantumExp, x86_fracBits, Float.Model.Format.targetExponent,
     totalExponent, Float.Model.Format.mantissaBits] at he ⊢
   rw [hemin]
   rw [hmin] at he ⊢
@@ -155,7 +155,7 @@ theorem toNat_encode_finite (neg : Bool) {be m : Nat} (hbe : be < 2 ^ F.exponent
     (encode (Value.finite neg be m : Value (x86 F))).toNat =
       (if neg then 1 else 0) * 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) +
         be * 2 ^ F.mantissaBitsWithoutImplicit + m := by
-  simp only [encode]
+  simp only [encode_eq_encodeFields, encodeFields]
   rw [Bits.toNat_ofFields (by exact hbe) (by rw [x86_fracBits]; exact hm), x86_fracBits]
   cases neg <;> simp [x86_e]
 
@@ -163,11 +163,11 @@ theorem toNat_encode_inf (neg : Bool) :
     (encode (Value.inf neg : Value (x86 F))).toNat =
       (if neg then 1 else 0) * 2 ^ (F.exponentBits + F.mantissaBitsWithoutImplicit) +
         (2 ^ F.exponentBits - 1) * 2 ^ F.mantissaBitsWithoutImplicit := by
-  simp only [encode]
+  simp only [encode_eq_encodeFields, encodeFields]
   have := Nat.two_pow_pos F.exponentBits
-  rw [Bits.toNat_ofFields (by simp [X86Float.Format.maxBExp, x86_e]; lia)
+  rw [Bits.toNat_ofFields (by simp [IEEEFloat.Format.maxBExp, x86_e]; lia)
     (by exact Nat.two_pow_pos _), x86_fracBits]
-  cases neg <;> simp [x86_e, X86Float.Format.maxBExp]
+  cases neg <;> simp [x86_e, IEEEFloat.Format.maxBExp]
 
 theorem toNat_packedInfinity (s : Sign) :
     (packedInfinity F s).toNat =

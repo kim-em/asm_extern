@@ -19,7 +19,7 @@ results give the same core float when their bits agree, or when both are NaNs.
 -/
 
 open Float.Model UnpackedFloat
-open X86Float
+open X86Float IEEEFloat
 
 namespace AsmExtern.FloatBridge
 
@@ -34,7 +34,7 @@ def signOf : Bool → Sign
 variable (F : Float.Model.Format)
 
 theorem x86_width : (x86 F).width = F.numBits := by
-  simp only [X86Float.Format.width, x86_fracBits, x86_e, Float.Model.Format.numBits]
+  simp only [IEEEFloat.Format.width, x86_fracBits, x86_e, Float.Model.Format.numBits]
 
 /-- A core bit pattern as an `X86Float` one. -/
 def toX (b : BitVec F.numBits) : Bits (x86 F) := BitVec.ofNat _ b.toNat
@@ -107,7 +107,7 @@ theorem signOf_unpackSign (b : BitVec F.numBits) :
 theorem unpackExponent_eq_neg_one_iff (b : BitVec F.numBits) :
     unpackExponent b = -1#_ ↔ Bits.bexp (toX F b) = (x86 F).maxBExp := by
   rw [← BitVec.toNat_inj, toNat_unpackExponent, bexp_toX, BitVec.toNat_neg]
-  simp only [X86Float.Format.maxBExp, x86_e, BitVec.toNat_ofNat]
+  simp only [IEEEFloat.Format.maxBExp, x86_e, BitVec.toNat_ofNat]
   have := Nat.two_pow_pos F.exponentBits
   have := one_le_two_pow_exponentBits_sub_one F
   have := two_pow_exponentBits F
@@ -133,8 +133,8 @@ theorem unpack_eq_ofValue (b : BitVec F.numBits) :
   have hmax : (x86 F).maxBExp ≠ 0 := by
     have := one_le_two_pow_exponentBits_sub_one F
     have := two_pow_exponentBits F
-    simp only [X86Float.Format.maxBExp, x86_e]; lia
-  simp only [UnpackedFloat.unpack, decode]
+    simp only [IEEEFloat.Format.maxBExp, x86_e]; lia
+  simp only [UnpackedFloat.unpack, decode_eq_decodeFields, decodeFields]
   by_cases h1 : unpackExponent b = -1#_
   · rw [ite_eq_left h1, ite_eq_left (hE1.1 h1)]
     by_cases h2 : unpackMantissa b = 0#_
@@ -181,7 +181,7 @@ theorem pack_ofValue (v : Value (x86 F)) (hv : v.Valid) (hn : v.isNaN = false) :
     simp only [ofValue, UnpackedFloat.pack]
     rw [toNat_packedInfinity, toNat_encode_inf, signBool_signOf]
   | finite s be m =>
-    simp only [Value.Valid, X86Float.Format.maxBExp, x86_e, x86_fracBits] at hv
+    simp only [Value.Valid, IEEEFloat.Format.maxBExp, x86_e, x86_fracBits] at hv
     simp only [ofValue, Value.sig, Value.qexp, x86_bias, x86_fracBits]
     rw [toNat_encode_finite F s (by lia) hv.2]
     by_cases hbe : be = 0
