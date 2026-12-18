@@ -25,9 +25,9 @@ four parts:
    of the bytes before it), one iteration at a time (`loop_body`);
 4. the one-line `@[asm_extern fnv1a.spec] def ByteArray.fnv1a := fnv1a.prototype`.
 
-The object is a read-only fact about memory (`leanByteArray`): the proof reads the size and the
-bytes from it, and every load's bounds goal (that the byte at `rdx` lies inside the data) comes
-from the loop condition `rdx < m_size`.
+The object is a read-only fact about memory (`ByteArray.At`): the proof reads the size and the bytes
+from its footprint (`ByteArray.At.foot`), and every load's bounds goal (that the byte at `rdx` lies
+inside the data) comes from the loop condition `rdx < m_size`.
 -/
 
 open Kraken (WellFormedLayout)
@@ -157,7 +157,7 @@ theorem loop_body [WellFormedLayout prog] (s : MachineData) (bs : List UInt8) (i
 /-- The routine computes `fnv1a.prototype`: the prologue reads the size, the loop runs
 `tailrec_loop` with the invariant `rax = hashTake bs i`, and the epilogue returns. The value of
 the argument is read from the entry memory, and the memory holds at most one `ByteArray` at `rdi`
-(`leanByteArray.unique`). -/
+(`ByteArray.At.unique`). -/
 theorem fnv1a.spec : Implements prog "fnv1a" fnv1a.prototype := by
   refine Implements.introPre (by decide) (by decide) (by decide) ?_
   intro _ R ra sa hsa

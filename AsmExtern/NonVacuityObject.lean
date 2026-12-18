@@ -24,16 +24,15 @@ footprint at `2^33` is a memory `O` at or above `2^33` (`ObjMemAbove`): for the 
 `ByteArray` (`byteArray_empty`) and the empty `FloatArray` (`floatArray_empty`) the eight bytes
 above, for the empty `String` `emptyStringMem` (`m_size = 1`, `m_length = 0`, `string_empty`); an
 empty `Array` has the footprint of the empty `ByteArray` (`array_empty`). Each is seen by
-`memReader O` as a one-object heap (`EncodesView`): the memory holds the object's footprint, and
-nothing of its header.
+`memReader O` as a one-object heap (`ValueAt`, from core's `ofView` constructors): the memory holds
+the object's footprint, and nothing of its header.
 -/
 
 open Kraken (WellFormedLayout)
 open Kraken.X64
 open Kraken.X64.Stack
 open Std.ExtHashMap
-open LeanFFI (BytesAt ByteReader EncodesView FootAt HeapListOK IsByteArray LeanRepr Obj ObjHdr
-  ValueAt encodesView_ofList_iff leBytes)
+open LeanFFI (BytesAt LeanRepr ValueAt leBytes)
 
 universe u
 
@@ -55,19 +54,6 @@ theorem sep_self (bs : List UInt8) (a : BitVec 64) : (bs.At a) =⋆ Eq (bs.At a)
 theorem emptyObjMem_size : BytesAt (memReader emptyObjMem) (2 ^ 33 + 8) (leBytes 8 0) := by
   rw [leBytes_eq_toBytes]
   exact bytesAt_of_sep (sep_self _ _) (by decide)
-
-/-- A finite heap that passes `leanffi_core`'s checks, and whose objects' footprints the reader
-holds, is seen by it. -/
-theorem encodesView_ofList {l : List (Nat × Obj)} {view : ByteReader} {roots : Nat → Prop}
-    (hnd : (l.map (·.1)).Nodup) (hok : HeapListOK l) (hf : ∀ q ∈ l, FootAt view q.1 q.2) :
-    EncodesView (.ofList l) roots view :=
-  (encodesView_ofList_iff hnd roots view).mpr ⟨hok, fun q hq _ => hf q hq⟩
-
-/-- A one-object heap whose object's footprint the reader holds is seen by it. -/
-theorem encodesView_single {p : Nat} {o : Obj} {view : ByteReader} {roots : Nat → Prop}
-    (hok : HeapListOK [(p, o)]) (hf : FootAt view p o) :
-    EncodesView (.ofList [(p, o)]) roots view :=
-  encodesView_ofList (by simp) hok (by simpa using hf)
 
 theorem byteArray_empty : ByteArray.At objAddr ByteArray.empty emptyObjMem :=
   ValueAt.byteArray_ofView (by decide) (emptyObjMem_size) (by intro i h; simp at h)
@@ -180,13 +166,8 @@ theorem floatArray_empty : FloatArray.At objAddr (⟨#[]⟩ : FloatArray) emptyO
 
 /-- An empty `Array` of any element type has the footprint of an empty `ByteArray`. -/
 theorem array_empty {α : Type} [LeanRepr α] :
-    Array.At objAddr (#[] : Array α) emptyObjMem := by
-  refine ⟨.ofList [(2 ^ 33, (⟨1, 0, 0, LeanFFI.Layout.tagArray⟩, .array 0 []))],
-    encodesView_single (by decide) ?_, by decide, _, 0, [], rfl, rfl, rfl,
-    fun _ h => absurd h (Nat.not_lt_zero _)⟩
-  simp only [FootAt, Obj.footprint, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
-    forall_eq]
-  exact ⟨emptyObjMem_size, by intro i h; simp at h⟩
+    Array.At objAddr (#[] : Array α) emptyObjMem :=
+  ValueAt.arrayEmpty_ofView (by decide) emptyObjMem_size
 
 /-- The footprint of the empty `String` at `objAddr`: `m_size = 1` (the NUL alone) at
 `objAddr + 8` and `m_length = 0` at `objAddr + 24`. -/

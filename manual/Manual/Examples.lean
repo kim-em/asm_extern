@@ -415,12 +415,11 @@ done:
 
 ## The proof
 
-In the spec, the object is a read-only fact about memory, {name}`leanByteArray` of the pointer `p`
-and the bytes `bs`: the size field
-at `p + 8` holds `bs.length`, and the bytes `bs` are at `p + 24`. Nothing is said about the
-object's header, so a proof cannot read it (its reference count may change while the routine
-runs), and nothing about the bytes after the last one. Each load from the object leaves a goal
-that the loaded byte lies inside `bs`.
+In the spec, the object is a read-only fact about memory, {name}`ByteArray.At` of the pointer `p`
+and the array; for its bytes `bs`, the size field at `p + 8` holds `bs.length`, and the bytes `bs`
+are at `p + 24` ({name}`ByteArray.At.foot`). Nothing is said about the object's header, so a proof
+cannot read it (its reference count may change while the routine runs), and nothing about the bytes
+after the last one. Each load from the object leaves a goal that the loaded byte lies inside `bs`.
 
 {tactic}`asm_exec` proves a loop only from a block spec at its head
 ({ref "large"}[Proving large routines]); this proof is written out instead, with Kraken's
@@ -526,7 +525,7 @@ theorem fnv1a.spec : Implements prog "fnv1a" fnv1a.prototype := by
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   intro t hcall
   obtain ⟨m0, ⟨⟨b0, hb0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
-  have hb := hb0.part hpart
+  have hb := (hb0.part hpart).foot
   obtain ⟨hal, hdf, hmem⟩ := hcall
   simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
   generalize hbs : b0.data.toList = bs at hb
@@ -597,7 +596,7 @@ theorem fnv1a.spec : Implements prog "fnv1a" fnv1a.prototype := by
       rw [← hrsp]
       exact Owned.intro h_ret (Int.toBytes_length _ _)
     · intro x hx
-      have hxb : x.data.toList = bs := (hx.unique (hbs ▸ hb0.part hpart))
+      have hxb : x.data.toList = bs := by rw [hx.unique (hb0.part hpart), hbs]
       change Holds _ _
       rw [holds_uint64]
       show s.regs.rax = _

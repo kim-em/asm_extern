@@ -31,7 +31,7 @@ the size into `rcx` and loops over `rdx = 0, 1, …`, loading each byte with
 `movb 24(%rdi,%rdx), %r9b`.
 
 The spec is `Implements prog "fnv1a" fnv1a.prototype`. Its precondition says that the
-caller's memory holds a `ByteArray` at `rdi`, as a read-only fact `leanByteArray p bs` that names
+caller's memory holds a `ByteArray` at `rdi`, as a read-only fact `ByteArray.At p b` that names
 the size field and the bytes and nothing else of the object; its postcondition is that `rax` is
 `fnv1a.prototype` of the array that the memory holds there. The proof is a loop invariant, with
 Kraken's `tailrec_loop`: at `loop:`, `rdx = i ≤ bs.length` and `rax` is the hash of the first `i`
