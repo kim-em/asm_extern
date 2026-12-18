@@ -177,9 +177,9 @@ def decName (j : Json) : Except String Name := do
 
 /-- The `.olean` parts of each module, from a reader request (`asm_extern_read`'s, whose
 inventory is the one given; `schema` is `asm_extern.read-request`) or from the base file of `lake
-run asm_extern_replay` (`asm_extern.replay-base`): the exact files Lake's build results named, so
-that the modules are imported from them rather than from wherever the search path finds a
-module. -/
+run asm_extern_replay` (a module parts file, `asm_extern.module-parts`): the exact files Lake's
+build results named, so that the modules are imported from them rather than from wherever the
+search path finds a module. -/
 def readParts (file : System.FilePath) (schema : String) (what : String) :
     IO (Std.HashMap Name (Array System.FilePath)) := do
   let j ← IO.ofExcept <| Json.parse (← IO.FS.readFile file)
@@ -230,7 +230,7 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
   let some baseFile := opts.base
     | throw <| .userError s!"the parts of the pinned modules are not given (--base)\n{usage}"
   -- The base: the pinned modules, from the toolchain and the parts of the base file only.
-  let baseParts ← readParts baseFile "asm_extern.replay-base" "a replay base"
+  let baseParts ← readParts baseFile "asm_extern.module-parts" "a replay base"
   let baseArts : NameMap ImportArtifacts :=
     baseParts.fold (init := {}) fun a m ps => a.insert m (.ofArrays #[ps])
   let libDir ← getLibDir sysroot

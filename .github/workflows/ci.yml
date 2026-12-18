@@ -243,10 +243,13 @@ jobs:
       # scripts/audit.sh: no unfinished proof outside the allowed files, no native evaluation
       # anywhere, the axioms of every spec, certificate and library theorem (library, tests,
       # examples, downstream), and no `@[extern]` or `@[implemented_by]` in the library outside the
-      # attribute's output. Needs the library, the tests, the examples and the downstream fixture
-      # built (the steps above).
+      # attribute's output. The modules are imported from Lake's build results (`lake run
+      # asm_extern_audit`, which builds them). The downstream package's executable named like the
+      # audit's must not be the one used.
       - name: Audit
-        run: scripts/audit.sh
+        run: |
+          scripts/audit.sh
+          test ! -e tests/downstream/.lake/build/bin/asm_extern_audit
 
       # Each check of the audit rejects its negative fixture (tests/audit/).
       - name: Audit rejects its fixtures
@@ -305,9 +308,10 @@ jobs:
       # of `AsmExtern.Spec` (pinned) and `AsmExternTests.Inc` are removed, so that `lake build`
       # restores them from the cache. Then the image check and `replay --image`: the objects that
       # the earlier steps compiled from `.lake/build/ir/<Mod>.c` are now in the cache, and their C
-      # files are the cache's `<hash>.c`. Last in the job, since the build results are then the
-      # cache's.
-      - name: Replay and image check with Lake's artifact cache
+      # files are the cache's `<hash>.c`. Then the Lean checks of the audit, which import every
+      # module from the build results (`AsmExtern.Spec` from the cache's files), here and in
+      # tests/downstream. Last in the job, since the build results are then the cache's.
+      - name: Replay, image check and audit with Lake's artifact cache
         env:
           LAKE_ARTIFACT_CACHE: "true"
           LAKE_CACHE_DIR: ${{ runner.temp }}/lake-cache
@@ -323,6 +327,7 @@ jobs:
           lake run asm_extern_replay --image asm_extern_demo
           grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/replay.json
           .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/elf/asm_extern_demo
+          scripts/audit.sh --only lean
 
   # ---- The manual (manual/, a Verso document): its own job, so it does not touch the build job. ----
   # Every Lean example in it is elaborated against the library, `@[asm_extern]` included, and a
