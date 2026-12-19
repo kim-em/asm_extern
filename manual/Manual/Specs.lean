@@ -241,23 +241,110 @@ footprint and nothing else, and it may not write the object. The encoding places
 inside the address space with its whole extent, so for a {name}`String` the fact also says that
 the NUL's address, `p + 32 + n` for `n` bytes, is below `2 ^ 64`, as it is in a real string.
 
-A proof uses three lemmas of each fact. {name}`ByteArray.At.part` carries the fact from the part
-of the entry memory that the precondition gives to the whole memory, {name}`ByteArray.At.unique`
-says that a memory holds at most one value at `p`, and {name}`ByteArray.At.foot` gives the
-footprint as separating facts about Kraken's memory, with the bounds of the pointer, which is what
-the steps of a proof read: `m_size` at `p + 8` and the bytes at `p + 24`. {tactic}`asm_exec` reads
-an object the same way. `leanffi_core`'s read lemmas, such as
-{name}`LeanFFI.ValueAt.byteArray_size`, state the same footprint over the reader. Each load from an object leaves a goal
-that the loaded bytes lie inside it; {tactic}`asm_exec` introduces the object under the argument's name
-with its facts and closes these goals with {tactic}`lia` and the branch conditions when it can, and
-otherwise leaves them, tagged `bound`. An index scaled by 8 is read as `8 * i.toNat` when its
-bounds goal shows that the product does not wrap, so the element word `i` of an {name}`Array` reads
-back as `ws[i]?.getD 0`, and a load through it reads the element's box, with the index inside the
-array as two more bounds goals. A {name}`Float` element read from its box is its encoding
-{name}`AsmExtern.Exec.boxBits`, related to the element by {name}`AsmExtern.Exec.ofBits_boxBits`.
-As for a {name}`Float` argument, a {name}`Float` element may be stored as any encoding of its
-value, so the result must not depend on a NaN's sign or payload.
-{ref "fnv1a"}[FNV-1a] reads a {name}`ByteArray` in a loop.
+{tactic}`asm_exec` introduces each object argument under the argument's name `x`, with its fact
+`h_x : ByteArray.At p x m` about the entry memory and the bounds of the pointer as `h_x_1`,
+`h_x_2` and `h_x_3` (`p ≠ 0`, `p % 8 = 0`, and the object below `2 ^ 64`,
+{name}`ByteArray.At.bounds`). A memory holds at most one value at `p`
+({name}`ByteArray.At.unique`), so the goal is about this `x`. A load from an object reads the field
+or element its address points to, as its value: the size field as `x.size`, the byte at index
+`i` as `x[i]`, the element word `i` of a {name}`FloatArray` or an {name}`Array` as `h_x.words[i]`
+({name}`FloatArray.At.ofBits_words` relates it to the element), and a load through the word of an
+element of an `Array UInt64` reads the element's box, as the element. An index scaled by 8 is read
+as `8 * i.toNat` when its bounds goal shows that the product does not wrap. A {name}`Float` element
+read from its box is its encoding {name}`Array.At.boxBits`, related to the element by
+{name}`Array.At.ofBits_boxBits`. As for a {name}`Float` argument, a {name}`Float` element may be
+stored as any encoding of its value, so the result must not depend on a NaN's sign or payload.
+
+Each load leaves a goal that the loaded bytes lie inside the object, such as `i < x.size` for a
+byte; {tactic}`asm_exec` closes these with {tactic}`lia` and the branch conditions when it can, and
+otherwise leaves them, tagged `bound`. A load outside the footprint is an error that names the
+argument and what the load reads:
+
+```
+asm_exec: a load of 4 bytes at offset 0 of the `ByteArray` argument `b` (rdi) reads its header
+(offsets 0 to 7: the reference count and the tag), which is not in the object's footprint
+(`m_size` at offset 8 and the data from 24); the memory there may hold anything.
+```
+
+The fields come from `leanffi_core`'s read lemmas, such as
+{name}`LeanFFI.ValueAt.byteArray_size`, as separating facts about Kraken's memory, which is what
+the steps of a proof read ({name}`ByteArray.At.size_sep`, {name}`ByteArray.At.data_sep`, in
+`AsmExtern/ObjRead.lean`).
+
+A loop over an object is a block spec at the loop's head ({ref "large"}[Proving large routines]),
+whose precondition states the object fact about the state's memory, here `Pre`. {tactic}`asm_exec`
+reads that fact as it reads an argument's. {name}`Block.loop` makes the loop from one iteration:
+the iteration returns to the head with `Pre` again, a measure that decreases and a value `V` that
+is unchanged, or leaves with the postcondition about `V`. The iteration's `Keeps` says the memory
+is unchanged, so `Pre` does not restate it. Here the routine xors the bytes of a
+{name}`ByteArray` into the low byte of `rax`:
+
+```lean
+def xorBytes.prototype (b : @& ByteArray) : UInt64 :=
+  b.data.foldl (fun h x => h ^^^ x.toUInt64) 0
+
+def xorBytes.prog : Program := ⸨prog|
+xorBytes:
+  movq 8(%rdi), %rcx
+  xorl %eax, %eax
+  xorl %edx, %edx
+loop:
+  cmpq %rcx, %rdx
+  je done
+  movb 24(%rdi,%rdx), %r9b
+  xorb %r9b, %al
+  incq %rdx
+  jmp loop
+done:
+  ret⸩
+
+/-- The xor of the bytes of `b` from `i` on, into `h`. -/
+def xorFrom (b : ByteArray) (i : Nat) (h : UInt64) : UInt64 :=
+  (b.data.toList.drop i).foldl (fun h x => h ^^^ x.toUInt64) h
+
+theorem xorFrom_size {b : ByteArray} {i : Nat} (hi : b.size ≤ i) (h : UInt64) :
+    xorFrom b i h = h := by
+  simp [xorFrom, List.drop_eq_nil_of_le (show b.data.toList.length ≤ i by simpa using hi)]
+
+theorem xorFrom_step {b : ByteArray} {i : Nat} (hi : i < b.size) (h : UInt64) :
+    xorFrom b (i + 1) (h ^^^ b[i].toUInt64) = xorFrom b i h := by
+  simp [xorFrom, List.drop_eq_getElem_cons (show i < b.data.toList.length by simpa using hi),
+    ByteArray.getElem_eq_getElem_data]
+
+/-- At `loop:`: the object at `rdi`, its size in `rcx`, the index `rdx` inside it. -/
+def Pre (b : ByteArray) (s : MachineData) : Prop :=
+  ByteArray.At s.regs.rdi.toBitVec b s.dmem ∧ s.regs.rcx.toNat = b.size ∧
+    s.regs.rdx.toNat ≤ b.size
+
+theorem iter_blk [Kraken.WellFormedLayout xorBytes.prog] (b : ByteArray) :
+    Block xorBytes.prog "loop" ["loop", "done"] (Pre b) (fun e s s' => Keeps s s' ∧
+      (e = "loop" → Pre b s' ∧ b.size - s'.regs.rdx.toNat < b.size - s.regs.rdx.toNat ∧
+        xorFrom b s'.regs.rdx.toNat s'.regs.rax = xorFrom b s.regs.rdx.toNat s.regs.rax) ∧
+      (e ≠ "loop" → s'.regs.rax = xorFrom b s.regs.rdx.toNat s.regs.rax)) := by
+  unfold Pre
+  asm_exec
+  · rw [xorFrom_size (by asm_lia)]
+  · have hi : s.regs.rdx.toNat < b.size := by asm_lia
+    rw [← xorFrom_step hi, hrdx₁, replaceLow_xor8]
+    congr 2
+    simp [UInt64.toNat_add]; lia
+
+theorem loop_blk [Kraken.WellFormedLayout xorBytes.prog] (b : ByteArray) :
+    Block xorBytes.prog "loop" ["done"] (Pre b) (fun _ s₀ s' => Keeps s₀ s' ∧
+      s'.regs.rax = xorFrom b s₀.regs.rdx.toNat s₀.regs.rax) :=
+  Block.loop (fun s => b.size - s.regs.rdx.toNat)
+    (fun s => xorFrom b s.regs.rdx.toNat s.regs.rax) (fun _ s' v => s'.regs.rax = v) (iter_blk b)
+
+theorem xorBytes.spec : Implements xorBytes.prog "xorBytes" xorBytes.prototype := by
+  asm_exec using loop_blk b
+  simp [xorFrom, xorBytes.prototype]
+```
+
+In `iter_blk`, the load at `24(%rdi,%rdx)` reads `b[s.regs.rdx.toNat]`, and its bounds goal
+follows from the loop condition `rdx ≠ rcx`. The two goals left are `xorFrom` at the exit and
+after one byte. In the spec, {tactic}`asm_exec` applies `loop_blk` at `loop:`, closes its
+precondition from `h_b` and the prologue, and leaves the equation at `ret`.
+{ref "fnv1a"}[FNV-1a] reads a {name}`ByteArray` in a loop the same way.
 
 {name}`USize` and {name}`ISize` are accepted only when {name}`System.Platform.numBits` is 64, and a {name}`USize` is
 passed as its zero extension to 64 bits. The kernel does not know the platform's width, so a spec

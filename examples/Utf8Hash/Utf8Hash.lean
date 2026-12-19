@@ -21,6 +21,6 @@ The proof is compositional (`manual`, "Proving large routines"):
   composed in `Utf8.decode` and `Utf8.loop`), and a `Block` spec for each block, proved by
   `asm_exec`;
 * `Utf8Hash.Loop`: the blocks composed with `asm_exec using` into one character (`dec_blk`) and
-  one iteration (`iter_blk`), and the loop by its invariant (`Block.loop`);
+  one iteration (`iter_blk`), and the loop from it (`Block.loop`);
 * `Utf8Hash.Spec`: the routine, `asm_exec using loop_blk`, the binding and test vectors.
 -/

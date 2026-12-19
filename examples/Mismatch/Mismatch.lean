@@ -281,7 +281,7 @@ theorem iter_blk [Kraken.WellFormedLayout prog] (xs ys : List UInt8) (Rx Ry : Me
       rw [hv_1]; apply BitVec.eq_of_getLsbD_eq; intro j hj; simp [hj, mask]
     have h0 : ~~~mask xs ys s.regs.rcx.toNat ≠ 0#16 := fun h => hne (by
       rw [← BitVec.not_not (b := mask xs ys s.regs.rcx.toNat), h]; rfl)
-    rw [hrcx₁, h16, ite_eq_right h0, firstDiff_found (by lia) heq hdiff]
+    rw [h16, ite_eq_right h0, firstDiff_found (by lia) heq hdiff]
     simp only [AsmExtern.Exec.setWidth_replaceLow_16]
     apply BitVec.eq_of_toNat_eq
     simp only [BitVec.toNat_or, BitVec.toNat_setWidth,
@@ -297,19 +297,12 @@ theorem iter_blk [Kraken.WellFormedLayout prog] (xs ys : List UInt8) (Rx Ry : Me
       (sub_eq_zero16 (Decidable.of_not_not hb₁)))
   · -- No difference, and the last block: the result is `n`, in `rax`.
     have hle : n ≤ s.regs.rcx.toNat + 16 := by
-      rw [hrcx₂, BitVec.lt_def, BitVec.toNat_add] at hb₃
+      rw [BitVec.lt_def, BitVec.toNat_add] at hb₃
       change ¬(16 + s.regs.rcx.toNat) % 2 ^ 64 < s.regs.rax.toNat at hb₃
       lia
     rw [firstDiff_skip 16 _ (by lia) ((mask_eq_iff (by lia) (by lia)).1
       (sub_eq_zero16 (Decidable.of_not_not hb₁))), firstDiff_ge (by lia), ← h_pre₃]
     simp
-
-/-- The invariant at `.LBB0_3`, for the state `s₀` at the first visit, with `a` bytes left: what
-the iteration needs, and the first difference from here is the one from `s₀`. -/
-def LoopInv (xs ys : List UInt8) (Rx Ry : Mem 64 → Prop) (n : Nat) (s₀ : MachineData) (a : Nat)
-    (s : MachineData) : Prop :=
-  Pre xs ys Rx Ry n s ∧ a = n - s.regs.rcx.toNat ∧ Keeps s₀ s ∧
-    firstDiff xs.toArray ys.toArray n s₀.regs.rcx.toNat = firstDiff xs.toArray ys.toArray n s.regs.rcx.toNat
 
 /-- The loop, from one iteration (`Block.loop`), with the number of bytes left as the measure:
 the first difference from `rcx` in `rax` at the `ret`. -/
@@ -318,20 +311,22 @@ theorem loop_blk [Kraken.WellFormedLayout prog] (xs ys : List UInt8) (Rx Ry : Me
     Block prog ".LBB0_3" [.ret] (Pre xs ys Rx Ry n)
       (fun _ s₀ s' => Keeps s₀ s' ∧
         s'.regs.rax = .ofNat (firstDiff xs.toArray ys.toArray n s₀.regs.rcx.toNat)) := by
-  refine Block.loop (LoopInv xs ys Rx Ry n) (· < ·) Nat.lt_wfRel.wf
-    (fun s hs => ⟨_, hs, rfl, Keeps.refl s, rfl⟩) fun s₀ a => ?_
-  refine (iter_blk xs ys Rx Ry n).mono (fun s h => h.1) ?_
-  rintro e he s s' ⟨hp, ha, hk, hl⟩ ⟨hk', hL, hF, hR⟩
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at he
-  rcases he with rfl | rfl
-  · obtain ⟨hdi, hsi, hax, hcx, hlt⟩ := hL rfl
-    obtain ⟨h1, h2, h3, h4, h5, h6, h7, -, h9, h10⟩ := hp
-    refine .inl ⟨rfl, n - s'.regs.rcx.toNat, by lia,
-      ⟨?_, ?_, by rw [hax]; exact h3, h4, h5, h6, by rw [hcx]; lia, hlt, h9, h10⟩, rfl,
-      hk.trans hk', by rw [hl, hF rfl, hcx]⟩
+  refine Block.loop (fun s => n - s.regs.rcx.toNat)
+    (fun s => firstDiff xs.toArray ys.toArray n s.regs.rcx.toNat)
+    (fun _ s' v => s'.regs.rax = .ofNat v) ?_
+  refine (iter_blk xs ys Rx Ry n).mono (fun s h => h) ?_
+  rintro e he s s' ⟨h1, h2, h3, h4, h5, h6, h7, -, h9, h10⟩ ⟨hk', hL, hF, hR⟩
+  refine ⟨hk', fun he' => ?_, fun he' => ?_⟩
+  · subst he'
+    obtain ⟨hdi, hsi, hax, hcx, hlt⟩ := hL rfl
+    refine ⟨⟨?_, ?_, by rw [hax]; exact h3, h4, h5, h6, by rw [hcx]; lia, hlt, h9, h10⟩, by lia,
+      by rw [hcx, hF rfl]⟩
     · rw [hk'.2.2.2, hdi]; exact h1
     · rw [hk'.2.2.2, hsi]; exact h2
-  · exact .inr ⟨by simp, hk.trans hk', by rw [hl]; exact hR rfl⟩
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+    rcases he with rfl | rfl
+    · exact absurd rfl he'
+    · exact hR rfl
 
 /-! ## The routine -/
 
@@ -364,10 +359,9 @@ theorem min_and (p q : Nat) (hp : p < 2 ^ 64) (hq : q < 2 ^ 64) :
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hq, Nat.min_eq_right (by lia)]
 
 theorem mismatch16.spec : Implements prog "mismatch16" mismatch16.prototype := by
-  asm_exec using loop_blk a.data.toList b.data.toList R_a₂ R_b₂ (blocks a b)
+  asm_exec using loop_blk a.data.toList b.data.toList h_a.data_sep.choose h_b.data_sep.choose
+    (blocks a b)
   all_goals asm_exec_norm
-  all_goals simp only [List.drop_zero, AsmExtern.Exec.toBytes_take,
-    AsmExtern.Exec.ofInt_ofBytes_toBytes, BitVec.ofInt_natCast, Array.length_toList] at *
   all_goals have ha : a.size < 2 ^ 64 := by lia
   all_goals have hb : b.size < 2 ^ 64 := by lia
   all_goals first

@@ -122,7 +122,7 @@ example [Kraken.WellFormedLayout maxadd.prog] :
     Block maxadd.prog ".Ladd" [.label "maxadd"] (fun _ => True) (fun _ _ _ => True) := by
   asm_exec
 
-/-! ## A loop, by an invariant -/
+/-! ## A loop, from one iteration -/
 
 def sumTo : Nat → UInt64
   | 0 => 0
@@ -140,10 +140,10 @@ sum:
 .Ldone:
   ret⸩
 
-/-- At the loop head with `a` iterations to go, from the state `s₀` at the first visit. -/
-def SumInv (s₀ : MachineData) (a : Nat) (s : MachineData) : Prop :=
-  a ≤ s₀.regs.rdi.toNat ∧
-  Writes s₀ s { s₀.regs with rax := s₀.regs.rax + (sumTo s₀.regs.rdi.toNat - sumTo a), rdi := UInt64.ofNat a }
+/-- What the loop computes from a state at its head: the registers at the end, and the vector
+registers, which it leaves alone. -/
+def SumV (s : MachineData) : Reg64s × RegZmms :=
+  ({ s.regs with rax := s.regs.rax + sumTo s.regs.rdi.toNat, rdi := 0 }, s.zmms)
 
 /-- After the loop. -/
 def SumPost (s₀ s' : MachineData) : Prop :=
@@ -151,32 +151,28 @@ def SumPost (s₀ s' : MachineData) : Prop :=
 
 -- The loop body, from the head back to it or out of the loop.
 #guard_msgs (drop info, check all) in
-theorem sum_body [Kraken.WellFormedLayout sum.prog] (s₀ : MachineData) (a : Nat) :
-    Block sum.prog ".Lloop" [".Lloop", ".Ldone"] (SumInv s₀ a)
-      (fun e _ s' => (e = ".Lloop" ∧ ∃ a', a' < a ∧ SumInv s₀ a' s') ∨
-        (e ∈ [Exit.label ".Ldone"] ∧ SumPost s₀ s')) := by
-  unfold SumInv SumPost
+theorem sum_body [Kraken.WellFormedLayout sum.prog] :
+    Block sum.prog ".Lloop" [".Lloop", ".Ldone"] (fun _ => True) (fun e s s' => Keeps s s' ∧
+      (e = ".Lloop" → True ∧ s'.regs.rdi.toNat < s.regs.rdi.toNat ∧ SumV s' = SumV s) ∧
+      (e ≠ ".Lloop" → s'.regs = (SumV s).1 ∧ s'.zmms = (SumV s).2)) := by
+  unfold SumV
   asm_exec
-  · have hlt := s₀.regs.rdi.toNat_lt
-    have : a = 0 := by
-      rw [← UInt64.toBitVec_ofNat 0, UInt64.toBitVec_inj, UInt64.ofNat_eq_iff_mod_eq_toNat] at hb₁
-      simp at hb₁
-      lia
-    subst this
-    simp [sumTo]
-  · have ha : a ≠ 0 := by rintro rfl; exact hb₁ rfl
-    obtain ⟨b, rfl⟩ : ∃ b, a = b + 1 := ⟨a - 1, by lia⟩
-    refine ⟨b, by lia, by lia, ?_, ?_⟩
-    · simp only [sumTo, UInt64.toBitVec_add]
-      bv_omega
-    · rw [← UInt64.toBitVec_ofNat 1, ← UInt64.toBitVec_sub, UInt64.toBitVec_inj, UInt64.ofNat_add]
-      simp
+  · have h0 : s.regs.rdi = 0 := UInt64.toBitVec_inj.mp hb₁
+    obtain ⟨⟨⟩⟩ := s
+    simp_all [sumTo]
+  · have hne : s.regs.rdi.toNat ≠ 0 := fun h => hb₁ (BitVec.eq_of_toNat_eq (by simpa using h))
+    obtain ⟨n, hn⟩ : ∃ n, s.regs.rdi.toNat = n + 1 := ⟨_, (Nat.succ_pred_eq_of_ne_zero hne).symm⟩
+    have h1 : ({ toBitVec := rdi₁ } : UInt64).toNat = n := by
+      rw [hrdi₁]; change (s.regs.rdi.toBitVec - 1#64).toNat = n; asm_lia
+    rw [h1, hn, sumTo]
+    simp only [UInt64.toBitVec_add]
+    asm_lia
 
 /-- The loop, from its body (`Block.loop`). -/
 theorem sum_loop [Kraken.WellFormedLayout sum.prog] :
     Block sum.prog ".Lloop" [".Ldone"] (fun _ => True) (fun _ s₀ s' => SumPost s₀ s') :=
-  Block.loop SumInv (· < ·) Nat.lt_wfRel.wf
-    (fun s _ => ⟨s.regs.rdi.toNat, Nat.le_refl _, by simp [Writes]⟩) sum_body
+  (Block.loop (fun s => s.regs.rdi.toNat) SumV (fun _ s' v => s'.regs = v.1 ∧ s'.zmms = v.2)
+    sum_body).mono (fun _ h => h) fun _ _ _ _ _ ⟨hk, hr, hz⟩ => ⟨hr, hz, hk.2.2.1, hk.2.2.2⟩
 
 def sum.prototype (n : UInt64) : UInt64 := sumTo n.toNat
 

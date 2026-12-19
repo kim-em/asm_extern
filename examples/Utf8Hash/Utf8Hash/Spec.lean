@@ -19,10 +19,9 @@ def utf8hash.prototype (b : @& ByteArray) : UInt64 :=
   Utf8.loop b.data.toList 0x100000001b3 0 0xcbf29ce484222325
 
 theorem utf8hash.spec : Implements utf8hash.prog "utf8hash" utf8hash.prototype := by
-  asm_exec using loop_blk b.data.toList R_b₂
+  asm_exec using loop_blk b.data.toList h_b.data_sep.choose
   -- The precondition of the loop: the bytes, the index `0`, and the size bounded by the address.
   all_goals first
-    | exact h_b_mem₂
     | (simp only [v, BitVec.xor_self]; simp)
     | (have : t.regs.rdi.toBitVec.toNat ≠ 0 := fun h => h_b_1 (BitVec.eq_of_toNat_eq h)
        lia)

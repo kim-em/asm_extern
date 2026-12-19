@@ -17,6 +17,7 @@ public import AsmExtern.Eval
 public import AsmExtern.Include
 public import AsmExtern.Access
 public import AsmExtern.ABI.Object
+public import AsmExtern.ObjRead
 public import AsmExtern.ABI.Float32Bits
 public import AsmExtern.ABI.FloatBits
 public import AsmExtern.ABI.FloatStep
