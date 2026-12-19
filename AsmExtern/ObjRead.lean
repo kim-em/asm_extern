@@ -33,8 +33,8 @@ then writes the value it read in terms of the object:
   `Array.At.boxBits`).
 
 An eight-byte load of a header field reads back as the number it holds (`ofInt_ofBytes_nat`), a
-one-byte load from the data of a `ByteArray` or a `String` as `b[i]` (`ofInt_ofBytes_byte`), and an eight-byte load of an element word as `h.words[i]`
-(`ofInt_ofBytes_word`).
+one-byte load from the data of a `ByteArray` or a `String` as `b[i]` (`ofInt_ofBytes_byte`), and
+an eight-byte load of an element word as `h.words[i]` (`ofInt_ofBytes_word`).
 -/
 
 open Kraken.X64

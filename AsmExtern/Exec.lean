@@ -79,9 +79,10 @@ On a goal `Block p start exits P Q` (`AsmExtern/Block.lean`), `asm_exec` runs th
 applies `Block.exit_label`, `Block.exit_idx` or `Block.exit_ret`. A precondition
 `Writes t s regs` gives the state `s` itself; one about memory, `(Eq (bs.At a) ⋆ R) s.dmem` or an
 object fact `X.At p x s.dmem` (with its bounds as `h_preᵢ_1`, `h_preᵢ_2`, `h_preᵢ_3`), is read by
-the loads as an object argument is; `(Consts p ⋆ R) s.dmem` is the constants (`h_consts`). The postcondition at each exit
-is unfolded (`Writes`, `Keeps`), split into one goal per register or fact, put over the named
-values as an equation of bits, and closed where `asm_close` or the closers above close it.
+the loads as an object argument is; `(Consts p ⋆ R) s.dmem` is the constants (`h_consts`). The
+postcondition at each exit is unfolded (`Writes`, `Keeps`), split into one goal per register or
+fact, put over the named values as an equation of bits, and closed where `asm_close` or the
+closers above close it.
 
 `asm_exec using h₁, h₂, …`, on a `Block` or an `Implements` goal, takes block specs (proofs of
 `Block p start' exits' P' Q'`). Where a path reaches the start of one, it applies the spec

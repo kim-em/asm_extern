@@ -88,8 +88,8 @@ branch conditions, which the goals after the spec often need.
 
 A loop is a block spec at its head, proved by {name}`Block.loop` from one iteration. The iteration is
 a block from the head back to the head or out to an exit, with the precondition `P` at the head, a
-measure `μ s` in {name}`Nat` and a value `V s`: back at the head, `P` holds again, `μ` is smaller and
-`V` is unchanged; at an exit, the postcondition `Q e s' (V s)` holds. The loop's postcondition is
+measure `μ s` in {name}`Nat` and a value `V s`: back at the head, `P` holds again, `μ` is smaller
+and `V` is unchanged; at an exit, the postcondition `Q e s' (V s)` holds. The loop's postcondition is
 then `Q e s' (V s₀)` for the state `s₀` at the first visit. The iteration's `Keeps` carries the
 memory, so `P` need not state that it is unchanged. `tests/AsmExternTests/Blocks.lean` has a small
 one (`sum_body`, `sum_loop`), and {ref "specs"}[Writing specs and proofs] one over a
