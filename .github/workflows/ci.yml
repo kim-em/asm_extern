@@ -94,9 +94,9 @@ jobs:
         run: tests/signatures/run.sh
 
       # Borrowed `ByteArray`s, `FloatArray`s, `String`s and arrays of scalars from C: objects from
-      # the runtime's allocators and constructors match the models `leanByteArray`,
-      # `leanFloatArray`, `leanString` and `leanArray`, and the verified routines run on objects in
-      # a read-only mapping next to inaccessible pages.
+      # the runtime's allocators and constructors match the models (`leanffi_core`'s
+      # `IsByteArray`, `IsFloatArray`, `IsString` and `IsArray`, seen through `EncodesView`), and
+      # the verified routines run on objects in a read-only mapping next to inaccessible pages.
       - name: Objects from C
         run: tests/objects/run.sh
 
@@ -107,7 +107,7 @@ jobs:
         run: tests/objcheck/adversary.sh
 
       # One process per test module: each certificate's closure is re-checked by the kernel
-      # against the pinned modules (Init, Std, Lean, X86Float, Kraken, AsmExtern).
+      # against the pinned modules (Init, Std, Lean, X86Float, Kraken, LeanFFICore, AsmExtern).
       - name: Replay certificates
         run: lake run asm_extern_replay
 
@@ -194,23 +194,10 @@ jobs:
         run: tests/usize/imagecheck.sh
 
       # The pinned modules are loaded from explicit locations (the parts that the base file of
-      # "Replay certificates" names): a copy of `AsmExtern` earlier in `LEAN_PATH` must be
-      # rejected, not used as the base.
+      # "Replay certificates" names): a copy of `AsmExtern` or of `LeanFFICore` earlier in
+      # `LEAN_PATH` must be rejected, not used as the base.
       - name: Replay rejects a shadowed pinned module
-        run: |
-          shadow="$RUNNER_TEMP/shadow"
-          mkdir -p "$shadow"
-          cp -r .lake/build/lib/lean/AsmExtern .lake/build/lib/lean/AsmExtern.olean* "$shadow"
-          if lake env sh -c "LEAN_PATH=$shadow:\$LEAN_PATH .lake/build/bin/asm_extern_replay \
-              --sysroot $(lean --print-prefix) --base $PWD/.lake/build/asm_extern/replay/base.json \
-              --inventory $PWD/.lake/build/asm_extern/lib/AsmExternTests/inventory.json \
-              AsmExternTests.Inc" > shadow.log 2>&1; then
-            cat shadow.log
-            echo "::error::replay accepted a shadowed copy of a pinned module"
-            exit 1
-          fi
-          cat shadow.log
-          grep -F "but the pinned module is" shadow.log
+        run: tests/shadow/run.sh
 
       - name: Build and run the downstream fixture
         working-directory: tests/downstream

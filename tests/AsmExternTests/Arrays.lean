@@ -15,7 +15,7 @@ import all Kraken.Mem
 
 /-! # Borrowed arrays of scalars
 
-An `Array` is a `lean_array_object` whose elements are `lean_object*` words (`leanArray`).
+An `Array` is a `lean_array_object` whose elements are `lean_object*` words (`IsArray`).
 
 * `sumU8` and `sumU32`, one program (`sumBoxedProg`) over a borrowed `Array UInt8` or
   `Array UInt32`, whose element words are boxed scalars `2 * x + 1`: the sum of the elements,
@@ -63,7 +63,8 @@ theorem sumBoxed_admits : Profile.admits sumBoxedProg "sumBoxed" = true := by de
 
 /-- The word at `p + 24 + 8 * i` of a run of words `ws` at `p + 24`. -/
 theorem word_of_bytes (ws : List UInt64) (i : Nat) (hlt : i < ws.length) :
-    BitVec.ofInt 64 (Int.ofBytes (List.take 8 (List.drop (8 * i) (wordBytes ws)))) =
+    BitVec.ofInt 64
+        (Int.ofBytes (List.take 8 (List.drop (8 * i) (LeanFFI.wordBytes (ws.map UInt64.toNat))))) =
       ws[i].toBitVec := by
   rw [wordBytes_slice ws i hlt]
   apply BitVec.eq_of_toNat_eq
@@ -75,7 +76,8 @@ theorem word_of_bytes (ws : List UInt64) (i : Nat) (hlt : i < ws.length) :
 /-- One iteration, from `loop:` back to `loop:` or on to `done:`. -/
 theorem sumBoxed_loop_body [WellFormedLayout sumBoxedProg] (s : MachineData) (ws : List UInt64)
     (i : Nat)
-    {R0 : Mem 64 → Prop} (h : s.dmem =⋆ Eq ((wordBytes ws).At (s.regs.rdi.toBitVec + 24)) ⋆ R0)
+    {R0 : Mem 64 → Prop}
+    (h : s.dmem =⋆ Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (s.regs.rdi.toBitVec + 24)) ⋆ R0)
     (hn : 8 * ws.length < 2 ^ 64)
     (hrcx : s.regs.rcx.toNat = ws.length) (hrdx : s.regs.rdx.toNat = i) (hi : i ≤ ws.length) :
     Eventually (step1 sumBoxedProg.toExecutable)
@@ -125,13 +127,13 @@ theorem sumBoxed_loop_body [WellFormedLayout sumBoxedProg] (s : MachineData) (ws
       simp only [this, BitVec.toNat_ofNat]
       lia
     have hin' : (s.regs.rdi.toBitVec + BitVec.ofInt 64 (s.regs.rdx.toBitVec.toInt * 8) + 24#64 -
-        (s.regs.rdi.toBitVec + 24)).toNat + 8 ≤ (wordBytes ws).length := by
-      rw [hidx, wordBytes_length]; lia
+        (s.regs.rdi.toBitVec + 24)).toNat + 8 ≤ (LeanFFI.wordBytes (ws.map UInt64.toNat)).length := by
+      rw [hidx, LeanFFI.wordBytes_length, List.length_map]; lia
     sym =>
     kstep 1
     case h_mem => tactic =>
       simp (config := { zetaDelta := true })
-      exact AsmExtern.FloatStep.consts_slice h (by rw [wordBytes_length]; lia) hin'
+      exact AsmExtern.FloatStep.consts_slice h (by rw [LeanFFI.wordBytes_length, List.length_map]; lia) hin'
     case h_len => exact AsmExtern.FloatStep.slice_length hin'
     kstep 4
     tactic =>
@@ -156,9 +158,10 @@ theorem sumTake_succ {α : Type} (val : α → UInt64) (xs : List α) (i : Nat) 
 
 /-- The routine computes the sum of `val` over the elements of an array whose elements are boxed
 so that the word `w` of an element `x` has `w >>> 1 = val x`. -/
-theorem sumBoxed_impl {α : Type} [SysVBoxed α] [SysVObj (Array α)]
-    (hAt : ∀ p (a : Array α) m, SysVObj.At p a m → leanArray p a.toList m) (L : SysVBoxed.Lawful α)
-    (val : α → UInt64) (hval : ∀ w x m, SysVBoxed.Boxed w x m → w >>> 1 = val x) :
+theorem sumBoxed_impl {α : Type} [LeanFFI.LeanRepr α] [SysVBoxed α] [SysVObj (Array α)]
+    [SysVObj.Lawful (Array α)]
+    (hF : ∀ p (a : Array α) m, SysVObj.Foot p a m → (SysVObj.array α).Foot p a m)
+    (val : α → UInt64) (hval : ∀ w x m, SysVBoxed.Foot w x m → w >>> 1 = val x) :
     Implements sumBoxedProg "sumBoxed"
       (fun a : @& Array α => a.foldl (fun n x => n + val x) 0) := by
   refine Implements.introPre (by decide) (by decide) (by decide) ?_
@@ -167,11 +170,11 @@ theorem sumBoxed_impl {α : Type} [SysVBoxed α] [SysVObj (Array α)]
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   intro t hcall
   obtain ⟨m0, ⟨⟨a0, ha0⟩, -⟩, hpart⟩ := SysV.Call.pre hcall
-  have ha := (hAt _ _ _ ha0).part L hpart
+  have ha := SysVObj.Lawful.part ha0 hpart
   obtain ⟨hal, hdf, hmem⟩ := hcall
   simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
-  generalize hxs : a0.toList = xs at ha
-  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, ⟨ws, hwl, ⟨R0, hdat⟩, hb⟩⟩ := ha
+  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, ⟨ws, hwl, ⟨R0, hdat⟩, hb⟩⟩ := hF _ _ _ (SysVObj.Lawful.foot ha)
+  generalize hxs : a0.toList = xs at hpn hsz hwl hb
   have hn : 8 * ws.length < 2 ^ 64 := by have := t.regs.rdi.toBitVec.isLt; lia
   let Q (st : MachineState) : Prop :=
     st.pc = sumBoxedProg.toExecutable.addrOf 12 ∧ st.data.regs.rax = sumTake val xs xs.length ∧
@@ -208,7 +211,8 @@ theorem sumBoxed_impl {α : Type} [SysVBoxed α] [SysVObj (Array α)]
     · rintro i ⟨s, pc⟩ ⟨hpc, hi, hrdi, hrcx, hrdx, hrax, hrsp, hdf', hsaved, hdm⟩
       dsimp only at hpc hi hrdi hrcx hrdx hrax hrsp hdf' hsaved hdm
       subst hpc
-      have h : s.dmem =⋆ Eq ((wordBytes ws).At (s.regs.rdi.toBitVec + 24)) ⋆ R0 := by
+      have h : s.dmem =⋆
+          Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (s.regs.rdi.toBitVec + 24)) ⋆ R0 := by
         rw [hdm, hrdi]; exact hdat
       refine eventually_weaken _ _ _ _ ?_
         (sumBoxed_loop_body s ws i h hn (hwl ▸ hrcx) hrdx (hwl ▸ hi))
@@ -244,8 +248,7 @@ theorem sumBoxed_impl {α : Type} [SysVBoxed α] [SysVObj (Array α)]
       rw [← hrsp]
       exact Owned.intro h_ret (Int.toBytes_length _ _)
     · intro x hx
-      have hxa : x.toList = xs :=
-        leanArray.unique L (hAt _ _ _ hx) (hxs ▸ (hAt _ _ _ ha0).part L hpart)
+      have hxa : x.toList = xs := by rw [SysVObj.Lawful.unique hx ha, hxs]
       change Holds _ _
       rw [holds_uint64]
       show s.regs.rax = _
@@ -256,9 +259,8 @@ def sumU8.prototype (a : @& Array UInt8) : UInt64 := a.foldl (fun n x => n + x.t
 
 def sumU32.prototype (a : @& Array UInt32) : UInt64 := a.foldl (fun n x => n + x.toUInt64) 0
 
-theorem boxedScalar_shift {w : UInt64} {x : Nat} (h : boxedScalar w x) :
+theorem boxScalar_shift {w : UInt64} {x : Nat} (h : w.toNat = 2 * x + 1) :
     w >>> 1 = UInt64.ofNat x := by
-  unfold boxedScalar at h
   apply UInt64.toNat_inj.mp
   have := w.toNat_lt
   have e : (1 : UInt64).toNat % 64 = 1 := rfl
@@ -266,12 +268,12 @@ theorem boxedScalar_shift {w : UInt64} {x : Nat} (h : boxedScalar w x) :
   lia
 
 theorem sumU8.spec : Implements sumBoxedProg "sumBoxed" sumU8.prototype :=
-  sumBoxed_impl (fun _ _ _ h => h) SysVBoxed.lawfulUInt8 UInt8.toUInt64 fun _ x _ h => by
-    rw [boxedScalar_shift h]; exact UInt64.toNat_inj.mp (by simp)
+  sumBoxed_impl (fun _ _ _ h => h) UInt8.toUInt64 fun _ x _ h => by
+    rw [boxScalar_shift h]; exact UInt64.toNat_inj.mp (by simp)
 
 theorem sumU32.spec : Implements sumBoxedProg "sumBoxed" sumU32.prototype :=
-  sumBoxed_impl (fun _ _ _ h => h) SysVBoxed.lawfulUInt32 UInt32.toUInt64 fun _ x _ h => by
-    rw [boxedScalar_shift h]; exact UInt64.toNat_inj.mp (by simp)
+  sumBoxed_impl (fun _ _ _ h => h) UInt32.toUInt64 fun _ x _ h => by
+    rw [boxScalar_shift h]; exact UInt64.toNat_inj.mp (by simp)
 
 @[asm_extern sumU8.spec] def sumU8 := sumU8.prototype
 @[asm_extern sumU32.spec] def sumU32 := sumU32.prototype
@@ -306,8 +308,8 @@ theorem sumU64_admits : Profile.admits sumU64.prog "sumU64" = true := by decide 
 /-- What an iteration needs at `loop:`: the element words `ws` at `rdi + 24`, their boxes, which
 hold the elements `xs`, the number of elements in `rcx` and the index `rdx` at most that. -/
 def sumU64.Head (ws xs : List UInt64) (R : Mem 64 → Prop) (s : MachineData) : Prop :=
-  (Eq ((wordBytes ws).At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
-  (∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Boxed ws[i] xs[i] s.dmem) ∧
+  (Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
+  (∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Foot ws[i] xs[i] s.dmem) ∧
   ws.length = xs.length ∧ s.regs.rcx.toNat = ws.length ∧ s.regs.rdx.toNat ≤ ws.length ∧
   8 * ws.length < 2 ^ 64
 
@@ -416,8 +418,8 @@ done:
 /-- What an iteration needs at `loop:`, as for `sumU64`, and the three masks in `r8`, `r10` and
 `r11`. -/
 def xorF.Head (ws : List UInt64) (xs : List Float) (R : Mem 64 → Prop) (s : MachineData) : Prop :=
-  (Eq ((wordBytes ws).At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
-  (∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Boxed ws[i] xs[i] s.dmem) ∧
+  (Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
+  (∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Foot ws[i] xs[i] s.dmem) ∧
   ws.length = xs.length ∧ s.regs.rcx.toNat = ws.length ∧ s.regs.rdx.toNat ≤ ws.length ∧
   8 * ws.length < 2 ^ 64 ∧ s.regs.r8 = 0x7fffffffffffffff ∧ s.regs.r10 = 0x7ff0000000000000 ∧
   s.regs.r11 = 0x7ff8000000000000
@@ -555,31 +557,50 @@ theorem boxMem_above : ObjMemAbove boxMem := by
 
 open Std.ExtHashMap in
 /-- The element word of `boxMem`. -/
-theorem boxMem_word : Readable (Int.toBytes 8 boxPtr.toNat) (objAddr + 24) boxMem := by
+theorem boxMem_word :
+    ∃ R : Mem 64 → Prop, boxMem =⋆ Eq ((Int.toBytes 8 boxPtr.toNat).At (objAddr + 24)) ⋆ R := by
   have h1 := sep_union_of_disjoint
     (P := Eq ((Int.toBytes 8 1).At (objAddr + 8))) rfl boxMem_disjoint₂
   have h2 := sep_union_of_disjoint
     (P := Eq ((Int.toBytes 8 boxPtr.toNat).At (objAddr + 24))) rfl boxMem_disjoint₁
-  exact Readable.of_sep_right h1 fun m hm => hm ▸ ⟨_, h2⟩
+  exact sep_of_sep_right h1 fun m hm => hm ▸ ⟨_, h2⟩
 
 open Std.ExtHashMap in
-theorem leanArray_box : leanArray objAddr [(0 : UInt64)] boxMem := by
+/-- The size field of `boxMem`. -/
+theorem boxMem_size :
+    ∃ R : Mem 64 → Prop, boxMem =⋆ Eq ((Int.toBytes 8 1).At (objAddr + 8)) ⋆ R :=
+  ⟨_, sep_union_of_disjoint (P := Eq ((Int.toBytes 8 1).At (objAddr + 8))) rfl boxMem_disjoint₂⟩
+
+open Std.ExtHashMap in
+/-- The payload of the box of `boxMem`. -/
+theorem boxMem_box :
+    ∃ R : Mem 64 → Prop, boxMem =⋆ Eq ((Int.toBytes 8 0).At (boxPtr + 8)) ⋆ R := by
   have h1 := sep_union_of_disjoint
     (P := Eq ((Int.toBytes 8 1).At (objAddr + 8))) rfl boxMem_disjoint₂
   have h2 := sep_union_of_disjoint
     (P := Eq ((Int.toBytes 8 boxPtr.toNat).At (objAddr + 24))) rfl boxMem_disjoint₁
-  have hw : wordBytes [UInt64.ofBitVec boxPtr] = Int.toBytes 8 boxPtr.toNat := by
-    simp [wordBytes]
-  refine ⟨⟨by decide, by decide, by decide⟩, ⟨_, h1⟩, [UInt64.ofBitVec boxPtr], rfl, ?_, ?_⟩
-  · rw [hw]
-    exact boxMem_word
-  · intro i hw hx
-    obtain rfl : i = 0 := by simp at hw; lia
-    show boxedWord (UInt64.ofBitVec boxPtr) 0 boxMem
-    refine ⟨⟨by decide, by decide, by decide⟩, ?_⟩
-    show Readable (Int.toBytes 8 0) (boxPtr + 8) boxMem
-    exact Readable.of_sep_right h1 fun m hm => hm ▸ Readable.of_sep_right h2 fun m' hm' =>
-      hm' ▸ ⟨emp, by rw [sep_emp]⟩
+  exact sep_of_sep_right h1 fun m hm => hm ▸ sep_of_sep_right h2 fun m' hm' =>
+    hm' ▸ ⟨emp, by rw [sep_emp]⟩
+
+/-- `boxMem` holds the `Array UInt64` `#[0]` at `objAddr`: a heap of the array and its box. -/
+theorem array_box : Array.At objAddr (#[0] : Array UInt64) boxMem := by
+  obtain ⟨_, hs⟩ := boxMem_size
+  obtain ⟨_, hw⟩ := boxMem_word
+  obtain ⟨_, hb⟩ := boxMem_box
+  refine LeanFFI.ValueAt.arrayUInt64_ofView [2 ^ 33 + 64] rfl (by decide) ?_ ?_ (fun i hw _ => ?_)
+    (fun i j hi hj hne => absurd (by simp at hi hj; subst hi hj; rfl) hne)
+    (fun i hi => by
+      simp at hi; subst hi; exact .inr (by simp [objAddr, LeanFFI.Layout.arrayDataOff]))
+  · show LeanFFI.BytesAt _ _ (LeanFFI.leBytes 8 1)
+    rw [leBytes_eq_toBytes]; exact bytesAt_of_sep hs (by decide)
+  · have : LeanFFI.wordBytes [2 ^ 33 + 64] = Int.toBytes 8 boxPtr.toNat := by
+      simp [LeanFFI.wordBytes, leBytes_eq_toBytes, boxPtr, objAddr]
+    show LeanFFI.BytesAt _ _ (LeanFFI.wordBytes _)
+    rw [this]; exact bytesAt_of_sep hw (by decide)
+  · obtain rfl : i = 0 := by simp at hw; lia
+    refine ⟨show LeanFFI.ObjAddrOK (2 ^ 33 + 64) 16 by decide, ?_⟩
+    show LeanFFI.BytesAt _ _ (LeanFFI.leBytes 8 _)
+    rw [leBytes_eq_toBytes]; exact bytesAt_of_sep hb (by decide)
 
 theorem eventually_cases {σ : Type} {trans : σ → (σ → Prop) → Prop} {post : σ → Prop} {s : σ}
     (h : Eventually trans post s) :
@@ -601,7 +622,7 @@ theorem readBoxRc_admits : Profile.admits readBoxRc "readBoxRc" = true := by dec
 theorem readBoxRc_not (f : Array UInt64 → UInt64) : ¬ Implements readBoxRc "readBoxRc" f := by
   intro h
   letI := mkLayout readBoxRc (by decide)
-  obtain ⟨hm, hev⟩ := Implements.eventually_obj (#[0] : Array UInt64) leanArray_box
+  obtain ⟨hm, hev⟩ := Implements.eventually_obj (#[0] : Array UInt64) array_box
     boxMem_above h (by decide) 0
   generalize hpc' : Option.get _ _ = pc at hev
   have : pc = readBoxRc.toExecutable.addrOf 1 := by
@@ -662,7 +683,7 @@ theorem readPastA_admits : Profile.admits readPastA "readPastA" = true := by dec
 theorem readPastA_not (f : Array UInt64 → UInt64) :
     ¬ Implements readPastA "readPastA" f := by
   intro h
-  obtain ⟨mid, hstep⟩ := Objects.first_step (#[] : Array UInt64) leanArray_empty
+  obtain ⟨mid, hstep⟩ := Objects.first_step (#[] : Array UInt64) array_empty
     emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
   letI := mkLayout readPastA (by decide)
   letI : Kraken.Labels := readPastA.toExecutable.labels

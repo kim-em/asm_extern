@@ -12,13 +12,15 @@ scalars, linked by `run.sh` with the object-checked aggregates of `FNV1a`,
 1. For objects allocated by the runtime (`lean_alloc_sarray`) with sizes on both sides of
    mimalloc's small-size limit `MI_SMALL_SIZE_MAX` and of `LEAN_MAX_SMALL_OBJECT_SIZE`, so through
    each of the runtime's allocation paths, the bytes in memory are those of the model
-   `leanByteArray p bs` or `leanFloatArray p xs`: a nonzero 8-aligned `p`, `m_size` as eight
-   little-endian bytes at `p + 8` and the data at `p + 24` (for a `FloatArray`, the bit pattern
-   of each element as eight little-endian bytes); and `fnv1a`, `sizeSum` (with an aliased pair),
+   `ByteArray.At p x` or `FloatArray.At p x` (`leanffi_core`'s `p ⇝[memReader m] x`:
+   `IsByteArray` or `IsFloatArray`, in a heap that the memory is a view of, `EncodesView`): a
+   nonzero 8-aligned `p`, `m_size` as eight little-endian bytes at `p + 8` and the data at
+   `p + 24` (for a `FloatArray`, the bit pattern of each element as eight little-endian bytes),
+   none wrapping around the address space; and `fnv1a`, `sizeSum` (with an aliased pair),
    `byteAt` (at each index and past the end) and `xorBits` agree with reference implementations
    in C.
 2. Strings from the runtime's constructors and string operations, checked against the model
-   `leanString p s` from the bytes alone: well-formed UTF-8, `m_size` one more than their number,
+   (`IsString`) from the bytes alone: well-formed UTF-8, `m_size` one more than their number,
    `m_length` their number of code points; and `byteSize`, `length64` and `leadBytes` against
    those counts. Two objects that break Lean's string invariant (made with the unchecked
    constructors) are rejected by the check.
@@ -30,7 +32,7 @@ scalars, linked by `run.sh` with the object-checked aggregates of `FNV1a`,
    `lean_array_push` from an empty array, which reallocates), with elements boxed as Lean's
    compiler boxes them (`lean_box`, `lean_box_uint32`, `lean_box_uint64`, `lean_box_float`) and
    some boxes shared between elements, at sizes on both sides of the allocators' limits, checked
-   against the model `leanArray p xs` from the bytes alone, and `sumU8`, `sumU32`, `sumU64` and
+   against the model (`IsArray`) from the bytes alone, and `sumU8`, `sumU32`, `sumU64` and
    `xorF` against references in C. Two negative controls: a scalar box where a `UInt64` box
    belongs, and a pointer where a `UInt8` scalar belongs, are rejected by the check. Arrays and
    boxes placed by hand in a read-only mapping, with the header of the array or of a box on an
@@ -121,10 +123,13 @@ static uint64_t xor_ref(const uint64_t *bits, size_t n) {
   return h;
 }
 
-/* The model, read back from the bytes at `p`: `leanByteArray p bs` (`elem == 1`, with `n` bytes
-   `bs`) or `leanFloatArray p xs` (`elem == 8`, with `n` elements stored as the words `bits`, so
-   `xs[i] = Float.ofBits bits[i]`): a nonzero 8-aligned `p`, `n` as eight little-endian bytes at
-   `p + 8`, and from `p + 24` the bytes, or each word as eight little-endian bytes. */
+/* The model, read back from the bytes at `p`: an `IsByteArray` (`elem == 1`, with `n` bytes `bs`)
+   or an `IsFloatArray` (`elem == 8`, with `n` elements stored as the words `bits`, so
+   `xs[i] = Float.ofBits bits[i]`) whose footprint the memory holds: a nonzero 8-aligned `p`
+   whose `24 + elem * n` bytes do not wrap around the address space, `n` as eight little-endian
+   bytes at `p + 8`, and from `p + 24` the bytes, or each word as eight little-endian bytes. Some
+   heap then holds the object at `p` (with capacity `n`, `IsByteArray.ofView`), and the memory is
+   a view of it. */
 static int matches_model(const unsigned char *p, size_t elem, const uint8_t *bs,
                          const uint64_t *bits, size_t n) {
   uint64_t size = 0;
@@ -185,7 +190,7 @@ static void runtime_object(size_t n, size_t elem) {
   snprintf(where, sizeof where, "(%zu-byte object)", 24 + elem * n);
   snprintf(what, sizeof what, "%zu-%s %s: memory is %s", n,
            elem == 1 ? "byte array" : "element FloatArray", where,
-           elem == 1 ? "leanByteArray" : "leanFloatArray");
+           elem == 1 ? "a ByteArray" : "a FloatArray");
   check(matches_model((const unsigned char *)o, elem, data, bits, n), what);
   run_routines((const unsigned char *)o, elem, data, bits, n, where);
   free(bits);
@@ -271,16 +276,20 @@ static int valid_utf8(const uint8_t *b, size_t n, size_t *cps) {
   return 1;
 }
 
-/* The model `leanString p s`, read back from the bytes at `p`: a nonzero 8-aligned `p`; `m_size`
-   at `p + 8`, eight little-endian bytes, at least 1; the `m_size - 1` bytes at `p + 32` valid
-   UTF-8 (they are then `s.toByteArray` of exactly one `s`); and `m_length` at `p + 24` the number
-   of their code points (`s.length`). If `bytes` is given, the bytes are `bytes[0 .. n)`. */
+/* The model (`IsString` in a heap that the memory is a view of), read back from the bytes at `p`:
+   a nonzero 8-aligned `p`; `m_size` at `p + 8`, eight little-endian bytes, at least 1, with the
+   `32 + m_size` bytes from `p` (the bytes and the NUL) not wrapping around the address space; the
+   `m_size - 1` bytes at `p + 32` valid UTF-8 (they are then `s.toByteArray` of exactly one `s`);
+   and `m_length` at `p + 24` the number of their code points (`s.length`). The NUL itself is not
+   read. If `bytes` is given, the bytes are `bytes[0 .. n)`. */
 static int matches_string(const unsigned char *p, const uint8_t *bytes, size_t n) {
   uint64_t size = 0, length = 0;
   for (int i = 0; i < 8; i++) size |= (uint64_t)p[8 + i] << (8 * i);
   for (int i = 0; i < 8; i++) length |= (uint64_t)p[24 + i] << (8 * i);
   size_t cps;
-  if (p == NULL || (uintptr_t)p % 8 != 0 || size < 1) return 0;
+  if (p == NULL || (uintptr_t)p % 8 != 0 || size < 1 || size > UINTPTR_MAX - 32 ||
+      (uintptr_t)p > UINTPTR_MAX - 32 - size)
+    return 0;
   if (bytes != NULL && (size != n + 1 || memcmp(p + 32, bytes, n) != 0)) return 0;
   return valid_utf8(p + 32, size - 1, &cps) && cps == length;
 }
@@ -291,7 +300,7 @@ static int matches_string(const unsigned char *p, const uint8_t *bytes, size_t n
 static void check_string(const unsigned char *p, const uint8_t *bytes, size_t n,
                          const char *where) {
   char what[200];
-  snprintf(what, sizeof what, "string %s: memory is leanString", where);
+  snprintf(what, sizeof what, "string %s: memory is a String", where);
   int ok = matches_string(p, bytes, n);
   check(ok, what);
   if (!ok) return;
@@ -473,15 +482,17 @@ static uint64_t load64(const unsigned char *a) {
   return v;
 }
 
-/* The model `leanArray p xs`, read back from the bytes at `p`, for elements whose values (for a
-   `Float`, the stored bit patterns) are `vals[0 .. n)`: a nonzero 8-aligned `p`, `n` as eight
-   little-endian bytes at `p + 8`, and from `p + 24` one word `w` per element: for `UInt8` and
-   `UInt32`, `w = 2 * x + 1` (`boxedScalar`); for `UInt64` and `Float`, a nonzero 8-aligned `w`
-   whose eight bytes at `w + 8` are the value (`boxedWord`). */
+/* The model (`IsArray` in a heap that the memory is a view of), read back from the bytes at `p`,
+   for elements whose values (for a `Float`, the stored bit patterns) are `vals[0 .. n)`: a
+   nonzero 8-aligned `p`, `n` as eight little-endian bytes at `p + 8`, and from `p + 24` one word
+   `w` per element: for `UInt8` and `UInt32`, `w = 2 * x + 1` (`lean_box`); for `UInt64` and
+   `Float`, a box (`BoxedBytes`): a nonzero 8-aligned `w` whose eight bytes at `w + 8` are the
+   value. The heap of the array (with capacity `n`) and its boxes (sixteen bytes each) has no two
+   overlapping objects (`LeanHeap.Disjoint`): two element words are the same box or sixteen bytes
+   apart, and no box meets the array's `24 + 8 * n` bytes. */
 static int matches_array(const unsigned char *p, enum kind k, const uint64_t *vals, size_t n) {
-  if (p == NULL || (uintptr_t)p % 8 != 0 || (uintptr_t)p + 24 + 8 * n < (uintptr_t)p ||
-      load64(p + 8) != n)
-    return 0;
+  uintptr_t a = (uintptr_t)p;
+  if (p == NULL || a % 8 != 0 || a + 24 + 8 * n < a || load64(p + 8) != n) return 0;
   for (size_t i = 0; i < n; i++) {
     uint64_t w = load64(p + 24 + 8 * i);
     if (k == K_U8 || k == K_U32) {
@@ -489,6 +500,11 @@ static int matches_array(const unsigned char *p, enum kind k, const uint64_t *va
     } else {
       if (w == 0 || w % 8 != 0 || w + 16 < w || load64((const unsigned char *)w + 8) != vals[i])
         return 0;
+      if (w + 16 > a && w < a + 24 + 8 * n) return 0;
+      for (size_t j = 0; j < i; j++) {
+        uint64_t v = load64(p + 24 + 8 * j);
+        if (v != w && v + 16 > w && w + 16 > v) return 0;
+      }
     }
   }
   return 1;
@@ -514,7 +530,7 @@ static uint64_t array_routine(enum kind k, lean_object *o) {
 static void check_array(const unsigned char *p, enum kind k, const uint64_t *vals, size_t n,
                         const char *where) {
   char what[200];
-  snprintf(what, sizeof what, "%zu-element %s %s: memory is leanArray", n, kind_name[k], where);
+  snprintf(what, sizeof what, "%zu-element %s %s: memory is the array", n, kind_name[k], where);
   int ok = matches_array(p, k, vals, n);
   check(ok, what);
   if (!ok) return;

@@ -21,15 +21,18 @@ precondition is satisfiable, and a proof of `Implements` is about at least one e
 
 The run itself is `Implements.eventually_obj`, for any object type with a value whose
 footprint at `2^33` is a memory `O` at or above `2^33` (`ObjMemAbove`): for the empty
-`ByteArray` and the empty `FloatArray` (`leanFloatArray_empty`) the eight bytes above, for the
-empty `String` `emptyStringMem` (`m_size = 1`, `m_length = 0`, `leanString_empty`); an empty
-`Array` has the footprint of the empty `ByteArray` (`leanArray_empty`).
+`ByteArray` (`byteArray_empty`) and the empty `FloatArray` (`floatArray_empty`) the eight bytes
+above, for the empty `String` `emptyStringMem` (`m_size = 1`, `m_length = 0`, `string_empty`); an
+empty `Array` has the footprint of the empty `ByteArray` (`array_empty`). Each is seen by
+`memReader O` as a one-object heap (`ValueAt`, from core's `ofView` constructors): the memory holds
+the object's footprint, and nothing of its header.
 -/
 
 open Kraken (WellFormedLayout)
 open Kraken.X64
 open Kraken.X64.Stack
 open Std.ExtHashMap
+open LeanFFI (BytesAt LeanRepr ValueAt leBytes)
 
 universe u
 
@@ -43,12 +46,17 @@ def objAddr : BitVec 64 := .ofNat 64 (2 ^ 33)
 /-- The footprint of an empty `ByteArray` at `objAddr`: `m_size = 0`. -/
 def emptyObjMem : Mem 64 := (Int.toBytes 8 0).At (objAddr + 8)
 
-theorem leanByteArray_empty : leanByteArray objAddr [] emptyObjMem := by
-  refine ⟨⟨by decide, by decide, by decide⟩, ⟨emp, ?_⟩, ⟨Eq emptyObjMem, ?_⟩⟩
-  · rw [sep_emp]; rfl
-  · have : ([] : List UInt8).At (objAddr + 24) = ∅ := by simp [List.At]
-    have he : (Eq (∅ : Mem 64)) = emp := funext fun _ => propext ⟨fun h => h.symm, fun h => h.symm⟩
-    rw [this, he, emp_sep]
+/-- The memory `bs.At a` is the bytes at `a`, alone. -/
+theorem sep_self (bs : List UInt8) (a : BitVec 64) : (bs.At a) =⋆ Eq (bs.At a) ⋆ emp := by
+  rw [sep_emp]
+
+/-- The eight bytes of a word of `emptyObjMem`. -/
+theorem emptyObjMem_size : BytesAt (memReader emptyObjMem) (2 ^ 33 + 8) (leBytes 8 0) := by
+  rw [leBytes_eq_toBytes]
+  exact bytesAt_of_sep (sep_self _ _) (by decide)
+
+theorem byteArray_empty : ByteArray.At objAddr ByteArray.empty emptyObjMem :=
+  ValueAt.byteArray_ofView (by decide) (emptyObjMem_size) (by intro i h; simp at h)
 
 /-- An object memory at or above `objAddr`, where `entryState` has nothing. -/
 def ObjMemAbove (O : Mem 64) : Prop := ∀ a ∈ O, 2 ^ 33 ≤ a.toNat
@@ -153,13 +161,13 @@ theorem Implements.eventually_obj {α : Type} {β : Sort u} [SysVObj α] [SysVFn
     (List.replicate k 0) (by simp) _
     (objCall_pre x0 hx0 hO prog hl d k hd hk ra hpre)⟩
 
-theorem leanFloatArray_empty : leanFloatArray objAddr [] emptyObjMem :=
-  ⟨⟨by decide, by decide, by decide⟩, leanByteArray_empty.2.1, [], rfl, leanByteArray_empty.2.2⟩
+theorem floatArray_empty : FloatArray.At objAddr (⟨#[]⟩ : FloatArray) emptyObjMem :=
+  ValueAt.floatArray_ofView [] rfl (by decide) emptyObjMem_size (by intro i h; simp at h)
 
 /-- An empty `Array` of any element type has the footprint of an empty `ByteArray`. -/
-theorem leanArray_empty {α : Type} [SysVBoxed α] : leanArray objAddr ([] : List α) emptyObjMem :=
-  ⟨leanFloatArray_empty.1, leanByteArray_empty.2.1, [], rfl, leanByteArray_empty.2.2,
-    fun _ h => absurd h (Nat.not_lt_zero _)⟩
+theorem array_empty {α : Type} [LeanRepr α] :
+    Array.At objAddr (#[] : Array α) emptyObjMem :=
+  ValueAt.arrayEmpty_ofView (by decide) emptyObjMem_size
 
 /-- The footprint of the empty `String` at `objAddr`: `m_size = 1` (the NUL alone) at
 `objAddr + 8` and `m_length = 0` at `objAddr + 24`. -/
@@ -172,7 +180,7 @@ theorem emptyStringMem_above : ObjMemAbove emptyStringMem := by
     Int.toBytes_length] at ha
   rcases ha with ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩ <;> bv_omega
 
-theorem leanString_empty : leanString objAddr "" emptyStringMem := by
+theorem string_empty : String.At objAddr "" emptyStringMem := by
   have hd :
       ((Int.toBytes 8 1).At (objAddr + 8)).inter ((Int.toBytes 8 0).At (objAddr + 24)) = ∅ := by
     rw [eq_empty_iff_forall_not_mem]; intro a
@@ -181,13 +189,15 @@ theorem leanString_empty : leanString objAddr "" emptyStringMem := by
     rintro ⟨⟨i, hi, rfl⟩, ⟨j, hj, h⟩⟩
     bv_omega
   have h := sep_union_of_disjoint (P := Eq ((Int.toBytes 8 1).At (objAddr + 8))) rfl hd
-  refine ⟨⟨by decide, by decide, by decide⟩, ⟨_, h⟩,
-    ⟨Eq ((Int.toBytes 8 1).At (objAddr + 8)), ?_⟩, ⟨Eq emptyStringMem, ?_⟩⟩
-  · rw [sep_comm] at h; exact h
-  · have : ("".toByteArray.data.toList : List UInt8).At (objAddr + 32) = ∅ := by
-      simp [List.At]
-    have he : (Eq (∅ : Mem 64)) = emp := funext fun _ => propext ⟨fun h => h.symm, fun h => h.symm⟩
-    rw [this, he, emp_sep]
+  have h' := h
+  rw [sep_comm] at h'
+  refine ValueAt.string_ofView (by decide) ?_ ?_ (by intro i h; simp at h)
+  · show BytesAt _ _ (leBytes 8 1)
+    rw [leBytes_eq_toBytes]
+    exact bytesAt_of_sep h (by decide)
+  · show BytesAt _ _ (leBytes 8 0)
+    rw [leBytes_eq_toBytes]
+    exact bytesAt_of_sep h' (by decide)
 
 /-- **Non-vacuity of the float statement with a borrowed `ByteArray`.** A proof of
 `Implements` for a signature whose first argument is a borrowed `ByteArray` (and whose other
@@ -202,7 +212,7 @@ theorem Implements.exists_run_byteArray {β : Sort u} [SysVFn β] {prog : Progra
     (hpre : ∀ a m, SysVFn.Pre β a m := by intros; trivial) :
     ∃ (_ : WellFormedLayout prog) (hm : entry ∈ Kraken.Program.labels prog) (t : MachineData)
       (sa : List UInt64) (O : Mem 64), sa.length = k ∧
-      leanByteArray t.regs.rdi.toBitVec ByteArray.empty.data.toList O ∧
+      ByteArray.At t.regs.rdi.toBitVec ByteArray.empty O ∧
       SysV.Call d (Consts prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ Eq O)) ra t ∧
       Eventually (step1 prog.toExecutable)
         (fun st => st.pc = ra ∧
@@ -210,10 +220,10 @@ theorem Implements.exists_run_byteArray {β : Sort u} [SysVFn β] {prog : Progra
           SysVFn.Spec f (entryArgs t sa) st.data)
         ⟨t, (prog.toExecutable.labels.label? entry).get (Kraken.label?_isSome_of_mem hm)⟩ := by
   obtain ⟨hm, hev⟩ :=
-    Implements.eventually_obj ByteArray.empty leanByteArray_empty emptyObjMem_above h hl ra hpre
+    Implements.eventually_obj ByteArray.empty byteArray_empty emptyObjMem_above h hl ra hpre
   have hd := h.1
   have hk := h.2.1
-  exact ⟨mkLayout prog hl, hm, _, _, _, by simp, leanByteArray_empty,
+  exact ⟨mkLayout prog hl, hm, _, _, _, by simp, byteArray_empty,
     objCall_satisfiable prog hl _ _ hd hk ra emptyObjMem_above, hev⟩
 
 end AsmExtern

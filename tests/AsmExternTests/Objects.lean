@@ -66,7 +66,7 @@ theorem size_of_bytes (n : Nat) (_hn : n < 2 ^ 64) :
   simp only [Int.take, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
   lia
 
-/-- `sizeSum` adds the two size fields. `asm_exec` reads each from its own `leanByteArray` fact;
+/-- `sizeSum` adds the two size fields. `asm_exec` reads each from its own `ByteArray.At` fact;
 nothing relates the two pointers. -/
 theorem sizeSum.spec : Implements sizeSumProg "sizeSum" sizeSum.prototype := by asm_exec
 
@@ -82,8 +82,8 @@ theorem sizeSum_spec_by_hand : Implements sizeSumProg "sizeSum" sizeSum.prototyp
   have hb := hb0.part hpart
   obtain ⟨hal, hdf, hmem⟩ := hcall
   simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
-  obtain ⟨⟨-, -, hpa⟩, ⟨Ra, hsza⟩, -⟩ := ha
-  obtain ⟨⟨-, -, hpb⟩, ⟨Rb, hszb⟩, -⟩ := hb
+  obtain ⟨⟨-, -, hpa⟩, ⟨Ra, hsza⟩, -⟩ := ha.foot
+  obtain ⟨⟨-, -, hpb⟩, ⟨Rb, hszb⟩, -⟩ := hb.foot
   have h_ret : t.dmem =⋆ RetCell ra t.regs.rsp.toBitVec ⋆
       (Owned 0 (t.regs.rsp.toBitVec - 0#64) ⋆ (Consts sizeSumProg ⋆ R)) :=
     Std.ExtHashMap.sep_mono (fun _ h => h) (fun _ h => Std.ExtHashMap.sep_mono
@@ -104,8 +104,8 @@ theorem sizeSum_spec_by_hand : Implements sizeSumProg "sizeSum" sizeSum.prototyp
   · simp only [stackArgs_nil, Std.ExtHashMap.emp_sep]
     exact Owned.intro h_ret (Int.toBytes_length _ _)
   · intro x hx y hy
-    have hxa : x.data.toList = a0.data.toList := hx.unique (ha0.part hpart)
-    have hyb : y.data.toList = b0.data.toList := hy.unique (hb0.part hpart)
+    have hxa : x.data.toList = a0.data.toList := by rw [hx.unique ha]
+    have hyb : y.data.toList = b0.data.toList := by rw [hy.unique hb]
     change Holds _ _
     rw [holds_uint64]
     have hla : a0.data.toList.length < 2 ^ 64 := by lia
@@ -225,7 +225,7 @@ theorem readPast_admits : Profile.admits readPast "readPast" = true := by decide
 theorem readRc_not (f : ByteArray → UInt32) : ¬ Implements readRc "readRc" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
-    first_step ByteArray.empty leanByteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
+    first_step ByteArray.empty byteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
   letI := mkLayout readRc (by decide)
   letI : Kraken.Labels := readRc.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
@@ -242,7 +242,7 @@ theorem readRc_not (f : ByteArray → UInt32) : ¬ Implements readRc "readRc" f 
 theorem readCross_not (f : ByteArray → UInt64) : ¬ Implements readCross "readCross" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
-    first_step ByteArray.empty leanByteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
+    first_step ByteArray.empty byteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
   letI := mkLayout readCross (by decide)
   letI : Kraken.Labels := readCross.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
@@ -259,7 +259,7 @@ theorem readCross_not (f : ByteArray → UInt64) : ¬ Implements readCross "read
 theorem readPast_not (f : ByteArray → UInt8) : ¬ Implements readPast "readPast" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
-    first_step ByteArray.empty leanByteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
+    first_step ByteArray.empty byteArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
   letI := mkLayout readPast (by decide)
   letI : Kraken.Labels := readPast.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
@@ -286,7 +286,7 @@ theorem readPastF_not (f : FloatArray → UInt64) :
     ¬ Implements readPastF "readPastF" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
-    first_step (⟨#[]⟩ : FloatArray) leanFloatArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
+    first_step (⟨#[]⟩ : FloatArray) floatArray_empty emptyObjMem_above h (by decide) rfl _ rfl rfl (by decide)
   letI := mkLayout readPastF (by decide)
   letI : Kraken.Labels := readPastF.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩
@@ -338,7 +338,8 @@ leaves (when `i` is the size) or xors in `(Float.ofBits ws[i]).toBits`, the cano
 element stored as the word `ws[i]`. -/
 theorem xorBits_loop_body [WellFormedLayout xorBits.prog] (s : MachineData) (ws : List UInt64)
     (i : Nat)
-    {R0 : Mem 64 → Prop} (h : s.dmem =⋆ Eq ((wordBytes ws).At (s.regs.rdi.toBitVec + 24)) ⋆ R0)
+    {R0 : Mem 64 → Prop}
+    (h : s.dmem =⋆ Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (s.regs.rdi.toBitVec + 24)) ⋆ R0)
     (hn : 8 * ws.length < 2 ^ 64)
     (hrcx : s.regs.rcx.toNat = ws.length) (hrdx : s.regs.rdx.toNat = i) (hi : i ≤ ws.length)
     (hr8 : s.regs.r8 = 0x7fffffffffffffff) (hr10 : s.regs.r10 = 0x7ff0000000000000)
@@ -393,17 +394,18 @@ theorem xorBits_loop_body [WellFormedLayout xorBits.prog] (s : MachineData) (ws 
       simp only [this, BitVec.toNat_ofNat]
       lia
     have hin' : (s.regs.rdi.toBitVec + BitVec.ofInt 64 (s.regs.rdx.toBitVec.toInt * 8) + 24#64 -
-        (s.regs.rdi.toBitVec + 24)).toNat + 8 ≤ (wordBytes ws).length := by
-      rw [hidx, wordBytes_length]; lia
+        (s.regs.rdi.toBitVec + 24)).toNat + 8 ≤ (LeanFFI.wordBytes (ws.map UInt64.toNat)).length := by
+      rw [hidx, LeanFFI.wordBytes_length, List.length_map]; lia
     sym =>
     kstep 1
     case h_mem => tactic =>
       simp (config := { zetaDelta := true })
-      exact AsmExtern.FloatStep.consts_slice h (by rw [wordBytes_length]; lia) hin'
+      exact AsmExtern.FloatStep.consts_slice h (by rw [LeanFFI.wordBytes_length, List.length_map]; lia) hin'
     case h_len => exact AsmExtern.FloatStep.slice_length hin'
     kstep 4
     tactic =>
-    have hb : BitVec.ofInt 64 (Int.ofBytes (List.take 8 (List.drop (8 * i) (wordBytes ws)))) =
+    have hb : BitVec.ofInt 64
+        (Int.ofBytes (List.take 8 (List.drop (8 * i) (LeanFFI.wordBytes (ws.map UInt64.toNat))))) =
         ws[i].toBitVec := by
       rw [wordBytes_slice ws i hlt]
       apply BitVec.eq_of_toNat_eq
@@ -462,7 +464,7 @@ theorem xorTake_succ (xs : List Float) (i : Nat) (h : i < xs.length) :
     List.foldl_append, List.foldl_cons, List.foldl_nil]
 
 /-- The routine computes `xorBits.prototype`, with the invariant `rax = xorTake xs i`. The
-elements are stored as words `ws` with `ws.map Float.ofBits = xs` (`leanFloatArray`), any NaN
+elements are stored as words `ws` with `ws.map Float.ofBits = xs` (`FloatArray.At.foot`), any NaN
 encoding among them, and `(Float.ofBits w).toBits` is `F64.canon w`, which the routine computes. -/
 theorem xorBits.spec : Implements xorBits.prog "xorBits" xorBits.prototype := by
   refine Implements.introPre (by decide) (by decide) (by decide) ?_
@@ -474,8 +476,8 @@ theorem xorBits.spec : Implements xorBits.prog "xorBits" xorBits.prototype := by
   have ha := ha0.part hpart
   obtain ⟨hal, hdf, hmem⟩ := hcall
   simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
-  generalize hxs : a0.data.toList = xs at ha
-  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, ⟨ws, hws, R0, hdat⟩⟩ := ha
+  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, ⟨ws, hws, R0, hdat⟩⟩ := ha.foot
+  generalize hxs : a0.data.toList = xs at hpn hsz hws
   have hlen : xs.length = ws.length := by rw [← hws, List.length_map]
   have hn : 8 * ws.length < 2 ^ 64 := by have := t.regs.rdi.toBitVec.isLt; lia
   let Q (st : MachineState) : Prop :=
@@ -515,7 +517,8 @@ theorem xorBits.spec : Implements xorBits.prog "xorBits" xorBits.prototype := by
     · rintro i ⟨s, pc⟩ ⟨hpc, hi, hrdi, hrcx, hrdx, hrax, hr8, hr10, hr11, hrsp, hdf', hsaved, hdm⟩
       dsimp only at hpc hi hrdi hrcx hrdx hrax hr8 hr10 hr11 hrsp hdf' hsaved hdm
       subst hpc
-      have h : s.dmem =⋆ Eq ((wordBytes ws).At (s.regs.rdi.toBitVec + 24)) ⋆ R0 := by
+      have h : s.dmem =⋆
+          Eq ((LeanFFI.wordBytes (ws.map UInt64.toNat)).At (s.regs.rdi.toBitVec + 24)) ⋆ R0 := by
         rw [hdm, hrdi]; exact hdat
       refine eventually_weaken _ _ _ _ ?_
         (xorBits_loop_body s ws i h hn (hlen ▸ hrcx) hrdx (hlen ▸ hi) hr8 hr10 hr11)
@@ -553,7 +556,7 @@ theorem xorBits.spec : Implements xorBits.prog "xorBits" xorBits.prototype := by
       rw [← hrsp]
       exact Owned.intro h_ret (Int.toBytes_length _ _)
     · intro x hx
-      have hxa : x.data.toList = xs := (hx.unique (hxs ▸ ha0.part hpart))
+      have hxa : x.data.toList = xs := by rw [hx.unique ha, hxs]
       change Holds _ _
       rw [holds_uint64]
       show s.regs.rax = _
@@ -710,7 +713,7 @@ theorem leadBytes.spec : Implements leadBytes.prog "leadBytes" leadBytes.prototy
   obtain ⟨hal, hdf, hmem⟩ := hcall
   simp only [stackArgs_nil, Std.ExtHashMap.emp_sep] at hmem
   have L : s0.toByteArray.size = s0.toByteArray.data.toList.length := Array.length_toList.symm
-  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, -, ⟨R0, hdat⟩⟩ := hs
+  obtain ⟨⟨hp0, -, hpn⟩, ⟨Rs, hsz⟩, -, ⟨R0, hdat⟩⟩ := hs.foot
   rw [L] at hpn hsz
   generalize hbs : s0.toByteArray.data.toList = bs at hpn hsz hdat
   have hn : bs.length < 2 ^ 64 := by have := t.regs.rdi.toBitVec.isLt; lia
@@ -790,7 +793,7 @@ theorem leadBytes.spec : Implements leadBytes.prog "leadBytes" leadBytes.prototy
       rw [← hrsp]
       exact Owned.intro h_ret (Int.toBytes_length _ _)
     · intro x hx
-      have hxs : x = s0 := hx.unique (hs0.part hpart)
+      have hxs : x = s0 := hx.unique hs
       subst hxs
       change Holds _ _
       rw [holds_uint64]
@@ -837,7 +840,7 @@ theorem readNul_admits : Profile.admits readNul "readNul" = true := by decide +k
 theorem readNul_not (f : String → UInt8) : ¬ Implements readNul "readNul" f := by
   intro h
   obtain ⟨mid, hstep⟩ :=
-    first_step "" leanString_empty emptyStringMem_above h (by decide) rfl _ rfl rfl (by decide)
+    first_step "" string_empty emptyStringMem_above h (by decide) rfl _ rfl rfl (by decide)
   letI := mkLayout readNul (by decide)
   letI : Kraken.Labels := readNul.toExecutable.labels
   letI : AddressSize := ⟨.W64⟩

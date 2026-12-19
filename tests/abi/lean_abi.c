@@ -97,7 +97,7 @@ ABI_ASSERT(20, ABI_HAS_TYPE(&lean_unbox_usize, size_t (*)(b_lean_obj_arg)),
 /* The header is eight bytes, so the fields of every object start at offset 8. */
 ABI_ASSERT(21, sizeof(lean_object) == 8, "the object header is 8 bytes");
 ABI_ASSERT(22, _Alignof(lean_object) <= 8, "the object header needs at most 8-byte alignment");
-/* `ByteArray` is a `lean_sarray_object` with one-byte elements (`leanByteArray`): `m_size` at
+/* `ByteArray` is a `lean_sarray_object` with one-byte elements (`IsByteArray`): `m_size` at
    offset 8, eight bytes, unsigned; the elements from offset 24. */
 ABI_ASSERT(23, offsetof(lean_sarray_object, m_size) == 8, "lean_sarray_object.m_size is at offset 8");
 ABI_ASSERT(24, ABI_HAS_TYPE(((lean_sarray_object *)0)->m_size, size_t),
@@ -113,9 +113,9 @@ ABI_ASSERT(28, ABI_HAS_TYPE(&lean_sarray_size, size_t (*)(b_lean_obj_arg)),
            "lean_sarray_size returns a size_t");
 ABI_ASSERT(29, ABI_HAS_TYPE(&lean_sarray_cptr, uint8_t *(*)(lean_object *)),
            "lean_sarray_cptr returns a pointer to bytes");
-/* `FloatArray` is a `lean_sarray_object` with eight-byte `double` elements (`leanFloatArray`):
+/* `FloatArray` is a `lean_sarray_object` with eight-byte `double` elements (`IsFloatArray`):
    element `i` at offset `24 + 8 * i`, an IEEE binary64 encoding stored little-endian, the words
-   of the model's `wordBytes`. */
+   of `leanffi_core`'s `wordBytes`. */
 ABI_ASSERT(30, sizeof(double) == 8 && _Alignof(double) <= 8, "double is 8 bytes, 8-aligned at most");
 ABI_ASSERT(31, DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021,
            "double is IEEE binary64");
@@ -123,7 +123,7 @@ ABI_ASSERT(32, __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "values are stored lit
 ABI_ASSERT(33, ABI_HAS_TYPE(&lean_float_array_cptr, double *(*)(b_lean_obj_arg)),
            "lean_float_array_cptr returns a pointer to doubles");
 
-/* `String` is a `lean_string_object` (`leanString`): `m_size` (the bytes and the terminating NUL)
+/* `String` is a `lean_string_object` (`IsString`): `m_size` (the bytes and the terminating NUL)
    at offset 8, `m_length` (the number of characters) at offset 24, both `size_t`, and the UTF-8
    bytes from offset 32. */
 ABI_ASSERT(34, offsetof(lean_string_object, m_size) == 8, "lean_string_object.m_size is at offset 8");
@@ -145,8 +145,8 @@ ABI_ASSERT(40, ABI_HAS_TYPE(&lean_string_size, size_t (*)(b_lean_obj_arg)) &&
 ABI_ASSERT(41, ABI_HAS_TYPE(&lean_string_cstr, char const *(*)(b_lean_obj_arg)),
            "lean_string_cstr returns a pointer to the bytes");
 
-/* An `Array` is a `lean_array_object` (`leanArray`): `m_size` at offset 8, a `size_t`, and the
-   element words, `lean_object*`, from offset 24. A boxed `UInt64` or `Float` (`boxedWord`) is a
+/* An `Array` is a `lean_array_object` (`IsArray`): `m_size` at offset 8, a `size_t`, and the
+   element words, `lean_object*`, from offset 24. A boxed `UInt64` or `Float` (`BoxedBytes`) is a
    constructor object with no object fields, whose scalar field is at offset 8 (`m_objs`,
    followed by no objects); a `UInt32` box on a 64-bit platform is `lean_box`, a scalar. */
 ABI_ASSERT(42, offsetof(lean_array_object, m_size) == 8, "lean_array_object.m_size is at offset 8");

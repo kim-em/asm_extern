@@ -450,27 +450,29 @@ theorem ofInt_ofBytes_toBytes (x : Int) :
 
 /-- A word of an array of words: the word at the index, or `0` past the end. -/
 theorem ofInt_ofBytes_wordBytes (ws : List UInt64) (i : Nat) :
-    BitVec.ofInt 64 (Int.ofBytes (((wordBytes ws).drop (8 * i)).take 8)) =
+    BitVec.ofInt 64 (Int.ofBytes (((LeanFFI.wordBytes (ws.map UInt64.toNat)).drop (8 * i)).take 8)) =
       (ws[i]?.getD 0).toBitVec := by
   by_cases hi : i < ws.length
   · rw [wordBytes_slice ws i hi, ofInt_ofBytes_toBytes, List.getElem?_eq_getElem hi,
       Option.getD_some, BitVec.ofInt_natCast]
     simp
-  · rw [List.drop_eq_nil_of_le (by rw [wordBytes_length]; lia),
+  · rw [List.drop_eq_nil_of_le (by rw [LeanFFI.wordBytes_length, List.length_map]; lia),
       List.getElem?_eq_none (by lia)]
     rfl
 
 theorem ofInt_ofBytes_wordBytes_zero (ws : List UInt64) :
-    BitVec.ofInt 64 (Int.ofBytes ((wordBytes ws).take 8)) = (ws[0]?.getD 0).toBitVec := by
+    BitVec.ofInt 64 (Int.ofBytes ((LeanFFI.wordBytes (ws.map UInt64.toNat)).take 8)) =
+      (ws[0]?.getD 0).toBitVec := by
   simpa using ofInt_ofBytes_wordBytes ws 0
 
 /-- The box of element `j` of an `Array UInt64`, whose word was read at offset `N = 8 * j` of
 the element words: the eight bytes of the element at offset 8 of the box. -/
 theorem box_u64_ex {ws xs : List UInt64} {m : Mem 64}
-    (hb : ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Boxed ws[i] xs[i] m)
+    (hb : ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Foot ws[i] xs[i] m)
     {N j : Nat} (hN : 8 * j = N) (hw : j < ws.length) (hx : j < xs.length) :
     ∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 (xs[j]?.getD 0).toNat).At
-      (BitVec.ofInt 64 (Int.ofBytes (((wordBytes ws).drop N).take 8)) + 8)) ⋆ R := by
+      (BitVec.ofInt 64
+        (Int.ofBytes (((LeanFFI.wordBytes (ws.map UInt64.toNat)).drop N).take 8)) + 8)) ⋆ R := by
   subst hN
   rw [ofInt_ofBytes_wordBytes, List.getElem?_eq_getElem hw, List.getElem?_eq_getElem hx,
     Option.getD_some, Option.getD_some]
@@ -479,24 +481,22 @@ theorem box_u64_ex {ws xs : List UInt64} {m : Mem 64}
 /-- The binary64 encoding that the box of element `j` of an `Array Float` holds (`0` for an index
 outside the array). -/
 noncomputable def boxBits {ws : List UInt64} {xs : List Float} {m : Mem 64}
-    (hb : ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Boxed ws[i] xs[i] m)
+    (hb : ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Foot ws[i] xs[i] m)
     (j : Nat) : UInt64 :=
-  if h : j < ws.length ∧ j < xs.length then
-    Classical.choose (show ∃ v : UInt64, Float.ofBits v = xs[j] ∧ boxedWord ws[j] v m from
-      hb j h.1 h.2)
-  else 0
+  if h : j < ws.length ∧ j < xs.length then Classical.choose (hb j h.1 h.2) else 0
 
 theorem boxBits_spec {ws : List UInt64} {xs : List Float} {m : Mem 64}
-    (hb : ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Boxed ws[i] xs[i] m)
+    (hb : ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Foot ws[i] xs[i] m)
     {j : Nat} (hw : j < ws.length) (hx : j < xs.length) :
-    Float.ofBits (boxBits hb j) = xs[j] ∧ boxedWord ws[j] (boxBits hb j) m := by
+    Float.ofBits (boxBits hb j) = xs[j] ∧ ∃ R : Mem 64 → Prop,
+      m =⋆ Eq ((Int.toBytes 8 (boxBits hb j).toNat).At (ws[j].toBitVec + 8)) ⋆ R := by
   rw [boxBits, dite_eq_left ⟨hw, hx⟩]
-  exact Classical.choose_spec (show ∃ v : UInt64, Float.ofBits v = xs[j] ∧ boxedWord ws[j] v m
-    from hb j hw hx)
+  have := Classical.choose_spec (hb j hw hx)
+  exact ⟨this.1, this.2.2⟩
 
 /-- The element `j` of an `Array Float` whose box holds the encoding `boxBits hb j`. -/
 theorem ofBits_boxBits {ws : List UInt64} {xs : List Float} {m : Mem 64}
-    (hb : ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Boxed ws[i] xs[i] m)
+    (hb : ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Foot ws[i] xs[i] m)
     {j : Nat} (hw : j < ws.length) (hx : j < xs.length) :
     Float.ofBits (boxBits hb j) = xs[j] :=
   (boxBits_spec hb hw hx).1
@@ -504,13 +504,14 @@ theorem ofBits_boxBits {ws : List UInt64} {xs : List Float} {m : Mem 64}
 /-- The box of element `j` of an `Array Float`, as `box_u64_ex`: the eight bytes of the encoding
 `boxBits hb j` of the element. -/
 theorem box_float_ex {ws : List UInt64} {xs : List Float} {m : Mem 64}
-    (hb : ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Boxed ws[i] xs[i] m)
+    (hb : ∀ i (hw : i < ws.length) (hx : i < xs.length), SysVBoxed.Foot ws[i] xs[i] m)
     {N j : Nat} (hN : 8 * j = N) (hw : j < ws.length) (hx : j < xs.length) :
     ∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 (boxBits hb j).toNat).At
-      (BitVec.ofInt 64 (Int.ofBytes (((wordBytes ws).drop N).take 8)) + 8)) ⋆ R := by
+      (BitVec.ofInt 64
+        (Int.ofBytes (((LeanFFI.wordBytes (ws.map UInt64.toNat)).drop N).take 8)) + 8)) ⋆ R := by
   subst hN
   rw [ofInt_ofBytes_wordBytes, List.getElem?_eq_getElem hw, Option.getD_some]
-  exact (boxBits_spec hb hw hx).2.2
+  exact (boxBits_spec hb hw hx).2
 
 /-- A part `m₀` of every memory that `R` holds in is a part of a memory that `R ⋆ Q` holds in. -/
 theorem part_of_frame {R Q : Mem 64 → Prop} {m₀ M : Mem 64} (hR : ∀ m, R m → Part m₀ m)
@@ -973,7 +974,7 @@ meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) :
   normAddr
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
     [Width.bytes, List.length_cons, List.length_nil, Nat.zero_add, Int.toBytes_length,
-     AsmExtern.wordBytes_length, Array.length_toList, ByteArray.size_data, List.length_map]))
+     LeanFFI.wordBytes_length, Array.length_toList, ByteArray.size_data, List.length_map]))
   evalTactic (← `(tactic| asm_exec_norm))
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only [Nat.reduceAdd]))
   let gs ← getGoals
@@ -1141,8 +1142,10 @@ meta def wordRead? (e : Expr) : MetaM (Option (Expr × Expr)) := do
   let d := t.getArg! 2
   unless d.isAppOfArity ``List.drop 3 do return none
   let w := d.getArg! 2
-  unless w.isAppOfArity ``AsmExtern.wordBytes 1 do return none
-  return some (w.getArg! 0, d.getArg! 1)
+  unless w.isAppOfArity ``LeanFFI.wordBytes 1 do return none
+  let l := w.getArg! 0
+  unless l.isAppOfArity ``List.map 4 && (l.getArg! 2).isConstOf ``UInt64.toNat do return none
+  return some (l.getArg! 3, d.getArg! 1)
 
 /-- The index `j` of the element word at offset `N` (`8 * j`, or a multiple of 8), with a proof
 of `8 * j = N`. -/
@@ -1159,7 +1162,7 @@ meta def wordIndex? (N : Expr) : MetaM (Option (Expr × Expr)) := do
 
 /-- A load from the box of an element of an `Array UInt64` or `Array Float`: at an address
 `w + c` whose summand `w` is an element word read from the element words `ws`, a hypothesis
-`∀ i hw hx, SysVBoxed.Boxed ws[i] xs[i] m` (from `leanArray`) gives the bytes at offset 8 of the
+`∀ i hw hx, SysVBoxed.Foot ws[i] xs[i] m` (from an array's `SysVObj.Foot`) gives the bytes at offset 8 of the
 box (`box_u64_ex`, `box_float_ex`), with the index inside the array as two goals. A `UInt64`
 element reads back as `xs[j]?.getD 0`, a `Float` element as its encoding `boxBits hb j`
 (`ofBits_boxBits`). -/
@@ -1171,7 +1174,7 @@ meta def boxFact? (as : Array Expr) (c : Nat) (m : Expr) : MetaM (Option ObjFact
       if d.isImplementationDetail || d.isLet then continue
       let ty ← instantiateMVars d.type
       unless ty.isForall do continue
-      unless (ty.find? fun e => e.isConstOf ``SysVBoxed.Boxed).isSome do continue
+      unless (ty.find? fun e => e.isConstOf ``SysVBoxed.Foot).isSome do continue
       for lem in [``AsmExtern.Exec.box_u64_ex, ``AsmExtern.Exec.box_float_ex] do
         let s ← saveState
         let lemE ← mkConstWithFreshMVarLevels lem
@@ -1239,7 +1242,7 @@ address. -/
 meta def objLen : TacticM Unit :=
   withMsg m!"could not show that the bytes of an object fit in memory" do
     evalTactic (← `(tactic| (
-      try simp only [Int.toBytes_length, AsmExtern.wordBytes_length, Array.length_toList,
+      try simp only [Int.toBytes_length, LeanFFI.wordBytes_length, Array.length_toList,
         ByteArray.size_data, List.length_map] at *
       lia)))
 
@@ -3410,7 +3413,7 @@ meta def tryClose (g : MVarId) (unfold : Array Ident) (enums : Array Name) :
 (`SysVFn.Pre`): for each object argument, a value that the memory holds at its pointer. Each
 value is introduced under the name of the prototype's binder `x`, with `h_x`, that the entry
 memory holds it, and the facts that this unfolds to: `h_x_mem₁`, `h_x_mem₂`, … for the bytes
-(`(Eq (bs.At a) ⋆ R_x₁) t.dmem`, …), from which loads are read, and `h_x_1`, `h_x_2`, … for the others
+(`(Eq (bs.At a) ⋆ R_x₁) t.dmem`, …, from its footprint `SysVObj.Foot`), from which loads are read, and `h_x_1`, `h_x_2`, … for the others
 (the bounds of the object's address, and, for an array, its words). In the functional goal, the
 argument is the same value, by `SysVObj.Lawful.unique`. -/
 
@@ -3453,16 +3456,13 @@ meta partial def destructPre (g : MVarId) (h : FVarId) (names : List Name)
       return (sg.mvarId, names, out.push (n, sg.fields[1]!.fvarId!))
     return (g, names, out)
 
-/-- One step of unfolding an object fact: `SysVObj.At` to the representation of the type, and the
-representations to their conjuncts. -/
+/-- One step of unfolding an object fact: `SysVObj.Foot` (or `SysVBoxed.Foot`) to its conjuncts,
+for the instance of the type. -/
 meta def unfoldObj (ty : Expr) : MetaM (Option Expr) := do
   let some c := ty.getAppFn.constName? | return none
-  if c == ``SysVObj.At then
+  if c == ``SysVObj.Foot || c == ``SysVBoxed.Foot then
     let ty' ← withTransparency .instances <| whnf ty
     return if ty' == ty then none else some ty'
-  if #[``leanByteArray, ``leanFloatArray, ``leanString, ``leanArray, ``Readable,
-      ``ObjAddr].contains c then
-    return (← unfoldDefinition? ty).map (·.headBeta)
   return none
 
 /-- Split an object fact `h` about the value `x` into `h_x_mem₁`, … (the bytes, returned) and
@@ -3528,9 +3528,13 @@ meta def introObjects (objs : Array Name) (hpre hpart : Name) (stack : Bool := f
       let pf ← mkAppM ``SysVObj.Lawful.part #[.fvar hw, part]
       let ty ← inferType pf
       let (_, g) ← (← g.assert hx ty pf).intro1P
+      -- What the proof reads: the footprint (`SysVObj.Lawful.foot`) of the fact about the part `m'`
+      -- (with a stack budget or stack arguments) or about the entry memory.
       let (h, g) ← g.withContext do
-        if stack then (← g.assert `h_unf (← hw.getType) (.fvar hw)).intro1P
-        else (← g.assert `h_unf ty ((← getLCtx).findFromUserName? hx |>.get!.toExpr)).intro1P
+        let src ← if stack then pure (Expr.fvar hw)
+          else pure ((← getLCtx).findFromUserName? hx |>.get!.toExpr)
+        let foot ← mkAppM ``SysVObj.Lawful.foot #[src]
+        (← g.assert `h_unf (← inferType foot) foot).intro1P
       let g ← g.clear hw
       let (g, ms, k) ← destructObj g h x #[] 0
       return (g, ms, k)
