@@ -7,6 +7,7 @@ module
 
 public import AsmExtern.NonVacuity
 public import AsmExtern.ABI.Object
+public import AsmExtern.ObjRead
 import all Kraken.Separation
 import all Kraken.Mem
 

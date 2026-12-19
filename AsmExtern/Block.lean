@@ -48,7 +48,7 @@ postcondition `Block.Post p exits Q s`, so that the exit lemmas (`Block.exit_lab
 `asm_exec` proves a `Block` goal by running the region from `start` to its exits, and, given
 block specs (`asm_exec using blk₁, blk₂`), applies each spec where control reaches its start
 instead of running the region. The lemmas below compose blocks by hand: in sequence
-(`Block.seq`), with a weaker postcondition (`Block.mono`), as a loop with an invariant
+(`Block.seq`), with a weaker postcondition (`Block.mono`), as a loop from one iteration
 (`Block.loop`, over Kraken's `tailrec_loop`), and inside an `Eventually` proof (`Block.apply`).
 -/
 
@@ -283,32 +283,43 @@ theorem seq [WellFormedLayout p] {start mid : Loc} {exits : List Exit} {P P₂ :
     exact eventually_weaken _ _ _ _ (fun _ ⟨e', he', hpc', hq'⟩ => ⟨e', he', hpc', s', hq, hq'⟩)
       (h₂.run s' (hm s s' hs hq))⟩
 
-/-- A loop at `head`, by an invariant `Inv s₀ a` (about the state at `head`, for the state `s₀`
-at entry and a ghost value `a` that decreases for the well-founded `r`). The body is a block from
-`head` back to `head` or out to an exit. -/
-theorem loop [inst : WellFormedLayout p] {α : Sort _} {head : Loc} {exits : List Exit} {P : MachineData → Prop}
-    {Q : Exit → MachineData → MachineData → Prop} (Inv : MachineData → α → MachineData → Prop)
-    (r : α → α → Prop) (hwf : WellFounded r) (init : ∀ s, P s → ∃ a, Inv s a s)
-    (body : ∀ s₀ a, Block p head (head.toExit :: exits) (Inv s₀ a)
-      (fun e _ s' => (e = head.toExit ∧ ∃ a', r a' a ∧ Inv s₀ a' s') ∨
-        (e ∈ exits ∧ Q e s₀ s'))) :
-    Block p head exits P Q := by
+/-- A loop at `head`, from one iteration: a block from `head` back to `head` or out to an exit,
+that keeps the frame (`Keeps`). On the way back the precondition `P` holds again, the measure `μ`
+decreases, and the value `V` is unchanged; at an exit `e`, `Q e s' v` holds of the value `v` at
+the start of the iteration. The loop keeps the frame of its entry state `s₀`, and at an exit
+`Q e s' (V s₀)` holds. `P` says what each iteration needs, such as the objects it reads (their
+facts are about memory that the loop keeps, as `Keeps` says), and `V` what the loop computes: an
+invariant needs neither the entry state nor its memory. -/
+theorem loop [inst : WellFormedLayout p] {β : Sort _} {head : Loc} {exits : List Exit}
+    {P : MachineData → Prop} (μ : MachineData → Nat) (V : MachineData → β)
+    (Q : Exit → MachineData → β → Prop)
+    (iter : Block p head (head.toExit :: exits) P (fun e s s' => Keeps s s' ∧
+      (e = head.toExit → P s' ∧ μ s' < μ s ∧ V s' = V s) ∧ (e ≠ head.toExit → Q e s' (V s)))) :
+    Block p head exits P (fun e s₀ s' => Keeps s₀ s' ∧ Q e s' (V s₀)) := by
   refine ⟨fun s₀ hs => ?_⟩
-  obtain ⟨a₀, h₀⟩ := init s₀ hs
   refine tailrec_loop
     (onLoop := fun a st =>
-      st.pc = (Kraken.Layout.apply p inst.toLayout).addrOf (head.index p) ∧ Inv s₀ a st.data)
-    (onExit := fun _ st => Block.Post p exits Q s₀ st)
-    r hwf a₀ ⟨rfl, h₀⟩ ?_ (fun _ h => h)
-  rintro a ⟨s, pc⟩ ⟨hpc, hinv⟩
-  dsimp only at hpc hinv
+      st.pc = (Kraken.Layout.apply p inst.toLayout).addrOf (head.index p) ∧ P st.data ∧
+        a = μ st.data ∧ Keeps s₀ st.data ∧ V st.data = V s₀)
+    (onExit := fun _ st => Block.Post p exits
+      (fun e s₀ s' => Keeps s₀ s' ∧ Q e s' (V s₀)) s₀ st)
+    (· < ·) Nat.lt_wfRel.wf (μ s₀) ⟨rfl, hs, rfl, Keeps.refl s₀, rfl⟩ ?_ (fun _ h => h)
+  rintro a ⟨s, pc⟩ ⟨hpc, hP, rfl, hk, hV⟩
+  dsimp only at hpc hP hk hV
   subst hpc
-  refine eventually_weaken _ _ _ _ ?_ ((body s₀ a).run s hinv)
-  rintro ⟨s', pc'⟩ ⟨e, he, hpc', hq⟩
-  dsimp only at hpc' hq
-  rcases hq with ⟨rfl, a', hr, hinv'⟩ | ⟨he', hq⟩
-  · exact .loop a' ⟨(Loc.toExit_at _ _).1 hpc', hinv'⟩ hr (fun _ h => h)
-  · exact .break ⟨e, he', hpc', hq⟩
+  refine eventually_weaken _ _ _ _ ?_ (iter.run s hP)
+  rintro ⟨s', pc'⟩ ⟨e, he, hpc', hk', hL, hX⟩
+  dsimp only at hpc' hk' hL hX
+  by_cases hh : e = head.toExit
+  · subst hh
+    obtain ⟨hP', hμ, hV'⟩ := hL rfl
+    exact .loop _ ⟨(Loc.toExit_at _ _).1 hpc', hP', rfl, hk.trans hk', hV'.trans hV⟩ hμ
+      (fun _ h => h)
+  · have he' : e ∈ exits := by
+      rcases List.mem_cons.1 he with rfl | he
+      · exact absurd rfl hh
+      · exact he
+    exact .break ⟨e, he', hpc', hk.trans hk', hV ▸ hX hh⟩
 
 theorem isRet_eq_true {d : Directive} (h : isRet d = true) :
     ∃ asz w, d = .instr (.regular asz w .ret) := by

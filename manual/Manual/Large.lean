@@ -87,10 +87,13 @@ branch conditions, which the goals after the spec often need.
 # Loops
 
 A loop is a block spec at its head, proved by {name}`Block.loop` from one iteration. The iteration is
-a block from the head back to the head or out to an exit, for an invariant `Inv s₀ a s` about the
-state `s` at the head, for the state `s₀` at the first visit and a value `a` that decreases for a
-well-founded relation. `tests/AsmExternTests/Blocks.lean` has a small one (`sum_body`,
-`sum_loop`). With the loop as a spec, `asm_exec using` proves the routine around it.
+a block from the head back to the head or out to an exit, with the precondition `P` at the head, a
+measure `μ s` in {name}`Nat` and a value `V s`: back at the head, `P` holds again, `μ` is smaller
+and `V` is unchanged; at an exit, the postcondition `Q e s' (V s)` holds. The loop's postcondition is
+then `Q e s' (V s₀)` for the state `s₀` at the first visit. The iteration's `Keeps` carries the
+memory, so `P` need not state that it is unchanged. `tests/AsmExternTests/Blocks.lean` has a small
+one (`sum_body`, `sum_loop`), and {ref "specs"}[Writing specs and proofs] one over a
+{name}`ByteArray`. With the loop as a spec, `asm_exec using` proves the routine around it.
 
 # Model functions, one per block
 
@@ -116,9 +119,9 @@ The proof has three layers:
     lemmas that unfold `Utf8.loop` once per path (`loop_fast`, `loop_mix`, `loop_bad`,
     `loop_done`), and the loop (`loop_blk`, by {name}`Block.loop`, with the number of bytes left
     as the measure).
- 3. `Utf8Hash/Spec.lean`: the routine, `asm_exec using loop_blk b.data.toList R_b₂`, where `b` is
-    the argument and `R_b₂` the frame of its bytes, named by {tactic}`asm_exec` (see
-    {ref "specs"}[Writing specs and proofs] for objects).
+ 3. `Utf8Hash/Spec.lean`: the routine, `asm_exec using loop_blk b.data.toList h_b.data_sep.choose`,
+    where `b` is the argument, `h_b` its fact, and `h_b.data_sep.choose` the frame of its bytes
+    ({name}`ByteArray.At.data_sep`; see {ref "specs"}[Writing specs and proofs] for objects).
 
 The whole example builds in about 100 s with a peak of 2.2 GB.
 

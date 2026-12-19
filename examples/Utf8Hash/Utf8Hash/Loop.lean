@@ -135,21 +135,6 @@ theorem iter_blk [Kraken.WellFormedLayout utf8hash.prog] (bs : List UInt8) (R : 
     | (have hl : s.regs.rdx.toNat < bs.length := by assumption
        rw [loop_bad hl hf ‹_›]; rfl)
 
-namespace Utf8
-
-/-- The invariant at `.Lloop`, for the state `s₀` at the first visit, with `a` bytes left: what
-the iteration needs (the bytes at `rdi + 24`, their number in `rcx`, the index `rdx` inside them),
-and the hash that `loop` gives from here is the one it gives from `s₀`. -/
-def LoopInv (bs : List UInt8) (R : Mem 64 → Prop) (s₀ : MachineData) (a : Nat)
-    (s : MachineData) : Prop :=
-  ((Eq (bs.At (s.regs.rdi.toBitVec + 24)) ⋆ R) s.dmem ∧
-    s.regs.rcx.toNat = bs.length ∧ s.regs.rdx.toNat ≤ bs.length ∧ bs.length + 32 ≤ 2 ^ 64) ∧
-  a = bs.length - s.regs.rdx.toNat ∧ Keeps s₀ s ∧
-    s.regs.rdi = s₀.regs.rdi ∧ s.regs.rcx = s₀.regs.rcx ∧ s.regs.r8 = s₀.regs.r8 ∧
-    loop bs s₀.regs.r8 s₀.regs.rdx.toNat s₀.regs.rax = loop bs s.regs.r8 s.regs.rdx.toNat s.regs.rax
-
-end Utf8
-
 open Utf8 in
 /-- The loop, from one iteration (`Block.loop`), with the number of bytes left as the measure:
 the hash in `rax` at `.Ldone`, and `0` from `loop` at `.Lbad`. -/
@@ -160,19 +145,19 @@ theorem loop_blk [Kraken.WellFormedLayout utf8hash.prog] (bs : List UInt8) (R : 
       (fun e s₀ s' => Keeps s₀ s' ∧
         (e = ".Ldone" → loop bs s₀.regs.r8 s₀.regs.rdx.toNat s₀.regs.rax = s'.regs.rax) ∧
         (e = ".Lbad" → loop bs s₀.regs.r8 s₀.regs.rdx.toNat s₀.regs.rax = 0)) := by
-  refine Block.loop (LoopInv bs R) (· < ·) Nat.lt_wfRel.wf
-    (fun s hs => ⟨_, hs, rfl, Keeps.refl s, rfl, rfl, rfl, rfl⟩) fun s₀ a => ?_
-  refine (iter_blk bs R).mono (fun s h => h.1) ?_
-  rintro e he s s' ⟨⟨hmem, hcx0, _, hn⟩, ha, hk, hdi, hcx, h8, hl⟩ ⟨hk', hdi', hcx', h8', hL, hD, hB⟩
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at he
-  rcases he with rfl | rfl | rfl
-  · obtain ⟨hlt, hle, hl'⟩ := hL rfl
-    refine .inl ⟨rfl, bs.length - s'.regs.rdx.toNat, (by lia), ⟨?_, ?_, hle, hn⟩, rfl,
-      hk.trans hk', hdi'.trans hdi, hcx'.trans hcx, h8'.trans h8, ?_⟩
+  refine Block.loop (fun s => bs.length - s.regs.rdx.toNat)
+    (fun s => loop bs s.regs.r8 s.regs.rdx.toNat s.regs.rax)
+    (fun e s' v => (e = ".Ldone" → v = s'.regs.rax) ∧ (e = ".Lbad" → v = 0)) ?_
+  refine (iter_blk bs R).mono (fun s h => h) ?_
+  rintro e he s s' ⟨hmem, hcx0, _, hn⟩ ⟨hk', hdi', hcx', h8', hL, hD, hB⟩
+  refine ⟨hk', fun he' => ?_, fun he' => ?_⟩
+  · subst he'
+    obtain ⟨hlt, hle, hl'⟩ := hL rfl
+    refine ⟨⟨?_, ?_, hle, hn⟩, by lia, by rw [h8', hl']⟩
     · rw [hk'.2.2.2, hdi']; exact hmem
     · rw [hcx']; exact hcx0
-    · rw [hl, hl', h8']
-  · refine .inr ⟨(by simp), hk.trans hk', fun _ => ?_, fun h => absurd h (by decide)⟩
-    rw [hl]; exact hD rfl
-  · refine .inr ⟨(by simp), hk.trans hk', fun h => absurd h (by decide), fun _ => ?_⟩
-    rw [hl]; exact hB rfl
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+    rcases he with rfl | rfl | rfl
+    · exact absurd rfl he'
+    · exact ⟨fun _ => hD rfl, fun h => absurd h (by decide)⟩
+    · exact ⟨fun h => absurd h (by decide), fun _ => hB rfl⟩
