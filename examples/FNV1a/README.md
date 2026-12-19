@@ -33,10 +33,12 @@ the size into `rcx` and loops over `rdx = 0, 1, …`, loading each byte with
 The spec is `Implements prog "fnv1a" fnv1a.prototype`. Its precondition says that the
 caller's memory holds a `ByteArray` at `rdi`, as a read-only fact `ByteArray.At p b` that names
 the size field and the bytes and nothing else of the object; its postcondition is that `rax` is
-`fnv1a.prototype` of the array that the memory holds there. The proof is a loop invariant, with
-Kraken's `tailrec_loop`: at `loop:`, `rdx = i ≤ bs.length` and `rax` is the hash of the first `i`
-bytes. Each byte load leaves the goal that the byte lies inside `bs`, which follows from the loop
-condition `rdx < rcx`.
+`fnv1a.prototype` of the array that the memory holds there. The proof runs one iteration of the
+loop with `asm_exec`, from `loop:` back to `loop:` or on to `done:`: with `rdx = i ≤ b.size`, the
+iteration hashes the byte `b[i]` into `rax`, so that the hash of the bytes from `i` on, continued
+from `rax`, is unchanged. `Block.loop` makes the loop from it, and `asm_exec using` the loop proves
+the routine. Each byte load leaves the goal that the byte lies inside `b`, which follows from the
+loop condition `rdx < rcx`.
 
 The object's header, with its reference count, is not in the precondition, so the routine cannot
 be proved if it reads it (`tests/AsmExternTests/Objects.lean` has such regressions). For a real

@@ -20,14 +20,14 @@ four parts:
 2. `prog`, the assembly: it loads the size field `m_size` at offset 8 of the object, then hashes
    the bytes at offset 24 one at a time;
 3. `fnv1a.spec`, a proof that `prog` computes `fnv1a.prototype` under the System V calling
-   convention, in Kraken's model of x86-64. `asm_exec` does not handle loops, so the proof is
-   written out: the loop is proved with `tailrec_loop` and an invariant (the index, and the hash
-   of the bytes before it), one iteration at a time (`loop_body`);
+   convention, in Kraken's model of x86-64. One iteration of the loop is a block spec proved by
+   `asm_exec` (`iter_blk`), the loop is `Block.loop` of it (`loop_blk`), and
+   `asm_exec using loop_blk` proves the routine;
 4. the one-line `@[asm_extern fnv1a.spec] def ByteArray.fnv1a := fnv1a.prototype`.
 
-The object is a read-only fact about memory (`ByteArray.At`): the proof reads the size and the bytes
-from its footprint (`ByteArray.At.foot`), and every load's bounds goal (that the byte at `rdx` lies
-inside the data) comes from the loop condition `rdx < m_size`.
+The object is a read-only fact about memory (`ByteArray.At`): `asm_exec` reads the size and the
+bytes from its fields (`ByteArray.At.size_sep`, `ByteArray.At.data_sep`), and every load's bounds
+goal (that the byte at `rdx` lies inside the data) comes from the loop condition `rdx < m_size`.
 -/
 
 open Kraken (WellFormedLayout)
@@ -121,9 +121,9 @@ theorem loop_blk [WellFormedLayout prog] (b : ByteArray) :
   Block.loop (fun s => b.size - s.regs.rdx.toNat) (fun s => hashFrom b s.regs.rdx.toNat s.regs.rax)
     (fun _ s' v => s'.regs.rax = v) (iter_blk b)
 
-/-- The routine computes `fnv1a.prototype`: the prologue reads the size, the loop runs
-`tailrec_loop` with the invariant `rax = hashTake bs i`, and the epilogue returns. The value of
-the argument is read from the entry memory, and the memory holds at most one `ByteArray` at `rdi`
+/-- The routine computes `fnv1a.prototype`: the prologue reads the size, the loop (`loop_blk`)
+hashes the bytes from index `0` on, and the epilogue returns. The value of the argument is read
+from the entry memory, and the memory holds at most one `ByteArray` at `rdi`
 (`ByteArray.At.unique`). -/
 theorem fnv1a.spec : Implements prog "fnv1a" fnv1a.prototype := by
   asm_exec using loop_blk b
