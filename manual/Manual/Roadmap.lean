@@ -58,9 +58,9 @@ come.
  * *{tactic}`asm_exec` handles leaf routines whose memory accesses are loads* of the
    routine's own constants (at `L(%rip)` or through a table index) and of its object arguments,
    whose bounds it states as arithmetic goals, and accesses to its stack slots and stack
-   arguments. A loop needs a block spec at its head, proved by {name}`Block.loop` from one
-   iteration whose precondition and measure you write ({ref "large"}[Proving large routines]).
-   Stack accesses that overlap at different offsets or widths need a proof by hand.
+   arguments. A loop needs a block spec at its head, proved by {name}`Block.loop` with an invariant
+   that you write ({ref "large"}[Proving large routines]). Stack accesses that overlap at
+   different offsets or widths need a proof by hand.
 
 # What is coming
 
