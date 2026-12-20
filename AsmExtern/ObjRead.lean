@@ -16,9 +16,9 @@ import all Kraken.X64.BitVec
 # Reading borrowed objects
 
 The fields of an object fact (`ByteArray.At`, `String.At`, `FloatArray.At`, `Array.At`), as
-separating facts about Kraken's memory whose bytes are the fields' values, from `leanffi_core`'s
-read lemmas (`ValueAt.byteArray_size`, …). `asm_exec` reads a load from an object from them, and
-then writes the value it read in terms of the object:
+separating facts about Kraken's memory whose bytes are the fields' values, from
+`lean_object_model`'s read lemmas (`ValueAt.byteArray_size`, …). `asm_exec` reads a load from an
+object from them, and then writes the value it read in terms of the object:
 
 * `bounds`: the pointer is not zero, 8-aligned, and the object's data ends below `2 ^ 64`;
 * `size_sep`: `m_size` at `p + 8`, the eight bytes of `b.size` (for a `String`,
@@ -38,7 +38,7 @@ an eight-byte load of an element word as `h.words[i]` (`ofInt_ofBytes_word`).
 -/
 
 open Kraken.X64
-open LeanFFI (ValueAt WordAt BytesAt LeanRepr leBytes)
+open LeanObjectModel (ValueAt WordAt BytesAt LeanRepr leBytes)
 
 @[expose] public section
 
@@ -46,7 +46,7 @@ namespace AsmExtern
 
 /-! ### Bytes of a reader as separating facts -/
 
-/-- The bytes of a little-endian word, as `leanffi_core` and Kraken write them. -/
+/-- The bytes of a little-endian word, as `lean_object_model` and Kraken write them. -/
 theorem leBytes_eq_toBytes (n v : Nat) : leBytes n v = Int.toBytes n v := by
   induction n generalizing v with
   | zero => rfl
@@ -146,15 +146,16 @@ theorem sep_of_bytesAt_off {bs : List UInt8} {p : BitVec 64} {k : Nat} {m : Mem 
         Nat.mod_eq_of_lt (by lia)]
     exact sep_of_bytesAt (e ▸ h) (by rw [e]; exact hn)
 
-/-- The words `ws` as bytes (`leanffi_core`'s `wordBytes`), with one word. -/
+/-- The words `ws` as bytes (`lean_object_model`'s `wordBytes`), with one word. -/
 theorem wordBytes_cons (w : UInt64) (ws : List UInt64) :
-    LeanFFI.wordBytes ((w :: ws).map UInt64.toNat) =
-      Int.toBytes 8 w.toNat ++ LeanFFI.wordBytes (ws.map UInt64.toNat) := by
-  simp [LeanFFI.wordBytes, leBytes_eq_toBytes]
+    LeanObjectModel.wordBytes ((w :: ws).map UInt64.toNat) =
+      Int.toBytes 8 w.toNat ++ LeanObjectModel.wordBytes (ws.map UInt64.toNat) := by
+  simp [LeanObjectModel.wordBytes, leBytes_eq_toBytes]
 
 /-- The eight bytes of word `i`. -/
 theorem wordBytes_slice (ws : List UInt64) (i : Nat) (hi : i < ws.length) :
-    ((LeanFFI.wordBytes (ws.map UInt64.toNat)).drop (8 * i)).take 8 = Int.toBytes 8 ws[i].toNat := by
+    ((LeanObjectModel.wordBytes (ws.map UInt64.toNat)).drop (8 * i)).take 8 =
+      Int.toBytes 8 ws[i].toNat := by
   induction ws generalizing i with
   | nil => simp at hi
   | cons w ws ih =>
@@ -184,7 +185,7 @@ variable {p : BitVec 64} {m : Mem 64}
 theorem _root_.ByteArray.At.bounds {b : ByteArray} (h : ByteArray.At p b m) :
     p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 24 + b.size ≤ 2 ^ 64 := by
   obtain ⟨h0, h8, hn⟩ := ValueAt.byteArray_addr h
-  simp only [LeanFFI.Layout.sarrayDataOff, LeanFFI.addrSpace] at hn
+  simp only [LeanObjectModel.Layout.sarrayDataOff, LeanObjectModel.addrSpace] at hn
   exact ⟨fun e => h0 (by rw [e]; rfl), h8, by lia⟩
 
 /-- `m_size`, at `p + 8`: the eight bytes of `b.size`. -/
@@ -192,7 +193,7 @@ theorem _root_.ByteArray.At.size_sep {b : ByteArray} (h : ByteArray.At p b m) :
     ∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 b.size).At (p + 8)) ⋆ R := by
   have hsz := ValueAt.byteArray_size h
   have hn := h.bounds.2.2
-  simp only [LeanFFI.Layout.offSize] at hsz
+  simp only [LeanObjectModel.Layout.offSize] at hsz
   exact sep_of_wordAt hsz (by lia)
 
 /-- The bytes, at `p + 24`. -/
@@ -200,7 +201,7 @@ theorem _root_.ByteArray.At.data_sep {b : ByteArray} (h : ByteArray.At p b m) :
     ∃ R : Mem 64 → Prop, m =⋆ Eq (b.data.toList.At (p + 24)) ⋆ R := by
   have hd := ValueAt.byteArray_bytes h
   have hn := h.bounds.2.2
-  simp only [LeanFFI.Layout.sarrayDataOff] at hd
+  simp only [LeanObjectModel.Layout.sarrayDataOff] at hd
   exact sep_of_bytesAt_off hd (by simp only [Array.length_toList, ByteArray.size_data]; lia)
 
 /-! ### `String` -/
@@ -209,8 +210,8 @@ theorem _root_.ByteArray.At.data_sep {b : ByteArray} (h : ByteArray.At p b m) :
 theorem _root_.String.At.bounds {s : String} (h : String.At p s m) :
     p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 32 + s.utf8ByteSize ≤ 2 ^ 64 := by
   obtain ⟨h0, h8, hn⟩ := ValueAt.string_addr h
-  simp only [LeanFFI.Layout.stringDataOff, LeanFFI.addrSpace, String.toUTF8_eq_toByteArray,
-    String.size_toByteArray] at hn
+  simp only [LeanObjectModel.Layout.stringDataOff, LeanObjectModel.addrSpace,
+    String.toUTF8_eq_toByteArray, String.size_toByteArray] at hn
   exact ⟨fun e => h0 (by rw [e]; rfl), h8, by lia⟩
 
 /-- `m_size`, at `p + 8`: the eight bytes of `s.utf8ByteSize + 1`, the bytes and the NUL. -/
@@ -218,7 +219,7 @@ theorem _root_.String.At.size_sep {s : String} (h : String.At p s m) :
     ∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 (s.utf8ByteSize + 1)).At (p + 8)) ⋆ R := by
   have hsz := ValueAt.string_utf8ByteSize h
   have hn := h.bounds.2.2
-  simp only [LeanFFI.Layout.offSize] at hsz
+  simp only [LeanObjectModel.Layout.offSize] at hsz
   exact sep_of_wordAt hsz (by lia)
 
 /-- `m_length`, at `p + 24`: the eight bytes of `s.length`. -/
@@ -226,7 +227,7 @@ theorem _root_.String.At.length_sep {s : String} (h : String.At p s m) :
     ∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 s.length).At (p + 24)) ⋆ R := by
   have hl := ValueAt.string_length h
   have hn := h.bounds.2.2
-  simp only [LeanFFI.Layout.offLength] at hl
+  simp only [LeanObjectModel.Layout.offLength] at hl
   exact sep_of_wordAt hl (by lia)
 
 /-- The UTF-8 bytes, at `p + 32`. -/
@@ -234,7 +235,7 @@ theorem _root_.String.At.data_sep {s : String} (h : String.At p s m) :
     ∃ R : Mem 64 → Prop, m =⋆ Eq (s.toByteArray.data.toList.At (p + 32)) ⋆ R := by
   have hd := ValueAt.string_toByteArray h
   have hn := h.bounds.2.2
-  simp only [LeanFFI.Layout.stringDataOff] at hd
+  simp only [LeanObjectModel.Layout.stringDataOff] at hd
   exact sep_of_bytesAt_off hd (by
     simp only [Array.length_toList, ByteArray.size_data, String.size_toByteArray]; lia)
 
@@ -248,9 +249,9 @@ noncomputable def _root_.FloatArray.At.words {a : FloatArray} (h : FloatArray.At
 
 theorem _root_.FloatArray.At.words_spec {a : FloatArray} (h : FloatArray.At p a m) :
     h.words.length = a.data.size ∧ h.words.map Float.ofBits = a.data.toList ∧
-      LeanFFI.ObjAddrOK p.toNat (LeanFFI.Layout.sarrayDataOff + 8 * a.data.size) ∧
-      WordAt (memReader m) (p.toNat + LeanFFI.Layout.offSize) a.data.size ∧
-      LeanFFI.WordsAt (memReader m) (p.toNat + LeanFFI.Layout.sarrayDataOff)
+      LeanObjectModel.ObjAddrOK p.toNat (LeanObjectModel.Layout.sarrayDataOff + 8 * a.data.size) ∧
+      WordAt (memReader m) (p.toNat + LeanObjectModel.Layout.offSize) a.data.size ∧
+      LeanObjectModel.WordsAt (memReader m) (p.toNat + LeanObjectModel.Layout.sarrayDataOff)
         (h.words.map UInt64.toNat) :=
   Classical.choose_spec (ValueAt.floatArray_words h)
 
@@ -270,7 +271,7 @@ theorem _root_.FloatArray.At.ofBits_words {a : FloatArray} (h : FloatArray.At p 
 theorem _root_.FloatArray.At.bounds {a : FloatArray} (h : FloatArray.At p a m) :
     p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 24 + 8 * a.data.size ≤ 2 ^ 64 := by
   obtain ⟨h0, h8, hn⟩ := ValueAt.floatArray_addr h
-  simp only [LeanFFI.Layout.sarrayDataOff, LeanFFI.addrSpace] at hn
+  simp only [LeanObjectModel.Layout.sarrayDataOff, LeanObjectModel.addrSpace] at hn
   exact ⟨fun e => h0 (by rw [e]; rfl), h8, by lia⟩
 
 /-- `m_size`, at `p + 8`: the eight bytes of `a.data.size`. -/
@@ -278,18 +279,18 @@ theorem _root_.FloatArray.At.size_sep {a : FloatArray} (h : FloatArray.At p a m)
     ∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 a.data.size).At (p + 8)) ⋆ R := by
   have hsz := ValueAt.floatArray_size h
   have hn := h.bounds.2.2
-  simp only [LeanFFI.Layout.offSize] at hsz
+  simp only [LeanObjectModel.Layout.offSize] at hsz
   exact sep_of_wordAt hsz (by lia)
 
 /-- The words of the elements (`FloatArray.At.words`), at `p + 24`. -/
 theorem _root_.FloatArray.At.data_sep {a : FloatArray} (h : FloatArray.At p a m) :
     ∃ R : Mem 64 → Prop,
-      m =⋆ Eq ((LeanFFI.wordBytes (h.words.map UInt64.toNat)).At (p + 24)) ⋆ R := by
+      m =⋆ Eq ((LeanObjectModel.wordBytes (h.words.map UInt64.toNat)).At (p + 24)) ⋆ R := by
   have hd := h.words_spec.2.2.2.2
   have hn := h.bounds.2.2
-  simp only [LeanFFI.Layout.sarrayDataOff, LeanFFI.WordsAt] at hd
+  simp only [LeanObjectModel.Layout.sarrayDataOff, LeanObjectModel.WordsAt] at hd
   exact sep_of_bytesAt_off hd (by
-    simp only [LeanFFI.wordBytes_length, List.length_map, h.length_words]; lia)
+    simp only [LeanObjectModel.wordBytes_length, List.length_map, h.length_words]; lia)
 
 /-! ### `Array` -/
 
@@ -303,9 +304,9 @@ noncomputable def _root_.Array.At.words {xs : Array α} (h : Array.At p xs m) : 
 
 theorem _root_.Array.At.words_spec {xs : Array α} (h : Array.At p xs m) :
     ∃ ws : List Nat, h.words = ws.map UInt64.ofNat ∧ ws.length = xs.size ∧
-      LeanFFI.ObjAddrOK p.toNat (LeanFFI.Layout.arrayDataOff + 8 * xs.size) ∧
-      WordAt (memReader m) (p.toNat + LeanFFI.Layout.offSize) xs.size ∧
-      LeanFFI.WordsAt (memReader m) (p.toNat + LeanFFI.Layout.arrayDataOff) ws ∧
+      LeanObjectModel.ObjAddrOK p.toNat (LeanObjectModel.Layout.arrayDataOff + 8 * xs.size) ∧
+      WordAt (memReader m) (p.toNat + LeanObjectModel.Layout.offSize) xs.size ∧
+      LeanObjectModel.WordsAt (memReader m) (p.toNat + LeanObjectModel.Layout.arrayDataOff) ws ∧
       (∀ w ∈ ws, w < 2 ^ 64) ∧
       ∀ i (hw : i < ws.length) (hx : i < xs.size), ws[i] ⇝[memReader m] xs[i] :=
   ⟨_, rfl, Classical.choose_spec (ValueAt.array_words h)⟩
@@ -318,7 +319,7 @@ theorem _root_.Array.At.words_spec {xs : Array α} (h : Array.At p xs m) :
 /-- The words as numbers: those that memory holds. -/
 theorem _root_.Array.At.map_toNat_words {xs : Array α} (h : Array.At p xs m) :
     ∃ ws : List Nat, h.words.map UInt64.toNat = ws ∧
-      LeanFFI.WordsAt (memReader m) (p.toNat + LeanFFI.Layout.arrayDataOff) ws ∧
+      LeanObjectModel.WordsAt (memReader m) (p.toNat + LeanObjectModel.Layout.arrayDataOff) ws ∧
       ∀ i (hw : i < ws.length) (hx : i < xs.size), ws[i] ⇝[memReader m] xs[i] := by
   obtain ⟨ws, e, -, -, -, hws, hlt, hel⟩ := h.words_spec
   refine ⟨ws, ?_, hws, hel⟩
@@ -344,7 +345,7 @@ theorem _root_.Array.At.elem {xs : Array α} (h : Array.At p xs m) {i : Nat}
 theorem _root_.Array.At.bounds {xs : Array α} (h : Array.At p xs m) :
     p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 24 + 8 * xs.size ≤ 2 ^ 64 := by
   obtain ⟨h0, h8, hn⟩ := ValueAt.array_addr h
-  simp only [LeanFFI.Layout.arrayDataOff, LeanFFI.addrSpace] at hn
+  simp only [LeanObjectModel.Layout.arrayDataOff, LeanObjectModel.addrSpace] at hn
   exact ⟨fun e => h0 (by rw [e]; rfl), h8, by lia⟩
 
 /-- `m_size`, at `p + 8`: the eight bytes of `xs.size`. -/
@@ -352,19 +353,19 @@ theorem _root_.Array.At.size_sep {xs : Array α} (h : Array.At p xs m) :
     ∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 xs.size).At (p + 8)) ⋆ R := by
   have hsz := ValueAt.array_size h
   have hn := h.bounds.2.2
-  simp only [LeanFFI.Layout.offSize] at hsz
+  simp only [LeanObjectModel.Layout.offSize] at hsz
   exact sep_of_wordAt hsz (by lia)
 
 /-- The element words (`Array.At.words`), at `p + 24`. -/
 theorem _root_.Array.At.data_sep {xs : Array α} (h : Array.At p xs m) :
     ∃ R : Mem 64 → Prop,
-      m =⋆ Eq ((LeanFFI.wordBytes (h.words.map UInt64.toNat)).At (p + 24)) ⋆ R := by
+      m =⋆ Eq ((LeanObjectModel.wordBytes (h.words.map UInt64.toNat)).At (p + 24)) ⋆ R := by
   obtain ⟨ws, e, hws, -⟩ := h.map_toNat_words
   have hn := h.bounds.2.2
   have hl : ws.length = xs.size := by rw [← e, List.length_map, h.length_words]
   rw [e]
-  simp only [LeanFFI.Layout.arrayDataOff, LeanFFI.WordsAt] at hws
-  exact sep_of_bytesAt_off hws (by simp only [LeanFFI.wordBytes_length, hl]; lia)
+  simp only [LeanObjectModel.Layout.arrayDataOff, LeanObjectModel.WordsAt] at hws
+  exact sep_of_bytesAt_off hws (by simp only [LeanObjectModel.wordBytes_length, hl]; lia)
 
 end Array
 
@@ -374,7 +375,8 @@ theorem _root_.Array.At.toNat_words_uint8 {xs : Array UInt8} (h : Array.At p xs 
     h.words[i].toNat = 2 * (xs[i]'(by rw [← h.length_words]; exact hi)).toNat + 1 := by
   have hx : i < xs.size := by rw [← h.length_words]; exact hi
   have e := h.elem hi
-  rw [LeanFFI.valueAt_uint8, LeanFFI.box_of_lt (by have := xs[i].toNat_lt; lia)] at e
+  rw [LeanObjectModel.valueAt_uint8,
+    LeanObjectModel.box_of_lt (by have := xs[i].toNat_lt; lia)] at e
   exact e
 
 /-- The word of element `i` of an `Array UInt32` is the boxed scalar `2 * xs[i] + 1`. -/
@@ -383,7 +385,8 @@ theorem _root_.Array.At.toNat_words_uint32 {xs : Array UInt32} (h : Array.At p x
     h.words[i].toNat = 2 * (xs[i]'(by rw [← h.length_words]; exact hi)).toNat + 1 := by
   have hx : i < xs.size := by rw [← h.length_words]; exact hi
   have e := h.elem hi
-  rw [LeanFFI.valueAt_uint32, LeanFFI.box_of_lt (by have := xs[i].toNat_lt; lia)] at e
+  rw [LeanObjectModel.valueAt_uint32,
+    LeanObjectModel.box_of_lt (by have := xs[i].toNat_lt; lia)] at e
   exact e
 
 /-- The box of element `i` of an `Array UInt64`: the eight bytes of the element at offset 8 of
@@ -393,7 +396,7 @@ theorem _root_.Array.At.box_sep {xs : Array UInt64} (h : Array.At p xs m) {i : N
     ∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 (xs[i]'(by rw [← h.length_words]; exact hi)).toNat).At
       (h.words[i].toBitVec + 8)) ⋆ R := by
   have e := h.elem hi
-  have hok : LeanFFI.ObjAddrOK h.words[i].toBitVec.toNat 16 := e.uint64_addr
+  have hok : LeanObjectModel.ObjAddrOK h.words[i].toBitVec.toNat 16 := e.uint64_addr
   have hw : WordAt (memReader m) (h.words[i].toBitVec.toNat + 8) _ := e.uint64_payload
   exact sep_of_wordAt hw (by have := hok.end_le; lia)
 
@@ -415,7 +418,7 @@ theorem _root_.Array.At.box_sep_float {xs : Array Float} (h : Array.At p xs m) {
     ∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 (h.boxBits i hi).toNat).At
       (h.words[i].toBitVec + 8)) ⋆ R := by
   have e := h.elem hi
-  have hok : LeanFFI.ObjAddrOK h.words[i].toBitVec.toNat 16 := e.float_addr
+  have hok : LeanObjectModel.ObjAddrOK h.words[i].toBitVec.toNat 16 := e.float_addr
   have hw : WordAt (memReader m) (h.words[i].toBitVec.toNat + 8) (h.boxBits i hi).toNat :=
     (Classical.choose_spec e.float_payload).2
   exact sep_of_wordAt hw (by have := hok.end_le; lia)
@@ -451,12 +454,14 @@ theorem ofInt_ofBytes_byte (b : ByteArray) {N : Nat} (hN : N + 1 ≤ b.data.toLi
 
 /-- An eight-byte load at offset `N = 8 * j` of the words `ws`: the word `ws[j]`. -/
 theorem ofInt_ofBytes_word (ws : List UInt64) {N j : Nat} (hj : 8 * j = N)
-    (hN : N + 8 ≤ (LeanFFI.wordBytes (ws.map UInt64.toNat)).length) :
-    BitVec.ofInt 64 (Int.ofBytes (((LeanFFI.wordBytes (ws.map UInt64.toNat)).drop N).take 8)) =
-      (ws[j]'(by simp only [LeanFFI.wordBytes_length, List.length_map] at hN; lia)).toBitVec := by
+    (hN : N + 8 ≤ (LeanObjectModel.wordBytes (ws.map UInt64.toNat)).length) :
+    BitVec.ofInt 64
+        (Int.ofBytes (((LeanObjectModel.wordBytes (ws.map UInt64.toNat)).drop N).take 8)) =
+      (ws[j]'(by
+        simp only [LeanObjectModel.wordBytes_length, List.length_map] at hN; lia)).toBitVec := by
   subst hj
   have hj : j < ws.length := by
-    simp only [LeanFFI.wordBytes_length, List.length_map] at hN; lia
+    simp only [LeanObjectModel.wordBytes_length, List.length_map] at hN; lia
   rw [wordBytes_slice ws j hj, ofBytes_toBytes, Int.take]
   apply BitVec.eq_of_toNat_eq
   have := ws[j].toNat_lt

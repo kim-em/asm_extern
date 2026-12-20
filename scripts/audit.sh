@@ -10,10 +10,11 @@
 #           scripts/audit_sources.py) anywhere;
 #   axioms  `#print axioms` of every spec and certificate in the library, the tests, the
 #           examples (examples/) and the downstream fixture, and of every theorem of the library
-#           and of `LeanFFICore` (the pinned `leanffi_core`, part of the trusted base): only
-#           `propext`, `Classical.choice` and `Quot.sound` (the `asm_extern_audit` executable);
+#           and of `LeanObjectModel` (the pinned `lean_object_model`, part of the trusted
+#           base): only `propext`, `Classical.choice` and `Quot.sound` (the `asm_extern_audit`
+#           executable);
 #   extern  no `@[extern]` or `@[implemented_by]` on any declaration of the library or of
-#           `LeanFFICore`, other than the attribute's own output and the overrides Lean itself
+#           `LeanObjectModel`, other than the attribute's own output and the overrides Lean itself
 #           generates (the same executable), and no `extern` or `implemented_by` token in the
 #           library's code (the `override` source check).
 #
@@ -134,10 +135,11 @@ example_modules() {
 
 if [ "$only" != "sources" ]; then
   lib_mods="$(modules "$root" . AsmExtern.lean AsmExtern AsmExternTools)"
-  # The modules of the pinned `leanffi_core` (its library `LeanFFICore`, in `core/` of its
-  # checkout), which the library's specs are stated in: audited as the library is.
-  core_mods="$(modules "$repo/.lake/packages/leanffi_core/core" . LeanFFICore.lean LeanFFICore)"
-  [ -n "$core_mods" ] || { echo "audit: no modules of LeanFFICore found" >&2; exit 1; }
+  # The modules of the pinned `lean_object_model` (its library `LeanObjectModel`), which the
+  # library's specs are stated in: audited as the library is.
+  core_mods="$(modules "$repo/.lake/packages/lean_object_model" . LeanObjectModel.lean \
+    LeanObjectModel)"
+  [ -n "$core_mods" ] || { echo "audit: no modules of LeanObjectModel found" >&2; exit 1; }
   test_mods="$(modules "$root" tests AsmExternTests)"
   # The examples: each is a library of this package whose source directory is examples/NAME.
   example_mods="$(example_modules "$root")"
@@ -148,7 +150,7 @@ if [ "$only" != "sources" ]; then
 
   args=()
   for m in $lib_mods $core_mods; do args+=(--library "$m"); done
-  echo "== audit: axioms and overrides of the library, LeanFFICore and the tests"
+  echo "== audit: axioms and overrides of the library, LeanObjectModel and the tests"
   for m in $test_mods; do args+=(--module "$m"); done
   if ! (cd "$repo" && audit "${args[@]}"); then
     failed=1

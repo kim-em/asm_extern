@@ -454,18 +454,19 @@ theorem ofInt_ofBytes_toBytes (x : Int) :
 
 /-- A word of an array of words: the word at the index, or `0` past the end. -/
 theorem ofInt_ofBytes_wordBytes (ws : List UInt64) (i : Nat) :
-    BitVec.ofInt 64 (Int.ofBytes (((LeanFFI.wordBytes (ws.map UInt64.toNat)).drop (8 * i)).take 8)) =
+    BitVec.ofInt 64
+        (Int.ofBytes (((LeanObjectModel.wordBytes (ws.map UInt64.toNat)).drop (8 * i)).take 8)) =
       (ws[i]?.getD 0).toBitVec := by
   by_cases hi : i < ws.length
   · rw [wordBytes_slice ws i hi, ofInt_ofBytes_toBytes, List.getElem?_eq_getElem hi,
       Option.getD_some, BitVec.ofInt_natCast]
     simp
-  · rw [List.drop_eq_nil_of_le (by rw [LeanFFI.wordBytes_length, List.length_map]; lia),
+  · rw [List.drop_eq_nil_of_le (by rw [LeanObjectModel.wordBytes_length, List.length_map]; lia),
       List.getElem?_eq_none (by lia)]
     rfl
 
 theorem ofInt_ofBytes_wordBytes_zero (ws : List UInt64) :
-    BitVec.ofInt 64 (Int.ofBytes ((LeanFFI.wordBytes (ws.map UInt64.toNat)).take 8)) =
+    BitVec.ofInt 64 (Int.ofBytes ((LeanObjectModel.wordBytes (ws.map UInt64.toNat)).take 8)) =
       (ws[0]?.getD 0).toBitVec := by
   simpa using ofInt_ofBytes_wordBytes ws 0
 
@@ -930,7 +931,7 @@ meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) :
   normAddr
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
     [Width.bytes, List.length_cons, List.length_nil, Nat.zero_add, Int.toBytes_length,
-     LeanFFI.wordBytes_length, Array.length_toList, ByteArray.size_data, List.length_map,
+     LeanObjectModel.wordBytes_length, Array.length_toList, ByteArray.size_data, List.length_map,
      String.size_toByteArray, FloatArray.At.length_words, Array.At.length_words]))
   evalTactic (← `(tactic| asm_exec_norm))
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only [Nat.reduceAdd]))
@@ -1288,7 +1289,7 @@ address. -/
 meta def objLen : TacticM Unit :=
   withMsg m!"could not show that the bytes of an object fit in memory" do
     evalTactic (← `(tactic| (
-      try simp only [Int.toBytes_length, LeanFFI.wordBytes_length, Array.length_toList,
+      try simp only [Int.toBytes_length, LeanObjectModel.wordBytes_length, Array.length_toList,
         ByteArray.size_data, List.length_map, String.size_toByteArray, FloatArray.At.length_words,
         Array.At.length_words] at *
       lia)))

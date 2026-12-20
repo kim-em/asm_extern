@@ -26,8 +26,8 @@ An `Array` is a `lean_array_object` whose elements are `lean_object*` words (`Is
   of the element, so the routine canonicalizes NaN patterns before it combines them.
 * Regressions for reads outside the footprint: `readPastA` (the first
   element word of an empty array) and `readBoxRc` (the reference count in the header of the box
-  of the first element of `#[0]`, whose footprint `boxMem` holds the size, the element word and
-  the value only) have no specification: the read leaves the memory.
+  of the first element of `#[0]`, whose footprint `boxMem` holds the size, the element word, and
+  of the box only the tag byte and the value) have no specification: the read leaves the memory.
 
 Each is proved by `asm_exec` with a block spec for the loop, from one iteration (`Block.loop`),
 and the attribute admits each.
@@ -78,12 +78,12 @@ theorem sumFrom_step {α : Type} {val : α → UInt64} {a : Array α} {i : Nat} 
 
 /-- What an iteration needs: the array at `rdi`, its size in `rcx` and the index `rdx` inside
 it. -/
-def sumBoxed.Pre {α : Type} [LeanFFI.LeanRepr α] (a : Array α) (s : MachineData) : Prop :=
+def sumBoxed.Pre {α : Type} [LeanObjectModel.LeanRepr α] (a : Array α) (s : MachineData) : Prop :=
   Array.At s.regs.rdi.toBitVec a s.dmem ∧ s.regs.rcx.toNat = a.size ∧ s.regs.rdx.toNat ≤ a.size
 
 /-- One iteration, for elements boxed so that the word `w` of an element `x` has
 `w >>> 1 = val x`. -/
-theorem sumBoxed.iter_blk {α : Type} [LeanFFI.LeanRepr α] [WellFormedLayout sumBoxedProg]
+theorem sumBoxed.iter_blk {α : Type} [LeanObjectModel.LeanRepr α] [WellFormedLayout sumBoxedProg]
     (val : α → UInt64) (a : Array α)
     (hval : ∀ {p m} (h : Array.At p a m) i (hi : i < h.words.length),
       h.words[i] >>> 1 = val (a[i]'(by simpa using hi))) :
@@ -104,7 +104,7 @@ theorem sumBoxed.iter_blk {α : Type} [LeanFFI.LeanRepr α] [WellFormedLayout su
       rfl
 
 /-- The loop, from one iteration (`Block.loop`). -/
-theorem sumBoxed.loop_blk {α : Type} [LeanFFI.LeanRepr α] [WellFormedLayout sumBoxedProg]
+theorem sumBoxed.loop_blk {α : Type} [LeanObjectModel.LeanRepr α] [WellFormedLayout sumBoxedProg]
     (val : α → UInt64) (a : Array α)
     (hval : ∀ {p m} (h : Array.At p a m) i (hi : i < h.words.length),
       h.words[i] >>> 1 = val (a[i]'(by simpa using hi))) :
@@ -304,17 +304,22 @@ theorem xorF_admits : Profile.admits xorF.prog "xorF" = true := by decide +kerne
 /-- The address of the box of `boxMem`. -/
 def boxPtr : BitVec 64 := objAddr + 64
 
+/-- The box of `boxMem`: its tag byte `m_tag = 0` at `boxPtr + 7` and the value `0` at
+`boxPtr + 8`. -/
+def boxBytes : Mem 64 :=
+  ((Int.toBytes 1 0).At (boxPtr + 7)).union ((Int.toBytes 8 0).At (boxPtr + 8))
+
 /-- The footprint of the `Array UInt64` `#[0]` at `objAddr`: `m_size = 1` at `objAddr + 8`, the
-element word `boxPtr` at `objAddr + 24`, and the value `0` at `boxPtr + 8`. The header of the
-box, at `boxPtr`, is not part of it. -/
+element word `boxPtr` at `objAddr + 24`, and of the box, the tag byte `0` at `boxPtr + 7` and the
+value `0` at `boxPtr + 8`. The rest of the header of the box, from `boxPtr` to `boxPtr + 6`, is
+not part of it. -/
 def boxMem : Mem 64 :=
   ((Int.toBytes 8 1).At (objAddr + 8)).union
-    (((Int.toBytes 8 boxPtr.toNat).At (objAddr + 24)).union ((Int.toBytes 8 0).At (boxPtr + 8)))
+    (((Int.toBytes 8 boxPtr.toNat).At (objAddr + 24)).union boxBytes)
 
 open Std.ExtHashMap in
-theorem boxMem_disjoint₁ :
-    ((Int.toBytes 8 boxPtr.toNat).At (objAddr + 24)).inter ((Int.toBytes 8 0).At (boxPtr + 8)) =
-      ∅ := by
+theorem boxMem_disjoint₀ :
+    ((Int.toBytes 1 0).At (boxPtr + 7)).inter ((Int.toBytes 8 0).At (boxPtr + 8)) = ∅ := by
   rw [eq_empty_iff_forall_not_mem]; intro a
   rw [inter_eq, mem_inter_iff]
   simp only [boxPtr, objAddr, mem_At_iff, Int.toBytes_length]
@@ -322,20 +327,27 @@ theorem boxMem_disjoint₁ :
   bv_omega
 
 open Std.ExtHashMap in
-theorem boxMem_disjoint₂ :
-    ((Int.toBytes 8 1).At (objAddr + 8)).inter
-      (((Int.toBytes 8 boxPtr.toNat).At (objAddr + 24)).union ((Int.toBytes 8 0).At (boxPtr + 8))) =
-      ∅ := by
+theorem boxMem_disjoint₁ :
+    ((Int.toBytes 8 boxPtr.toNat).At (objAddr + 24)).inter boxBytes = ∅ := by
   rw [eq_empty_iff_forall_not_mem]; intro a
-  rw [inter_eq, mem_inter_iff, union_eq, mem_union_iff]
+  rw [inter_eq, mem_inter_iff, boxBytes, union_eq, mem_union_iff]
   simp only [boxPtr, objAddr, mem_At_iff, Int.toBytes_length]
   rintro ⟨⟨i, hi, rfl⟩, ⟨j, hj, h⟩ | ⟨j, hj, h⟩⟩ <;> bv_omega
 
+open Std.ExtHashMap in
+theorem boxMem_disjoint₂ :
+    ((Int.toBytes 8 1).At (objAddr + 8)).inter
+      (((Int.toBytes 8 boxPtr.toNat).At (objAddr + 24)).union boxBytes) = ∅ := by
+  rw [eq_empty_iff_forall_not_mem]; intro a
+  rw [inter_eq, mem_inter_iff, boxBytes, union_eq, mem_union_iff, union_eq, mem_union_iff]
+  simp only [boxPtr, objAddr, mem_At_iff, Int.toBytes_length]
+  rintro ⟨⟨i, hi, rfl⟩, ⟨j, hj, h⟩ | ⟨j, hj, h⟩ | ⟨j, hj, h⟩⟩ <;> bv_omega
+
 theorem boxMem_above : ObjMemAbove boxMem := by
   intro a ha
-  simp only [boxMem, boxPtr, objAddr, Std.ExtHashMap.union_eq, Std.ExtHashMap.mem_union_iff,
-    mem_At_iff, Int.toBytes_length] at ha
-  rcases ha with ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩ <;> bv_omega
+  simp only [boxMem, boxBytes, boxPtr, objAddr, Std.ExtHashMap.union_eq,
+    Std.ExtHashMap.mem_union_iff, mem_At_iff, Int.toBytes_length] at ha
+  rcases ha with ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩ <;> bv_omega
 
 open Std.ExtHashMap in
 /-- The element word of `boxMem`. -/
@@ -361,27 +373,44 @@ theorem boxMem_box :
     (P := Eq ((Int.toBytes 8 1).At (objAddr + 8))) rfl boxMem_disjoint₂
   have h2 := sep_union_of_disjoint
     (P := Eq ((Int.toBytes 8 boxPtr.toNat).At (objAddr + 24))) rfl boxMem_disjoint₁
+  have h3 := sep_union_of_disjoint
+    (P := Eq ((Int.toBytes 1 0).At (boxPtr + 7))) rfl boxMem_disjoint₀
   exact sep_of_sep_right h1 fun m hm => hm ▸ sep_of_sep_right h2 fun m' hm' =>
-    hm' ▸ ⟨emp, by rw [sep_emp]⟩
+    hm' ▸ ⟨_, by rw [sep_comm]; exact h3⟩
+
+open Std.ExtHashMap in
+/-- The tag byte of the box of `boxMem`. -/
+theorem boxMem_tag :
+    ∃ R : Mem 64 → Prop, boxMem =⋆ Eq ((Int.toBytes 1 0).At (boxPtr + 7)) ⋆ R := by
+  have h1 := sep_union_of_disjoint
+    (P := Eq ((Int.toBytes 8 1).At (objAddr + 8))) rfl boxMem_disjoint₂
+  have h2 := sep_union_of_disjoint
+    (P := Eq ((Int.toBytes 8 boxPtr.toNat).At (objAddr + 24))) rfl boxMem_disjoint₁
+  have h3 := sep_union_of_disjoint
+    (P := Eq ((Int.toBytes 1 0).At (boxPtr + 7))) rfl boxMem_disjoint₀
+  exact sep_of_sep_right h1 fun m hm => hm ▸ sep_of_sep_right h2 fun m' hm' => hm' ▸ ⟨_, h3⟩
 
 /-- `boxMem` holds the `Array UInt64` `#[0]` at `objAddr`: a heap of the array and its box. -/
 theorem array_box : Array.At objAddr (#[0] : Array UInt64) boxMem := by
   obtain ⟨_, hs⟩ := boxMem_size
   obtain ⟨_, hw⟩ := boxMem_word
   obtain ⟨_, hb⟩ := boxMem_box
-  refine LeanFFI.ValueAt.arrayUInt64_ofView [2 ^ 33 + 64] rfl (by decide) ?_ ?_ (fun i hw _ => ?_)
+  obtain ⟨_, ht⟩ := boxMem_tag
+  refine LeanObjectModel.ValueAt.arrayUInt64_ofView [2 ^ 33 + 64] rfl (by decide) ?_ ?_
+    (fun i hw _ => ?_)
     (fun i j hi hj hne => absurd (by simp at hi hj; subst hi hj; rfl) hne)
     (fun i hi => by
-      simp at hi; subst hi; exact .inr (by simp [objAddr, LeanFFI.Layout.arrayDataOff]))
-  · show LeanFFI.BytesAt _ _ (LeanFFI.leBytes 8 1)
+      simp at hi; subst hi; exact .inr (by simp [objAddr, LeanObjectModel.Layout.arrayDataOff]))
+  · show LeanObjectModel.BytesAt _ _ (LeanObjectModel.leBytes 8 1)
     rw [leBytes_eq_toBytes]; exact bytesAt_of_sep hs (by decide)
-  · have : LeanFFI.wordBytes [2 ^ 33 + 64] = Int.toBytes 8 boxPtr.toNat := by
-      simp [LeanFFI.wordBytes, leBytes_eq_toBytes, boxPtr, objAddr]
-    show LeanFFI.BytesAt _ _ (LeanFFI.wordBytes _)
+  · have : LeanObjectModel.wordBytes [2 ^ 33 + 64] = Int.toBytes 8 boxPtr.toNat := by
+      simp [LeanObjectModel.wordBytes, leBytes_eq_toBytes, boxPtr, objAddr]
+    show LeanObjectModel.BytesAt _ _ (LeanObjectModel.wordBytes _)
     rw [this]; exact bytesAt_of_sep hw (by decide)
   · obtain rfl : i = 0 := by simp at hw; lia
-    refine ⟨show LeanFFI.ObjAddrOK (2 ^ 33 + 64) 16 by decide, ?_⟩
-    show LeanFFI.BytesAt _ _ (LeanFFI.leBytes 8 _)
+    refine ⟨show LeanObjectModel.ObjAddrOK (2 ^ 33 + 64) 16 by decide,
+      bytesAt_of_sep ht (by decide) 0 (by decide), ?_⟩
+    show LeanObjectModel.BytesAt _ _ (LeanObjectModel.leBytes 8 _)
     rw [leBytes_eq_toBytes]; exact bytesAt_of_sep hb (by decide)
 
 theorem eventually_cases {σ : Type} {trans : σ → (σ → Prop) → Prop} {post : σ → Prop} {s : σ}
@@ -442,9 +471,9 @@ theorem readBoxRc_not (f : Array UInt64 → UInt64) : ¬ Implements readBoxRc "r
       generalize hA2 : AddrExpr.interp (⸨mem| (%rax) ⸩ : AddrExpr) _ _ = A at hstep2
       obtain rfl : A = boxPtr := by rw [← hA2]; rfl
       have hO : boxPtr ∉ boxMem := by
-        simp only [boxMem, boxPtr, objAddr, Std.ExtHashMap.union_eq, Std.ExtHashMap.mem_union_iff,
-          mem_At_iff, Int.toBytes_length, not_or]
-        refine ⟨?_, ?_, ?_⟩ <;> rintro ⟨i, hi, h⟩ <;> bv_omega
+        simp only [boxMem, boxBytes, boxPtr, objAddr, Std.ExtHashMap.union_eq,
+          Std.ExtHashMap.mem_union_iff, mem_At_iff, Int.toBytes_length, not_or]
+        refine ⟨?_, ?_, ?_, ?_⟩ <;> rintro ⟨i, hi, h⟩ <;> bv_omega
       have hn : Mem.loadInt (objEntryState readBoxRc 0 0 0 boxMem).dmem boxPtr 8 = none :=
         Objects.loadInt_none (i := 0) (by lia)
           (Objects.objEntryState_get?_none_of _ (by decide) 0 0 (by decide) (by decide) 0 _

@@ -5,8 +5,9 @@
 # The replay loads the pinned modules from explicit locations (the parts that the base file of
 # `lake run asm_extern_replay` names): a copy of a pinned module earlier in `LEAN_PATH` must be
 # rejected, not used as the base. One case per pinned package whose modules a fixture can copy:
-# `AsmExtern` (this package) and `LeanFFICore` (the pinned `leanffi_core`). Run after `lake build`
-# and `lake run asm_extern_replay`, which writes the base file and the inventory used here.
+# `AsmExtern` (this package) and `LeanObjectModel` (the pinned `lean_object_model`). Run after
+# `lake build` and `lake run asm_extern_replay`, which writes the base file and the inventory used
+# here.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
@@ -43,4 +44,4 @@ case_() {
 }
 
 case_ asmextern .lake/build/lib/lean AsmExtern
-case_ leanffi-core .lake/packages/leanffi_core/core/.lake/build/lib/lean LeanFFICore
+case_ lean-object-model .lake/packages/lean_object_model/.lake/build/lib/lean LeanObjectModel

@@ -33,7 +33,7 @@ open Kraken (WellFormedLayout)
 open Kraken.X64
 open Kraken.X64.Stack
 open Std.ExtHashMap
-open LeanFFI (BytesAt LeanRepr ValueAt leBytes)
+open LeanObjectModel (BytesAt LeanRepr ValueAt leBytes)
 
 universe u
 

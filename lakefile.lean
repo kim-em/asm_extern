@@ -21,10 +21,10 @@ require Kraken from git "https://github.com/kim-em/kraken" @ "26985920eca49ea6a6
 
 
 -- The shared model of Lean objects (`ValueAt`, `EncodesView`, `IsByteArray`, …) that the specs of
--- object arguments are stated in: `kim-em/lean-ffi-proofs` `main`, library `LeanFFICore` in
--- `core/` (see DEPENDENCIES.md).
-require leanffi_core from git "https://github.com/kim-em/lean-ffi-proofs" @
-  "0dc757fada39369f35e77d5c83eb817633ad310f" / "core"
+-- object arguments are stated in: `kim-em/lean-object-model` `main`, library `LeanObjectModel`
+-- (see DEPENDENCIES.md).
+require lean_object_model from git "https://github.com/kim-em/lean-object-model" @
+  "6c9b322117483ebd5d322508f376278f63e8812d"
 
 -- The native facets of `AsmExtern`'s modules: Lake's C object, returned by a facet that also
 -- diagnoses a library that omits `asm_extern.o` (see "The missing-facet diagnosis" below).
@@ -1141,11 +1141,11 @@ script asm_extern_imagecheck (args) do
 
 `lake run asm_extern_replay [MODULE…]` re-runs kernel type checking on the dependency closure of
 the certificates of the given modules, against the pinned trusted modules (`Init`, `Std`, `Lean`,
-`IEEEFloat`, `X86Float`, `Kraken`, `LeanFFICore`, `AsmExtern`), one process per module, several at
-a time. The certificates are those the reader's inventory of the module's library lists (the
-`asm_extern.read` facet, run afresh), not theorems selected by name, and the `.olean` files
+`IEEEFloat`, `X86Float`, `Kraken`, `LeanObjectModel`, `AsmExtern`), one process per module,
+several at a time. The certificates are those the reader's inventory of the module's library lists
+(the `asm_extern.read` facet, run afresh), not theorems selected by name, and the `.olean` files
 replayed must be the ones the reader read. The pinned modules are loaded from the toolchain and
-from Lake's build results of the modules of the `hardwarefloat`, `Kraken`, `leanffi_core` and
+from Lake's build results of the modules of the `hardwarefloat`, `Kraken`, `lean_object_model` and
 `asm_extern` packages (with Lake's artifact cache, files of the cache), not through `LEAN_PATH`.
 Without arguments, it checks every
 module of the root package that has been built, except those under `AsmExtern`, so run it after
@@ -1338,11 +1338,11 @@ def modulePartsJob (mods : Array Module) (file : FilePath) : FetchM (Job FilePat
     IO.FS.rename tmp file
     return file
 
-/-- The pinned `leanffi_core` (the library `LeanFFICore` of `kim-em/lean-ffi-proofs`, in its
-`core/` directory) that `asm_extern` requires: the model of Lean objects that `AsmExtern` states
+/-- The pinned `lean_object_model` (the library `LeanObjectModel` of `kim-em/lean-object-model`)
+that `asm_extern` requires: the model of Lean objects that `AsmExtern` states
 object arguments in. -/
-def pinnedLeanFFICore (ws : Workspace) (pkg : Package) : IO Package :=
-  pinnedDep ws pkg pkg `leanffi_core
+def pinnedLeanObjectModel (ws : Workspace) (pkg : Package) : IO Package :=
+  pinnedDep ws pkg pkg `lean_object_model
 
 /-- Replay the certificates of the given modules (default: every built module of the root
 package), or of the given image-checked images (`--image`), against the pinned modules, one
@@ -1355,7 +1355,7 @@ script asm_extern_replay (args) do
   -- The pinned Kraken, checked before anything is built.
   let kraken ← pinnedKraken ws pkg
   let hardwarefloat ← pinnedHardwareFloat ws pkg kraken
-  let leanffiCore ← pinnedLeanFFICore ws pkg
+  let leanObjectModel ← pinnedLeanObjectModel ws pkg
   let images := if args.head? == some "--image" then args.tail else []
   if args.head? == some "--image" && images.isEmpty then
     IO.eprintln "usage: lake run asm_extern_replay [MODULE…] | --image TARGET…"
@@ -1401,10 +1401,10 @@ script asm_extern_replay (args) do
     | error s!"asm_extern_replay: the pinned `Kraken` ({kraken.dir}) has no module `Kraken`"
   let some asmRoot := pkg.findModule? `AsmExtern
     | error s!"asm_extern_replay: `asm_extern` ({pkg.dir}) has no module `AsmExtern`"
-  let some coreRoot := leanffiCore.findModule? `LeanFFICore
-    | error s!"asm_extern_replay: the pinned `leanffi_core` ({leanffiCore.dir}) has no module \
-        `LeanFFICore`"
-  let pinnedPkgs := #[hardwarefloat, kraken, leanffiCore, pkg]
+  let some coreRoot := leanObjectModel.findModule? `LeanObjectModel
+    | error s!"asm_extern_replay: the pinned `lean_object_model` ({leanObjectModel.dir}) has no \
+        module `LeanObjectModel`"
+  let pinnedPkgs := #[hardwarefloat, kraken, leanObjectModel, pkg]
   -- The pinned modules are loaded from the toolchain and exactly the parts of this file (Lake's
   -- build results, which with its artifact cache are files of the cache), not through `LEAN_PATH`.
   let baseFile := ws.root.buildDir / "asm_extern" / "replay" / "base.json"
@@ -1419,8 +1419,8 @@ script asm_extern_replay (args) do
     for m in pinnedMods do
       unless pinnedPkgs.contains m.pkg do
         error s!"asm_extern_replay: the pinned module `{m.name}` is of the package \
-          `{m.pkg.baseName}` ({m.pkg.dir}), not of `hardwarefloat`, `Kraken`, `leanffi_core` or \
-          `asm_extern`"
+          `{m.pkg.baseName}` ({m.pkg.dir}), not of `hardwarefloat`, `Kraken`, \
+          `lean_object_model` or `asm_extern`"
     let baseJob ← modulePartsJob pinnedMods baseFile
     return exeJob.mix (Job.mixArray artJobs)
       |>.zipWith (fun _ (invs, base) => (exe.file, invs, base))
