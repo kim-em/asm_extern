@@ -17,15 +17,16 @@ asm_extern_replay --sysroot DIR --base FILE --inventory FILE [--parts FILE] [--r
 re-checks, in the kernel, the certificates that the reader's inventory `FILE` lists for `MODULE`:
 
 1. It builds a *base environment* by importing only the pinned trusted modules, `Init`, `Std`,
-   `Lean`, `Kraken`, `LeanFFICore` and `AsmExtern`, from explicit locations: the toolchain at
+   `Lean`, `Kraken`, `LeanObjectModel` and `AsmExtern`, from explicit locations: the toolchain at
    `--sysroot`, and exactly the `.olean` parts that the file given by `--base` names for every
    other module the base imports (`lake run asm_extern_replay` writes it from Lake's build results
-   of the modules of the `hardwarefloat`, `Kraken`, `leanffi_core` and `asm_extern` packages of
-   the workspace, built from the revisions pinned in `lake-manifest.json`; `Kraken` imports
+   of the modules of the `hardwarefloat`, `Kraken`, `lean_object_model` and `asm_extern` packages
+   of the workspace, built from the revisions pinned in `lake-manifest.json`; `Kraken` imports
    `hardwarefloat`'s `X86Float` modules, which import its `IEEEFloat` ones, and `AsmExtern`
-   states its object arguments with `leanffi_core`'s `LeanFFICore`). With Lake's artifact cache, these parts are files
-   of the cache, not of the packages' build directories. `LEAN_PATH` plays no part in this, and a
-   module of the base that is neither the toolchain's nor named in the file is an error.
+   states its object arguments with `lean_object_model`'s `LeanObjectModel`). With Lake's artifact
+   cache, these parts are files of the cache, not of the packages' build directories. `LEAN_PATH`
+   plays no part in this, and a module of the base that is neither the toolchain's nor named in
+   the file is an error.
 2. It imports `MODULE` separately (all parts, private ones included): with `--parts FILE` (the
    reader request beside the inventory, which `lake run asm_extern_replay` passes), from exactly
    the `.olean` files of Lake's build results that the request names (for the modules of the base,
@@ -68,7 +69,7 @@ open Lean
 namespace AsmExtern.Replay
 
 /-- The pinned trusted modules. -/
-def pinnedModules : Array Name := #[`Init, `Std, `Lean, `Kraken, `LeanFFICore, `AsmExtern]
+def pinnedModules : Array Name := #[`Init, `Std, `Lean, `Kraken, `LeanObjectModel, `AsmExtern]
 
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 

@@ -222,20 +222,23 @@ number, `Implements (stackArgs := k) prog "entry" f`, which the attribute checks
 signature. There must be at least one argument that is not erased (a `Prop` or a type).
 
 A borrowed object is a read-only fact about the memory at entry, which a proof obtains from the
-call precondition. It is stated with the model of Lean objects of `leanffi_core` (the library
-`LeanFFICore` of kim-em/lean-ffi-proofs, which other FFI proofs share):
-`ByteArray.At p b m` is `p.toNat ⇝[memReader m] b` ({name}`LeanFFI.ValueAt`), which for a
+call precondition. It is stated with the model of Lean objects of `lean_object_model` (the
+library `LeanObjectModel` of kim-em/lean-object-model, which other FFI proofs share):
+`ByteArray.At p b m` is `p.toNat ⇝[memReader m] b` ({name}`LeanObjectModel.ValueAt`), which for a
 {name}`ByteArray` unfolds to
 `∃ H, EncodesView H (· = p.toNat) (memReader m) ∧ IsByteArray H p.toNat b`, and likewise
-{name}`FloatArray.At`, {name}`String.At` and {name}`Array.At` with {name}`LeanFFI.IsFloatArray`,
-{name}`LeanFFI.IsString` and {name}`LeanFFI.IsArray`. Here `H` is a heap of Lean objects, `IsByteArray H p x` says that `H` holds a `ByteArray` with value `x` at `p`, and
-{name}`AsmExtern.memReader` `m` is the byte reader of the entry memory, the byte `m` holds at each
-address below `2 ^ 64`. {name}`LeanFFI.EncodesView` says that this reader agrees with some byte
-encoding of all of `H`, as the runtime lays it out, on the footprint
-({name}`LeanFFI.Obj.footprint`) of every object reached from `p` through array elements; outside
-the footprints the memory need hold nothing. The footprint is the size fields and the data
+{name}`FloatArray.At`, {name}`String.At` and {name}`Array.At` with
+{name}`LeanObjectModel.IsFloatArray`, {name}`LeanObjectModel.IsString` and
+{name}`LeanObjectModel.IsArray`. Here `H` is a heap of Lean objects, `IsByteArray H p x` says that
+`H` holds a `ByteArray` with value `x` at `p`, and {name}`AsmExtern.memReader` `m` is the byte
+reader of the entry memory, the byte `m` holds at each address below `2 ^ 64`.
+{name}`LeanObjectModel.EncodesView` says that this reader agrees with some byte encoding of all of
+`H`, as the runtime lays it out, on the footprint ({name}`LeanObjectModel.Obj.footprint`) of every
+object reached from `p` through array elements; outside the footprints the memory need hold
+nothing. The footprint is the size fields and the data
 ({ref "object-layouts"}[Object layouts]), and for an {name}`Array` of boxed elements the value in
-each box. It contains no header byte, in particular not the reference count, which other threads
+each box and the box's tag byte `m_tag` (header byte 7; a box is a constructor object). It
+contains no other header byte, in particular not the reference count, which other threads
 may change, nor `m_capacity`, nor the NUL after a string's bytes. So the routine may read the
 footprint and nothing else, and it may not write the object. The encoding places each object
 inside the address space with its whole extent, so for a {name}`String` the fact also says that
@@ -266,9 +269,9 @@ asm_exec: a load of 4 bytes at offset 0 of the `ByteArray` argument `b` (rdi) re
 (`m_size` at offset 8 and the data from 24); the memory there may hold anything.
 ```
 
-The fields come from `leanffi_core`'s read lemmas, such as
-{name}`LeanFFI.ValueAt.byteArray_size`, as separating facts about Kraken's memory, which is what
-the steps of a proof read ({name}`ByteArray.At.size_sep`, {name}`ByteArray.At.data_sep`, in
+The fields come from `lean_object_model`'s read lemmas, such as
+{name}`LeanObjectModel.ValueAt.byteArray_size`, as separating facts about Kraken's memory, which is
+what the steps of a proof read ({name}`ByteArray.At.size_sep`, {name}`ByteArray.At.data_sep`, in
 `AsmExtern/ObjRead.lean`).
 
 A loop over an object is a block spec at the loop's head ({ref "large"}[Proving large routines]),
@@ -453,8 +456,8 @@ tag := "object-layouts"
 %%%
 
 The layouts of the borrowed objects, from `lean.h` (offsets in bytes from the object pointer;
-the header, at 0, is never read). These are the footprints of `leanffi_core`'s
-{name}`LeanFFI.Obj.footprint`:
+the header, at 0, is never read). These are the footprints of `lean_object_model`'s
+{name}`LeanObjectModel.Obj.footprint`:
 
 :::table +header
 *

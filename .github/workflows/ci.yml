@@ -94,7 +94,7 @@ jobs:
         run: tests/signatures/run.sh
 
       # Borrowed `ByteArray`s, `FloatArray`s, `String`s and arrays of scalars from C: objects from
-      # the runtime's allocators and constructors match the models (`leanffi_core`'s
+      # the runtime's allocators and constructors match the models (`lean_object_model`'s
       # `IsByteArray`, `IsFloatArray`, `IsString` and `IsArray`, seen through `EncodesView`), and
       # the verified routines run on objects in a read-only mapping next to inaccessible pages.
       - name: Objects from C
@@ -107,7 +107,7 @@ jobs:
         run: tests/objcheck/adversary.sh
 
       # One process per test module: each certificate's closure is re-checked by the kernel
-      # against the pinned modules (Init, Std, Lean, X86Float, Kraken, LeanFFICore, AsmExtern).
+      # against the pinned modules (Init, Std, Lean, X86Float, Kraken, LeanObjectModel, AsmExtern).
       - name: Replay certificates
         run: lake run asm_extern_replay
 
@@ -194,7 +194,7 @@ jobs:
         run: tests/usize/imagecheck.sh
 
       # The pinned modules are loaded from explicit locations (the parts that the base file of
-      # "Replay certificates" names): a copy of `AsmExtern` or of `LeanFFICore` earlier in
+      # "Replay certificates" names): a copy of `AsmExtern` or of `LeanObjectModel` earlier in
       # `LEAN_PATH` must be rejected, not used as the base.
       - name: Replay rejects a shadowed pinned module
         run: tests/shadow/run.sh

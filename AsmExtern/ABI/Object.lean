@@ -7,7 +7,7 @@ module
 
 public import AsmExtern.Spec
 public import AsmExtern.Access.Reads
-public import LeanFFICore
+public import LeanObjectModel
 import all Kraken.Separation
 import all Kraken.Mem
 import all Kraken.X64.Semantics
@@ -19,26 +19,29 @@ import all Kraken.X64.BitVec
 An `@&` argument of a type that Lean passes as an object (`ByteArray`, `FloatArray`, `String`,
 `Array UInt64`, …) is a pointer `p : lean_object*`, in the next INTEGER register (or stack word).
 The callee may only read the object, so the model is a read-only fact about the entry memory, not
-owned memory. It is stated with the definitions of `leanffi_core` (the library `LeanFFICore` of
-kim-em/lean-ffi-proofs), the model of Lean objects that the other FFI proofs share:
+owned memory. It is stated with the definitions of `lean_object_model` (the library
+`LeanObjectModel` of kim-em/lean-object-model), the model of Lean objects that the other FFI proofs
+share:
 
 * `memReader m`, the byte reader of a Kraken memory `m`: the byte at each address below `2 ^ 64`
   that `m` holds.
 * `ByteArray.At p b m`, `FloatArray.At`, `String.At` and `Array.At`: `p.toNat ⇝[memReader m] b`,
-  `leanffi_core`'s assertion (`ValueAt`) that some heap `H` (`LeanHeap`) holds a representation of
-  `b` at `p` (`IsByteArray H p b`, `IsFloatArray`, `IsString`, `IsArray`), and that `memReader m`
-  is a view of `H` from the root `p` (`EncodesView H (· = p) (memReader m)`): it agrees with a
-  byte encoding of `H` on the footprint of every object reached from `p` through array elements.
-  The footprint (`Obj.footprint`) is `m_size` at `p + 8`, `m_length` at `p + 24` for a string, the
-  data (at `p + 24`, or `p + 32` for a string), and the payload at offset 8 of each box an array
-  element points to. It leaves out every header byte (in particular the reference count `m_rc`,
-  which other threads may change), `m_capacity`, the bytes after the last element, and the NUL
-  after a string's bytes. Outside the footprint the memory need hold nothing. The facts do not
+  `lean_object_model`'s assertion (`ValueAt`) that some heap `H` (`LeanHeap`) holds a
+  representation of `b` at `p` (`IsByteArray H p b`, `IsFloatArray`, `IsString`, `IsArray`), and
+  that `memReader m` is a view of `H` from the root `p` (`EncodesView H (· = p) (memReader m)`):
+  it agrees with a byte encoding of `H` on the footprint of every object reached from `p` through
+  array elements. The footprint (`Obj.footprint`) is `m_size` at `p + 8`, `m_length` at `p + 24` for a string, the
+  data (at `p + 24`, or `p + 32` for a string), and, of each box an array element points to, the
+  payload at offset 8 and the tag byte `m_tag` at offset 7 (a box is a constructor object). It
+  leaves out every other header byte (in particular the reference count `m_rc`, which other
+  threads may change), `m_capacity`, the bytes after the last element, and the NUL after a
+  string's bytes. Outside the footprint the memory need hold nothing. The facts do not
   separate: two arguments may be the same object.
 * The API of each fact: `.part`, the same fact about a memory that a part of it holds, and
   `.unique`, at most one value at `p`. The fields, as separating facts about Kraken's memory
   (`m =⋆ Eq (bs.At a) ⋆ R`), which is what `kstep` reads, come from the read lemmas of
-  `leanffi_core` (`ValueAt.byteArray_size`, …) in `AsmExtern.ObjRead`, outside the trusted base.
+  `lean_object_model` (`ValueAt.byteArray_size`, …) in `AsmExtern.ObjRead`, outside the trusted
+  base.
 * `SysVObj` and `SysVObj.Lawful`, the ABI's dispatch from an argument type to its fact and its
   API, used by `SysVFn` and `asm_exec`.
 
@@ -48,8 +51,8 @@ holds there.
 -/
 
 open Kraken.X64
-open LeanFFI (ByteReader BytesAt WordAt EncodesView IsByteArray IsFloatArray IsString IsArray
-  LeanHeap LeanRepr ValueAt leBytes)
+open LeanObjectModel (ByteReader BytesAt WordAt EncodesView IsByteArray IsFloatArray IsString
+  IsArray LeanHeap LeanRepr ValueAt leBytes)
 
 universe u
 
@@ -60,7 +63,8 @@ namespace AsmExtern
 /-! ### The byte reader of a Kraken memory -/
 
 /-- The byte reader of the memory `m`: the byte `m` holds at each address below `2 ^ 64`. This is
-the reader that `ByteArray.At` and the other object facts give to `leanffi_core`'s `ValueAt`. -/
+the reader that `ByteArray.At` and the other object facts give to `lean_object_model`'s
+`ValueAt`. -/
 def memReader (m : Mem 64) : ByteReader := fun a =>
   if a < 2 ^ 64 then m[BitVec.ofNat 64 a]? else none
 
@@ -102,7 +106,7 @@ theorem memReader_part {m' m : Mem 64} (hp : Part m' m) :
 
 /-! ### The object facts -/
 
-/-- The memory `m` holds a `ByteArray` `b` at `p`: `p.toNat ⇝[memReader m] b`, `leanffi_core`'s
+/-- The memory `m` holds a `ByteArray` `b` at `p`: `p.toNat ⇝[memReader m] b`, `lean_object_model`'s
 assertion that the reader of `m` is a view, from `p`, of a heap holding `b` there. -/
 def _root_.ByteArray.At (p : BitVec 64) (b : ByteArray) (m : Mem 64) : Prop :=
   p.toNat ⇝[memReader m] b
@@ -161,7 +165,7 @@ theorem _root_.Array.At.part {α : Type} [LeanRepr α] {xs : Array α} (h : Arra
 /-- A memory holds at most one `Array` at `p`, of an element type that a view determines. -/
 theorem _root_.Array.At.unique {α : Type} [LeanRepr α] (hα : LeanRepr.ViewUnique α)
     {xs ys : Array α} (h : Array.At p xs m) (h' : Array.At p ys m) : xs = ys :=
-  ValueAt.unique (LeanFFI.viewUnique_array hα) h h'
+  ValueAt.unique (LeanObjectModel.viewUnique_array hα) h h'
 
 end
 
@@ -222,12 +226,14 @@ instance : SysVObj.Lawful ByteArray := ⟨ByteArray.At.part, ByteArray.At.unique
 instance : SysVObj.Lawful FloatArray := ⟨FloatArray.At.part, FloatArray.At.unique⟩
 instance : SysVObj.Lawful String := ⟨String.At.part, String.At.unique⟩
 
-instance : SysVObj.Lawful (Array UInt8) := ⟨Array.At.part, Array.At.unique LeanFFI.viewUnique_uint8⟩
+instance : SysVObj.Lawful (Array UInt8) :=
+  ⟨Array.At.part, Array.At.unique LeanObjectModel.viewUnique_uint8⟩
 instance : SysVObj.Lawful (Array UInt32) :=
-  ⟨Array.At.part, Array.At.unique LeanFFI.viewUnique_uint32⟩
+  ⟨Array.At.part, Array.At.unique LeanObjectModel.viewUnique_uint32⟩
 instance : SysVObj.Lawful (Array UInt64) :=
-  ⟨Array.At.part, Array.At.unique LeanFFI.viewUnique_uint64⟩
-instance : SysVObj.Lawful (Array Float) := ⟨Array.At.part, Array.At.unique LeanFFI.viewUnique_float⟩
+  ⟨Array.At.part, Array.At.unique LeanObjectModel.viewUnique_uint64⟩
+instance : SysVObj.Lawful (Array Float) :=
+  ⟨Array.At.part, Array.At.unique LeanObjectModel.viewUnique_float⟩
 
 /-- What the arguments require of the caller's frame (`SysVFn.Pre`) holds in a part of the entry
 memory. -/

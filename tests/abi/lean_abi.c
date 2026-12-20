@@ -115,7 +115,7 @@ ABI_ASSERT(29, ABI_HAS_TYPE(&lean_sarray_cptr, uint8_t *(*)(lean_object *)),
            "lean_sarray_cptr returns a pointer to bytes");
 /* `FloatArray` is a `lean_sarray_object` with eight-byte `double` elements (`IsFloatArray`):
    element `i` at offset `24 + 8 * i`, an IEEE binary64 encoding stored little-endian, the words
-   of `leanffi_core`'s `wordBytes`. */
+   of `lean_object_model`'s `wordBytes`. */
 ABI_ASSERT(30, sizeof(double) == 8 && _Alignof(double) <= 8, "double is 8 bytes, 8-aligned at most");
 ABI_ASSERT(31, DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 && DBL_MIN_EXP == -1021,
            "double is IEEE binary64");
