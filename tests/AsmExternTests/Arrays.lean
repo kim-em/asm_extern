@@ -408,7 +408,7 @@ theorem array_box : Array.At objAddr (#[0] : Array UInt64) boxMem := by
     show LeanObjectModel.BytesAt _ _ (LeanObjectModel.wordBytes _)
     rw [this]; exact bytesAt_of_sep hw (by decide)
   · obtain rfl : i = 0 := by simp at hw; lia
-    refine ⟨show LeanObjectModel.ObjAddrOK (2 ^ 33 + 64) 16 by decide,
+    refine ⟨show LeanObjectModel.ObjAddrOK .x86_64_4level (2 ^ 33 + 64) 16 by decide,
       bytesAt_of_sep ht (by decide) 0 (by decide), ?_⟩
     show LeanObjectModel.BytesAt _ _ (LeanObjectModel.leBytes 8 _)
     rw [leBytes_eq_toBytes]; exact bytesAt_of_sep hb (by decide)

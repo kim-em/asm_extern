@@ -12,11 +12,11 @@ scalars, linked by `run.sh` with the object-checked aggregates of `FNV1a`,
 1. For objects allocated by the runtime (`lean_alloc_sarray`) with sizes on both sides of
    mimalloc's small-size limit `MI_SMALL_SIZE_MAX` and of `LEAN_MAX_SMALL_OBJECT_SIZE`, so through
    each of the runtime's allocation paths, the bytes in memory are those of the model
-   `ByteArray.At p x` or `FloatArray.At p x` (`lean_object_model`'s `p ⇝[memReader m] x`:
+   `ByteArray.At p x` or `FloatArray.At p x` (`lean_object_model`'s `p ⇝[.x86_64_4level; memReader m] x`:
    `IsByteArray` or `IsFloatArray`, in a heap that the memory is a view of, `EncodesView`): a
    nonzero 8-aligned `p`, `m_size` as eight little-endian bytes at `p + 8` and the data at
    `p + 24` (for a `FloatArray`, the bit pattern of each element as eight little-endian bytes),
-   none wrapping around the address space; and `fnv1a`, `sizeSum` (with an aliased pair),
+   all below `2 ^ 47` (the address profile `x86_64_4level`); and `fnv1a`, `sizeSum` (with an aliased pair),
    `byteAt` (at each index and past the end) and `xorBits` agree with reference implementations
    in C.
 2. Strings from the runtime's constructors and string operations, checked against the model
@@ -72,6 +72,15 @@ uint64_t asm_extern_AsmExternTests_Arrays_xorF(lean_object*);
 
 static int failures = 0;
 
+/* The top of the address profile of the object facts (`AddrProfile.x86_64_4level`): every byte
+   of an object's footprint is below it. */
+#define PROFILE_TOP ((uint64_t)1 << 47)
+
+/* The `n` bytes from `a` are below `PROFILE_TOP` (`AddrProfile.RangeOK`). */
+static int range_ok(uint64_t a, uint64_t n) {
+  return a <= PROFILE_TOP && n <= PROFILE_TOP - a;
+}
+
 static void check(int ok, const char *what) {
   printf("%s %s\n", ok ? "ok  " : "FAIL", what);
   if (!ok) failures++;
@@ -126,7 +135,7 @@ static uint64_t xor_ref(const uint64_t *bits, size_t n) {
 /* The model, read back from the bytes at `p`: an `IsByteArray` (`elem == 1`, with `n` bytes `bs`)
    or an `IsFloatArray` (`elem == 8`, with `n` elements stored as the words `bits`, so
    `xs[i] = Float.ofBits bits[i]`) whose footprint the memory holds: a nonzero 8-aligned `p`
-   whose `24 + elem * n` bytes do not wrap around the address space, `n` as eight little-endian
+   whose `24 + elem * n` bytes are below `2 ^ 47` (`range_ok`), `n` as eight little-endian
    bytes at `p + 8`, and from `p + 24` the bytes, or each word as eight little-endian bytes. Some
    heap then holds the object at `p` (with capacity `n`, `IsByteArray.ofView`), and the memory is
    a view of it. */
@@ -134,8 +143,8 @@ static int matches_model(const unsigned char *p, size_t elem, const uint8_t *bs,
                          const uint64_t *bits, size_t n) {
   uint64_t size = 0;
   for (int i = 0; i < 8; i++) size |= (uint64_t)p[8 + i] << (8 * i);
-  if (p == NULL || (uintptr_t)p % 8 != 0 || (uintptr_t)p + 24 + elem * n < (uintptr_t)p ||
-      size != n)
+  if (p == NULL || (uintptr_t)p % 8 != 0 || n > PROFILE_TOP / elem ||
+      !range_ok((uintptr_t)p, 24 + elem * n) || size != n)
     return 0;
   if (elem == 1) return memcmp(p + 24, bs, n) == 0;
   for (size_t i = 0; i < n; i++)
@@ -278,7 +287,7 @@ static int valid_utf8(const uint8_t *b, size_t n, size_t *cps) {
 
 /* The model (`IsString` in a heap that the memory is a view of), read back from the bytes at `p`:
    a nonzero 8-aligned `p`; `m_size` at `p + 8`, eight little-endian bytes, at least 1, with the
-   `32 + m_size` bytes from `p` (the bytes and the NUL) not wrapping around the address space; the
+   `32 + m_size` bytes from `p` (the bytes and the NUL) below `2 ^ 47` (`range_ok`); the
    `m_size - 1` bytes at `p + 32` valid UTF-8 (they are then `s.toByteArray` of exactly one `s`);
    and `m_length` at `p + 24` the number of their code points (`s.length`). The NUL itself is not
    read. If `bytes` is given, the bytes are `bytes[0 .. n)`. */
@@ -287,8 +296,8 @@ static int matches_string(const unsigned char *p, const uint8_t *bytes, size_t n
   for (int i = 0; i < 8; i++) size |= (uint64_t)p[8 + i] << (8 * i);
   for (int i = 0; i < 8; i++) length |= (uint64_t)p[24 + i] << (8 * i);
   size_t cps;
-  if (p == NULL || (uintptr_t)p % 8 != 0 || size < 1 || size > UINTPTR_MAX - 32 ||
-      (uintptr_t)p > UINTPTR_MAX - 32 - size)
+  if (p == NULL || (uintptr_t)p % 8 != 0 || size < 1 || size > PROFILE_TOP ||
+      !range_ok((uintptr_t)p, 32 + size))
     return 0;
   if (bytes != NULL && (size != n + 1 || memcmp(p + 32, bytes, n) != 0)) return 0;
   return valid_utf8(p + 32, size - 1, &cps) && cps == length;
@@ -484,21 +493,25 @@ static uint64_t load64(const unsigned char *a) {
 
 /* The model (`IsArray` in a heap that the memory is a view of), read back from the bytes at `p`,
    for elements whose values (for a `Float`, the stored bit patterns) are `vals[0 .. n)`: a
-   nonzero 8-aligned `p`, `n` as eight little-endian bytes at `p + 8`, and from `p + 24` one word
+   nonzero 8-aligned `p` whose `24 + 8 * n` bytes are below `2 ^ 47` (`range_ok`), `n` as eight
+   little-endian bytes at `p + 8`, and from `p + 24` one word
    `w` per element: for `UInt8` and `UInt32`, `w = 2 * x + 1` (`lean_box`); for `UInt64` and
-   `Float`, a box (`BoxedBytes`): a nonzero 8-aligned `w` whose eight bytes at `w + 8` are the
-   value. The heap of the array (with capacity `n`) and its boxes (sixteen bytes each) has no two
+   `Float`, a box (`BoxedBytes`): a nonzero 8-aligned `w` whose sixteen bytes are below `2 ^ 47`
+   and whose eight bytes at `w + 8` are the value. The heap of the array (with capacity `n`) and its boxes (sixteen bytes each) has no two
    overlapping objects (`LeanHeap.Disjoint`): two element words are the same box or sixteen bytes
    apart, and no box meets the array's `24 + 8 * n` bytes. */
 static int matches_array(const unsigned char *p, enum kind k, const uint64_t *vals, size_t n) {
   uintptr_t a = (uintptr_t)p;
-  if (p == NULL || a % 8 != 0 || a + 24 + 8 * n < a || load64(p + 8) != n) return 0;
+  if (p == NULL || a % 8 != 0 || n > PROFILE_TOP / 8 || !range_ok(a, 24 + 8 * n) ||
+      load64(p + 8) != n)
+    return 0;
   for (size_t i = 0; i < n; i++) {
     uint64_t w = load64(p + 24 + 8 * i);
     if (k == K_U8 || k == K_U32) {
       if (w != 2 * vals[i] + 1) return 0;
     } else {
-      if (w == 0 || w % 8 != 0 || w + 16 < w || load64((const unsigned char *)w + 8) != vals[i])
+      if (w == 0 || w % 8 != 0 || !range_ok(w, 16) ||
+          load64((const unsigned char *)w + 8) != vals[i])
         return 0;
       if (w + 16 > a && w < a + 24 + 8 * n) return 0;
       for (size_t j = 0; j < i; j++) {

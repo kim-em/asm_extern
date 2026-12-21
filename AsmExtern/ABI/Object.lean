@@ -25,12 +25,14 @@ share:
 
 * `memReader m`, the byte reader of a Kraken memory `m`: the byte at each address below `2 ^ 64`
   that `m` holds.
-* `ByteArray.At p b m`, `FloatArray.At`, `String.At` and `Array.At`: `p.toNat ⇝[memReader m] b`,
-  `lean_object_model`'s assertion (`ValueAt`) that some heap `H` (`LeanHeap`) holds a
-  representation of `b` at `p` (`IsByteArray H p b`, `IsFloatArray`, `IsString`, `IsArray`), and
-  that `memReader m` is a view of `H` from the root `p` (`EncodesView H (· = p) (memReader m)`):
-  it agrees with a byte encoding of `H` on the footprint of every object reached from `p` through
-  array elements. The footprint (`Obj.footprint`) is `m_size` at `p + 8`, `m_length` at `p + 24` for a string, the
+* `ByteArray.At p b m`, `FloatArray.At`, `String.At` and `Array.At`:
+  `p.toNat ⇝[.x86_64_4level; memReader m] b`, `lean_object_model`'s assertion (`ValueAt`) that
+  some heap `H` (`LeanHeap`) holds a representation of `b` at `p` (`IsByteArray H p b`,
+  `IsFloatArray`, `IsString`, `IsArray`), and that `memReader m` is a view of `H` from the root
+  `p` (`EncodesView .x86_64_4level H (· = p) (memReader m)`): it agrees with a byte encoding of
+  `H` on the footprint of every object reached from `p` through array elements. The facts are
+  stated at the address profile `AddrProfile.x86_64_4level` (x86-64 with four-level paging), so
+  every object of `H`, and with it every footprint, lies in `[0, 2 ^ 47)`. The footprint (`Obj.footprint`) is `m_size` at `p + 8`, `m_length` at `p + 24` for a string, the
   data (at `p + 24`, or `p + 32` for a string), and, of each box an array element points to, the
   payload at offset 8 and the tag byte `m_tag` at offset 7 (a box is a constructor object). It
   leaves out every other header byte (in particular the reference count `m_rc`, which other
@@ -106,23 +108,25 @@ theorem memReader_part {m' m : Mem 64} (hp : Part m' m) :
 
 /-! ### The object facts -/
 
-/-- The memory `m` holds a `ByteArray` `b` at `p`: `p.toNat ⇝[memReader m] b`, `lean_object_model`'s
-assertion that the reader of `m` is a view, from `p`, of a heap holding `b` there. -/
+/-- The memory `m` holds a `ByteArray` `b` at `p`: `p.toNat ⇝[.x86_64_4level; memReader m] b`,
+`lean_object_model`'s assertion that the reader of `m` is a view, from `p`, of a heap holding `b`
+there, at the address profile `AddrProfile.x86_64_4level` (every footprint in `[0, 2 ^ 47)`). -/
 def _root_.ByteArray.At (p : BitVec 64) (b : ByteArray) (m : Mem 64) : Prop :=
-  p.toNat ⇝[memReader m] b
+  p.toNat ⇝[.x86_64_4level; memReader m] b
 
-/-- The memory `m` holds a `FloatArray` `a` at `p` (`p.toNat ⇝[memReader m] a`). -/
+/-- The memory `m` holds a `FloatArray` `a` at `p`
+(`p.toNat ⇝[.x86_64_4level; memReader m] a`). -/
 def _root_.FloatArray.At (p : BitVec 64) (a : FloatArray) (m : Mem 64) : Prop :=
-  p.toNat ⇝[memReader m] a
+  p.toNat ⇝[.x86_64_4level; memReader m] a
 
-/-- The memory `m` holds a `String` `s` at `p` (`p.toNat ⇝[memReader m] s`). -/
+/-- The memory `m` holds a `String` `s` at `p` (`p.toNat ⇝[.x86_64_4level; memReader m] s`). -/
 def _root_.String.At (p : BitVec 64) (s : String) (m : Mem 64) : Prop :=
-  p.toNat ⇝[memReader m] s
+  p.toNat ⇝[.x86_64_4level; memReader m] s
 
-/-- The memory `m` holds an `Array` `xs` at `p` (`p.toNat ⇝[memReader m] xs`): its elements as
-`LeanRepr` represents them, a boxed scalar or a pointer to a box. -/
+/-- The memory `m` holds an `Array` `xs` at `p` (`p.toNat ⇝[.x86_64_4level; memReader m] xs`):
+its elements as `LeanRepr` represents them, a boxed scalar or a pointer to a box. -/
 def _root_.Array.At {α : Type} [LeanRepr α] (p : BitVec 64) (xs : Array α) (m : Mem 64) : Prop :=
-  p.toNat ⇝[memReader m] xs
+  p.toNat ⇝[.x86_64_4level; memReader m] xs
 
 section
 variable {p : BitVec 64} {m m' : Mem 64}

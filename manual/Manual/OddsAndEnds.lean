@@ -504,8 +504,9 @@ kept by every constructor except `lean.h`'s unchecked ones: C code that calls
 `lean_mk_ascii_string_unchecked` with arguments that do not match breaks it.
 
 The model also assumes that every object is at a non-null, 8-byte aligned address and that its
-whole extent lies below `2 ^ 64` (`lean_object_model`'s {name}`LeanObjectModel.IsObjPtr` and
-{name}`LeanObjectModel.LeanHeap`). Lean's allocators and its
+whole extent lies below `2 ^ 47`, the top of the address profile
+{name}`LeanObjectModel.AddrProfile.x86_64_4level` (`lean_object_model`'s
+{name}`LeanObjectModel.ObjAddrOK` and {name}`LeanObjectModel.LeanHeap`). Lean's allocators and its
 compactor align every object to 8 bytes, and the object tests check this for each allocator and
 for compacted objects.
 

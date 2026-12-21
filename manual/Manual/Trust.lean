@@ -183,8 +183,8 @@ The guarantee rests on the following trusted components and assumptions:
     kim-em/lean-object-model, at the commit `DEPENDENCIES.md` pins, defines a heap of Lean
     objects, its byte encoding as the runtime lays it out ({name}`LeanObjectModel.EncodesView`),
     what it means for an object to be a {name}`ByteArray`, {name}`FloatArray`, {name}`String` or
-    {name}`Array`, and the assertion `p ⇝[view] x` ({name}`LeanObjectModel.ValueAt`) that
-    {name}`ByteArray.At` and the other object facts are. Replay, with or without an image, pins it
+    {name}`Array`, and the assertion `p ⇝[A; view] x` ({name}`LeanObjectModel.ValueAt`), at an
+    address profile `A`, that {name}`ByteArray.At` and the other object facts are. Replay, with or without an image, pins it
     as it pins Kraken and rejects a `LeanObjectModel` module other than the pinned one, and the
     audit checks the axioms of its theorems.
 *
@@ -263,6 +263,19 @@ The guarantee rests on the following trusted components and assumptions:
     `rsp - 128`, the red zone; the profile's frame rules make that enough
     ({ref "call-profile"}[The call profile]).
 :::
+
+The object facts are stated at the address profile
+{name}`LeanObjectModel.AddrProfile.x86_64_4level`, so every object footprint lies in
+`[0, 2 ^ 47)`, the lower half of the canonical addresses of x86-64 with four-level paging. In
+Kraken's semantics a load or store at an address that Kraken's memory does not hold is a
+`nonmem_load` or `nonmem_store` effect, which {name}`Kraken.Effects.All` maps to `False`, so a
+proved run makes no such access. The access rule limits a run to the object footprints, the
+stack reservation (with the return slot and the stack arguments) and the constants
+({name}`AsmExtern.Certified.firstReturn_footprint`), so every byte that a proved run touches lies
+in one of those spans. Linear Address Masking leaves an address with bits 47 to 63 clear
+unchanged, so the guarantee needs no assumption about the LAM mode. It does assume that the stack
+and the loaded image are at canonical lower-half addresses, where Linux places them, and that no
+byte of an admitted span is also mapped at a second address.
 
 Each admitted instruction's behaviour is cited to the Intel SDM and AMD APM in
 `AsmExtern/Access/Rows.lean` (the integer rows) and `AsmExtern/Access/ReadRows.lean` (the SSE and

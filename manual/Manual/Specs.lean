@@ -211,7 +211,7 @@ eta-expansion), with each argument and the result of one of these types:
     {name}`UInt32`, {name}`UInt64`, {name}`Float`
   * general-purpose, a pointer `p`
   * {name}`ByteArray.At`, {name}`FloatArray.At`, {name}`String.At` or {name}`Array.At` of `p`:
-    `p.toNat ⇝[memReader m] x`
+    `p.toNat ⇝[.x86_64_4level; memReader m] x`
 :::
 
 Integer arguments go in `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9` and an integer result in `rax`;
@@ -224,10 +224,10 @@ signature. There must be at least one argument that is not erased (a `Prop` or a
 A borrowed object is a read-only fact about the memory at entry, which a proof obtains from the
 call precondition. It is stated with the model of Lean objects of `lean_object_model` (the
 library `LeanObjectModel` of kim-em/lean-object-model, which other FFI proofs share):
-`ByteArray.At p b m` is `p.toNat ⇝[memReader m] b` ({name}`LeanObjectModel.ValueAt`), which for a
-{name}`ByteArray` unfolds to
-`∃ H, EncodesView H (· = p.toNat) (memReader m) ∧ IsByteArray H p.toNat b`, and likewise
-{name}`FloatArray.At`, {name}`String.At` and {name}`Array.At` with
+`ByteArray.At p b m` is `p.toNat ⇝[.x86_64_4level; memReader m] b`
+({name}`LeanObjectModel.ValueAt`), which for a {name}`ByteArray` unfolds to
+`∃ H, EncodesView .x86_64_4level H (· = p.toNat) (memReader m) ∧ IsByteArray H p.toNat b`, and
+likewise {name}`FloatArray.At`, {name}`String.At` and {name}`Array.At` with
 {name}`LeanObjectModel.IsFloatArray`, {name}`LeanObjectModel.IsString` and
 {name}`LeanObjectModel.IsArray`. Here `H` is a heap of Lean objects, `IsByteArray H p x` says that
 `H` holds a `ByteArray` with value `x` at `p`, and {name}`AsmExtern.memReader` `m` is the byte
@@ -240,13 +240,15 @@ nothing. The footprint is the size fields and the data
 each box and the box's tag byte `m_tag` (header byte 7; a box is a constructor object). It
 contains no other header byte, in particular not the reference count, which other threads
 may change, nor `m_capacity`, nor the NUL after a string's bytes. So the routine may read the
-footprint and nothing else, and it may not write the object. The encoding places each object
-inside the address space with its whole extent, so for a {name}`String` the fact also says that
-the NUL's address, `p + 32 + n` for `n` bytes, is below `2 ^ 64`, as it is in a real string.
+footprint and nothing else, and it may not write the object. The facts are stated at the address
+profile {name}`LeanObjectModel.AddrProfile.x86_64_4level`, x86-64 with four-level paging, whose
+addresses are `[0, 2 ^ 47)`. The encoding places each object inside the profile with its whole
+extent, so every footprint is below `2 ^ 47`, and for a {name}`String` the fact also says that
+the NUL's address, `p + 32 + n` for `n` bytes, is below `2 ^ 47`, as it is in a real string.
 
 {tactic}`asm_exec` introduces each object argument under the argument's name `x`, with its fact
 `h_x : ByteArray.At p x m` about the entry memory and the bounds of the pointer as `h_x_1`,
-`h_x_2` and `h_x_3` (`p ≠ 0`, `p % 8 = 0`, and the object below `2 ^ 64`,
+`h_x_2` and `h_x_3` (`p ≠ 0`, `p % 8 = 0`, and the object below `2 ^ 47`,
 {name}`ByteArray.At.bounds`). A memory holds at most one value at `p`
 ({name}`ByteArray.At.unique`), so the goal is about this `x`. A load from an object reads the field
 or element its address points to, as its value: the size field as `x.size`, the byte at index
