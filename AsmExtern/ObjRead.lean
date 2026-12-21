@@ -20,7 +20,8 @@ separating facts about Kraken's memory whose bytes are the fields' values, from
 `lean_object_model`'s read lemmas (`ValueAt.byteArray_size`, …). `asm_exec` reads a load from an
 object from them, and then writes the value it read in terms of the object:
 
-* `bounds`: the pointer is not zero, 8-aligned, and the object's data ends below `2 ^ 64`;
+* `bounds`: the pointer is not zero, 8-aligned, and the object's data ends below `2 ^ 47`, the
+  top of the address profile `AddrProfile.x86_64_4level`;
 * `size_sep`: `m_size` at `p + 8`, the eight bytes of `b.size` (for a `String`,
   `s.utf8ByteSize + 1`; for a `FloatArray`, `a.data.size`);
 * `length_sep`, for a `String`: `m_length` at `p + 24`, the eight bytes of `s.length`;
@@ -38,7 +39,7 @@ an eight-byte load of an element word as `h.words[i]` (`ofInt_ofBytes_word`).
 -/
 
 open Kraken.X64
-open LeanObjectModel (ValueAt WordAt BytesAt LeanRepr leBytes)
+open LeanObjectModel (AddrProfile ValueAt WordAt BytesAt LeanRepr leBytes)
 
 @[expose] public section
 
@@ -176,16 +177,19 @@ theorem sep_of_wordAt {p : BitVec 64} {n k : Nat} {m : Mem 64}
   rw [leBytes_eq_toBytes] at h
   exact sep_of_bytesAt_off h (by rw [Int.toBytes_length]; exact hn) hk
 
+/-- The top of the address profile of the object facts. -/
+@[simp] theorem x86_64_4level_top : AddrProfile.x86_64_4level.top = 2 ^ 47 := rfl
+
 section
 variable {p : BitVec 64} {m : Mem 64}
 
 /-! ### `ByteArray` -/
 
-/-- The pointer of a `ByteArray` is not zero, 8-aligned, and its bytes end below `2 ^ 64`. -/
+/-- The pointer of a `ByteArray` is not zero, 8-aligned, and its bytes end below `2 ^ 47`. -/
 theorem _root_.ByteArray.At.bounds {b : ByteArray} (h : ByteArray.At p b m) :
-    p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 24 + b.size ≤ 2 ^ 64 := by
+    p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 24 + b.size ≤ 2 ^ 47 := by
   obtain ⟨h0, h8, hn⟩ := ValueAt.byteArray_addr h
-  simp only [LeanObjectModel.Layout.sarrayDataOff, LeanObjectModel.addrSpace] at hn
+  simp only [LeanObjectModel.Layout.sarrayDataOff, x86_64_4level_top] at hn
   exact ⟨fun e => h0 (by rw [e]; rfl), h8, by lia⟩
 
 /-- `m_size`, at `p + 8`: the eight bytes of `b.size`. -/
@@ -206,11 +210,11 @@ theorem _root_.ByteArray.At.data_sep {b : ByteArray} (h : ByteArray.At p b m) :
 
 /-! ### `String` -/
 
-/-- The pointer of a `String` is not zero, 8-aligned, and its bytes end below `2 ^ 64`. -/
+/-- The pointer of a `String` is not zero, 8-aligned, and its bytes end below `2 ^ 47`. -/
 theorem _root_.String.At.bounds {s : String} (h : String.At p s m) :
-    p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 32 + s.utf8ByteSize ≤ 2 ^ 64 := by
+    p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 32 + s.utf8ByteSize ≤ 2 ^ 47 := by
   obtain ⟨h0, h8, hn⟩ := ValueAt.string_addr h
-  simp only [LeanObjectModel.Layout.stringDataOff, LeanObjectModel.addrSpace,
+  simp only [LeanObjectModel.Layout.stringDataOff, x86_64_4level_top,
     String.toUTF8_eq_toByteArray, String.size_toByteArray] at hn
   exact ⟨fun e => h0 (by rw [e]; rfl), h8, by lia⟩
 
@@ -249,7 +253,7 @@ noncomputable def _root_.FloatArray.At.words {a : FloatArray} (h : FloatArray.At
 
 theorem _root_.FloatArray.At.words_spec {a : FloatArray} (h : FloatArray.At p a m) :
     h.words.length = a.data.size ∧ h.words.map Float.ofBits = a.data.toList ∧
-      LeanObjectModel.ObjAddrOK p.toNat (LeanObjectModel.Layout.sarrayDataOff + 8 * a.data.size) ∧
+      LeanObjectModel.ObjAddrOK .x86_64_4level p.toNat (LeanObjectModel.Layout.sarrayDataOff + 8 * a.data.size) ∧
       WordAt (memReader m) (p.toNat + LeanObjectModel.Layout.offSize) a.data.size ∧
       LeanObjectModel.WordsAt (memReader m) (p.toNat + LeanObjectModel.Layout.sarrayDataOff)
         (h.words.map UInt64.toNat) :=
@@ -267,11 +271,11 @@ theorem _root_.FloatArray.At.ofBits_words {a : FloatArray} (h : FloatArray.At p 
   have := List.getElem_of_eq e (i := i) (by simpa using hi)
   simpa only [List.getElem_map, Array.getElem_toList] using this
 
-/-- The pointer of a `FloatArray` is not zero, 8-aligned, and its elements end below `2 ^ 64`. -/
+/-- The pointer of a `FloatArray` is not zero, 8-aligned, and its elements end below `2 ^ 47`. -/
 theorem _root_.FloatArray.At.bounds {a : FloatArray} (h : FloatArray.At p a m) :
-    p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 24 + 8 * a.data.size ≤ 2 ^ 64 := by
+    p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 24 + 8 * a.data.size ≤ 2 ^ 47 := by
   obtain ⟨h0, h8, hn⟩ := ValueAt.floatArray_addr h
-  simp only [LeanObjectModel.Layout.sarrayDataOff, LeanObjectModel.addrSpace] at hn
+  simp only [LeanObjectModel.Layout.sarrayDataOff, x86_64_4level_top] at hn
   exact ⟨fun e => h0 (by rw [e]; rfl), h8, by lia⟩
 
 /-- `m_size`, at `p + 8`: the eight bytes of `a.data.size`. -/
@@ -304,11 +308,11 @@ noncomputable def _root_.Array.At.words {xs : Array α} (h : Array.At p xs m) : 
 
 theorem _root_.Array.At.words_spec {xs : Array α} (h : Array.At p xs m) :
     ∃ ws : List Nat, h.words = ws.map UInt64.ofNat ∧ ws.length = xs.size ∧
-      LeanObjectModel.ObjAddrOK p.toNat (LeanObjectModel.Layout.arrayDataOff + 8 * xs.size) ∧
+      LeanObjectModel.ObjAddrOK .x86_64_4level p.toNat (LeanObjectModel.Layout.arrayDataOff + 8 * xs.size) ∧
       WordAt (memReader m) (p.toNat + LeanObjectModel.Layout.offSize) xs.size ∧
       LeanObjectModel.WordsAt (memReader m) (p.toNat + LeanObjectModel.Layout.arrayDataOff) ws ∧
       (∀ w ∈ ws, w < 2 ^ 64) ∧
-      ∀ i (hw : i < ws.length) (hx : i < xs.size), ws[i] ⇝[memReader m] xs[i] :=
+      ∀ i (hw : i < ws.length) (hx : i < xs.size), ws[i] ⇝[.x86_64_4level; memReader m] xs[i] :=
   ⟨_, rfl, Classical.choose_spec (ValueAt.array_words h)⟩
 
 @[simp] theorem _root_.Array.At.length_words {xs : Array α} (h : Array.At p xs m) :
@@ -320,7 +324,7 @@ theorem _root_.Array.At.words_spec {xs : Array α} (h : Array.At p xs m) :
 theorem _root_.Array.At.map_toNat_words {xs : Array α} (h : Array.At p xs m) :
     ∃ ws : List Nat, h.words.map UInt64.toNat = ws ∧
       LeanObjectModel.WordsAt (memReader m) (p.toNat + LeanObjectModel.Layout.arrayDataOff) ws ∧
-      ∀ i (hw : i < ws.length) (hx : i < xs.size), ws[i] ⇝[memReader m] xs[i] := by
+      ∀ i (hw : i < ws.length) (hx : i < xs.size), ws[i] ⇝[.x86_64_4level; memReader m] xs[i] := by
   obtain ⟨ws, e, -, -, -, hws, hlt, hel⟩ := h.words_spec
   refine ⟨ws, ?_, hws, hel⟩
   rw [e, List.map_map]
@@ -331,7 +335,7 @@ theorem _root_.Array.At.map_toNat_words {xs : Array α} (h : Array.At p xs m) :
 /-- The word of element `i` holds the element. -/
 theorem _root_.Array.At.elem {xs : Array α} (h : Array.At p xs m) {i : Nat}
     (hi : i < h.words.length) :
-    h.words[i].toNat ⇝[memReader m] xs[i]'(by rw [← h.length_words]; exact hi) := by
+    h.words[i].toNat ⇝[.x86_64_4level; memReader m] xs[i]'(by rw [← h.length_words]; exact hi) := by
   obtain ⟨ws, e, hws, hel⟩ := h.map_toNat_words
   have hw : i < ws.length := by rw [← e, List.length_map]; exact hi
   have := hel i hw (by rw [← h.length_words]; exact hi)
@@ -341,11 +345,11 @@ theorem _root_.Array.At.elem {xs : Array α} (h : Array.At p xs m) {i : Nat}
   rw [ei]; exact this
 
 /-- The pointer of an `Array` is not zero, 8-aligned, and its element words end below
-`2 ^ 64`. -/
+`2 ^ 47`. -/
 theorem _root_.Array.At.bounds {xs : Array α} (h : Array.At p xs m) :
-    p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 24 + 8 * xs.size ≤ 2 ^ 64 := by
+    p ≠ 0 ∧ p.toNat % 8 = 0 ∧ p.toNat + 24 + 8 * xs.size ≤ 2 ^ 47 := by
   obtain ⟨h0, h8, hn⟩ := ValueAt.array_addr h
-  simp only [LeanObjectModel.Layout.arrayDataOff, LeanObjectModel.addrSpace] at hn
+  simp only [LeanObjectModel.Layout.arrayDataOff, x86_64_4level_top] at hn
   exact ⟨fun e => h0 (by rw [e]; rfl), h8, by lia⟩
 
 /-- `m_size`, at `p + 8`: the eight bytes of `xs.size`. -/
@@ -396,9 +400,9 @@ theorem _root_.Array.At.box_sep {xs : Array UInt64} (h : Array.At p xs m) {i : N
     ∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 (xs[i]'(by rw [← h.length_words]; exact hi)).toNat).At
       (h.words[i].toBitVec + 8)) ⋆ R := by
   have e := h.elem hi
-  have hok : LeanObjectModel.ObjAddrOK h.words[i].toBitVec.toNat 16 := e.uint64_addr
+  have hok : LeanObjectModel.ObjAddrOK .x86_64_4level h.words[i].toBitVec.toNat 16 := e.uint64_addr
   have hw : WordAt (memReader m) (h.words[i].toBitVec.toNat + 8) _ := e.uint64_payload
-  exact sep_of_wordAt hw (by have := hok.end_le; lia)
+  exact sep_of_wordAt hw (by have := hok.end_le; simp only [x86_64_4level_top] at this; lia)
 
 /-- The binary64 encoding of element `i` of an `Array Float` that its box holds. -/
 noncomputable def _root_.Array.At.boxBits {xs : Array Float} (h : Array.At p xs m) (i : Nat)
@@ -418,10 +422,10 @@ theorem _root_.Array.At.box_sep_float {xs : Array Float} (h : Array.At p xs m) {
     ∃ R : Mem 64 → Prop, m =⋆ Eq ((Int.toBytes 8 (h.boxBits i hi).toNat).At
       (h.words[i].toBitVec + 8)) ⋆ R := by
   have e := h.elem hi
-  have hok : LeanObjectModel.ObjAddrOK h.words[i].toBitVec.toNat 16 := e.float_addr
+  have hok : LeanObjectModel.ObjAddrOK .x86_64_4level h.words[i].toBitVec.toNat 16 := e.float_addr
   have hw : WordAt (memReader m) (h.words[i].toBitVec.toNat + 8) (h.boxBits i hi).toNat :=
     (Classical.choose_spec e.float_payload).2
-  exact sep_of_wordAt hw (by have := hok.end_le; lia)
+  exact sep_of_wordAt hw (by have := hok.end_le; simp only [x86_64_4level_top] at this; lia)
 
 end
 

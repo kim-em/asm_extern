@@ -3897,7 +3897,7 @@ result the functional goal is about the low 32 bits of `xmm0`.
 With borrowed object arguments (`@& ByteArray`, `@& FloatArray`, `@& String`, `@& Array T`),
 each object is introduced under its binder's name `x`, with `h_x : X.At p x t.dmem`, that the
 entry memory holds it at the address `p` in its register, and `h_x_1`, `h_x_2`, `h_x_3`: `p ≠ 0`,
-`p % 8 = 0`, and that the object ends below `2 ^ 64` (`X.At.bounds`). The memory holds at most
+`p % 8 = 0`, and that the object ends below `2 ^ 47` (`X.At.bounds`). The memory holds at most
 one value at `p` (`SysVObj.Lawful.unique`), so the goal is about this `x`. Integer and SSE loads
 from an object read its fields (`X.At.size_sep`, `X.At.data_sep`, …), and leave their bounds
 goals as for the constants. A header field reads back as the number it holds (`x.size`, or for a
