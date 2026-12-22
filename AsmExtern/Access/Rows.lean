@@ -30,6 +30,10 @@ these editions:
 - **APM 1**: AMD64 Architecture Programmer's Manual, Volume 1: Application Programming,
   publication 24592, revision 3.25, May 2026.
 
+Two parts were added later and have not been checked against these editions: the `adc`, `sbb`
+row of the memory-source table and the table of stores. Their SDM and APM pages are those of the
+register `adc`, `sbb` and `mov` rows.
+
 The proofs in this file do not depend on the table: it documents the trusted-base row "the ISA
 documentation agrees with Kraken for the admitted rows" (manual, "What you trust"). Kraken's model
 of each row is in `Kraken/X64/Semantics.lean` (at the pinned commit), in `Operation.interp`; the
@@ -42,47 +46,47 @@ are under "Memory sources" below); in each entry the operand-encoding table mark
 read is the only one, `AsmExtern.Access.Ret`). In 64-bit mode a 32-bit result is zero-extended
 into the 64-bit register, and 8- and 16-bit results leave the other bits alone (SDM Vol. 1
 §3.4.1.1, p. 3-13; APM 1 §3.1.2.3, p. 29, and §3.4.5, p. 74; APM 3 §B.1, p. 587, and B-1);
-Kraken's `Reg64s.set` (`Semantics.lean:96-101`) models that rule for every row. Both manuals
+Kraken's `Reg64s.set` (`Semantics.lean:97-102`) models that rule for every row. Both manuals
 sign-extend an instruction's immediate to the operand size (each arithmetic entry's description;
 APM 3 §B.1), which agrees with Kraken's truncation of the literal's integer to the operand width
-(`Operand.interp`, `Semantics.lean:360-365`) for every value `immFits` admits. Where the manuals
+(`Operand.interp`, `Semantics.lean:344-349`) for every value `immFits` admits. Where the manuals
 leave a result undefined, or disagree (one defines it, the other does not), Kraken must make it
 nondeterministic (`undefined`); a row where Kraken picks a value that a manual leaves undefined is
 a disagreement, and is removed from the profile.
 
 | Row | SDM | APM 3 | Kraken | What the entries fix, for the admitted forms |
 |---|---|---|---|---|
-| `mov` | MOV, 2B 4-28 to 4-31 | MOV p. 240; B-1 p. 600 | 453 | no flags. `REX.W C7 /0 id` sign-extends its imm32 to 64 bits; `REX.W B8+r io` (`movabsq`) loads all 64 bits (2B 4-28; B-1) |
-| `movsx`, `movzx` | MOVSX/MOVSXD 2B 4-120; MOVZX 2B 4-130 | MOVSX p. 261; MOVZX p. 263 | 454-455 | no flags; sign or zero extension of an 8- or 16-bit source |
-| `setcc` | SETcc, 2B 4-623 to 4-625 | SETcc p. 336 | 481-482 | no flags; writes 1 or 0 to the byte register |
-| `cmovcc` | CMOVcc, 2A 3-157 to 3-160 | CMOVcc p. 158; B-1 p. 592 | 483-486 | no flags. At 32 bits the upper half of the destination is cleared even when the condition is false (SDM pseudocode, 2A 3-159; APM 3 p. 158 and B-1), which Kraken models by writing `s.regs.get dst` back; at 16 bits a false condition leaves the register alone |
-| `lea` | LEA, 2A 3-547 to 3-549 | LEA p. 218 | 488 | no memory access, no flags. Operand size 32 with address size 64: the 64-bit address is computed and its lower 32 bits stored (2A 3-547, Table 1-52; APM 3 p. 218: truncated to the register size) |
-| `add`, `adc` | ADD 2A 3-14; ADC 2A 3-9 | ADD p. 89; ADC p. 85; F-1 | 489-507 | OF, SF, ZF, AF, CF, PF set according to the result |
-| `inc`, `dec` | INC 2A 3-457; DEC 2A 3-262 | INC p. 190; DEC p. 178; F-1 | 520-535 | CF unaffected; OF, SF, ZF, AF, PF set according to the result |
-| `neg` | NEG, 2B 4-158 | NEG p. 270 | 536-543 | CF = (operand ≠ 0); OF, SF, ZF, AF, PF set according to the result |
-| `sub`, `sbb` | SUB 2B 4-685; SBB 2B 4-613 | SUB p. 356; SBB p. 332; F-1 | 544-562 | OF, SF, ZF, AF, PF, CF set according to the result |
-| `cmp` | CMP, 2A 3-161 to 3-162 | CMP p. 162 | 563-571 | flags as `sub`, no destination written |
-| `mul` | MUL, 2B 4-140 to 4-141 | MUL p. 264; F-1 | 572-581 | implicit `al`/`ax`/`eax`/`rax`; writes `ax`, `dx:ax`, `edx:eax` or `rdx:rax`. CF = OF = (upper half ≠ 0); SF, ZF, AF, PF undefined (nondeterministic in Kraken) |
-| `imul1` | IMUL (one operand), 2A 3-451 to 3-453 | IMUL p. 186; F-1 | 591-605 | as `mul`, signed; CF = OF = (the sign extension of the lower half differs from the product); SF, ZF, AF, PF undefined |
-| `imul` | IMUL (two and three operands), 2A 3-451 to 3-453 | IMUL p. 186; F-1 | 606-614 | truncated product in the destination; CF = OF = (truncation changed the signed value); SF, ZF, AF, PF undefined |
-| `div`, `idiv` | DIV 2A 3-264 to 3-266; IDIV 2A 3-448 to 3-450 | DIV p. 180; IDIV p. 184; F-1 | 615-637 | dividend `ax`/`dx:ax`/`edx:eax`/`rdx:rax`; quotient in `al`/`ax`/`eax`/`rax`, remainder in `ah`/`dx`/`edx`/`rdx`; quotients truncated toward zero, the `idiv` remainder has the sign of the dividend. `#DE` for a zero divisor or a quotient outside the destination's range (Kraken's `divide_error`); CF, OF, SF, ZF, AF, PF undefined; DF not mentioned, so unaffected |
-| `test` | TEST, 2B 4-721 to 4-722 | TEST p. 360; F-1 | 638-644 | OF = CF = 0; SF, ZF, PF set according to the result; AF undefined |
-| `and`, `or`, `xor` | AND 2A 3-60; OR 2B 4-163; XOR 2D 6-40 | AND p. 93; OR p. 274; XOR p. 373; F-1 | 645-651 | as `test`, with the result written |
-| `not` | NOT, 2B 4-161 | NOT p. 273 | 652-655 | no flags |
-| `shl`, `shr`, `sar` | SAL/SAR/SHL/SHR, 2B 4-603 to 4-607 | SAL/SHL p. 325; SAR p. 328; SHR p. 344; F-1 | 656-683 | count masked to 5 bits (6 at 64 bits). A masked count of 0 affects no flags. CF is the last bit shifted out, undefined for `shl`/`shr` when the count is at least the width (SDM 2B 4-606; APM 3 defines it, so Kraken's nondeterminism covers both); for `sar` it is the last bit out at every count. OF defined only for a count of 1 (`shl`: MSB of the result xor CF; `shr`: MSB of the operand; `sar`: 0); AF undefined for a nonzero count. The pseudocode assigns the destination on every path (Q16) |
-| `shld`, `shrd` | SHLD 2B 4-640 to 4-642; SHRD 2B 4-643 to 4-645 | SHLD p. 340; SHRD p. 346; F-1 | 684-710 | count masked as above; a count of 0 affects no flags; a count greater than the operand size (only possible at 16 bits) leaves the result undefined (both manuals) and the flags undefined (SDM), both nondeterministic in Kraken. CF is the last bit shifted out; OF, for a count of 1, is set if the sign changed; AF undefined for a nonzero count |
-| `rol`, `ror`, `rcl`, `rcr` | RCL/RCR/ROL/ROR, 2B 4-533 to 4-537 | RCL p. 302; RCR p. 304; ROL p. 318; ROR p. 320; F-1 | 711-742 | count masked as above, then taken modulo 9 (8 bits) or 17 (16 bits) for `rcl`/`rcr` (the rotation is through the 9- or 17-bit value with CF) and modulo the width for `rol`/`ror`. Only CF and OF are affected, and neither for a masked count of 0. OF is defined only for a masked count of 1: for left rotates, MSB of the result xor CF; for right rotates, the xor of the two most significant bits of the result |
-| `bswap` | BSWAP, 2A 3-111 | BSWAP p. 125 | 743-753 | 32 and 64 bits only (both manuals leave the 16-bit result undefined); no flags |
-| `bsf`, `bsr` | BSF 2A 3-107 to 3-108; BSR 2A 3-109 to 3-110 | BSF p. 123; BSR p. 124; B-1 pp. 589-590; F-1 | 768-778; `MachineData.bitScan` 439-446 | 16, 32 and 64 bits. For a nonzero source the index of the lowest (`bsf`) or highest (`bsr`) set bit is written, zero-extended at 32 bits (B-1). For a zero source both manuals leave the destination unchanged, but at 32 bits some older processors clear its upper half (SDM, footnote 1 of both entries), so Kraken keeps the lower half and makes the upper half nondeterministic, kept or cleared. ZF = (source = 0). The SDM sets PF from the parity of the source and clears CF, OF, SF and AF, which on some older processors are unmodified (footnote 2); the APM leaves all five undefined; Kraken makes them nondeterministic |
-| `jcc` | Jcc, 2A 3-499 to 3-503 | Jcc p. 203 | 825-828 | no flags; branches on the condition; in 64-bit mode the displacement is sign-extended and added to RIP of the next instruction |
-| `jrcxz` | Jcc (`E3 cb JRCXZ rel8`, 2A 3-499) | JrCXZ p. 207 | 829-833 | tests `rcx` at the 64-bit address size; no flags; rel8 only |
-| `jmp` | JMP (relative), 2A 3-504 to 3-512 | JMP (Near) p. 208 | 834-836 | no flags (the SDM's exception, a task switch, needs a far jump) |
-| `ret` | RET (near), 2B 4-569 to 4-581 | RET (Near) pp. 311-312 | 841-844 | pops 8 bytes at `rsp` into RIP (2B 4-570; APM 3 p. 311); no flags. Exceptions: `#GP(0)` for a non-canonical target, `#SS(0)` for a non-canonical stack address, `#PF` (2B 4-581; APM 3 p. 312), `#AC` (both tables; ruled out by B1, which makes the entry `rsp`, and so the 8-byte slot, 8-byte aligned, `rsp` being unchanged before the first `ret`), and under CET `#CP` (the shadow-stack entry is assumption B13 of the call profile). Kraken models none of these: the slot read is the access rule's one permitted request, and B5 says the slot is readable |
-| `cld` | CLD, 2A 3-141 | CLD p. 149 | 845 | clears DF only |
-| `nop` | NOP (one-byte `90`), 2B 4-160 | NOP p. 272 | 847 | no effect |
+| `mov` | MOV, 2B 4-28 to 4-31 | MOV p. 240; B-1 p. 600 | 443 | no flags. `REX.W C7 /0 id` sign-extends its imm32 to 64 bits; `REX.W B8+r io` (`movabsq`) loads all 64 bits (2B 4-28; B-1) |
+| `movsx`, `movzx` | MOVSX/MOVSXD 2B 4-120; MOVZX 2B 4-130 | MOVSX p. 261; MOVZX p. 263 | 444-445 | no flags; sign or zero extension of an 8- or 16-bit source |
+| `setcc` | SETcc, 2B 4-623 to 4-625 | SETcc p. 336 | 471-472 | no flags; writes 1 or 0 to the byte register |
+| `cmovcc` | CMOVcc, 2A 3-157 to 3-160 | CMOVcc p. 158; B-1 p. 592 | 473-476 | no flags. At 32 bits the upper half of the destination is cleared even when the condition is false (SDM pseudocode, 2A 3-159; APM 3 p. 158 and B-1), which Kraken models by writing `s.regs.get dst` back; at 16 bits a false condition leaves the register alone |
+| `lea` | LEA, 2A 3-547 to 3-549 | LEA p. 218 | 478 | no memory access, no flags. Operand size 32 with address size 64: the 64-bit address is computed and its lower 32 bits stored (2A 3-547, Table 1-52; APM 3 p. 218: truncated to the register size) |
+| `add`, `adc` | ADD 2A 3-14; ADC 2A 3-9 | ADD p. 89; ADC p. 85; F-1 | 479-497 | OF, SF, ZF, AF, CF, PF set according to the result |
+| `inc`, `dec` | INC 2A 3-457; DEC 2A 3-262 | INC p. 190; DEC p. 178; F-1 | 510-525 | CF unaffected; OF, SF, ZF, AF, PF set according to the result |
+| `neg` | NEG, 2B 4-158 | NEG p. 270 | 526-533 | CF = (operand ≠ 0); OF, SF, ZF, AF, PF set according to the result |
+| `sub`, `sbb` | SUB 2B 4-685; SBB 2B 4-613 | SUB p. 356; SBB p. 332; F-1 | 534-552 | OF, SF, ZF, AF, PF, CF set according to the result |
+| `cmp` | CMP, 2A 3-161 to 3-162 | CMP p. 162 | 553-561 | flags as `sub`, no destination written |
+| `mul` | MUL, 2B 4-140 to 4-141 | MUL p. 264; F-1 | 562-571 | implicit `al`/`ax`/`eax`/`rax`; writes `ax`, `dx:ax`, `edx:eax` or `rdx:rax`. CF = OF = (upper half ≠ 0); SF, ZF, AF, PF undefined (nondeterministic in Kraken) |
+| `imul1` | IMUL (one operand), 2A 3-451 to 3-453 | IMUL p. 186; F-1 | 581-595 | as `mul`, signed; CF = OF = (the sign extension of the lower half differs from the product); SF, ZF, AF, PF undefined |
+| `imul` | IMUL (two and three operands), 2A 3-451 to 3-453 | IMUL p. 186; F-1 | 596-604 | truncated product in the destination; CF = OF = (truncation changed the signed value); SF, ZF, AF, PF undefined |
+| `div`, `idiv` | DIV 2A 3-264 to 3-266; IDIV 2A 3-448 to 3-450 | DIV p. 180; IDIV p. 184; F-1 | 605-626 | dividend `ax`/`dx:ax`/`edx:eax`/`rdx:rax`; quotient in `al`/`ax`/`eax`/`rax`, remainder in `ah`/`dx`/`edx`/`rdx`; quotients truncated toward zero, the `idiv` remainder has the sign of the dividend. `#DE` for a zero divisor or a quotient outside the destination's range (Kraken's `divide_error`); CF, OF, SF, ZF, AF, PF undefined; DF not mentioned, so unaffected |
+| `test` | TEST, 2B 4-721 to 4-722 | TEST p. 360; F-1 | 628-634 | OF = CF = 0; SF, ZF, PF set according to the result; AF undefined |
+| `and`, `or`, `xor` | AND 2A 3-60; OR 2B 4-163; XOR 2D 6-40 | AND p. 93; OR p. 274; XOR p. 373; F-1 | 635-641 | as `test`, with the result written |
+| `not` | NOT, 2B 4-161 | NOT p. 273 | 642-645 | no flags |
+| `shl`, `shr`, `sar` | SAL/SAR/SHL/SHR, 2B 4-603 to 4-607 | SAL/SHL p. 325; SAR p. 328; SHR p. 344; F-1 | 646-673 | count masked to 5 bits (6 at 64 bits). A masked count of 0 affects no flags. CF is the last bit shifted out, undefined for `shl`/`shr` when the count is at least the width (SDM 2B 4-606; APM 3 defines it, so Kraken's nondeterminism covers both); for `sar` it is the last bit out at every count. OF defined only for a count of 1 (`shl`: MSB of the result xor CF; `shr`: MSB of the operand; `sar`: 0); AF undefined for a nonzero count. The pseudocode assigns the destination on every path (Q16) |
+| `shld`, `shrd` | SHLD 2B 4-640 to 4-642; SHRD 2B 4-643 to 4-645 | SHLD p. 340; SHRD p. 346; F-1 | 674-700 | count masked as above; a count of 0 affects no flags; a count greater than the operand size (only possible at 16 bits) leaves the result undefined (both manuals) and the flags undefined (SDM), both nondeterministic in Kraken. CF is the last bit shifted out; OF, for a count of 1, is set if the sign changed; AF undefined for a nonzero count |
+| `rol`, `ror`, `rcl`, `rcr` | RCL/RCR/ROL/ROR, 2B 4-533 to 4-537 | RCL p. 302; RCR p. 304; ROL p. 318; ROR p. 320; F-1 | 701-732 | count masked as above, then taken modulo 9 (8 bits) or 17 (16 bits) for `rcl`/`rcr` (the rotation is through the 9- or 17-bit value with CF) and modulo the width for `rol`/`ror`. Only CF and OF are affected, and neither for a masked count of 0. OF is defined only for a masked count of 1: for left rotates, MSB of the result xor CF; for right rotates, the xor of the two most significant bits of the result |
+| `bswap` | BSWAP, 2A 3-111 | BSWAP p. 125 | 733-743 | 32 and 64 bits only (both manuals leave the 16-bit result undefined); no flags |
+| `bsf`, `bsr` | BSF 2A 3-107 to 3-108; BSR 2A 3-109 to 3-110 | BSF p. 123; BSR p. 124; B-1 pp. 589-590; F-1 | 758-768; `MachineData.bitScan` 429-436 | 16, 32 and 64 bits. For a nonzero source the index of the lowest (`bsf`) or highest (`bsr`) set bit is written, zero-extended at 32 bits (B-1). For a zero source both manuals leave the destination unchanged, but at 32 bits some older processors clear its upper half (SDM, footnote 1 of both entries), so Kraken keeps the lower half and makes the upper half nondeterministic, kept or cleared. ZF = (source = 0). The SDM sets PF from the parity of the source and clears CF, OF, SF and AF, which on some older processors are unmodified (footnote 2); the APM leaves all five undefined; Kraken makes them nondeterministic |
+| `jcc` | Jcc, 2A 3-499 to 3-503 | Jcc p. 203 | 815-818 | no flags; branches on the condition; in 64-bit mode the displacement is sign-extended and added to RIP of the next instruction |
+| `jrcxz` | Jcc (`E3 cb JRCXZ rel8`, 2A 3-499) | JrCXZ p. 207 | 819-823 | tests `rcx` at the 64-bit address size; no flags; rel8 only |
+| `jmp` | JMP (relative), 2A 3-504 to 3-512 | JMP (Near) p. 208 | 824-826 | no flags (the SDM's exception, a task switch, needs a far jump) |
+| `ret` | RET (near), 2B 4-569 to 4-581 | RET (Near) pp. 311-312 | 831-834 | pops 8 bytes at `rsp` into RIP (2B 4-570; APM 3 p. 311); no flags. Exceptions: `#GP(0)` for a non-canonical target, `#SS(0)` for a non-canonical stack address, `#PF` (2B 4-581; APM 3 p. 312), `#AC` (both tables; ruled out by B1, which makes the entry `rsp`, and so the 8-byte slot, 8-byte aligned, `rsp` being unchanged before the first `ret`), and under CET `#CP` (the shadow-stack entry is assumption B13 of the call profile). Kraken models none of these: the slot read is the access rule's one permitted request, and B5 says the slot is readable |
+| `cld` | CLD, 2A 3-141 | CLD p. 149 | 835 | clears DF only |
+| `nop` | NOP (one-byte `90`), 2B 4-160 | NOP p. 272 | 837 | no effect |
 
 **Removed: `btc`** (BTC, SDM 2A 3-114 to 3-115; APM 3 pp. 128-129 and F-1 p. 685; Kraken
-784-799). The SDM says ZF is unaffected; the APM's flag table for BTC, and Table F-1, mark ZF
+774-789). The SDM says ZF is unaffected; the APM's flag table for BTC, and Table F-1, mark ZF
 undefined. Kraken keeps ZF (`zf := s.status.zf`), so a proof could rely on a value that AMD
 processors need not produce. No operand restriction avoids it, so the profile rejects `btc`
 (fixtures in `tests/AsmExternTests/Subset.lean`, `Access.lean` and `ObjCheck.lean`). The
@@ -126,20 +130,20 @@ do not depend on where the source operand is.
 
 | Form (AT&T) | SDM | APM 3 | Kraken |
 |---|---|---|---|
-| `add`, `sub`, `and`, `or`, `xor` `mem, reg` | ADD `02`/`03` (RM) 2A 3-14 to 3-15; SUB `2A`/`2B` 2B 4-685 to 4-686; AND `22`/`23` 2A 3-60 to 3-61; OR `0A`/`0B` 2B 4-163 to 4-164; XOR `32`/`33` 2D 6-40 to 6-41 | ADD pp. 89-90; SUB pp. 356-357; AND pp. 93-94; OR pp. 274-276; XOR pp. 373-375; B-1 pp. 589, 610, 589, 603, 612 | 475-493, 530-548, 631-637 |
+| `add`, `sub`, `and`, `or`, `xor` `mem, reg` | ADD `02`/`03` (RM) 2A 3-14 to 3-15; SUB `2A`/`2B` 2B 4-685 to 4-686; AND `22`/`23` 2A 3-60 to 3-61; OR `0A`/`0B` 2B 4-163 to 4-164; XOR `32`/`33` 2D 6-40 to 6-41 | ADD pp. 89-90; SUB pp. 356-357; AND pp. 93-94; OR pp. 274-276; XOR pp. 373-375; B-1 pp. 589, 610, 589, 603, 612 | 479-487, 534-542, 635-641 |
 | `adc`, `sbb` `mem, reg` | ADC `12`/`13` (RM) 2A 3-9; SBB `1A`/`1B` (RM) 2B 4-613 | ADC p. 85; SBB p. 332 | 488-497, 543-552 |
-| `cmp mem, reg` | CMP `3A`/`3B` (RM), 2A 3-161 to 3-162 | CMP pp. 163-164; B-1 p. 592 | 549-557 |
-| `cmp reg, mem`, `cmp $imm, mem` | CMP `38`/`39` (MR), `80`/`81`/`83` `/7` (MI), 2A 3-161 to 3-162 | CMP pp. 162, 164 | 549-557 |
-| `test reg, mem`, `test $imm, mem` | TEST `84`/`85` (MR), `F6`/`F7` `/0` (MI), 2B 4-721 to 4-722 | TEST pp. 360-361; B-1 p. 611 | 624-630 |
-| `imul mem, reg` | IMUL `0F AF` (RM), 2A 3-451 to 3-454 | IMUL pp. 186-187; B-1 p. 595 | 592-600 |
-| `imul $imm, mem, reg` | IMUL `6B`/`69` (RMI), 2A 3-451 to 3-454 | IMUL pp. 186-187 | 592-600 |
+| `cmp mem, reg` | CMP `3A`/`3B` (RM), 2A 3-161 to 3-162 | CMP pp. 163-164; B-1 p. 592 | 553-561 |
+| `cmp reg, mem`, `cmp $imm, mem` | CMP `38`/`39` (MR), `80`/`81`/`83` `/7` (MI), 2A 3-161 to 3-162 | CMP pp. 162, 164 | 553-561 |
+| `test reg, mem`, `test $imm, mem` | TEST `84`/`85` (MR), `F6`/`F7` `/0` (MI), 2B 4-721 to 4-722 | TEST pp. 360-361; B-1 p. 611 | 628-634 |
+| `imul mem, reg` | IMUL `0F AF` (RM), 2A 3-451 to 3-454 | IMUL pp. 186-187; B-1 p. 595 | 596-604 |
+| `imul $imm, mem, reg` | IMUL `6B`/`69` (RMI), 2A 3-451 to 3-454 | IMUL pp. 186-187 | 596-604 |
 
 What the entries fix, for these forms:
 - The memory operand is read and not written: each SDM operand-encoding table marks `ModRM:r/m`
   as `(r)` in the RM, MR, MI and RMI forms above (for `add` to `xor`, `ModRM:reg (r, w)` is the
   destination; `cmp` and `test` write no operand). Kraken reads it through `RegOrMem.interp`
-  (`Semantics.lean:321-326`), a `MachineData.load` of `w.bytes` bytes after
-  `require_read_access` (257-263), and writes only the register destination.
+  (`Semantics.lean:304-309`), a `MachineData.load` of `w.bytes` bytes after
+  `require_read_access` (240-246), and writes only the register destination.
 - The access size is the operand size: `r/m8`, `r/m16`, `r/m32`, `r/m64` (SDM 2A §3.1.1.3,
   p. 3-6; APM 3 §2.5.1, p. 59, `reg/mem8` to `reg/mem64`), which is `memOkS`'s span `w.bytes`.
 - `cmp` computes `SRC1 - SignExtend(SRC2)`, `SRC1` the first operand in Intel order (2A 3-162):
@@ -179,7 +183,7 @@ general-purpose register or an immediate to `disp(%base,%index,scale)`. Its acce
 | Form (AT&T) | SDM | APM 3 | Kraken |
 |---|---|---|---|
 | `mov reg, mem` | MOV `88`/`89` (MR), 2B 4-28 to 4-31 | MOV p. 240; B-1 p. 600 | 443; `MachineData.set` 329-332; `MachineData.store` 268-273 |
-| `mov $imm, mem` | MOV `C6 /0 ib`, `C7 /0 iw`/`id`, `REX.W C7 /0 id` (MI), 2B 4-28 to 4-31 | MOV p. 240; B-1 p. 600 | 443; `Operand.interp` 344-348 |
+| `mov $imm, mem` | MOV `C6 /0 ib`, `C7 /0 iw`/`id`, `REX.W C7 /0 id` (MI), 2B 4-28 to 4-31 | MOV p. 240; B-1 p. 600 | 443; `Operand.interp` 344-349 |
 
 What the entries fix, for these forms:
 - The memory operand is written and not read: the operand-encoding table marks `ModRM:r/m` as
