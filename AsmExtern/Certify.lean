@@ -289,8 +289,8 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat)
   if let .error msg := Emit.admitProgram fz.value entryStr stack stackArgs then
     throwError "asm_extern: the program is outside the profile: {msg}"
   let rflTrue := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
-  let admits := mkApp4 (mkConst ``Profile.admits) lit elit (mkRawNatLit stack)
-    (mkRawNatLit stackArgs)
+  let admits := mkApp5 (mkConst ``Profile.admits) lit elit (mkRawNatLit stack)
+    (mkRawNatLit stackArgs) (mkConst ``Bool.false)
   let subsetType := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool) admits (mkConst ``Bool.true)
   let subsetName := decl ++ `_asm_subset
   let subsetDecl : TheoremVal :=

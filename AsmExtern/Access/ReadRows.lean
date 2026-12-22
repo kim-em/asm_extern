@@ -544,9 +544,22 @@ local macro "alu_row" : tactic => `(tactic| (
 /-! The rows of `aluLoad`, one theorem each, so that each load and its tail is elaborated
 on its own. -/
 
-/-- `add`, `sub`, `and`, `or` or `xor` of a writable register and a memory source. -/
+/-- `add`, `adc`, `sub`, `sbb`, `and`, `or` or `xor` of a writable register and a memory
+source. -/
 theorem stepOKA_aluLoad_add {w d a} (hd : gdst d = true) (hm : memOkS t S K f w.bytes a = true) :
     StepOKA t base G r S K f (.regular .W64 w (.add d (.regOrMem (.mem a)))) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  match d, hd with
+  | .reg q, hq => alu_row
+
+theorem stepOKA_aluLoad_adc {w d a} (hd : gdst d = true) (hm : memOkS t S K f w.bytes a = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.adc d (.regOrMem (.mem a)))) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  match d, hd with
+  | .reg q, hq => alu_row
+
+theorem stepOKA_aluLoad_sbb {w d a} (hd : gdst d = true) (hm : memOkS t S K f w.bytes a = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.sbb d (.regOrMem (.mem a)))) := by
   intro hC hG s0 p next jmp P Q hs hn hall
   match d, hd with
   | .reg q, hq => alu_row
@@ -620,9 +633,11 @@ theorem stepOKA_aluLoad {w} {o : Operation w} (h : aluLoad t S K f o = true) :
     StepOKA t base G r S K f (.regular .W64 w o) := by
   unfold aluLoad at h
   split at h
-  -- `add`, `sub`, `and`, `or`, `xor`: a writable register, and the source.
+  -- `add`, `adc`, `sub`, `sbb`, `and`, `or`, `xor`: a writable register, and the source.
   · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_add hd hm
+  · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_adc hd hm
   · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_sub hd hm
+  · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_sbb hd hm
   · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_and hd hm
   · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_or hd hm
   · obtain ⟨hd, hm⟩ := Bool.and_eq_true _ _ ▸ h; exact stepOKA_aluLoad_xor hd hm

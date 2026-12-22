@@ -127,6 +127,7 @@ do not depend on where the source operand is.
 | Form (AT&T) | SDM | APM 3 | Kraken |
 |---|---|---|---|
 | `add`, `sub`, `and`, `or`, `xor` `mem, reg` | ADD `02`/`03` (RM) 2A 3-14 to 3-15; SUB `2A`/`2B` 2B 4-685 to 4-686; AND `22`/`23` 2A 3-60 to 3-61; OR `0A`/`0B` 2B 4-163 to 4-164; XOR `32`/`33` 2D 6-40 to 6-41 | ADD pp. 89-90; SUB pp. 356-357; AND pp. 93-94; OR pp. 274-276; XOR pp. 373-375; B-1 pp. 589, 610, 589, 603, 612 | 475-493, 530-548, 631-637 |
+| `adc`, `sbb` `mem, reg` | ADC `12`/`13` (RM) 2A 3-9; SBB `1A`/`1B` (RM) 2B 4-613 | ADC p. 85; SBB p. 332 | 488-497, 543-552 |
 | `cmp mem, reg` | CMP `3A`/`3B` (RM), 2A 3-161 to 3-162 | CMP pp. 163-164; B-1 p. 592 | 549-557 |
 | `cmp reg, mem`, `cmp $imm, mem` | CMP `38`/`39` (MR), `80`/`81`/`83` `/7` (MI), 2A 3-161 to 3-162 | CMP pp. 162, 164 | 549-557 |
 | `test reg, mem`, `test $imm, mem` | TEST `84`/`85` (MR), `F6`/`F7` `/0` (MI), 2B 4-721 to 4-722 | TEST pp. 360-361; B-1 p. 611 | 624-630 |
@@ -164,8 +165,39 @@ What the entries fix, for these forms:
   arguments (`ReadOK`), which the call profile makes mapped and readable; B15 turns alignment
   checking off; and the object check rejects a `LOCK` prefix (`checkEncoding`; fixture
   `alu_mem_lock` in `tests/AsmExternTests/ObjCheck.lean`).
-- Not admitted: `adc` and `sbb` from memory, and every form with a memory destination
-  (read-modify-write).
+- `adc` and `sbb` add or subtract CF as well (`DEST := DEST + SRC + CF`, `DEST := DEST - (SRC +
+  CF)`, 2A 3-9 and 2B 4-613; APM 3 pp. 85 and 332); with a memory source this is the register
+  form's computation on the loaded value. Kraken reads the source first (`src.interp`), then the
+  register, then CF.
+- Not admitted: every form with a memory destination (read-modify-write).
+
+**Stores to an indexed address.** With `stores` (`Profile.admits … (stores := true)`, for a
+routine that declares a write span), `Profile.heapStore` admits `mov` of any width from a
+general-purpose register or an immediate to `disp(%base,%index,scale)`. Its access-rule lemma is
+`heapStore_checked` (`AsmExtern/Access/Checked.lean`).
+
+| Form (AT&T) | SDM | APM 3 | Kraken |
+|---|---|---|---|
+| `mov reg, mem` | MOV `88`/`89` (MR), 2B 4-28 to 4-31 | MOV p. 240; B-1 p. 600 | 443; `MachineData.set` 329-332; `MachineData.store` 268-273 |
+| `mov $imm, mem` | MOV `C6 /0 ib`, `C7 /0 iw`/`id`, `REX.W C7 /0 id` (MI), 2B 4-28 to 4-31 | MOV p. 240; B-1 p. 600 | 443; `Operand.interp` 344-348 |
+
+What the entries fix, for these forms:
+- The memory operand is written and not read: the operand-encoding table marks `ModRM:r/m` as
+  `(w)` in the MR and MI forms. Kraken writes it through `MachineData.set`
+  (`Semantics.lean:329-332`), a `MachineData.store` of `w.bytes` bytes after one
+  `require_write_access` (268-273) and no read request.
+- The access size is the operand size (`r/m8` to `r/m64`, as for the memory sources), and the
+  stored bytes are the source's value at that width, least significant byte first: `Mem.storeInt`
+  of `v.toInt`.
+- No flags (the MOV entries' "Flags Affected", 2B 4-28 to 4-31 and APM 3 p. 240).
+- The immediate of the MI forms is the operand's width, except that `REX.W C7 /0 id` sign-extends
+  an imm32 to 64 bits (2B 4-28); Kraken truncates the literal to the width (`Operand.interp`),
+  which is the same value for every immediate that `Profile.imm` admits (it fits in 32 bits,
+  signed). There is no `mov $imm64, mem`.
+- Faults: as for the memory sources (`#SS(0)`, `#GP(0)`, `#PF`, `#AC(0)`, `#UD` for `LOCK`; the
+  MOV entry's 64-bit-mode exceptions, 2B 4-28 to 4-31). Kraken models none of them. The checked
+  step allows the store only inside the declared write span, which the routine's precondition
+  must make writable memory.
 -/
 
 open Kraken (Labels label!)

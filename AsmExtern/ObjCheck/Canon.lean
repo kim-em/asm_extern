@@ -44,8 +44,8 @@ profile, and differs from it exactly here:
 - **Moves of `rsp`**: `pushq %reg` is `NInstr.push`, `popq %reg` is `NInstr.pop`, and
   `subq $c, %rsp` and `addq $c, %rsp` are `NInstr.bin` with destination `rsp`.
 - **Integer rows with a memory source** (`Profile.aluLoad`): `NInstr.binLoad op w d s` for
-  `add`, `sub`, `and`, `or`, `xor` from memory into a register and `cmp` of a register with
-  memory, `NInstr.binMem op w a s` for `cmp` and `test` of memory with a register or an immediate
+  `add`, `adc`, `sub`, `sbb`, `and`, `or`, `xor` from memory into a register and `cmp` of a
+  register with memory, `NInstr.binMem op w a s` for `cmp` and `test` of memory with a register or an immediate
   (by its effective bits), and `NInstr.imul2Load` and `NInstr.imul3Load` for `imul`; the memory
   operand is an `NX` as for a load.
 - **`leaq L(%rip), %reg`** with `L` a data label is `NInstr.leaRip d target`, with the target the
@@ -304,7 +304,9 @@ def canonAluLoad {w} (addr : Label → Except String Nat) (o : Operation w) :
   let m (a : AddrExpr) := nconst addr a
   match o with
   | .add d (.regOrMem (.mem a)) => return .binLoad .add w (← nrm d) (← m a)
+  | .adc d (.regOrMem (.mem a)) => return .binLoad .adc w (← nrm d) (← m a)
   | .sub d (.regOrMem (.mem a)) => return .binLoad .sub w (← nrm d) (← m a)
+  | .sbb d (.regOrMem (.mem a)) => return .binLoad .sbb w (← nrm d) (← m a)
   | .and d (.regOrMem (.mem a)) => return .binLoad .and w (← nrm d) (← m a)
   | .or d (.regOrMem (.mem a)) => return .binLoad .or w (← nrm d) (← m a)
   | .xor d (.regOrMem (.mem a)) => return .binLoad .xor w (← nrm d) (← m a)
@@ -318,7 +320,8 @@ def canonAluLoad {w} (addr : Label → Except String Nat) (o : Operation w) :
 
 /-- Whether an operation has a memory operand. -/
 def memOperand {w} : Operation w → Bool
-  | .add _ (.regOrMem (.mem _)) | .sub _ (.regOrMem (.mem _)) | .and _ (.regOrMem (.mem _))
+  | .add _ (.regOrMem (.mem _)) | .adc _ (.regOrMem (.mem _)) | .sub _ (.regOrMem (.mem _))
+  | .sbb _ (.regOrMem (.mem _)) | .and _ (.regOrMem (.mem _))
   | .or _ (.regOrMem (.mem _)) | .xor _ (.regOrMem (.mem _)) | .cmp _ (.regOrMem (.mem _))
   | .cmp (.mem _) _ | .test (.mem _) _ | .imul _ _ (.regOrMem (.mem _)) | .imul _ (.mem _) _ =>
     true

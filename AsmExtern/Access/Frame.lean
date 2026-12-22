@@ -378,8 +378,8 @@ theorem sub_tree_regular [Labels] {X : Mem 64} {aw : Width} {w : Width}
   exact .exec _ _ _ fun _ =>
     @sub_op _ ⟨aw⟩ X _ o s p _ _ _ _ (fun s' => .done ⟨s', _⟩) (fun a s' => .done ⟨s', a⟩)
 
-theorem sub_tree [Labels] {X : Mem 64} {t : Program} {S K : Nat} {f : Profile.Frame} {i : Instr}
-    (hi : Profile.instr t S K f i = true) (s : MachineData) (p : Std.Rco Int64) :
+theorem sub_tree [Labels] {X : Mem 64} {t : Program} {S K : Nat} {W : Bool} {f : Profile.Frame}
+    {i : Instr} (hi : Profile.instr t S K W f i = true) (s : MachineData) (p : Std.Rco Int64) :
     Sub X (Profile.tree i s p) (Profile.tree i (frame X s) p) := by
   unfold Profile.tree Instr.interp
   refine .exec _ _ _ fun _ => ?_

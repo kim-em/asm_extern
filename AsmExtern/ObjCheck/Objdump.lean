@@ -199,8 +199,8 @@ def binTable : List (String × BinOp) := [
 
 /-- The binary operations of the profile that take a memory source (`Profile.aluLoad`). -/
 def aluLoadTable : List (String × BinOp) := [
-  ("add", .add), ("sub", .sub), ("and", .and), ("or", .or), ("xor", .xor), ("cmp", .cmp),
-  ("test", .test)]
+  ("add", .add), ("adc", .adc), ("sub", .sub), ("sbb", .sbb), ("and", .and), ("or", .or),
+  ("xor", .xor), ("cmp", .cmp), ("test", .test)]
 
 def unTable : List (String × UnOp) := [
   ("inc", .inc), ("dec", .dec), ("neg", .neg), ("not", .not), ("mul", .mul), ("div", .div),

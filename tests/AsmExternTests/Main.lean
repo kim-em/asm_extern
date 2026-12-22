@@ -164,6 +164,8 @@ unsafe def main : IO UInt32 := do
   check "xspill 1 2 (2^32 + 3)" (StackMem.xspill 1 2 (2^32 + 3)) 6
   check "constOps 0" (AluMem.constOps 0) 0x80000010
   check "constOps 0xffffffff" (AluMem.constOps 0xffffffff) 0x8f0f0f1d
+  check "carryOps 7" (AluMem.carryOps 7) 9
+  check "carryOps 0xfffffffffffffffd" (AluMem.carryOps 0xfffffffffffffffd) 0xffffffffffffffff
   check "stackOps 3 1 .. 2 10" (AluMem.stackOps 3 1 0 0 0 0 2 10) 16
   check "stackOps 3 5 .. 2 6" (AluMem.stackOps 3 5 0 0 0 0 2 6) 25
   check "sizeOps [1, 2, 3]" (AluMem.sizeOps ⟨#[1, 2, 3]⟩) 9

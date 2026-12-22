@@ -28,6 +28,7 @@ public import AsmExtern.Profile
 public import AsmExtern.NonVacuityObject
 public import AsmExtern.Access.FirstReturn
 public import AsmExtern.Access.Frame
+public import AsmExtern.Access.Checked
 public import AsmExtern.Emit
 public import AsmExtern.ObjCheck
 public import AsmExtern.ImageCheck
