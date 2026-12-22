@@ -23,7 +23,7 @@ require Kraken from git "https://github.com/kim-em/kraken" @ "c14249854a62efbb8b
 -- object arguments are stated in: `kim-em/lean-object-model` `main`, library `LeanObjectModel`
 -- (see DEPENDENCIES.md).
 require lean_object_model from git "https://github.com/kim-em/lean-object-model" @
-  "19e5113e574336edee20a361508ab9efb9b3a22c"
+  "a0d0ca0a785307b3b787a181ef4dd2a0e674882d"
 
 -- The native facets of `AsmExtern`'s modules: Lake's C object, returned by a facet that also
 -- diagnoses a library that omits `asm_extern.o` (see "The missing-facet diagnosis" below).
