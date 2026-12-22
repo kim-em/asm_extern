@@ -370,6 +370,113 @@ theorem mul_lo_eq {w : Nat} (n : Nat) (a b : BitVec w) :
     BitVec.ofInt n ((a.toNat : Int) * (b.toNat : Int)) = BitVec.ofNat n (a.toNat * b.toNat) := by
   rw [← Int.natCast_mul, BitVec.ofInt_natCast]
 
+/-! ### Carry chains and the double-word product
+
+The carry out of `adc`, `adcx` and `adox` with carry in `c` is Kraken's
+`(v.toNat : Int) != a.toNat + b.toNat + c.toNat`, for the sum `v = a + b + c`. Where `asm_exec`
+substitutes the sum, `asm_clean` rewrites the carry to
+`decide (2 ^ w ≤ a.toNat + b.toNat + c.toNat)` (`adc_carry_eq`). Where the sum is a named value
+`v` with its definition `h`, `adc_carry h` states the sum and its carry as one equation over
+`Nat`, `v.toNat + 2 ^ w * carry = a.toNat + b.toNat + c.toNat`, for `lia`. The two words of the
+product of `mulx` satisfy `hi.toNat * 2 ^ w + lo.toNat = a.toNat * b.toNat` (`mulx_split`;
+`mul_split` for `mul`), with `hi.toNat ≤ 2 ^ w - 2` (`mulx_hi_le`). `addmul_limb` is one limb of
+`addmul_1`, whose carries run in two chains, through `CF` (`adcx`) and `OF` (`adox`), and
+`carry_lt_of_eq` bounds the carry at the end of such a loop. -/
+
+/-- The carry of `adc`, `adcx` and `adox` with carry in `c`: the sum does not fit in `w` bits. -/
+theorem adc_carry_eq {w : Nat} (x y : BitVec w) (c : Bool) :
+    (((x + y + BitVec.ofNat w c.toNat).toNat : Int) != (x.toNat : Int) + (y.toNat : Int) +
+      (c.toNat : Int)) = decide (2 ^ w ≤ x.toNat + y.toNat + c.toNat) := by
+  have hx := x.isLt; have hy := y.isLt
+  have hc : c.toNat ≤ 1 := Bool.toNat_le c
+  rw [Bool.eq_iff_iff, bne_iff_ne, decide_eq_true_iff]
+  simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
+  generalize 2 ^ w = N at *
+  rw [Nat.mod_add_mod, Nat.add_mod_mod, mod_of_lt_two_mul (by lia)]
+  split <;> lia
+
+/-- The sum of `adc`, `adcx` or `adox` with carry in `c`, named `r`, and its carry, as one
+equation over `Nat`. -/
+theorem adc_carry {w : Nat} {r x y : BitVec w} {c : Bool}
+    (h : r = x + y + BitVec.ofNat w c.toNat) :
+    r.toNat + 2 ^ w * ((r.toNat : Int) != (x.toNat : Int) + (y.toNat : Int) +
+      (c.toNat : Int)).toNat = x.toNat + y.toNat + c.toNat := by
+  subst h
+  have hx := x.isLt; have hy := y.isLt
+  have hc : c.toNat ≤ 1 := Bool.toNat_le c
+  rw [adc_carry_eq]
+  simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
+  generalize 2 ^ w = N at *
+  rw [Nat.mod_add_mod, Nat.add_mod_mod, mod_of_lt_two_mul (by lia)]
+  by_cases hS : x.toNat + y.toNat + c.toNat < N
+  · simp [hS, Nat.not_le.mpr hS]
+  · simp [hS, Nat.not_lt.mp hS]
+
+/-- The high word of a product of two words fits in a word. -/
+theorem toNat_mul_hi {w : Nat} (a b : BitVec w) :
+    (BitVec.ofNat w (a.toNat * b.toNat / 2 ^ w)).toNat = a.toNat * b.toNat / 2 ^ w := by
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' a.isLt b.isLt))]
+
+/-- The two halves of the product of `mul`: the high word (`rdx`) and the low word (`rax`). -/
+theorem mul_split {w : Nat} (a b : BitVec w) :
+    (BitVec.ofNat w (a.toNat * b.toNat / 2 ^ w)).toNat * 2 ^ w + (a * b).toNat =
+      a.toNat * b.toNat := by
+  rw [toNat_mul_hi, BitVec.toNat_mul, Nat.div_add_mod']
+
+/-- The two halves of the product of `mulx`, from the integer product `v` that `asm_exec` names:
+the high word `v >>> w` and the low word `v`, both modulo `2 ^ w`. -/
+theorem mulx_split {w : Nat} {v : Int} {a b : BitVec w} (hv : v = (a.toNat : Int) * b.toNat) :
+    (BitVec.ofInt w (v >>> w)).toNat * 2 ^ w + (BitVec.ofInt w v).toNat = a.toNat * b.toNat := by
+  subst hv
+  rw [mul_hi_eq, mul_lo_eq, toNat_mul_hi, BitVec.toNat_ofNat, Nat.div_add_mod']
+
+/-- The high word of the product is at most `2 ^ w - 2`. -/
+theorem mulx_hi_le {w : Nat} {v : Int} {a b : BitVec w} (hv : v = (a.toNat : Int) * b.toNat) :
+    (BitVec.ofInt w (v >>> w)).toNat ≤ 2 ^ w - 2 := by
+  subst hv
+  rw [mul_hi_eq, toNat_mul_hi]
+  have ha := a.isLt; have hb := b.isLt
+  generalize 2 ^ w = N at *
+  rcases Nat.lt_or_ge N 2 with hN | hN
+  · have : a.toNat = 0 := by lia
+    simp [this]
+  · have h₁ : a.toNat * b.toNat ≤ (N - 1) * (N - 1) := Nat.mul_le_mul (by lia) (by lia)
+    have h₂ : (N - 1) * (N - 1) < (N - 1) * N := (Nat.mul_lt_mul_left (by lia)).mpr (by lia)
+    have := (Nat.div_lt_iff_lt_mul (by lia)).mpr (Nat.lt_of_le_of_lt h₁ h₂)
+    lia
+
+/-- One limb of `addmul_1`: the product `a * b` of `mulx`, its low word plus the carry limb `c`
+and `CF` (`adcx`), then plus the limb `m` and `OF` (`adox`). The limb `s₂` and the carry out,
+the high word plus the two carry flags, are the sum `a * b + m + (c + CF + OF)`. -/
+theorem addmul_limb {w : Nat} {v : Int} {a b c m s₁ s₂ : BitVec w} {cf of : Bool}
+    (hv : v = (a.toNat : Int) * b.toNat)
+    (h₁ : s₁ = c + BitVec.ofInt w v + BitVec.ofNat w cf.toNat)
+    (h₂ : s₂ = m + s₁ + BitVec.ofNat w of.toNat) :
+    s₂.toNat + 2 ^ w * ((BitVec.ofInt w (v >>> w)).toNat +
+      ((s₁.toNat : Int) != (c.toNat : Int) + ((BitVec.ofInt w v).toNat : Int) +
+        (cf.toNat : Int)).toNat +
+      ((s₂.toNat : Int) != (m.toNat : Int) + (s₁.toNat : Int) + (of.toNat : Int)).toNat) =
+      a.toNat * b.toNat + m.toNat + (c.toNat + cf.toNat + of.toNat) := by
+  have e₁ := adc_carry h₁
+  have e₂ := adc_carry h₂
+  have e := mulx_split hv
+  rw [Nat.mul_add, Nat.mul_add, ← e, Nat.mul_comm (2 ^ w)]
+  lia
+
+/-- The carry `C` out of a sum `R + v * X` of numbers `R, X < B` and `v < N`, kept as
+`R' + B * C`, is below `N`: at the end of `mul_1`, `addmul_1` or `submul_1` it fits in a limb. -/
+theorem carry_lt_of_eq {B N R R' X C v : Nat} (hR : R < B) (hX : X < B) (hv : v < N)
+    (h : R' + B * C = R + v * X) : C < N := by
+  have h₁ : v * X ≤ v * (B - 1) := Nat.mul_le_mul_left _ (by lia)
+  have h₂ : (v + 1) * (B - 1) ≤ N * (B - 1) := Nat.mul_le_mul_right _ (by lia)
+  rw [Nat.succ_mul] at h₂
+  have h₃ : B * C < B * N := by
+    rw [Nat.mul_comm B N]
+    have : N * (B - 1) + N = N * B := by
+      rw [← Nat.mul_succ]; congr 1; lia
+    lia
+  exact Nat.lt_of_mul_lt_mul_left h₃
+
 theorem beq_uint8 (x y : UInt8) : (x == y) = (x.toBitVec == y.toBitVec) := rfl
 theorem beq_uint16 (x y : UInt16) : (x == y) = (x.toBitVec == y.toBitVec) := rfl
 theorem beq_uint32 (x y : UInt32) : (x == y) = (x.toBitVec == y.toBitVec) := rfl
@@ -557,7 +664,8 @@ instructions itself and in the goals of `asm_exec`.
   narrow read of a narrow write is the narrow read.
 * Widths: `w == .W8` for the width of an instruction is decided.
 * Flags: the carry of `sub`, `cmp` and `sbb` is the unsigned comparison, `decide (x < y)` for
-  `sub` and `cmp`, `decide (x.toNat < y.toNat + c.toNat)` for `sbb` with carry `c`.
+  `sub` and `cmp`, `decide (x.toNat < y.toNat + c.toNat)` for `sbb` with carry `c`; the carry of
+  `adc`, `adcx` and `adox` with carry `c` is `decide (2 ^ w ≤ x.toNat + y.toNat + c.toNat)`.
 * Products: the high word of `mul` is `BitVec.ofNat w (a.toNat * b.toNat / 2 ^ w)`.
 * Vector registers: reads of `xmmOf`, `get512` of a `set512`, and the low bits of a
   `replaceLow`.
@@ -579,9 +687,9 @@ macro_rules
         [Nat.shiftRight_zero, AsmExtern.Exec.ofNat_toNat_uint64, BitVec.ofNat_toNat,
          BitVec.setWidth_eq, BitVec.setWidth_setWidth_of_le, BitVec.unsigned, BitVec.signed,
          BitVec.ofInt_toInt, Width.bits, AsmExtern.Exec.width_beq, reduceCtorEq, AsmExtern.Exec.borrow_eq,
-         AsmExtern.Exec.sbb_borrow_eq, AsmExtern.Exec.mul_hi_eq, AsmExtern.Exec.mul_lo_eq,
-         AsmExtern.Exec.ofNat_toNat_bool, decide_eq_true_eq, decide_true, decide_false,
-         Bool.false_eq_true, ite_true, ite_false,
+         AsmExtern.Exec.sbb_borrow_eq, AsmExtern.Exec.adc_carry_eq, AsmExtern.Exec.mul_hi_eq,
+         AsmExtern.Exec.mul_lo_eq, AsmExtern.Exec.ofNat_toNat_bool, decide_eq_true_eq, decide_true,
+         decide_false, Bool.false_eq_true, ite_true, ite_false,
          AsmExtern.xmmOf, AvxReg.base, AsmExtern.FloatStep.get512_set512_self,
          AsmExtern.FloatStep.get512_set512_ne, AsmExtern.FloatStep.low_replaceLow,
          AsmExtern.FloatStep.low_replaceLow64, AsmExtern.FloatStep.setWidth_replaceLow_le,
