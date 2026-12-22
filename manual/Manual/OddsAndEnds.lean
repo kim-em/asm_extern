@@ -102,10 +102,10 @@ instructions `andps`, `andnps`, `orps`, `xorps` and their `pd` forms between tho
 :::
 
 Memory operands are restricted too. An integer instruction reads memory only as a source: a
-`mov` into a register, `pop`, `add`, `sub`, `and`, `or` and `xor` from memory into a register,
-`cmp` with memory on either side, `test` with memory as its last operand (`testq %rax, (%rdi)`,
-as compilers print it), and `imul` from memory, with two operands or with an immediate; `adc`
-and `sbb` from memory and memory destinations (`addq %rax, (%rdi)`) are refused. The stores are
+`mov` into a register, `pop`, `add`, `adc`, `sub`, `sbb`, `and`, `or` and `xor` from memory into
+a register, `cmp` with memory on either side, `test` with memory as its last operand
+(`testq %rax, (%rdi)`, as compilers print it), and `imul` from memory, with two operands or with an
+immediate; memory destinations (`addq %rax, (%rdi)`) are refused. The stores are
 a `mov` from a general-purpose register or of an immediate, a `movss` or `movsd` from an xmm
 register, into the stack reservation at `disp(%rsp)`, and `push`. A RIP-relative operand must name
 a label of the routine's constants, and `lea` of a code label is refused.

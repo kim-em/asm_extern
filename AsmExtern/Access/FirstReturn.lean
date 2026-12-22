@@ -94,14 +94,14 @@ def writeSpan (p : Program) [Layout p] (r : BitVec 64) (S : Nat) (pc : Int64)
 
 /-- A step at a `ret` of `p`, checked (`instrOk`) in its frame. -/
 abbrev AtRet (p : Program) [Layout p] (S K : Nat) (r : BitVec 64) : MachineState → Prop :=
-  AtFrame p S r fun i f => instrOk (tail p) S K (labelFrames p S) f i = true ∧ i = retI
+  AtFrame p S r fun i f => instrOk (tail p) S K false (labelFrames p S) f i = true ∧ i = retI
 
 /-- A step at an instruction of `p` other than `ret`, checked in its frame. -/
 abbrev AtStep (p : Program) [Layout p] (S K : Nat) (r : BitVec 64) : MachineState → Prop :=
-  AtFrame p S r fun i f => instrOk (tail p) S K (labelFrames p S) f i = true ∧ i ≠ retI
+  AtFrame p S r fun i f => instrOk (tail p) S K false (labelFrames p S) f i = true ∧ i ≠ retI
 
-theorem instr_of_instrOk {t : Program} {S K : Nat} {L : List (Kraken.Label × Frame)} {f : Frame}
-    {i : Instr} (h : instrOk t S K L f i = true) : instr t S K f i = true := by
+theorem instr_of_instrOk {t : Program} {S K : Nat} {W : Bool} {L : List (Kraken.Label × Frame)}
+    {f : Frame} {i : Instr} (h : instrOk t S K W L f i = true) : instr t S K W f i = true := by
   simp only [instrOk, Bool.and_eq_true] at h; exact h.1.1.2
 
 /-- Two instructions at the same address are the same directive. -/
@@ -162,12 +162,14 @@ def NextF [Labels] (t : Program) (S : Nat) (L : List (Kraken.Label × Frame)) (f
       (∃ l ∈ i.usedLabels, labelOffset t l = none ∧ labelFrame L l = f ∧ st.pc = label! l ∧
         st.data.regs.rsp.toBitVec = r - .ofNat 64 f.depth))
 
-/-- The five kinds of admitted general-purpose instruction that do not move `rsp`. -/
-theorem regularOp_cases {t : Program} {S K : Nat} {f : Frame} {w : Width} {o : Operation w}
-    (h : regularOp t S K f o = true) :
+/-- The six kinds of admitted general-purpose instruction that do not move `rsp`; the store to an
+indexed address only with `stores`. -/
+theorem regularOp_cases {t : Program} {S K : Nat} {W : Bool} {f : Frame} {w : Width}
+    {o : Operation w} (h : regularOp t S K W f o = true) :
     (∃ d a, o = .lea d a ∧ Profile.wr d = true) ∨
     (∃ d a, o = .mov d (.regOrMem (.mem a)) ∧ movLoad t S K f w d a = true) ∨
     (∃ a src, o = .mov (.mem a) src ∧ movStore S f w a src = true) ∨
+    (W = true ∧ ∃ a src, o = .mov (.mem a) src ∧ heapStore w a src = true) ∨
     aluLoad t S K f o = true ∨
     intRow t o = true := by
   unfold regularOp at h
@@ -175,10 +177,13 @@ theorem regularOp_cases {t : Program} {S K : Nat} {f : Frame} {w : Width} {o : O
   · split at h
     · simp only [Bool.and_eq_true] at h
       exact .inl ⟨_, _, rfl, h.2⟩
-    · exact .inr (.inr (.inr (.inr h)))
+    · exact .inr (.inr (.inr (.inr (.inr h))))
   · exact .inr (.inl ⟨_, _, rfl, h⟩)
-  · exact .inr (.inr (.inl ⟨_, _, rfl, h⟩))
-  · exact .inr (.inr (.inr (Bool.or_eq_true _ _ ▸ h)))
+  · simp only [Bool.or_eq_true, Bool.and_eq_true] at h
+    rcases h with h | ⟨hW, h⟩
+    · exact .inr (.inr (.inl ⟨_, _, rfl, h⟩))
+    · exact .inr (.inr (.inr (.inl ⟨hW, _, _, rfl, h⟩)))
+  · exact .inr (.inr (.inr (.inr (Bool.or_eq_true _ _ ▸ h))))
 
 /-- An integer row with a memory source is not a `jmp`. -/
 theorem aluLoad_not_jmp {t : Program} {S K : Nat} {f : Frame} {w : Width} {o : Operation w}
@@ -205,7 +210,7 @@ in a state meeting `Env` in frame `f`, its closed tree, if all its successful ou
 red zone of the current `rsp`, and ends in states satisfying `Q` and `NextF`. -/
 theorem instr_safeR [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : BitVec 64}
     {S K : Nat} {L : List (Kraken.Label × Frame)} {f : Frame} {i : Instr}
-    (h : instrOk t S K L f i = true) :
+    (h : instrOk t S K false L f i = true) :
     i = retI ∨ ∀ (_ : ConstsOK t base) (_ : instrIndexed i = true → G) (s : MachineData)
       (p : Std.Rco Int64), Env t base r S K f s →
       ∀ Q : MachineState → Prop, (tree i s p).All Q →
@@ -249,10 +254,11 @@ theorem instr_safeR [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : Bi
     split at hin
     · rename_i w o
       rcases regularOp_cases hin with
-        ⟨d, a, rfl, hd⟩ | ⟨d, a, rfl, hm⟩ | ⟨a, src, rfl, hm⟩ | hm | hi
+        ⟨d, a, rfl, hd⟩ | ⟨d, a, rfl, hm⟩ | ⟨a, src, rfl, hm⟩ | ⟨hW, -⟩ | hm | hi
       · exact .inr (ofA (stepOKA_lea hd) (by cases w <;> rfl) (by cases w <;> simp [retI]))
       · exact .inr (ofA (stepOKA_movLoad hm) (by cases w <;> rfl) (by cases w <;> simp [retI]))
       · exact .inr (ofW (stepOKW_movStore hm) (by cases w <;> rfl) (by cases w <;> simp [retI]))
+      · cases hW
       · exact .inr (ofA (stepOKA_aluLoad hm) (aluLoad_not_jmp hm) (aluLoad_not_ret hm))
       · simp only [intRow, Bool.and_eq_true] at hi
         by_cases hret : Instr.regular .W64 w o = retI
@@ -296,9 +302,9 @@ theorem instr_safeR [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : Bi
 /-- From any directive of the code, a run of labels leads to an instruction at the same
 address, checked in the same frame. -/
 theorem next_instr {p : Program} [l : WellFormedLayout p] {entry : Kraken.Label} {S K : Nat}
-    (hs : Shape p entry S K) :
+    (hs : Shape p entry S K false) :
     ∀ k : Nat, k < (code p).length → ∃ (j : Nat) (i : Instr), p[j]? = some (.instr i) ∧
-      j < (code p).length ∧ instrOk (tail p) S K (labelFrames p S) (frameAt p S j) i = true ∧
+      j < (code p).length ∧ instrOk (tail p) S K false (labelFrames p S) (frameAt p S j) i = true ∧
       p.toExecutable.addrOf k = p.toExecutable.addrOf j ∧ frameAt p S j = frameAt p S k := by
   obtain ⟨c', hc'⟩ := hs.last
   have hlen : (code p).length = c'.length + 1 := by rw [hc']; simp
@@ -447,7 +453,7 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
       NextF (tail p) S (labelFrames p S) (frameAt p S j) i t.regs.rsp.toBitVec s
         ⟨p.toExecutable.addrOf j, p.toExecutable.addrOf (j + 1)⟩ m →
       ∃ (j' : Nat) (i' : Instr), p[j']? = some (.instr i') ∧
-        instrOk (tail p) S K (labelFrames p S) (frameAt p S j') i' = true ∧
+        instrOk (tail p) S K false (labelFrames p S) (frameAt p S j') i' = true ∧
         m.pc = p.toExecutable.addrOf j' ∧
         m.data.regs.rsp.toBitVec = t.regs.rsp.toBitVec - .ofNat 64 (frameAt p S j').depth ∧
         FrameStep (frameAt p S j) (frameAt p S j') := by
@@ -484,7 +490,7 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
       rw [hpc, Labels.label!_of_label? (Kraken.label?_eq_some_addrOf hk), heq']
   suffices H : ∀ st, Eventually (step1 p.toExecutable) Q st →
       (∃ (j : Nat) (i : Instr), p[j]? = some (.instr i) ∧
-        instrOk (tail p) S K (labelFrames p S) (frameAt p S j) i = true ∧
+        instrOk (tail p) S K false (labelFrames p S) (frameAt p S j) i = true ∧
         st.pc = p.toExecutable.addrOf j ∧
         st.data.regs.rsp.toBitVec = t.regs.rsp.toBitVec - .ofNat 64 (frameAt p S j).depth) →
       Keep t.regs.rsp.toBitVec S t.dmem st.data.dmem →

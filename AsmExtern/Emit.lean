@@ -537,8 +537,9 @@ def aluLoad? (t : Program) (stack args : Nat) (f : Profile.Frame) {w : Width} (o
     Option (Except String Unit) :=
   let m (a : AddrExpr) := memAddr t stack args f w.bytes a
   match o with
-  | .add d (.regOrMem (.mem a)) | .sub d (.regOrMem (.mem a)) | .and d (.regOrMem (.mem a))
-  | .or d (.regOrMem (.mem a)) | .xor d (.regOrMem (.mem a)) => some do gd d; m a
+  | .add d (.regOrMem (.mem a)) | .adc d (.regOrMem (.mem a)) | .sub d (.regOrMem (.mem a))
+  | .sbb d (.regOrMem (.mem a)) | .and d (.regOrMem (.mem a)) | .or d (.regOrMem (.mem a))
+  | .xor d (.regOrMem (.mem a)) => some do gd d; m a
   | .cmp (.reg r) (.regOrMem (.mem a)) => some do rd r; m a
   | .cmp (.mem a) b | .test (.mem a) b => some do m a; regImm b
   | .test (.reg _) (.regOrMem (.mem _)) =>
@@ -547,13 +548,11 @@ def aluLoad? (t : Program) (stack args : Nat) (f : Profile.Frame) {w : Width} (o
     need (wide w) "`imul` needs a 16-, 32- or 64-bit operand"; gd d; m a
   | .imul (some d) (.mem a) (.imm c) => some do
     need (wide w) "`imul` needs a 16-, 32- or 64-bit operand"; gd d; m a; let _ ← imm w c
-  | .adc _ (.regOrMem (.mem _)) | .sbb _ (.regOrMem (.mem _)) =>
-    some (throw s!"`{opName o}` from memory is not supported")
   | _ => none
 
 /-- An instruction of a program whose tail (constants) is `t`, in frame `f`, with stack budget
-`stack` and `args` stack argument words: `Profile.instr t stack args f`, with a reason. An integer
-instruction is `aluLoad?`'s or `admitOp`'s, and must not refer to a tail label. -/
+`stack` and `args` stack argument words: `Profile.instr t stack args false f`, with a reason. An
+integer instruction is `aluLoad?`'s or `admitOp`'s, and must not refer to a tail label. -/
 def admitInstr (t : Program) (stack args : Nat) (f : Profile.Frame) (i : Instr) :
     Except String Unit := do
   match i with
@@ -713,7 +712,9 @@ def aluLoadText {w} (lbl : Label → String) (o : Operation w) : Except String S
   let m (a : AddrExpr) := constText lbl a
   match o with
   | .add d (.regOrMem (.mem a)) => pure s!"add{s}\t{← m a}, {← rmText d}"
+  | .adc d (.regOrMem (.mem a)) => pure s!"adc{s}\t{← m a}, {← rmText d}"
   | .sub d (.regOrMem (.mem a)) => pure s!"sub{s}\t{← m a}, {← rmText d}"
+  | .sbb d (.regOrMem (.mem a)) => pure s!"sbb{s}\t{← m a}, {← rmText d}"
   | .and d (.regOrMem (.mem a)) => pure s!"and{s}\t{← m a}, {← rmText d}"
   | .or d (.regOrMem (.mem a)) => pure s!"or{s}\t{← m a}, {← rmText d}"
   | .xor d (.regOrMem (.mem a)) => pure s!"xor{s}\t{← m a}, {← rmText d}"
@@ -875,7 +876,7 @@ def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat :=
     match d with
     | .instr i =>
       (admitInstr t stack args f i).mapError (s!"directive {idx}: " ++ ·)
-      unless Profile.instr t stack args f i do
+      unless Profile.instr t stack args false f i do
         throw s!"directive {idx}: internal error: `Profile.instr` rejects an instruction the emitter admits"
       let alu := match i with
         | .regular .W64 _ o => Profile.aluLoad t stack args f o
@@ -911,7 +912,7 @@ def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat :=
       throw s!"the program refers to label `{l}`, which it does not define"
   unless ((c.reverse.head?.map Profile.isRet).getD false) do
     throw "the program must end in `ret`"
-  unless Profile.codeOk t stack args L c (some {}) do
+  unless Profile.codeOk t stack args false L c (some {}) do
     throw "internal error: `Profile.codeOk` rejects a program the emitter admits"
   unless Profile.admits p entry stack args do
     throw "internal error: `Profile.admits` rejects a program the emitter admits"

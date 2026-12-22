@@ -9,9 +9,10 @@ public import AsmExtern
 
 /-! # Integer instructions with a memory source
 
-`add`, `sub`, `and`, `or`, `xor`, `cmp`, `test` and `imul` with a memory source read a constant
-(`constOps`), the stack (`stackOps`) and a borrowed object (`sizeOps`). `allForms` has every form
-of the access rule at the widths it admits; the rejections below give the emitter's reasons. -/
+`add`, `adc`, `sub`, `sbb`, `and`, `or`, `xor`, `cmp`, `test` and `imul` with a memory source read a
+constant (`constOps`, `carryOps`), the stack (`stackOps`) and a borrowed object (`sizeOps`).
+`allForms` has every form of the access rule at the widths it admits; the rejections below give the
+emitter's reasons. -/
 
 open Kraken.X64 Kraken.X64.Stack AsmExtern
 
@@ -51,6 +52,32 @@ constOps:
     rw [k0, k4, k8, k12]
     simp [constOps.prototype]
     ac_rfl
+
+
+/-- The constants of `carryOps`: the 64-bit words 5 and 3 at `.LC`. -/
+def carryTable : Program :=
+  [.label ".LC", .byteArray ⟨#[5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]⟩]
+
+-- `adc` and `sbb` from constants, each after an `xor` that clears CF.
+asm_extern def carryOps (x : UInt64) : UInt64 := x + 5 - 3
+  implemented_by (⸨prog|
+carryOps:
+  movq %rdi, %rax
+  leaq .LC(%rip), %rcx
+  xorl %edx, %edx
+  adcq (%rcx), %rax
+  xorl %edx, %edx
+  sbbq 8(%rcx), %rax
+  ret
+⸩ ++ carryTable) at "carryOps"
+  proof by
+    asm_exec
+    have k0 : BitVec.ofInt 64 (Int.ofBytes (List.take 8 (List.drop 0
+      [5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]))) = 5#64 := by decide
+    have k8 : BitVec.ofInt 64 (Int.ofBytes (List.take 8 (List.drop 8
+      [5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]))) = 3#64 := by decide
+    rw [k0, k8]
+    simp [carryOps.prototype, BitVec.add_comm]
 
 
 -- Eight integer arguments, the last two on the stack: `cmp`, `imul`, `add` and `xor` read them,
@@ -109,7 +136,8 @@ sizeOps:
 
 /-! ## Every form -/
 
-/-- Each integer row with a memory source: `add`, `sub`, `and`, `or` and `xor` into a register;
+/-- Each integer row with a memory source: `add`, `adc`, `sub`, `sbb`, `and`, `or` and `xor` into a
+register;
 `cmp` with the memory operand on either side and `test` with it as the destination, against a
 register or an immediate; two- and three-operand `imul`. The operands are a constant, the
 reservation, a stack argument, and indexed addresses at widths 8, 16, 32 and 64. -/
@@ -122,6 +150,12 @@ f:
   orq -8(%rsp), %r8
   xorq .LT(%rip), %r11
   addq 8(%rsp), %rax
+  adcq (%rdi), %rax
+  adcb 1(%rdi), %cl
+  sbbl 4(%rdi,%rsi,4), %edx
+  sbbw .LT(%rip), %cx
+  adcq 16(%rsp), %r8
+  sbbq -8(%rsp), %r9
   cmpq (%rdi), %rax
   cmpl %eax, (%rdi)
   cmpb $2, 28(%rdi)
@@ -143,9 +177,9 @@ theorem allForms_admits : Profile.admits allForms "f" 8 2 = true := by decide +k
 /-- `test` with the memory operand as its source. -/
 def testSrc : Program := ⸨prog| f: testq (%rdi), %rax; ret⸩
 
-/-- `adc` and `sbb` from memory. -/
-def adcMem : Program := ⸨prog| f: adcq (%rdi), %rax; ret⸩
-def sbbMem : Program := ⸨prog| f: sbbl (%rdi), %eax; ret⸩
+/-- `adc` and `sbb` into memory (read-modify-write). -/
+def adcRmw : Program := ⸨prog| f: adcq %rax, (%rdi); ret⸩
+def sbbRmw : Program := ⸨prog| f: sbbl $1, -8(%rsp); ret⸩
 
 /-- A load into `rsp`. -/
 def rspDst : Program := ⸨prog| f: addq 8(%rsp), %rsp; ret⸩
@@ -164,7 +198,7 @@ def pastConst : Program :=
 def rmw : Program := ⸨prog| f: addq %rax, -8(%rsp); ret⸩
 
 theorem rejected :
-    [testSrc, adcMem, sbbMem, rspDst, pastArgs, belowRes, pastConst, rmw].all
+    [testSrc, adcRmw, sbbRmw, rspDst, pastArgs, belowRes, pastConst, rmw].all
       (fun p => !Profile.admits p "f" 8 1) = true := by decide +kernel
 
 /-- The emitter's reasons, which `@[asm_extern]` reports. -/
@@ -181,13 +215,13 @@ def reason (p : Program) (stack args : Nat) : String :=
 #guard_msgs in
 #eval reason testSrc 0 0
 
-/-- info: "directive 1: `adc` from memory is not supported" -/
+/-- info: "directive 1: memory destinations are not allowed" -/
 #guard_msgs in
-#eval reason adcMem 0 0
+#eval reason adcRmw 0 0
 
-/-- info: "directive 1: `sbb` from memory is not supported" -/
+/-- info: "directive 1: memory destinations are not allowed" -/
 #guard_msgs in
-#eval reason sbbMem 0 0
+#eval reason sbbRmw 8 0
 
 /-- info: "directive 1: `add` of `rsp` takes an integer immediate" -/
 #guard_msgs in

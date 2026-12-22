@@ -935,8 +935,8 @@ def floatCases (c : Ctx) : IO Unit := do
     ⸨prog| f: addq (%rdi), %rax; ret⸩ (.reject "instruction 1")
   caseEmitRejects c "alu_mem_test_src" (⸨prog| f: testq (%rdi), %rax; ret⸩)
     "`test` with a memory operand takes it as its destination"
-  caseEmitRejects c "alu_mem_adc" (⸨prog| f: adcq (%rdi), %rax; ret⸩)
-    "`adc` from memory is not supported"
+  caseEmitRejects c "alu_mem_adc_rmw" (⸨prog| f: adcq %rax, (%rdi); ret⸩)
+    "memory destinations are not allowed"
   caseEmitRejects c "alu_mem_rmw" (⸨prog| f: xorq %rax, -8(%rsp); ret⸩)
     "memory destinations are not allowed" (stack := 8)
   caseEmitRejects c "alu_mem_rsp_dest" (⸨prog| f: addq 8(%rsp), %rsp; ret⸩)
@@ -995,7 +995,8 @@ def floatCases (c : Ctx) : IO Unit := do
         for (stack, args) in [(0, 0), (8, 1), (16, 2), (128, 16), (256, 1)] do
           for f in frames do
             n := n + 1
-            unless (Emit.admitInstr t stack args f i).isOk == Profile.instr t stack args f i do
+            unless (Emit.admitInstr t stack args f i).isOk ==
+                Profile.instr t stack args false f i do
               bad := bad ++ [s!"{reprStr i} (stack {stack}, args {args}, frame {reprStr f})"]
   report c s!"admitInstr agrees with Profile.instr ({n} instruction, budget and frame triples)"
     bad.isEmpty s!"{bad}"
@@ -1062,7 +1063,7 @@ def admissionCases (c : Ctx) : IO Unit := do
     for d in p do
       if let .instr i := d then
         n := n + 1
-        unless (Emit.admitInstr t 0 0 {} i).isOk == Profile.instr t 0 0 {} i do
+        unless (Emit.admitInstr t 0 0 {} i).isOk == Profile.instr t 0 0 false {} i do
           bad := bad ++ [reprStr i]
   report c s!"admitInstr agrees with Profile.instr ({n} instructions)" bad.isEmpty s!"{bad}"
   for (name, p) in [("all_forms", allForms), ("branches", branches)] ++ boundaryPrograms do
