@@ -7,6 +7,7 @@ module
 
 public import AsmExtern.Profile
 public import AsmExtern.Access.Steps
+import all Kraken.Mem
 
 /-!
 # The checked step: a per-step access rule with a write span
@@ -422,5 +423,138 @@ theorem CallSpecC.mono {p : Program} [WellFormedLayout p] {entry : Kraken.Label}
     CallSpecC p entry ra spans' Pre' Post' h := fun t ht =>
   eventually_weaken _ _ _ _ (fun _ hs => ⟨hs.1, hpost t _ ht hs.2⟩)
     (((hc t (hpre t ht)).checked_mono (hrd t) (hwr t)))
+
+/-! ### The access part of a step
+
+`asm_exec` runs a checked step in two parts (`stepC_at`): the step itself, as for an unchecked
+run, which Kraken's `kstep` steps, and the step's data requests (`Accesses`), which `simp` with
+the lemmas below reduces to one span condition per request. -/
+
+/-- The data requests of `e`, checked against the spans: `Checked rd wr` with no postcondition,
+and with every outcome other than a request allowed. -/
+def Accesses {Data : Type} (rd wr : BitVec 64 → Prop) : Kraken.Effects Data → Prop
+  | .done _ | .unimplemented _ | .gp_unaligned .. | .divide_error | .unaligned_sp _
+  | .nonmem_load .. | .nonmem_store .. => True
+  | @Kraken.Effects.undefined _ α _ k => ∀ v : α, Accesses rd wr (k v)
+  | .require_read_access sp k => SpanIn (fun a => rd a ∨ wr a) sp ∧ Accesses rd wr (k ())
+  | .require_write_access sp k => SpanIn wr sp ∧ Accesses rd wr (k ())
+  | .require_exec_access _ k => Accesses rd wr (k ())
+
+section
+variable {Data : Type} {rd wr : BitVec 64 → Prop} {P : Kraken.MachineState Data → Prop}
+
+/-- A tree is checked exactly when its requests are and its outcomes satisfy the postcondition. -/
+theorem checked_iff_accesses {e : Kraken.Effects Data} :
+    Checked rd wr P e ↔ Accesses rd wr e ∧ e.All P := by
+  induction e with
+  | done => exact ⟨fun h => ⟨trivial, h⟩, And.right⟩
+  | undefined k ih =>
+    simp only [Checked, Accesses, Kraken.Effects.All, ih]
+    exact ⟨fun h => ⟨fun v => (h v).1, fun v => (h v).2⟩, fun h v => ⟨h.1 v, h.2 v⟩⟩
+  | require_read_access _ k ih | require_write_access _ k ih =>
+    simp only [Checked, Accesses, Kraken.Effects.All, ih, and_assoc]
+  | require_exec_access _ k ih => exact ih ()
+  | _ => exact ⟨False.elim, fun h => h.2⟩
+
+@[simp] theorem accesses_done (st) : Accesses (Data := Data) rd wr (.done st) ↔ True := .rfl
+@[simp] theorem accesses_undefined {α : Type} [Kraken.NondetSupportingType α]
+    (k : α → Kraken.Effects Data) : Accesses rd wr (.undefined k) ↔ ∀ v, Accesses rd wr (k v) :=
+  .rfl
+@[simp] theorem accesses_exec (p : Std.Rco Int64) (k : Unit → Kraken.Effects Data) :
+    Accesses rd wr (.require_exec_access p k) ↔ Accesses rd wr (k ()) := .rfl
+
+theorem accesses_ite {c : Prop} [Decidable c] {a b : Kraken.Effects Data} :
+    Accesses rd wr (if c then a else b) ↔ (c → Accesses rd wr a) ∧ (¬c → Accesses rd wr b) := by
+  split <;> simp_all
+
+end
+
+/-- The `n` bytes from `addr` satisfy `A`: the form of the span condition of one request. -/
+def SpanAt (A : BitVec 64 → Prop) (addr : BitVec 64) (n : Nat) : Prop :=
+  ∀ i < n, A (addr + .ofNat 64 i)
+
+section
+variable {rd wr : BitVec 64 → Prop}
+
+/-- The requests of a load: a read of its bytes, then those of its continuation. -/
+theorem accesses_load (s : MachineData) (addr : BitVec 64) (w : Width)
+    (ret : w.type → MachineData → Effects) :
+    Accesses rd wr (s.load addr w ret) ↔ SpanAt (fun a => rd a ∨ wr a) addr w.bytes ∧
+        ∀ j, Mem.loadInt s.dmem addr w.bytes = some j → Accesses rd wr (ret (.ofInt _ j) s) := by
+  unfold MachineData.load
+  rw [require_access_iff (A := fun a => rd a ∨ wr a) _ (Accesses rd wr) (fun _ _ => .rfl),
+    bytes_toNat]
+  refine and_congr_right fun _ => ?_
+  split
+  · simp_all
+  · exact ⟨fun _ => fun _ h => by simp_all, fun _ => trivial⟩
+
+/-- The requests of a store: a write of its bytes, then those of its continuation. -/
+theorem accesses_store (s : MachineData) (addr : BitVec 64) {w : Width} (v : w.type)
+    (ret : MachineData → Effects) :
+    Accesses rd wr (s.store addr v ret) ↔ SpanAt wr addr w.bytes ∧
+      ∀ j, Mem.loadInt s.dmem addr w.bytes = some j →
+        Accesses rd wr (ret { s with dmem := Mem.storeInt s.dmem addr w.bytes v.toInt }) := by
+  unfold MachineData.store
+  rw [require_access_iff (A := wr) _ (Accesses rd wr) (fun _ _ => .rfl), bytes_toNat]
+  refine and_congr_right fun _ => ?_
+  split
+  · simp_all
+  · exact ⟨fun _ => fun _ h => by simp_all, fun _ => trivial⟩
+
+/-- `n` bytes from `addr` lie in the `len` bytes from `b` when the offset of `addr` from `b` plus
+`n` is at most `len`: the arithmetic form of a span condition. -/
+theorem region_span {b addr : BitVec 64} {n len : Nat}
+    (h : (addr - b).toNat + n ≤ len) : SpanAt (Region b len) addr n := by
+  intro i hi
+  refine ⟨(addr - b).toNat + i, by lia, ?_⟩
+  rw [BitVec.ofNat_add, BitVec.ofNat_toNat, BitVec.setWidth_eq, ← BitVec.add_assoc,
+    BitVec.add_comm b, BitVec.sub_add_cancel]
+
+/-- A span condition through one disjunct of the span. -/
+theorem span_of {A B : BitVec 64 → Prop} (hAB : ∀ a, A a → B a) {addr : BitVec 64} {n : Nat}
+    (h : SpanAt A addr n) : SpanAt B addr n :=
+  fun i hi => hAB _ (h i hi)
+
+end
+
+/-! ### Memory outside the write span -/
+
+/-- `m'` holds what `m` holds at every address outside `wr`. -/
+def Outside (wr : BitVec 64 → Prop) (m m' : Mem 64) : Prop := ∀ a, ¬ wr a → m'[a]? = m[a]?
+
+theorem Outside.refl (wr : BitVec 64 → Prop) (m : Mem 64) : Outside wr m m := fun _ _ => rfl
+
+theorem Outside.trans {wr : BitVec 64 → Prop} {m m' m'' : Mem 64} (h : Outside wr m m')
+    (h' : Outside wr m' m'') : Outside wr m m'' := fun a ha => (h' a ha).trans (h a ha)
+
+/-- A store of bytes in the write span leaves memory outside it alone. -/
+theorem outside_storeInt {wr : BitVec 64 → Prop} {m : Mem 64} {addr : BitVec 64} {n : Nat}
+    (h : SpanAt wr addr n) (v : Int) : Outside wr m (Mem.storeInt m addr n v) := by
+  intro a ha
+  simp only [Mem.storeInt, Mem.storeBytes, Std.ExtHashMap.union_eq]
+  refine Std.ExtHashMap.getElem?_union_of_not_mem_right fun hm => ha ?_
+  obtain ⟨i, hi, rfl⟩ := (mem_At_iff _ _ _).mp hm
+  exact h i (by rwa [Int.toBytes_length] at hi)
+
+/-! ### A checked step, in two parts -/
+
+/-- The checked step at instruction `k` of `p`: its requests (`Accesses`), and the unchecked step
+in the form of Kraken's `step_at`, which `kstep` runs, with the checked run from each outcome. -/
+theorem stepC_at {rd wr : BitVec 64 → Prop} {p : Program} [inst : WellFormedLayout p] {k : Nat}
+    {i : Instr} (hd : p[k]? = some (.instr i)) {Q : MachineState → Prop} {s : MachineData}
+    (hacc : Accesses rd wr (@Profile.tree p.toExecutable.labels i s
+      ⟨(Kraken.Layout.apply p inst.toLayout).addrOf k,
+        (Kraken.Layout.apply p inst.toLayout).addrOf (k + 1)⟩))
+    (h : letI := (Kraken.Layout.apply p inst.toLayout).labels
+      (Directive.interp (.instr i) s
+        ⟨(Kraken.Layout.apply p inst.toLayout).addrOf k,
+          (Kraken.Layout.apply p inst.toLayout).addrOf (k + 1)⟩
+        (fun s' => .done ⟨s', (Kraken.Layout.apply p inst.toLayout).addrOf (k + 1)⟩)
+        (fun a s' => .done ⟨s', a⟩)).All
+          (Eventually (step1C rd wr (Kraken.Layout.apply p inst.toLayout)) Q)) :
+    Eventually (step1C rd wr (Kraken.Layout.apply p inst.toLayout)) Q
+      ⟨s, (Kraken.Layout.apply p inst.toLayout).addrOf k⟩ :=
+  stepC_instr hd (checked_iff_accesses.mpr ⟨hacc, h⟩)
 
 end AsmExtern

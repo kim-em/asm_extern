@@ -282,12 +282,14 @@ theorem eq_at_split3 (bs : List UInt8) (b : BitVec 64) (j n : Nat) (hk : j + n �
     List.drop_drop, BitVec.add_assoc, ← BitVec.ofNat_add] at h2
   rw [h1, h2]
 
-/-- A store inside an owned region keeps it owned, and the frame. -/
-theorem storeInt_owned {S : Nat} {b : BitVec 64} {X : Mem 64 → Prop} {m : Mem 64}
-    (h : m =⋆ Owned S b ⋆ X) (hS : S ≤ 2 ^ 64) (j n : Nat) (hk : j + n ≤ S) (v : Int) :
-    Mem.storeInt m (b + .ofNat 64 j) n v =⋆ Owned S b ⋆ X := by
-  obtain ⟨bs, hl, h⟩ := Owned.elim h
-  rw [eq_at_split3 bs b j n (by lia) (by lia)] at h
+/-- A store of `n` bytes at offset `j` of the bytes at `b`: those bytes, with the stored ones in
+place, and the frame. -/
+theorem storeInt_eq {bs : List UInt8} {b : BitVec 64} {X : Mem 64 → Prop} {m : Mem 64}
+    (h : m =⋆ Eq (bs.At b) ⋆ X) (hbs : bs.length ≤ 2 ^ 64) (j n : Nat) (hk : j + n ≤ bs.length)
+    (v : Int) :
+    Mem.storeInt m (b + .ofNat 64 j) n v =⋆
+      Eq ((bs.take j ++ (Int.toBytes n v ++ bs.drop (j + n))).At b) ⋆ X := by
+  rw [eq_at_split3 bs b j n hk hbs] at h
   rw [sep_assoc, sep_comm_l, sep_assoc] at h
   have hs := Mem.storeInt_sep _ n _ _ _ ⟨h, by simp; lia⟩ v
   rw [← sep_assoc, ← sep_comm_l, ← sep_assoc] at hs
@@ -301,8 +303,14 @@ theorem storeInt_owned {S : Nat} {b : BitVec 64} {X : Mem 64 → Prop} {m : Mem 
     rw [List.length_take, Nat.min_eq_left (by lia)] at h1
     rw [Int.toBytes_length, BitVec.add_assoc, ← BitVec.ofNat_add] at h2
     rw [h1, h2]
-  rw [hrej] at hs
-  exact Owned.intro hs (by simp [Int.toBytes_length]; lia)
+  rwa [hrej] at hs
+
+/-- A store inside an owned region keeps it owned, and the frame. -/
+theorem storeInt_owned {S : Nat} {b : BitVec 64} {X : Mem 64 → Prop} {m : Mem 64}
+    (h : m =⋆ Owned S b ⋆ X) (hS : S ≤ 2 ^ 64) (j n : Nat) (hk : j + n ≤ S) (v : Int) :
+    Mem.storeInt m (b + .ofNat 64 j) n v =⋆ Owned S b ⋆ X := by
+  obtain ⟨bs, hl, h⟩ := Owned.elim h
+  exact Owned.intro (storeInt_eq h (by lia) j n (by lia) v) (by simp [Int.toBytes_length]; lia)
 
 /-- A load inside an owned region succeeds. -/
 theorem loadInt_owned {S : Nat} {b : BitVec 64} {X : Mem 64 → Prop} {m : Mem 64}
