@@ -42,3 +42,4 @@ public import AsmExtern.InPlace.Spec
 public import AsmExtern.InPlace.FirstExit
 public import AsmExtern.InPlace.NonVacuity
 public import AsmExtern.InPlace.Run
+public import AsmExtern.InPlace.Frame
