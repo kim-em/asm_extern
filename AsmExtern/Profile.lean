@@ -50,9 +50,14 @@ An admitted program is `code ++ tail`:
 - no other integer instruction refers to a tail label (so no jump goes past the last instruction);
 - the program is closed, defines each label once, and its labels are assembler identifiers.
 
-`Profile.admitsFallback p entry fb` admits a program whose one other exit is a direct jump to a
-symbol `fb` outside it: the same conditions, checked on the program with that jump retargeted to
-the entry label.
+`Profile.admitsFallback p entry fb` admits a program whose one other exit is the direct jump
+`jmp fb` to a symbol `fb` outside it: the same conditions, checked on the program with that jump
+retargeted to the entry label.
+
+`Profile.admitsInPlace p entry fb owned` admits a routine that updates the object at register
+`owned` in place: `admitsFallback` with stores, and the guard (`guardOk`). Instruction 0 is
+`cmpl $1, 0(%owned)`, instruction 1 is `jne l` with `l: jmp fb`, no jump goes to either, and no
+other memory operand based on `owned` has a displacement below 8.
 -/
 
 open Kraken.X64
@@ -463,32 +468,149 @@ def admits (p : Program) (entry : Kraken.Label) (stack : Nat := 0) (args : Nat :
 
 /-! ### The fallback exit -/
 
-/-- Whether `d` is a direct jump to `fb`: `jmp fb` or `jcc fb`. -/
+/-- Whether `d` is the direct jump `jmp fb`. A conditional jump to `fb` is not one: the fallback
+exit is a single `jmp`, whose encoding `e9 rel32` carries the one relocation the object check
+admits. -/
 def jumpsTo (fb : Kraken.Label) : Directive → Bool
   | .instr (.regular .W64 .W64 (.jmp (.rel (.sub (.label l) .after_current_instruction)))) => l == fb
-  | .instr (.regular .W64 .W64 (.jcc _ l)) => l == fb
   | _ => false
 
-/-- `d` with a direct jump to `fb` made a jump to `l`. -/
+/-- `d` with the direct jump `jmp fb` made a jump to `l`. -/
 def retarget (fb l : Kraken.Label) (d : Directive) : Directive :=
   match d with
   | .instr (.regular .W64 .W64 (.jmp (.rel (.sub (.label l') .after_current_instruction)))) =>
     if l' == fb then .instr (.regular .W64 .W64 (.jmp (.rel (.sub (.label l)
       .after_current_instruction)))) else d
-  | .instr (.regular .W64 .W64 (.jcc cc l')) =>
-    if l' == fb then .instr (.regular .W64 .W64 (.jcc cc l)) else d
   | d => d
 
 /-- The subset check for a routine with the fallback exit `fb`, a symbol outside the program:
-`fb` is a valid label, not a local one (`.L…`), that `p` does not define, exactly one directive of `p` names it, that
-directive is a direct `jmp` or `jcc` to it, and `p` with that jump retargeted to the entry label is
-admitted (`admits`). So every other condition is `admits`'s, and the frame check gives the jump
-the entry frame `{}`: `rsp` is at its entry value, as the fallback's caller needs. -/
+`fb` is a valid label, not a local one (`.L…`), that `p` does not define, exactly one directive
+of `p` names it, that directive is the direct jump `jmp fb`, and `p` with that jump retargeted to
+the entry label is admitted (`admits`). So every other condition is `admits`'s, and the frame
+check gives the jump the entry frame `{}`: `rsp` is at its entry value, as the fallback's caller
+needs. -/
 def admitsFallback (p : Program) (entry fb : Kraken.Label) (stack : Nat := 0) (args : Nat := 0)
     (stores : Bool := false) : Bool :=
   labelOk fb && fb.toList.head? != some '.' && !(Kraken.Program.labels p).contains fb &&
     (p.filter fun d => d.usedLabels.contains fb).length == 1 &&
     (p.filter (jumpsTo fb)).length == 1 &&
     admits (p.map (retarget fb entry)) entry stack args stores
+
+/-! ### The in-place guard -/
+
+/-- `cmpl $1, 0(%r)`: the 32-bit compare of the reference count `m_rc`, the word at offset 0 of
+the object that `r` points to, with 1. -/
+def isGuard (r : Reg64) : Instr → Bool
+  | .regular .W64 .W32 (.cmp (.mem ⟨some (.reg b), none, .int64 d⟩) (.imm (.int64 c))) =>
+    b == r && d == 0 && c == 1
+  | _ => false
+
+/-- Whether the code at label `l` of `p` is `jmp fb`: the label is followed directly by that
+jump, which never falls through, so it is the label's only instruction. -/
+def stubAt (l fb : Kraken.Label) : Program → Bool
+  | .label l' :: d :: ds => (l' == l && jumpsTo fb d) || stubAt l fb (d :: ds)
+  | _ :: ds => stubAt l fb ds
+  | [] => false
+
+/-! The memory operands of an instruction, every one that names an address (`lea`'s too). -/
+
+def rmAddrs {w} : RegOrMem w → List AddrExpr
+  | .reg _ => []
+  | .mem a => [a]
+
+def avxAddrs {w} : AvxRegOrMem w → List AddrExpr
+  | .avx _ => []
+  | .mem a => [a]
+
+def operandAddrs {w} : Operand w → List AddrExpr
+  | .regOrMem o => rmAddrs o
+  | .imm _ => []
+
+def avxCountAddrs : AvxShiftCount → List AddrExpr
+  | .regOrMem o => avxAddrs o
+  | .imm8 _ => []
+
+def relAddrs : RelRegOrMem → List AddrExpr
+  | .mem a => [a]
+  | .rel _ | .reg _ => []
+
+def opAddrs {w} : Operation w → List AddrExpr
+  | .mov d o | .add d o | .adc d o | .sub d o | .sbb d o | .and d o | .or d o | .xor d o
+  | .cmp d o | .test d o | .btc d o => rmAddrs d ++ operandAddrs o
+  | .movsx d m | .movzx d m => rmAddrs d ++ rmAddrs m
+  | .push o => operandAddrs o
+  | .pop d | .setcc _ d | .inc d | .dec d | .neg d | .not d | .mul d | .imul1 d
+  | .div d | .idiv d | .xchg d _ => rmAddrs d
+  | .cmovcc _ _ m | .adcx _ m | .adox _ m | .mulx _ _ m
+  | .tzcnt _ m | .lzcnt _ m | .bsf _ m | .bsr _ m | .popcnt _ m
+  | .shlx _ m _ | .shrx _ m _ | .sarx _ m _ | .rorx _ m _ => rmAddrs m
+  | .imul d m o => (d.elim [] rmAddrs) ++ rmAddrs m ++ operandAddrs o
+  | .lea _ a | .prefetch _ a => [a]
+  | .shl d _ | .shr d _ | .sar d _ | .rol d _ | .ror d _ | .rcl d _ | .rcr d _
+  | .shld d _ _ | .shrd d _ _ => rmAddrs d
+  | .jmp t | .call t => relAddrs t
+  | .jcc _ _ | .jrcxz _ | .movs _ | .stos _ | .bswap _ | .cld | .std | .ret | .nop _
+  | .nopalign _ _ => []
+
+def avxOpAddrs {w} : AvxOperation w → List AddrExpr
+  | .movups d m | .vmovups d m | .movaps d m | .vmovaps d m | .vmovdqa d m | .subps d m
+  | .addps d m | .movdqu d m | .andps d m | .andpd d m | .andnps d m | .andnpd d m | .orps d m
+  | .orpd d m | .xorps d m | .xorpd d m | .movdqa d m | .padd _ d m | .pshufb d m
+  | .pcmpeqb d m | .pand d m | .pandn d m | .por d m | .pxor d m | .punpckl _ d m
+  | .punpckh _ d m | .vmovdqu d m | .sha256rnds2 d m | .sha256msg1 d m | .sha256msg2 d m
+  | .vmovdqu32 d m | .vmovdqa32 d m | .movapd d m | .movScalar _ d m
+  | .pshufd d m _ | .palignr d m _ | .pblendw d m _ | .vpror _ d m _ =>
+    avxAddrs d ++ avxAddrs m
+  | .vpadd _ d m₁ m₂ | .vpshufb d m₁ m₂ | .vpermi2 _ d m₁ m₂ | .vpand d m₁ m₂ | .vpandn d m₁ m₂
+  | .vpor d m₁ m₂ | .vpxor d m₁ m₂ | .vpunpckl _ d m₁ m₂ | .vpunpckh _ d m₁ m₂
+  | .vpternlogd d m₁ m₂ _ | .vshufps d m₁ m₂ _ | .vinserti64x4 d m₁ m₂ _
+  | .vperm2i128 d m₁ m₂ _ => avxAddrs d ++ avxAddrs m₁ ++ avxAddrs m₂
+  | .adds _ _ m | .subs _ _ m | .muls _ _ m | .divs _ _ m | .sqrts _ _ m | .mins _ _ m
+  | .maxs _ _ m | .cvts2s _ _ m | .ucomis _ _ m | .comis _ _ m | .cvtts2si _ _ _ m => avxAddrs m
+  | .psll _ d c | .psrl _ d c => avxAddrs d ++ avxCountAddrs c
+  | .vpsll _ d m c | .vpsrl _ d m c => avxAddrs d ++ avxAddrs m ++ avxCountAddrs c
+  | .vmovIn _ _ m | .movIn _ _ m | .cvtsi2s _ _ _ m => rmAddrs m
+  | .vmovOut _ d _ | .movOut _ d _ => rmAddrs d
+  | .vmovq _ _ | .movq _ _ | .pmovmskb _ _ _ | .vzeroupper => []
+
+def instrAddrs : Instr → List AddrExpr
+  | .regular _ _ o => opAddrs o
+  | .avx _ _ o => avxOpAddrs o
+
+/-- A memory operand based on `r` whose displacement is not an integer of at least 8: it may name
+the header word `[r, r + 8)`, which holds the reference count at `[r, r + 4)`. -/
+def nearHeader (r : Reg64) (a : AddrExpr) : Bool :=
+  a.base == some (.reg r) && (match a.disp with | .int64 d => decide (d.toInt < 8) | _ => true)
+
+/-- The guard of a routine that updates the object at `owned` in place, with the fallback exit
+`fb`:
+- the program starts with the entry label, then instruction 0, `cmpl $1, 0(%owned)` (`isGuard`),
+  then instruction 1, `jne l`, with no label between them;
+- the code at `l` is `jmp fb` (`stubAt`);
+- no directive names the entry label, so no jump goes to instruction 0 (the only label at its
+  address) and none to instruction 1 (no label is at its address);
+- no instruction after instruction 0 has a memory operand based on `owned` with a displacement
+  below 8 (`nearHeader`), whatever `owned` holds there.
+
+This is a syntactic filter. The last clause does not see an access through an index register,
+through a copy of the pointer or through `owned` after it has changed; that no step other than
+instruction 0 reads the count cell, and no step writes it, is the per-step access rule of the
+routine's theorem. -/
+def guardOk (p : Program) (entry fb : Kraken.Label) (owned : Reg64) : Bool :=
+  match p with
+  | .label e :: .instr i0 :: .instr (.regular .W64 .W64 (.jcc .nz l)) :: rest =>
+    e == entry && isGuard owned i0 && stubAt l fb rest &&
+      !(Program.usedLabels p).contains entry &&
+      rest.all fun
+        | .instr i => (instrAddrs i).all (!nearHeader owned ·)
+        | _ => true
+  | _ => false
+
+/-- The subset check for a routine that updates the object at `owned` in place: the guard
+(`guardOk`), and the fallback exit `fb` with stores to indexed addresses (`admitsFallback … true`),
+since the routine writes the object's data. -/
+def admitsInPlace (p : Program) (entry fb : Kraken.Label) (owned : Reg64) (stack : Nat := 0)
+    (args : Nat := 0) : Bool :=
+  guardOk p entry fb owned && admitsFallback p entry fb stack args true
 
 end AsmExtern.Profile

@@ -3,7 +3,7 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
 # The image check of a routine with a fallback symbol. The routine `asm_extern_foo` of
-# `../objcheck/fallback` (`jne asm_extern_fallback_foo`) is object-checked and aggregated as the
+# `../objcheck/fallback` (`jne .Lfb` to the stub `.Lfb: jmp asm_extern_fallback_foo`) is object-checked and aggregated as the
 # `asm_extern.o` facet does it; the reader's records, the binding and the request are written by
 # hand for a module `Fb.Mod` whose C object (`fallback/fb.c`) defines the fallback symbol. Each
 # image is linked with LLD, as the checked link does, and must be accepted, or rejected with the
@@ -26,16 +26,17 @@ F=asm_extern_fallback_foo
 # The routine's object, its evidence, the aggregate and its member record.
 mkdir -p "$t/agg"
 python3 -I -c 'import sys; print(open(sys.argv[1]).read().replace("@BODY@", sys.argv[2]), end="")' \
-  ../objcheck/fallback/routine.s.in $'\tcmpq\t$1, %rdi\n\tjne\t'"$F"$'\n\tmovq\t%rdi, %rax\n\tret' \
+  ../objcheck/fallback/routine.s.in \
+  $'\tcmpq\t$1, %rdi\n\tjne\t.Lfb\n\tmovq\t%rdi, %rax\n\tjmp\t.Ldone\n.Lfb:\n\tjmp\t'"$F"$'\n.Ldone:\n\tret' \
   > "$t/agg/asm_extern_foo.s"
 as --64 -mx86-used-note=no --fatal-warnings -o "$t/agg/asm_extern_foo.o" "$t/agg/asm_extern_foo.s"
-"$objcheck" --evidence "$t/agg/asm_extern_foo.evidence.json" ../objcheck/fallback/jne.json \
+"$objcheck" --evidence "$t/agg/asm_extern_foo.evidence.json" ../objcheck/fallback/stub.json \
   "$t/agg/asm_extern_foo.o" > /dev/null
 ld -r -o "$t/agg/asm_extern.o" "$t/agg/asm_extern_foo.o"
 "$objcheck" --aggregate "$t/agg/members.json" "$t/agg/asm_extern.o" \
   "$t/agg/asm_extern_foo.evidence.json" > /dev/null
 # The reader's records and inventory, and the aggregate's binding to them.
-python3 -I - "$t" ../objcheck/fallback/jne.json <<'PY'
+python3 -I - "$t" ../objcheck/fallback/stub.json <<'PY'
 import hashlib, json, os, sys
 t, expected = sys.argv[1:]
 sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
@@ -126,7 +127,7 @@ link shared "Fb.Mod=$t/fb-pic.o=$PWD/fallback/fb.c" "$t/fb-pic.o" -- -shared
 reject shared "binds the fallback symbol \`$F\` at load time (a R_X86_64_JUMP_SLOT"
 # The PIE with the jump's displacement changed by 16: the 4 bytes are exempt from the byte
 # comparison, so only the resolution check sees it (mutant: the displacement is not resolved).
-python3 -I elfpatch.py rel32 "$t/pie/img" "$t/rel32.img" asm_extern_foo:6
+python3 -I elfpatch.py rel32 "$t/pie/img" "$t/rel32.img" asm_extern_foo:12
 request rel32 "$t/rel32.img" "$fb" pie
 reject rel32 "resolves to"
 # The fallback symbol defined in an object that is not the declaring module's, unchecked or the

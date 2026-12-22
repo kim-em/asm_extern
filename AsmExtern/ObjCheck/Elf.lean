@@ -33,7 +33,7 @@ for the object of routine `S`, and checks:
    relocations inline, and the listing parser rejects such lines.)
 
 For a routine with a fallback symbol `F` (`Expected.fallback`), conditions 2–4 admit exactly one
-relocation, as GNU `as` emits it for `jmp F` and `jcc F` with `F` undefined:
+relocation, as GNU `as` emits it for `jmp F` with `F` undefined:
 - 2'. one more section, `.rela.text.S` (`SHT_RELA`, flags exactly `SHF_INFO_LINK`, linked to
   `.symtab`, applying to `.text.S`, alignment 8, one 24-byte entry), right after `.text.S`; and
   `.symtab` holds three symbols;
