@@ -76,8 +76,10 @@ non-writable segment, to be exactly the checked bytes, with no relocation writin
 every reference to the routine to come from checked callers in the same image.
 For a routine with a fallback symbol, the 4 bytes of the relocated displacement are the linker's.
 They must make the jump land on the address of the fallback symbol's single definition in the
-image, which is the definition in the C object of the module that declares the routine and in no
-other link input. A jump through a PLT stub, as in a shared library whose fallback symbol is
+image. That definition must be the one in the C object of the module that declares the routine:
+no other link input defines the symbol, the linker's symbol trace shows that object's definition
+and no other (no `--defsym` or linker-script assignment), and the link map places that object's
+section of the symbol at that address. A jump through a PLT stub, as in a shared library whose fallback symbol is
 preemptible, lands elsewhere and is rejected, and so is any dynamic relocation that names the
 fallback symbol.
 
@@ -220,8 +222,8 @@ The guarantee rests on the following trusted components and assumptions:
     In particular, it requires each routine's address in the file to be a multiple of 16, and
     trusts the loader to keep that alignment by mapping each segment at a page-aligned offset
     from that address, as the constants of `movaps`, `movapd`, `movdqa` and `pcmpeqb` need.
-    For a fallback jump, it trusts LLD to have placed at the fallback symbol's address the code of
-    the one input object that defines it.
+    For a fallback jump, it trusts LLD's map and symbol trace to describe where the fallback
+    symbol's definition came from and where it was placed.
 *
   * The toolchain's C compiler
   * It compiles the callers. The image check requires each caller object to be its deterministic

@@ -20,7 +20,7 @@ the request can also be written by hand for an image linked elsewhere (the CET, 
 and constructed-ELF fixtures do this). It names:
 - `name`, `image`: the image and the name used in messages;
 - `map`, `linkerOutput` (optional): LLD's link map and the linker's standard output for the link
-  (`--print-gc-sections` and the symbol trace `-y S` of every routine);
+  (`--print-gc-sections` and the symbol trace `-y S` of every routine and fallback symbol);
 - `scan` (optional): the output directory of the certificate reader `asm_extern_read`, run on every
   module linked into the image: its inventory and per-module records, each checked against the
   digest the inventory lists (as the `asm_extern.o` facet does);
@@ -111,7 +111,9 @@ def scanRoutines (dir : System.FilePath) :
                  certificate := ← nameStr (← r.getObjVal? "certificate"),
                  typeHash := ← r.getObjValAs? String "typeHash",
                  cPrototype := ← r.getObjValAs? String "cPrototype",
-                 fallback := ((← r.getObjVal? "expected").getObjValAs? String "fallback").toOption }
+                 fallback := ← match (← r.getObjVal? "expected").getObjVal? "fallback" with
+                   | .error _ => pure none
+                   | .ok v => some <$> v.getStr? }
                  : Routine)
   -- Exactly the inventory's routines.
   let invRs ← lift "the reader's inventory" do

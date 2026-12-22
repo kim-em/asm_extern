@@ -9,7 +9,10 @@
 uint64_t asm_extern_foo(uint64_t);
 
 #ifndef NO_FALLBACK
-uint64_t asm_extern_fallback_foo(uint64_t x) { return x + 100; }
+/* Default visibility, as `LEAN_EXPORT` gives an `@[export]` definition. */
+__attribute__((visibility("default"))) uint64_t asm_extern_fallback_foo(uint64_t x) {
+  return x + 100;
+}
 #endif
 
 int main(void) {

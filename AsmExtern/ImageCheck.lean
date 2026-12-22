@@ -43,10 +43,13 @@ bytes in the image, and must then be neither defined nor referenced.
 with the reader's record): the bytes are compared except for the 4 bytes of the displacement at
 the offset the evidence records, and the jump's target, the end of the displacement plus its
 value, sign-extended, must be the address of `F`'s single definition in `.symtab` (`STT_FUNC`),
-outside `S`; no dynamic relocation names `F`. A jump through a PLT stub has another target. That
-the definition comes from the C object of `S`'s module, and from no other input, is checked on the
-link inputs' symbol tables (`checkInputs`, in `asm_extern_imagecheck`), and only that module's C
-file may name `F`.
+outside `S`; no dynamic relocation names `F`. A jump through a PLT stub has another target. The
+definition is the C object's of `S`'s module: the linker's symbol trace (`-y F`) shows exactly one
+definition, by that object, and references only from it and from the module's aggregate (so no
+`--defsym` or linker-script assignment); the map places that object's `.text.F` (Lean's C is
+compiled with `-ffunction-sections`) once, at `F`'s address, and places no `.text.F` from any
+other input; no other input defines `F` in its symbol tables (`checkInputs`, in
+`asm_extern_imagecheck`); and only that module's C file may name `F`.
 
 **For the image as a whole:** every `asm_extern_*` symbol of `.symtab` and `.dynsym` is a retained
 checked routine or the fallback symbol of a routine of the image (each routine's own), and none
@@ -104,7 +107,8 @@ structure Input where
   image : ByteArray
   /-- The text of the linker's map (`-Map`), if the image was linked by the checked link. -/
   map? : Option String
-  /-- The linker's output: `--print-gc-sections` and the symbol trace (`-y S` for each routine). -/
+  /-- The linker's output: `--print-gc-sections` and the symbol trace (`-y S` for each routine and
+  fallback symbol). -/
   linkerOutput : String := ""
   routines : Array Routine
   /-- The digest of the reader's records of each module, from the reader run on the image. -/
@@ -330,8 +334,17 @@ def check (inp : Input) : Except String Report := do
     | none => #[]
   let removed := gcRoutineSections inp.linkerOutput
   let mut retained : Array Placed := #[]
+  -- The sections `.text.F` of fallback symbols `F` (Lean's C is compiled with
+  -- `-ffunction-sections`), each from the C object of the module of `F`'s routine.
+  let mut fallbackPlaced : Array (String × Nat) := #[]
   for ms in placed do
     let sym := (ms.sec.drop ".text.".length).toString
+    if let some r := inp.routines.find? (·.fallback == some sym) then
+      unless inp.callers.any fun c => c.object == ms.file && c.module == r.module do
+        fail s!"the section `{ms.sec}` comes from `{ms.file}`, which is not the C object of \
+          `{r.module}`"
+      fallbackPlaced := fallbackPlaced.push (sym, ms.address)
+      continue
     let some agg := inp.aggregates.find? (·.path == ms.file)
       | fail s!"the section `{ms.sec}` comes from `{ms.file}`, which is not a checked aggregate"
     let some mem := agg.members.find? (·.symbol == sym)
@@ -477,6 +490,29 @@ def check (inp : Input) : Except String Report := do
     let n := trace.filter fun (_, k, s) => s == sym && k != "reference"
     unless n.size == 1 do
       fail s!"the linker's symbol trace has {n.size} definitions of `{sym}`, not one"
+  -- Fallback symbols: the trace shows exactly one definition, by the C object of the routine's
+  -- module, and references only from it and from the module's aggregate (so no `--defsym` or
+  -- linker-script assignment); and the map places that object's section `.text.F` at the address
+  -- of `F` in `.symtab`, so `F` is that object's code.
+  for p in retained do
+    let r := p.routine
+    let some fb := r.fallback | continue
+    let mine (file : String) := inp.callers.any fun c => c.object == file && c.module == r.module
+    let defs := trace.filter fun (_, k, s) => s == fb && k != "reference"
+    let #[(dfile, dkind, _)] := defs
+      | fail s!"the linker's symbol trace has {defs.size} definitions of the fallback symbol \
+          `{fb}`, not one"
+    unless dkind == "definition" && mine dfile do
+      fail s!"the fallback symbol `{fb}` comes from `{dfile}` ({dkind}), not from the C object \
+        of `{r.module}`"
+    for (file, k, s) in trace do
+      if s == fb && k == "reference" && !(mine file || file == p.aggregate) then
+        fail s!"`{file}` references the fallback symbol `{fb}`"
+    let fdefs := syms.filter fun s => s.name == fb && s.shndx != SHN_UNDEF
+    let places := fallbackPlaced.filter (·.1 == fb)
+    unless places.size == 1 && fdefs.size == 1 && places.all (some ·.2 == (fdefs[0]?.map (·.value))) do
+      fail s!"the link map does not place the section `.text.{fb}` of the C object of \
+        `{r.module}` once, at the address of `{fb}` in `.symtab`"
   -- The prototypes in the callers' C files: every reference.
   for c in inp.callers do
     let lines := c.cText.splitOn "\n"

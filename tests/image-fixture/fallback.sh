@@ -18,7 +18,9 @@ clang="$(lean --print-prefix)/bin/clang"
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 fail=0
-cflags="-O2 -fcf-protection=none"
+# The C compiler's flags for Lean's C (`-ffunction-sections`, `-fvisibility=hidden`, ...), without
+# CET marking.
+cflags="$(leanc --print-cflags) -O2 -fcf-protection=none"
 F=asm_extern_fallback_foo
 
 # The routine's object, its evidence, the aggregate and its member record.
@@ -67,7 +69,7 @@ link() {
   mkdir -p "$t/$name"
   "$clang" -fuse-ld=lld -o "$t/$name/img" "${objs[@]}" "$t/agg/asm_extern.o" "$@" \
     -Wl,-Map="$t/$name/link.map" -Wl,--trace -Wl,--print-gc-sections -Wl,-y,asm_extern_foo \
-    > "$t/$name/link.out"
+    -Wl,-y,$F > "$t/$name/link.out"
   request "$name" "$t/$name/img" "$callers" "$name"
 }
 # `request NAME IMAGE CALLERS LINK`: the request for IMAGE, with the map and the linker output of
@@ -101,17 +103,19 @@ reject() { # NAME EXPECTED-MESSAGE
 
 fb=Fb.Mod="$t/fb.o"="$PWD/fallback/fb.c"
 fbnone=Fb.Mod="$t/fb-none.o"="$PWD/fallback/fb.c"
-cc $cflags -fPIE -c -o "$t/fb.o" fallback/fb.c
-cc $cflags -fPIE -c -DNO_FALLBACK -o "$t/fb-none.o" fallback/fb.c
-cc $cflags -fPIC -c -o "$t/fb-pic.o" fallback/fb.c
-cc $cflags -fPIE -c -o "$t/other.o" fallback/other.c
+cc $cflags -c -o "$t/fb.o" fallback/fb.c
+cc $cflags -c -DNO_FALLBACK -o "$t/fb-none.o" fallback/fb.c
+cp "$t/fb.o" "$t/fb-pic.o"
+cc $cflags -c -o "$t/other.o" fallback/other.c
+cc $cflags -c -DEVIL -o "$t/evil.o" fallback/other.c
 
 # Accepted: a PIE, in which the jump resolves directly to the definition in `fb.o`; it runs both
 # paths (`asm_extern_foo(1)` returns from the routine, `asm_extern_foo(5)` from the fallback).
 link pie "$fb" "$t/fb.o" -- -pie
 accept pie "image-checked"
 "$t/pie/img" && echo "ok: pie runs both paths" || { echo "FAIL: pie: wrong result"; fail=1; }
-# A shared library in which the fallback symbol is not preemptible: the jump is direct.
+# A shared library in which the fallback symbol is not preemptible: the jump is direct. (Only a
+# hand link gives this: the checked link of `LIB:shared` passes no `-Bsymbolic-functions`.)
 link symbolic "Fb.Mod=$t/fb-pic.o=$PWD/fallback/fb.c" "$t/fb-pic.o" -- -shared \
   -Wl,-Bsymbolic-functions
 accept symbolic "image-checked"
@@ -125,16 +129,33 @@ reject shared "binds the fallback symbol \`$F\` at load time (a R_X86_64_JUMP_SL
 python3 -I elfpatch.py rel32 "$t/pie/img" "$t/rel32.img" asm_extern_foo:6
 request rel32 "$t/rel32.img" "$fb" pie
 reject rel32 "resolves to"
-# The fallback symbol defined in an object that is not the declaring module's
-# (mutant: any input may provide the definition).
+# The fallback symbol defined in an object that is not the declaring module's, unchecked or the
+# checked C object of another module (mutant: any input may provide the definition). The map's
+# `.text.F` rejects both first; the input symbol tables and the C files are checked as well.
 link other "$fbnone" "$t/fb-none.o" "$t/other.o" -- -pie
-reject other "the link input $t/other.o has the symbol \`$F\` (defined, global), but it is neither"
-# ... or by the checked C object of another module (mutant: any checked caller may define it).
+reject other "the section \`.text.$F\` comes from \`$t/other.o\`, which is not the C object of \`Fb.Mod\`"
 link other-caller "$fbnone Other.Mod=$t/other.o=$PWD/fallback/other.c" "$t/fb-none.o" "$t/other.o" -- -pie
-reject other-caller "names \`$F\`, the fallback symbol of \`asm_extern_foo\` of \`Fb.Mod\`"
+reject other-caller "the section \`.text.$F\` comes from \`$t/other.o\`, which is not the C object of \`Fb.Mod\`"
 # Two definitions: the PIE with another function of `.symtab` renamed to the fallback symbol
 # (mutant: the first definition by name is taken).
 python3 -I elfpatch.py sym-dup "$t/pie/img" "$t/two.img" "$F"
 request two "$t/two.img" "$fb" pie
 reject two "has 2 definitions of the fallback symbol \`$F\`"
+# The fallback symbol made another function by the link: `--defsym`, and an assignment in a
+# linker script given as an input. The jump resolves to `.symtab`'s `F`, which is `evil`; the trace
+# shows the extra definitions, and the map places `fb.o`'s `.text.F` elsewhere (mutant: `.symtab`'s
+# `F` is trusted to be the caller object's definition).
+link defsym "$fb" "$t/fb.o" "$t/evil.o" -- -pie -Wl,--defsym=$F=evil
+reject defsym "the linker's symbol trace has 3 definitions of the fallback symbol \`$F\`, not one"
+printf '%s = evil;\n' "$F" > "$t/assign.lds"
+link script "$fb" "$t/fb.o" "$t/evil.o" "$t/assign.lds" -- -pie
+reject script "the linker's symbol trace has 3 definitions of the fallback symbol \`$F\`, not one"
+# The trace without the extra definitions: the map check alone rejects it.
+grep -v -e '^<internal>: definition of' -e '^--defsym: definition of' "$t/defsym/link.out" \
+  > "$t/defsym/notrace.out"
+mkdir -p "$t/defsym-map"
+cp "$t/defsym/link.map" "$t/defsym-map/link.map"
+cp "$t/defsym/notrace.out" "$t/defsym-map/link.out"
+request defsym-map "$t/defsym/img" "$fb" defsym-map
+reject defsym-map "does not place the section \`.text.$F\` of the C object of \`Fb.Mod\` once, at the address"
 exit $fail
