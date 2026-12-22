@@ -190,7 +190,10 @@ theorem zf_implements :
       ⟨by rw [hregs], by rw [hregs], by rw [hregs, hdmem]; exact hBA, by rw [hregs, hdmem]; exact hD⟩
     rw [show (Loc.idx 3).index zf.body = 3 from rfl, setLayout_addrOf] at hrun
     have hrun' := (bridge [("asm_extern_fallback_zeroFirst", fb)] (m := 7) hj8 (by decide)
-      (addrOf_succ_label (k := 7) rfl).symm (by decide) hrun).checkedWith_mono hrdS hwrS
+      (addrOf_succ_label (k := 7) rfl).symm (by decide) hrun).checkedSWith_of
+      (sp := stepSpans 0 t (1, r))
+      (fun _ a h => ⟨hrdS a h, fun ⟨_, hi, _⟩ => absurd hi (Nat.not_lt_zero _)⟩)
+      (fun _ a h => ⟨hwrS a h, fun ⟨_, hi, _⟩ => absurd hi (Nat.not_lt_zero _)⟩)
     refine eventually_trans _ _ _ _ hrun' ?_
     rintro ⟨st, pc⟩ ⟨e, he, hpc, hko, hrax, hrdi, hst⟩
     simp only [List.mem_singleton] at he
@@ -211,7 +214,8 @@ theorem zf_implements :
       rw [hsp, Std.ExtHashMap.sep_comm_l]; exact hst
     refine .step _ _ (retWith_step (k := 11) rfl hret ?_ (Q := fun u => u = _) rfl) ?_
     · intro i hi
-      refine .inl ⟨by rw [hsp]; exact mem_of_sep_bytes hmt (by rw [Int.toBytes_length]; exact hi), ?_⟩
+      refine .inl ⟨⟨by rw [hsp]; exact mem_of_sep_bytes hmt (by rw [Int.toBytes_length]; exact hi),
+        ?_⟩, fun ⟨_, hj, _⟩ => absurd hj (Nat.not_lt_zero _)⟩
       rintro ⟨j, hj, e⟩
       rw [hsp] at e
       exact sep_bytes_ne hm (by rw [Int.toBytes_length]; exact hj)
@@ -253,7 +257,7 @@ theorem zf_certified :
   ⟨zf_implements, zf_admits, by decide +kernel⟩
 
 /-- The first-exit theorem for `zeroFirst`: the guard's step may read the count; every later step
-is checked against `bodySpans`, which exclude it. -/
+is checked against `stepSpans`, which exclude it. -/
 theorem zf_firstExit [L : Kraken.WellFormedLayout zf.prog] (hal : ConstsAligned zf.prog)
     (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr zf.prog fb) (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr zf.prog ra) (t : MachineData) (g : Int32 × ByteArray)
@@ -261,8 +265,7 @@ theorem zf_firstExit [L : Kraken.WellFormedLayout zf.prog] (hal : ConstsAligned 
     step1CWith [("asm_extern_fallback_zeroFirst", fb)] (guardSpans 0 t g).1 (guardSpans 0 t g).2
       zf.prog.toExecutable ⟨t, L.start⟩
       (FirstExit zf.prog.toExecutable [("asm_extern_fallback_zeroFirst", fb)]
-        (bodySpans 0 t g).1 (bodySpans 0 t g).2 ra fb
-        (RetInPlace 0 zf.prog R zeroFirst [] ra t g)
+        (stepSpans 0 t g) ra fb (RetInPlace 0 zf.prog R zeroFirst [] ra t g)
         (Intact 0 (InPlaceFrame zf.prog R ByteArray [] t g) ra t)) :=
   zf_certified.firstExit hal fb hfb R ra hra [] rfl t g ht
 

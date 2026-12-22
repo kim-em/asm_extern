@@ -37,9 +37,10 @@ of a `lea` is not a successor, and a `jmp` never falls through (`jmp_interp`).
 
 The dispatcher also covers routines admitted with `stores` (`instrOk … W`, for an in-place
 routine): the store row (`heapStoreI`, `Profile.heapStore`) issues one write request and no read,
-falls through in the same frame, and is the one step that may write outside the reservation
-(`safeA_heapStore`; `NextF` and the write rule of `instr_safeR` admit it only if `W`). What it may
-write is for the routine's checked spans to say, not the profile. `FirstReturnF` may also stop
+falls through in the same frame, and is the one step whose write the profile does not bound: it
+may land outside the reservation, or inside it at any depth (`safeA_heapStore`; `NextF` and the
+write rule of `instr_safeR` admit it only if `W`). Where it may write is for the routine's checked
+spans to say, not the profile. `FirstReturnF` may also stop
 early, at a state satisfying `Z` (the fallback stub of an in-place routine); `firstReturn` and
 its callers take `Z := False`.
 -/
@@ -366,7 +367,8 @@ theorem safeA_heapStore [Labels] {w : Width} {a : AddrExpr} {src : Operand w}
 indexed addresses if `W`, is `ret`, or, in a state meeting `Env` in frame `f`, its closed tree, if
 all its successful outcomes satisfy `Q`, reads only what `ReadOKS` allows in frame `f`, writes only
 inside the reservation above the red zone of the current `rsp` unless it is a store to an indexed
-address (`heapStoreI`, admitted only if `W`), and ends in states satisfying `Q` and `NextF`. -/
+address (`heapStoreI`, admitted only if `W`), whose write is not bounded at all, and ends in
+states satisfying `Q` and `NextF`. -/
 theorem instr_safeR [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : BitVec 64}
     {S K : Nat} {W : Bool} {L : List (Kraken.Label × Frame)} {f : Frame} {i : Instr}
     (h : instrOk t S K W L f i = true) :

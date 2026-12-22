@@ -21,9 +21,11 @@ prototype) with the call intact. The design is `inplace-exclusive.md` §2.3 and 
 holds for every value `v` there (`RcCell p v`). The routine's first instruction may read them,
 and no later step may: the run is Kraken's step with the external label bound (`stepWith`), each
 step checked (`step1CWith`), with the spans of the first step (`guardSpans`) allowing any byte of
-the entry memory, and the spans of every later step (`bodySpans`) allowing neither a read nor a
-write of the four count bytes. So in the run from a memory that holds the call's footprint, the
-count is read once, by the guard. A run in the process memory does the same, where another
+the entry memory, and the spans of every later step (`stepSpans`, inside `bodySpans`) allowing
+neither a read nor a write of the four count bytes. A later step may read or write the
+reservation only at or above the red zone of its own `rsp` (`AboveRed`), since a signal handler
+may overwrite the stack below it at any time. So in the run from a memory that holds the call's
+footprint, the count is read once, by the guard. A run in the process memory does the same, where another
 thread may change a negative count after the guard (`inplace-exclusive.md` §1.2):
 `CertifiedInPlace.firstExit_frame` (`InPlace/Frame.lean`) transfers the run to any larger memory,
 with other threads writing the count cell, and every other byte the body may not access, between
@@ -107,19 +109,26 @@ def step1CWith (ext : List (Kraken.Label × Int64)) (rd wr : BitVec 64 → Prop)
 /-- A pair of spans: reads in `.1` or `.2`, writes in `.2`. -/
 abbrev Spans := (BitVec 64 → Prop) × (BitVec 64 → Prop)
 
+/-- `step1CWith` with spans that depend on the state at the start of the step. -/
+def step1CSWith (ext : List (Kraken.Label × Int64)) (sp : MachineData → Spans) (e : Executable)
+    (s : MachineState) (post : MachineState → Prop) : Prop :=
+  step1CWith ext (sp s.data).1 (sp s.data).2 e s post
+
 /-- A two-exit call over the checked step, with a ghost `g` fixed by the entry state: from every
 entry state `t` with `Pre t g`, the first step, checked against `guard t g`, leads to runs whose
-steps are checked against `body t g` and that reach either the return address `ra` with `Post`
-or the external label `ext`, bound at `fb`, with `Exit`. It refines Kraken's `CallSpec2`
+steps are checked against `body t g s`, for the state `s` at the start of each step, and that
+reach either the return address `ra` with `Post` or the external label `ext`, bound at `fb`, with
+`Exit`. It refines Kraken's `CallSpec2`
 (`CallSpec2C.callSpec2`). -/
 def CallSpec2C {G : Sort u} (p : Program) [WellFormedLayout p] (entry : Kraken.Label) (ra : Int64)
     (ext : Kraken.Label) (fb : Int64) (Pre : MachineData → G → Prop)
-    (guard body : MachineData → G → Spans) (Post Exit : MachineData → G → MachineData → Prop)
+    (guard : MachineData → G → Spans) (body : MachineData → G → MachineData → Spans)
+    (Post Exit : MachineData → G → MachineData → Prop)
     (h : entry ∈ Kraken.Program.labels p := by decide) : Prop :=
   ∀ t g, Pre t g →
     step1CWith [(ext, fb)] (guard t g).1 (guard t g).2 p.toExecutable
       ⟨t, (p.toExecutable.labels.label? entry).get (Kraken.label?_isSome_of_mem h)⟩
-      (Eventually (step1CWith [(ext, fb)] (body t g).1 (body t g).2 p.toExecutable)
+      (Eventually (step1CSWith [(ext, fb)] (body t g) p.toExecutable)
         (fun st => (st.pc = ra ∧ Post t g st.data) ∨ (st.pc = fb ∧ Exit t g st.data)))
 
 theorem step1CWith.all {ext : List (Kraken.Label × Int64)} {rd wr : BitVec 64 → Prop}
@@ -133,17 +142,24 @@ theorem _root_.Eventually.of_checkedWith {ext : List (Kraken.Label × Int64)}
   | done s hq => exact .done s hq
   | step s mid hstep _ ih => exact .step s mid hstep.all ih
 
+theorem _root_.Eventually.of_checkedSWith {ext : List (Kraken.Label × Int64)}
+    {sp : MachineData → Spans} {e : Executable} {Q : MachineState → Prop} {s : MachineState}
+    (h : Eventually (step1CSWith ext sp e) Q s) : Eventually (step1With ext e) Q s := by
+  induction h with
+  | done s hq => exact .done s hq
+  | step s mid hstep _ ih => exact .step s mid (step1CWith.all hstep) ih
+
 /-- A checked two-exit call is a `CallSpec2`, for the precondition that some ghost satisfies. -/
 theorem CallSpec2C.callSpec2 {G : Sort u} {p : Program} [WellFormedLayout p] {entry : Kraken.Label}
     {ra : Int64} {ext : Kraken.Label} {fb : Int64} {Pre : MachineData → G → Prop}
-    {guard body : MachineData → G → Spans} {Post Exit : MachineData → G → MachineData → Prop}
-    {h : entry ∈ Kraken.Program.labels p}
+    {guard : MachineData → G → Spans} {body : MachineData → G → MachineData → Spans}
+    {Post Exit : MachineData → G → MachineData → Prop} {h : entry ∈ Kraken.Program.labels p}
     (hc : CallSpec2C p entry ra ext fb Pre guard body Post Exit h) :
     CallSpec2 p entry ra (fun t => ∃ g, Pre t g) (fun t s => ∃ g, Pre t g ∧ Post t g s) ext fb
       (fun t s => ∃ g, Pre t g ∧ Exit t g s) h := by
   rintro t ⟨g, hg⟩
   refine .step _ _ (hc t g hg).all fun m hm => ?_
-  refine eventually_weaken _ _ _ _ ?_ hm.of_checkedWith
+  refine eventually_weaken _ _ _ _ ?_ hm.of_checkedSWith
   rintro st (⟨h1, h2⟩ | ⟨h1, h2⟩)
   · exact .inl ⟨h1, g, hg, h2⟩
   · exact .inr ⟨h1, g, hg, h2⟩
@@ -162,6 +178,30 @@ cell, and writes of the reservation and, when the count is 1, the object's data,
 cell. -/
 def bodySpans (d : Nat) (t : MachineData) (g : Int32 × ByteArray) : Spans :=
   (fun a => a ∈ t.dmem ∧ ¬ RcSpan t.regs.rdi.toBitVec a, (guardSpans d t g).2)
+
+/-- The address `a` is at or above the red zone of the current `rsp`, measured as depths below
+the entry `rsp`: the depth of `a` is at most 128 more than that of `s.rsp`, which is signed, so
+negative if `s.rsp` is above `t.rsp`. The System V red zone is the 128 bytes below `rsp`, which a
+signal handler does not overwrite; below it, the stack may be overwritten at any time. -/
+def AboveRed (t s : MachineData) (a : BitVec 64) : Prop :=
+  ((t.regs.rsp.toBitVec - a).toNat : Int) ≤ (t.regs.rsp.toBitVec - s.regs.rsp.toBitVec).toInt + 128
+
+/-- The spans of a step after the first, from the state `s`: those of `bodySpans`, with the
+reservation only at or above the red zone of `s`'s `rsp` (`AboveRed`), for reads and writes
+alike. A byte of the reservation below the red zone may be overwritten by a signal handler
+between any two steps, so a write there may be lost and a read there may return anything. -/
+def stepSpans (d : Nat) (t : MachineData) (g : Int32 × ByteArray) (s : MachineData) : Spans :=
+  (fun a => (bodySpans d t g).1 a ∧ (ResSpan d t a → AboveRed t s a),
+    fun a => (bodySpans d t g).2 a ∧ (ResSpan d t a → AboveRed t s a))
+
+/-- The spans of a step do not depend on the memory. -/
+theorem stepSpans_dmem (d : Nat) (t : MachineData) (g : Int32 × ByteArray) (s : MachineData)
+    (m : DataMem) : stepSpans d t g { s with dmem := m } = stepSpans d t g s := rfl
+
+theorem stepSpans_body {d : Nat} {t : MachineData} {g : Int32 × ByteArray} {s : MachineData}
+    {a : BitVec 64} (h : (stepSpans d t g s).1 a ∨ (stepSpans d t g s).2 a) :
+    (bodySpans d t g).1 a ∨ (bodySpans d t g).2 a :=
+  h.imp And.left And.left
 
 /-- No step after the first reads or writes any of the four count bytes. -/
 theorem bodySpans_not_rc (d : Nat) (t : MachineData) (g : Int32 × ByteArray) {a : BitVec 64}
@@ -223,7 +263,7 @@ reservation and `k` stack argument words, with an owned `ByteArray` in `rdi`, up
 to `f` applied to the arguments, or jumps to the external label `fbSym` with the call intact, in
 every layout in which the constants are aligned and for every address `fb` of `fbSym` outside the
 program. The steps are checked (`CallSpec2C`): the first against `guardSpans`, every later one
-against `bodySpans`. -/
+against `stepSpans` of the state it starts from. -/
 def ImplementsInPlaceWith {β : Sort u} [SysVFn β] (d k : Nat) (prog : Program)
     (entry fbSym : Kraken.Label) (f : ByteArray → β) : Prop :=
   ∃ h : entry ∈ Kraken.Program.labels prog,
@@ -231,7 +271,7 @@ def ImplementsInPlaceWith {β : Sort u} [SysVFn β] (d k : Nat) (prog : Program)
     ∀ (fb : Int64), ¬ Kraken.Program.ContainsAddr prog fb →
     ∀ (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64), sa.length = k →
       CallSpec2C prog entry ra fbSym fb (PreInPlace d prog R β sa ra) (guardSpans d)
-        (bodySpans d) (RetInPlace d prog R f sa ra)
+        (stepSpans d) (RetInPlace d prog R f sa ra)
         (fun t g s => Intact d (InPlaceFrame prog R β sa t g) ra t s) h
 
 /-- `ImplementsInPlaceWith`, with the budget at most `maxStack` and at most `maxStackArgs` stack

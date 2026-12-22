@@ -223,22 +223,24 @@ theorem mem_union_of {B B' : Mem 64} {C : BitVec 64 → Prop} (hB : ∀ a ∈ B,
 /-! ### The first exit in a larger memory -/
 
 theorem FirstExit.mono {e : Executable} {ext : List (Kraken.Label × Int64)}
-    {rd wr : BitVec 64 → Prop} {ra fb : Int64} {Ret Exit Ret' Exit' : MachineData → Prop}
+    {sp : MachineData → Spans} {ra fb : Int64} {Ret Exit Ret' Exit' : MachineData → Prop}
     (hR : ∀ s, Ret s → Ret' s) (hE : ∀ s, Exit s → Exit' s) {st : MachineState}
-    (h : FirstExit e ext rd wr ra fb Ret Exit st) : FirstExit e ext rd wr ra fb Ret' Exit' st := by
+    (h : FirstExit e ext sp ra fb Ret Exit st) : FirstExit e ext sp ra fb Ret' Exit' st := by
   induction h with
   | exit st h => exact .exit _ (h.imp (And.imp_right (hR _)) (And.imp_right (hE _)))
   | step st mid hra hfb hstep _ ih => exact .step _ mid hra hfb hstep ih
 
 /-- **Locality of the run to the first exit.** A `FirstExit` of a program whose instructions are
 `SubOK`, from `st`, gives one from `st` with its memory changed by `M`, if the spans allow only
-addresses in `M.ok`: steps checked against the same spans, and the changed exits. -/
+addresses in `M.ok` and do not depend on the memory: steps checked against the same spans, and
+the changed exits. -/
 theorem FirstExit.sim {p : Program} [WellFormedLayout p]
     (hp : ∀ d ∈ p, ∀ i, d = .instr i → SubOK i) (M : Sim) {ext : List (Kraken.Label × Int64)}
-    {rd wr : BitVec 64 → Prop} (hA : ∀ a, rd a ∨ wr a → M.ok a) {ra fb : Int64}
+    {sp : MachineData → Spans} (hA : ∀ s a, (sp s).1 a ∨ (sp s).2 a → M.ok a)
+    (hsp : ∀ s m, sp { s with dmem := m } = sp s) {ra fb : Int64}
     {Ret Exit : MachineData → Prop} {st : MachineState}
-    (h : FirstExit p.toExecutable ext rd wr ra fb Ret Exit st) :
-    FirstExit p.toExecutable ext rd wr ra fb (fun s' => ∃ s, Ret s ∧ s' = M.app s)
+    (h : FirstExit p.toExecutable ext sp ra fb Ret Exit st) :
+    FirstExit p.toExecutable ext sp ra fb (fun s' => ∃ s, Ret s ∧ s' = M.app s)
       (fun s' => ∃ s, Exit s ∧ s' = M.app s) ⟨M.app st.data, st.pc⟩ := by
   induction h with
   | exit st h =>
@@ -247,7 +249,11 @@ theorem FirstExit.sim {p : Program} [WellFormedLayout p]
     · exact .inl ⟨h1, _, h2, rfl⟩
     · exact .inr ⟨h1, _, h2, rfl⟩
   | step st mid hra hfb hstep _ ih =>
-    refine .step _ _ hra hfb ((sub_stepWith hp ext st).checked hA hstep) ?_
+    refine .step _ (fun st' => ∃ m, mid m ∧ st' = ⟨M.app m.data, m.pc⟩) hra hfb ?_ ?_
+    · unfold step1CSWith
+      rw [show (⟨M.app st.data, st.pc⟩ : MachineState).data =
+        { st.data with dmem := M.mem st.data.dmem } from rfl, hsp]
+      exact (sub_stepWith hp ext st).checked (hA st.data) hstep
     rintro _ ⟨m, hm, rfl⟩
     exact ih m hm
 
@@ -256,22 +262,23 @@ theorem FirstExit.sim {p : Program} [WellFormedLayout p]
 addresses of `C` (`Frame.over B`, which keeps `B`'s byte where both have one, with `B` empty for
 no write). So between any two steps, any bytes of `C` may change. -/
 inductive FirstExitR (e : Executable) (ext : List (Kraken.Label × Int64))
-    (C rd wr : BitVec 64 → Prop) (ra fb : Int64) (Ret Exit : MachineData → Prop) :
-    MachineState → Prop
+    (C : BitVec 64 → Prop) (sp : MachineData → Spans) (ra fb : Int64)
+    (Ret Exit : MachineData → Prop) : MachineState → Prop
   | exit (st : MachineState) :
       (st.pc = ra ∧ Ret st.data) ∨ (st.pc = fb ∧ Exit st.data) →
-      FirstExitR e ext C rd wr ra fb Ret Exit st
+      FirstExitR e ext C sp ra fb Ret Exit st
   | step (st : MachineState) (mid : MachineState → Prop) : st.pc ≠ ra → st.pc ≠ fb →
-      step1CWith ext rd wr e st mid →
+      step1CSWith ext sp e st mid →
       (∀ m, mid m → ∀ B : Mem 64, (∀ a ∈ B, C a) →
-        FirstExitR e ext C rd wr ra fb Ret Exit ⟨(Frame.over B).app m.data, m.pc⟩) →
-      FirstExitR e ext C rd wr ra fb Ret Exit st
+        FirstExitR e ext C sp ra fb Ret Exit ⟨(Frame.over B).app m.data, m.pc⟩) →
+      FirstExitR e ext C sp ra fb Ret Exit st
 
 theorem FirstExitR.mono {e : Executable} {ext : List (Kraken.Label × Int64)}
-    {C rd wr : BitVec 64 → Prop} {ra fb : Int64} {Ret Exit Ret' Exit' : MachineData → Prop}
+    {C : BitVec 64 → Prop} {sp : MachineData → Spans} {ra fb : Int64}
+    {Ret Exit Ret' Exit' : MachineData → Prop}
     (hR : ∀ s, Ret s → Ret' s) (hE : ∀ s, Exit s → Exit' s) {st : MachineState}
-    (h : FirstExitR e ext C rd wr ra fb Ret Exit st) :
-    FirstExitR e ext C rd wr ra fb Ret' Exit' st := by
+    (h : FirstExitR e ext C sp ra fb Ret Exit st) :
+    FirstExitR e ext C sp ra fb Ret' Exit' st := by
   induction h with
   | exit st h => exact .exit _ (h.imp (And.imp_right (hR _)) (And.imp_right (hE _)))
   | step st mid hra hfb hstep _ ih => exact .step _ mid hra hfb hstep ih
@@ -283,11 +290,12 @@ exits of the run from `st` with some bytes of `C` written over them. Successive 
 into one (`Frame.over_over`, `mem_union_of`). -/
 theorem FirstExit.rely {p : Program} [WellFormedLayout p]
     (hp : ∀ d ∈ p, ∀ i, d = .instr i → SubOK i) {C : BitVec 64 → Prop}
-    {ext : List (Kraken.Label × Int64)} {rd wr : BitVec 64 → Prop}
-    (hC : ∀ a, rd a ∨ wr a → ¬ C a) {ra fb : Int64} {Ret Exit : MachineData → Prop}
-    {st : MachineState} (h : FirstExit p.toExecutable ext rd wr ra fb Ret Exit st)
+    {ext : List (Kraken.Label × Int64)} {sp : MachineData → Spans}
+    (hC : ∀ s a, (sp s).1 a ∨ (sp s).2 a → ¬ C a) (hsp : ∀ s m, sp { s with dmem := m } = sp s)
+    {ra fb : Int64} {Ret Exit : MachineData → Prop}
+    {st : MachineState} (h : FirstExit p.toExecutable ext sp ra fb Ret Exit st)
     (B : Mem 64) (hB : ∀ a ∈ B, C a) :
-    FirstExitR p.toExecutable ext C rd wr ra fb
+    FirstExitR p.toExecutable ext C sp ra fb
       (fun s' => ∃ s B, (∀ a ∈ B, C a) ∧ Ret s ∧ s' = (Frame.over B).app s)
       (fun s' => ∃ s B, (∀ a ∈ B, C a) ∧ Exit s ∧ s' = (Frame.over B).app s)
       ⟨(Frame.over B).app st.data, st.pc⟩ := by
@@ -300,9 +308,12 @@ theorem FirstExit.rely {p : Program} [WellFormedLayout p]
   | step st mid hra hfb hstep _ ih =>
     refine .step _ (fun m' => ∃ m B', (∀ a ∈ B', C a) ∧ mid m ∧
         m' = ⟨(Frame.over B').app m.data, m.pc⟩) hra hfb ?_ ?_
-    · refine Checked.mono (fun _ h => h) (fun _ h => h) ?_
+    · unfold step1CSWith
+      rw [show (⟨(Frame.over B).app st.data, st.pc⟩ : MachineState).data =
+        { st.data with dmem := (Frame.over B).mem st.data.dmem } from rfl, hsp]
+      refine Checked.mono (fun _ h => h) (fun _ h => h) ?_
         ((sub_stepWith (M := Frame.over B) hp ext st).checked
-          (fun a h hm => hC a h (hB a hm)) hstep)
+          (fun a h hm => hC st.data a h (hB a hm)) hstep)
       rintro _ ⟨m, hm, rfl⟩
       exact ⟨m, B, hB, hm, rfl⟩
     · rintro _ ⟨m, B', hB', hm, rfl⟩ B'' hB''
@@ -333,9 +344,10 @@ state `t`, transferred to `Frame.frame X t` (the same registers with any memory 
 underneath), with other threads writing any `Foreign` byte between any two steps after the guard.
 The guard's step from `frame X t` is checked against `guardSpans` of `t`. After it, for every
 state the guard leads to and any foreign bytes `B` written over it, the run is a `FirstExitR`:
-every step is checked against `bodySpans` of `t`, and after every step any foreign bytes may be
-written again. Its exits are the exits of the run from `t`, with `X` added and foreign bytes as
-other threads left them.
+every step is checked against `stepSpans` of `t` and the state at its start (`bodySpans`, with
+the reservation only at or above the red zone of the current `rsp`), and after every step any
+foreign bytes may be written again. Its exits are the exits of the run from `t`, with `X` added
+and foreign bytes as other threads left them.
 
 So the routine reads no byte that `bodySpans` does not allow, in particular not the count after
 the guard, writes only the reservation and the owned data, and is unaffected by every write of
@@ -353,8 +365,7 @@ theorem CertifiedInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Progra
     step1CWith [(fbSym, fb)] (guardSpans stack t g).1 (guardSpans stack t g).2 lit.toExecutable
       ⟨Frame.frame X t, L.start⟩
       (fun st' => ∀ B : Mem 64, (∀ a ∈ B, Foreign stack t g a) →
-        FirstExitR lit.toExecutable [(fbSym, fb)] (Foreign stack t g) (bodySpans stack t g).1
-          (bodySpans stack t g).2 ra fb
+        FirstExitR lit.toExecutable [(fbSym, fb)] (Foreign stack t g) (stepSpans stack t g) ra fb
           (fun s' => ∃ s B, (∀ a ∈ B, Foreign stack t g a) ∧
             RetInPlace stack lit R f sa ra t g s ∧ s' = (Frame.over B).app (Frame.frame X s))
           (fun s' => ∃ s B, (∀ a ∈ B, Foreign stack t g a) ∧
@@ -367,8 +378,9 @@ theorem CertifiedInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Progra
     (fun _ _ => trivial) h
   refine Checked.mono (fun _ h => h) (fun _ h => h) ?_ h'
   rintro _ ⟨m, hm, rfl⟩ B hB
-  refine FirstExitR.mono ?_ ?_ ((hm.sim hp (under X) fun _ _ => trivial).rely hp
-    (C := Foreign stack t g) (fun _ h hc => hc h) B hB)
+  have hs := hm.sim hp (under X) (fun _ _ _ => trivial) (stepSpans_dmem stack t g)
+  refine FirstExitR.mono ?_ ?_ (hs.rely hp (C := Foreign stack t g) (sp := stepSpans stack t g)
+    (fun _ _ h hc => hc (stepSpans_body h)) (stepSpans_dmem stack t g) B hB)
   · rintro _ ⟨_, B, hB, ⟨s, hs, rfl⟩, rfl⟩
     exact ⟨s, B, hB, hs, rfl⟩
   · rintro _ ⟨_, B, hB, ⟨s, hs, rfl⟩, rfl⟩

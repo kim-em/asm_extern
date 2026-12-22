@@ -16,8 +16,10 @@ import all Kraken.Separation
 routine, called with a return address and a fallback address both outside it, takes its first
 step (the guard) checked against `guardSpans`, and from there runs to its first exit
 (`FirstExit`): until the first time the PC is the return address or the fallback's address, every
-step is checked against `bodySpans`, so it reads neither the count cell nor anything outside the
-entry memory, and writes only the reservation and, when the count is 1, the object's data; at that
+step is checked against `stepSpans` of the state it starts from, so it reads neither the count
+cell nor anything outside the entry memory, reads and writes the reservation only at or above the
+red zone of its own `rsp`, and writes only the reservation and, when the count is 1, the object's
+data; at that
 first exit the state satisfies `RetInPlace` or `Intact`. The proof is shorter than that of
 `firstReturn`, because the access rule is part of the statement: a step at an address outside the
 program changes nothing (`stepWith_outside`), so the first visit of an exit address is where the
@@ -60,22 +62,23 @@ theorem stepWith_outside (ext : List (Kraken.Label × Int64)) {pc : Int64}
 end
 
 /-- The run from a state to its first exit: until the PC is `ra` or `fb`, every step is checked
-against `rd` and `wr`; at the first state whose PC is one of them, `Ret` holds if it is `ra` and
-`Exit` if it is `fb` (one of them, if `ra = fb`). -/
-inductive FirstExit (e : Executable) (ext : List (Kraken.Label × Int64)) (rd wr : BitVec 64 → Prop)
-    (ra fb : Int64) (Ret Exit : MachineData → Prop) : MachineState → Prop
+against the spans `sp s` of the state `s` it starts from; at the first state whose PC is one of
+them, `Ret` holds if it is `ra` and `Exit` if it is `fb` (one of them, if `ra = fb`). -/
+inductive FirstExit (e : Executable) (ext : List (Kraken.Label × Int64))
+    (sp : MachineData → Spans) (ra fb : Int64) (Ret Exit : MachineData → Prop) :
+    MachineState → Prop
   | exit (st : MachineState) :
       (st.pc = ra ∧ Ret st.data) ∨ (st.pc = fb ∧ Exit st.data) →
-      FirstExit e ext rd wr ra fb Ret Exit st
+      FirstExit e ext sp ra fb Ret Exit st
   | step (st : MachineState) (mid : MachineState → Prop) : st.pc ≠ ra → st.pc ≠ fb →
-      step1CWith ext rd wr e st mid → (∀ m, mid m → FirstExit e ext rd wr ra fb Ret Exit m) →
-      FirstExit e ext rd wr ra fb Ret Exit st
+      step1CSWith ext sp e st mid → (∀ m, mid m → FirstExit e ext sp ra fb Ret Exit m) →
+      FirstExit e ext sp ra fb Ret Exit st
 
 /-- A run to the first exit is a run that eventually exits. -/
 theorem FirstExit.eventually {e : Executable} {ext : List (Kraken.Label × Int64)}
-    {rd wr : BitVec 64 → Prop} {ra fb : Int64} {Ret Exit : MachineData → Prop} {st : MachineState}
-    (h : FirstExit e ext rd wr ra fb Ret Exit st) :
-    Eventually (step1CWith ext rd wr e)
+    {sp : MachineData → Spans} {ra fb : Int64} {Ret Exit : MachineData → Prop} {st : MachineState}
+    (h : FirstExit e ext sp ra fb Ret Exit st) :
+    Eventually (step1CSWith ext sp e)
       (fun st => (st.pc = ra ∧ Ret st.data) ∨ (st.pc = fb ∧ Exit st.data)) st := by
   induction h with
   | exit st h => exact .done st h
@@ -84,24 +87,24 @@ theorem FirstExit.eventually {e : Executable} {ext : List (Kraken.Label × Int64
 /-- A run that eventually exits, from a program whose exit addresses stutter, is a run to its
 first exit. -/
 theorem firstExit_of_eventually {e : Executable} {ext : List (Kraken.Label × Int64)}
-    {rd wr : BitVec 64 → Prop} {ra fb : Int64} {Ret Exit : MachineData → Prop}
+    {sp : MachineData → Spans} {ra fb : Int64} {Ret Exit : MachineData → Prop}
     (hra : ∀ s, Executable.stepWith ext e ⟨s, ra⟩ .done = .done ⟨s, ra⟩)
     (hfb : ∀ s, Executable.stepWith ext e ⟨s, fb⟩ .done = .done ⟨s, fb⟩) {st : MachineState}
-    (h : Eventually (step1CWith ext rd wr e)
+    (h : Eventually (step1CSWith ext sp e)
       (fun st => (st.pc = ra ∧ Ret st.data) ∨ (st.pc = fb ∧ Exit st.data)) st) :
-    FirstExit e ext rd wr ra fb Ret Exit st := by
+    FirstExit e ext sp ra fb Ret Exit st := by
   induction h with
   | done st hq => exact .exit st hq
   | step st mid hstep _ ih =>
     obtain ⟨d, pc⟩ := st
     by_cases hr : pc = ra
     · subst hr
-      unfold step1CWith at hstep
+      unfold step1CSWith step1CWith at hstep
       rw [hra] at hstep
       exact ih _ hstep
     by_cases hf : pc = fb
     · subst hf
-      unfold step1CWith at hstep
+      unfold step1CSWith step1CWith at hstep
       rw [hfb] at hstep
       exact ih _ hstep
     exact .step _ mid hr hf hstep ih
@@ -121,7 +124,8 @@ constants are aligned, with the return address `ra` and the fallback's address `
 program, from an entry state `t` meeting the precondition with the count `g.1` and the object
 `g.2`: the first step, at the entry, is checked against `guardSpans` (it may read the count
 cell), and from every state it leads to, the run reaches its first exit with every step checked
-against `bodySpans` (none reads or writes the count cell, `bodySpans_not_rc`), ending in
+against `stepSpans` of the state it starts from (none reads or writes the count cell,
+`bodySpans_not_rc`, or the reservation below the red zone of its `rsp`), ending in
 `RetInPlace` at `ra` or `Intact` at `fb`. -/
 theorem CertifiedInPlace.firstExit {β : Sort u} [SysVFn β] {lit : Program}
     {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
@@ -132,8 +136,8 @@ theorem CertifiedInPlace.firstExit {β : Sort u} [SysVFn β] {lit : Program}
     (ht : PreInPlace stack lit R β sa ra t g) :
     step1CWith [(fbSym, fb)] (guardSpans stack t g).1 (guardSpans stack t g).2 lit.toExecutable
       ⟨t, L.start⟩
-      (FirstExit lit.toExecutable [(fbSym, fb)] (bodySpans stack t g).1 (bodySpans stack t g).2
-        ra fb (RetInPlace stack lit R f sa ra t g)
+      (FirstExit lit.toExecutable [(fbSym, fb)] (stepSpans stack t g) ra fb
+        (RetInPlace stack lit R f sa ra t g)
         (Intact stack (InPlaceFrame lit R β sa t g) ra t)) := by
   obtain ⟨-, -, hm, hspec⟩ := c.implements
   have h := hspec hal fb hfb R ra sa hsa t g ht
