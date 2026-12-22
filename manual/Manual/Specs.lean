@@ -485,7 +485,8 @@ at least `r.size - 8` bytes, falling back if any check fails; then it saves `rdi
 adds the limbs, writes the carry into the last limb of `r`, and pops the saved pointer into `rax`.
 Its proof composes checked blocks: the checks, a loop with an invariant over the limbs written so
 far, and the carry. The test module also proves the precondition satisfiable for a count of 1 and
-for a count other than 1, so neither exit is vacuous.
+for a count other than 1, so neither case of the precondition is vacuous. That the fast path
+runs is shown by the runtime tests, not by the theorem.
 {ref "in-place-objects"}[Why the in-place assumptions hold] explains why the separation of the
 data from the borrowed arguments holds for every call that Lean's compiler emits.
 

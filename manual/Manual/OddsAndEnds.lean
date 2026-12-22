@@ -538,7 +538,7 @@ argument. Lean's compiler and runtime give that separation for every call that L
    the call.
  * *A borrowed argument is never the owned one.* Lean's RC pass increments a variable that it
    passes as owned and also as borrowed, or uses after the call, before the call
-   (`addIncBeforeAux`, `src/Lean/Compiler/LCNF/ExplicitRC.lean:454-471` at Lean `v4.38.0-rc2`).
+   (`addIncBeforeAux`, `src/Lean/Compiler/LCNF/ExplicitRC.lean:454-472` at Lean `v4.38.0-rc2`).
    So when the same object is passed as the owned `r` and a borrowed `x`, its count is at least 2
    and the routine falls back. This is the premise {name}`LeanObjectModel.BorrowKept`
    of `lean_object_model`: an invariant of the RC pass, not a theorem about the compiler.

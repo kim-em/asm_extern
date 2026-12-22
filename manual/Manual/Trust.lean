@@ -287,7 +287,7 @@ The guarantee rests on the following trusted components and assumptions:
     that separation. In `lean_object_model` it follows from {name}`LeanObjectModel.Uniq.sole` and
     the compiler premise {name}`LeanObjectModel.BorrowKept`, which Lean's RC pass maintains by
     incrementing an argument that is passed both owned and borrowed
-    (`src/Lean/Compiler/LCNF/ExplicitRC.lean:454-471` at `v4.38.0-rc2`). The runtime's own
+    (`src/Lean/Compiler/LCNF/ExplicitRC.lean:454-472` at `v4.38.0-rc2`). The runtime's own
     in-place updates rely on the same premise (`src/runtime/object.cpp:2347-2350` at
     `v4.38.0-rc2`). Compiled aliasing callers are tested
     ({ref "in-place-objects"}[Why the in-place assumptions hold]).

@@ -55,6 +55,8 @@ def check {α : Type} [BEq α] [ToString α] (failures : IO.Ref Nat) (name : Str
   else
     IO.eprintln s!"FAIL: {name} = {actual}, expected {expected}"
     failures.modify (· + 1)
+  -- Flushed, so that a crash later (a mutant of `tests/inplace/mutants.sh`) keeps every line.
+  (← IO.getStdout).flush
 
 /-- `n` floats with pseudo-random bit patterns (NaNs and infinities among them) from the seed `x`. -/
 def randomFloats (n : Nat) (x : UInt64) : FloatArray := Id.run do
@@ -231,7 +233,9 @@ unsafe def addNChecks (check : String → Bool → IO Unit) : IO Unit := do
   check "addN shared: value" (s'.toList == addNRef 24 x y 1)
   check "addN shared: original unchanged" (s.toList == List.replicate 24 7)
   check "addN shared: copied" ((← addrOf s') != (← addrOf s))
-  -- Persistent (count 0), static data in a read-only segment.
+  -- Persistent (count 0): a closed term, built at initialization and marked persistent, in the
+  -- writable heap. Kills: the fast path at a count of at most 1 (`jg` in place of `jne`), which
+  -- would change it.
   let p' := AddN.addN persistentLimbs x y 0
   check "addN persistent: value" (p'.toList == addNRef 24 x y 0)
   check "addN persistent: original unchanged" (persistentLimbs.toList == List.replicate 24 7)
@@ -284,28 +288,54 @@ the increment would let the fast path overwrite an array the caller still uses (
 /-- `a` owned and distinct from `b`. -/
 @[noinline] def callDistinct (a b : ByteArray) : ByteArray := AddN.addN a b b 0
 
-/-- The callers above on fresh arrays: values against `addNRef`, inputs still in use unchanged,
-and the distinct caller in place. -/
+/-- The callers above on fresh arrays: values against `addNRef`, results at a new address (the
+fallback copies), inputs still in use unchanged, and the distinct caller in place. The reference
+values are computed from fresh arrays too, not from a closed term that the compiler could share
+with `persistentLimbs`. Kills: the fast path at a count of 2 (the guard `cmpl $2`), by every
+`copied` check. -/
 unsafe def addNCallerChecks (check : String → Bool → IO Unit) : IO Unit := do
-  let seven := List.replicate 24 (7 : UInt8)
-  let ref (cin : UInt64) := addNRef 24 ⟨Array.replicate 24 7⟩ ⟨Array.replicate 24 7⟩ cin
-  check "addN caller a a a: value" ((callAAA (← freshBytes 24)).toList == ref 0)
+  let ra ← freshBytes 24
+  let seven := ra.toList
+  let ref (cin : UInt64) := addNRef 24 ra ra cin
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let r := callAAA a
+  check "addN caller a a a: value" (r.toList == ref 0)
+  check "addN caller a a a: copied" ((← addrOf r) != pa)
   let b : ByteArray := ⟨Array.replicate 16 0xff⟩
-  check "addN caller a b a: value"
-    ((callABA (← freshBytes 24) b).toList == addNRef 24 b ⟨Array.replicate 24 7⟩ 1)
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let r := callABA a b
+  check "addN caller a b a: value" (r.toList == addNRef 24 b ra 1)
+  check "addN caller a b a: copied" ((← addrOf r) != pa)
   let a ← freshBytes 24
   let r := callBorrowed a
   check "addN caller borrowed: value" (r.toList == ref 0)
   check "addN caller borrowed: input unchanged" (a.toList == seven)
-  let (r, after, size) := callLater (← freshBytes 24)
+  check "addN caller borrowed: copied" ((← addrOf r) != (← addrOf a))
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let (r, after, size) := callLater a
   check "addN caller later: value" (r.toList == ref 0)
   check "addN caller later: input unchanged" (after == seven && size == 24)
-  check "addN caller projection: value"
-    ((callProj ((← freshBytes 24), (← freshBytes 24))).toList == ref 0)
-  check "addN caller match: value" ((callMatch ((← freshBytes 24), (← freshBytes 24))).toList == ref 0)
+  check "addN caller later: copied" ((← addrOf r) != pa)
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let r := callProj (a, (← freshBytes 24))
+  check "addN caller projection: value" (r.toList == ref 0)
+  check "addN caller projection: copied" ((← addrOf r) != pa)
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let r := callMatch (a, (← freshBytes 24))
+  check "addN caller match: value" (r.toList == ref 0)
+  check "addN caller match: copied" ((← addrOf r) != pa)
+  -- One step, so that the input is still allocated when the copy is made; three for the value.
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let r := loopy a 1
+  check "addN caller loopy: copied" ((← addrOf r) != pa)
   let l := loopy (← freshBytes 24) 3
-  let l' := (List.range 3).foldl (fun (acc : ByteArray) _ => ⟨(addNRef 24 acc acc 0).toArray⟩)
-    (⟨Array.replicate 24 7⟩ : ByteArray)
+  let l' := (List.range 3).foldl (fun (acc : ByteArray) _ => ⟨(addNRef 24 acc acc 0).toArray⟩) ra
   check "addN caller loopy: value" (l.toList == l'.toList)
   let d ← freshBytes 24
   let pd ← addrOf d
