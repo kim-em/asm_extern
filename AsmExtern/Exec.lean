@@ -3093,7 +3093,7 @@ meta def accessGoals (cc : CheckedCtx) (g : MVarId) :
   setGoals [g]
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
     [AsmExtern.Profile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
-     RelRegOrMem.interp, ShiftCountExpr.interp, ShiftCountExpr.interpMasked,
+     RelRegOrMem.interp, Reg.interp, ShiftCountExpr.interp, ShiftCountExpr.interpMasked,
      MachineData.set, AsmExtern.accesses_exec, AsmExtern.accesses_done,
      AsmExtern.accesses_undefined, AsmExtern.accesses_load, AsmExtern.accesses_store,
      AsmExtern.accesses_ite, Width.bytes, Reg64s.get64, BitVec.take, BitVec.extractLsb'_eq_self,
