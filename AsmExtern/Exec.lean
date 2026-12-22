@@ -14,6 +14,7 @@ public import AsmExtern.ABI.Object
 public import AsmExtern.ObjRead
 public import Kraken.SeparationTactics
 public import AsmExtern.Block
+public import AsmExtern.BlockC
 import all Kraken.Separation
 public meta import Lean.Elab.Tactic.Grind.Main
 
@@ -92,6 +93,25 @@ in the state the postcondition gives: with `Writes`, that state; otherwise the s
 variables (`rax₃`, …), with the equations of the postcondition for them substituted (`Keeps`
 gives the frame) and its other facts as hypotheses `h_blk₁`, `h_blk₂`, …. A spec at a loop's head, proved by `Block.loop`, lets
 `asm_exec` prove a routine with a loop.
+
+## Checked blocks
+
+On a goal `BlockC rd wr p start exits P Q` (`AsmExtern/BlockC.lean`), `asm_exec` runs the block
+as it runs a `Block`, over the checked step, and each instruction in two parts (`stepC_at`): its
+data requests, reduced to one span condition `SpanAt A addr n` per load or store, and then the
+step itself. A span condition is stated as arithmetic, `(addr - b).toNat + n ≤ len` for a
+conjunct `Region b len` of the span whose base `b` (or an expression that a hypothesis equates
+to `b`, such as `s.regs.rdi.toBitVec = r`) is a summand of the address; `lia` and `asm_lia` close
+it where they can, and otherwise it is left first, tagged `span`. A store to the bytes `bs` of a
+separating fact of the precondition, `(… ⋆ Eq (bs.At base) ⋆ …) s.dmem`, replaces them in the fact
+(`obj_store`: `bs.take N ++ (Int.toBytes n v ++ bs.drop (N + n))`), and the memory after it is a
+fresh variable `m₁`, `m₂`, …; a later load at the same offset and width reads the stored value
+(`slice_store`). `h_out : Outside wr s.dmem mₖ` records that memory outside the write span is that
+of the block's start, and closes the memory part of a postcondition `KeepsOut wr s s'`. A loop
+that stores is `BlockC.loopMem` of a checked block for one iteration, and `BlockC.callSpec` turns a
+checked block from the entry to the `ret`s into a `CallSpecC`. In a checked block `asm_exec`
+handles integer loads and stores and instructions without a memory operand; `asm_exec using`
+takes checked specs only, and does not extend `h_out` past them.
 -/
 
 open Lean Meta Elab Tactic
@@ -497,6 +517,34 @@ theorem sep_part_ex {P R : Mem 64 → Prop} {m₀ M : Mem 64} (h : (P ⋆ R) m�
   refine ⟨R ⋆ F, ?_⟩
   rw [← Std.ExtHashMap.sep_assoc]
   exact Std.ExtHashMap.sep_mono (fun m0 (e : m₀ = m0) => e ▸ h) (fun _ h => h) hF
+
+/-! ### Stores to memory (checked runs) -/
+
+/-- A store of `n` bytes at offset `o` into bytes `bs` that memory holds at `base`, with `N` the
+number of `o` as for `obj_slice`: memory then holds the bytes with the stored ones in place, and
+the rest of the fact. The arguments before `v` are those of `obj_slice`. -/
+theorem obj_store {bs : List UInt8} {base : BitVec 64} {R : Mem 64 → Prop} {m : Mem 64}
+    (h_mem : m =⋆ Eq (bs.At base) ⋆ R) (h_len : bs.length ≤ 2 ^ 64) {addr o : BitVec 64}
+    (ho : addr - base = o) {N : Nat} (hN : o.toNat = N) {n : Nat} (h_in : N + n ≤ bs.length)
+    (v : Int) :
+    Mem.storeInt m addr n v =⋆ Eq ((bs.take N ++ (Int.toBytes n v ++ bs.drop (N + n))).At base) ⋆ R := by
+  subst ho hN
+  have ha : base + .ofNat 64 (addr - base).toNat = addr := by
+    rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, BitVec.add_comm, BitVec.sub_add_cancel]
+  have h := Profile.storeInt_eq h_mem h_len (addr - base).toNat n h_in v
+  rwa [ha] at h
+
+/-- A load of the bytes that a store at the same offset and width wrote reads them back. The
+hypothesis is the bounds goal of the load. -/
+theorem slice_store {bs : List UInt8} {N n : Nat} (x : Int)
+    (h : N + n ≤ (bs.take N ++ (Int.toBytes n x ++ bs.drop (N + n))).length) :
+    ((bs.take N ++ (Int.toBytes n x ++ bs.drop (N + n))).drop N).take n = Int.toBytes n x := by
+  have hN : N ≤ bs.length := by
+    simp only [List.length_append, List.length_take, List.length_drop, Int.toBytes_length] at h
+    lia
+  rw [List.drop_append_of_le_length (by simp; lia), List.drop_eq_nil_of_le (by simp; lia),
+    List.nil_append, List.take_append_of_le_length (by simp [Int.toBytes_length]),
+    List.take_of_length_le (by simp [Int.toBytes_length])]
 
 end Exec
 
@@ -932,7 +980,8 @@ meta def boundGoal (g : MVarId) (objs : Bool := false) : TacticM (List MVarId) :
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
     [Width.bytes, List.length_cons, List.length_nil, Nat.zero_add, Int.toBytes_length,
      LeanObjectModel.wordBytes_length, Array.length_toList, ByteArray.size_data, List.length_map,
-     String.size_toByteArray, FloatArray.At.length_words, Array.At.length_words]))
+     String.size_toByteArray, FloatArray.At.length_words, Array.At.length_words,
+     List.length_append, List.length_take, List.length_drop]))
   evalTactic (← `(tactic| asm_exec_norm))
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only [Nat.reduceAdd]))
   let gs ← getGoals
@@ -1035,6 +1084,9 @@ meta structure ObjFact where
   base : Expr
   off : Expr
   read : ReadBack := .none
+  /-- For a conjunct of a separating fact: the name of the hypothesis, its predicate, and the
+  conjunct, which `proof` has first (`pickAtom`). A store replaces the conjunct (`heapStore`). -/
+  src : Option (Name × Expr × Expr) := none
 
 /-- The offset of a load at the sum `as + c` from `base`, if the summands of `base` are among `as`
 and its literal part is at most `c`: the summands left, and the literal part of the offset. -/
@@ -1200,7 +1252,7 @@ meta def atField? (h : Expr) (as : Array Expr) (c : Nat) (m : Expr) (n : Option 
   let some pf ← factAt? pf m | return none
   let pty := (← instantiateMVars (← inferType pf)).headBeta
   let some base := eqAtAddr? (sepLeft pty) | return none
-  return some (k, cb + off, ⟨pf, base, ← mkOffset rest (rel - off), read⟩)
+  return some (k, cb + off, ⟨pf, base, ← mkOffset rest (rel - off), read, none⟩)
 
 /-- A load from the box of an element of an `Array UInt64` or `Array Float`: at an address
 `w + c` whose summand `w` is an element word `(Array.At.words h)[j].toBitVec` (as a load of the
@@ -1224,7 +1276,7 @@ meta def boxFact? (as : Array Expr) (c : Nat) (m : Expr) : MetaM (Option ObjFact
     let pty := (← instantiateMVars (← inferType pf)).headBeta
     let some base := eqAtAddr? (sepLeft pty) | continue
     let some (rest, _, cb) ← offsetFrom? as c base | continue
-    return some ⟨pf, base, ← mkOffset rest (c - cb), .none⟩
+    return some ⟨pf, base, ← mkOffset rest (c - cb), .none, none⟩
   return none
 
 /-- Among the facts `objs`, the one to read a load of `n` bytes at `addr` from. A fact
@@ -1235,21 +1287,25 @@ failing that, the box of an element that the address points into (`boxFact?`). -
 meta def pickObj (objs : Array Name) (addr m : Expr) (n : Option Nat := none) :
     MetaM (Option ObjFact) := do
   let (as, c) ← linTerms addr
-  let mut best : Option (Expr × Expr × Nat × Nat × Array Expr) := none
+  let mut best : Option (Name × Expr × Expr × Expr × Nat × Nat × Array Expr) := none
   for nm in objs do
     let some d := (← getLCtx).findFromUserName? nm | continue
     let ty ← instantiateMVars d.type
     unless ty.getAppFn.isConstOf ``Std.ExtHashMap.sep do continue
-    let some base := eqAtAddr? (sepLeft ty) | continue
-    let some (rest, k, cb) ← offsetFrom? as c base | continue
-    let better := match best with
-      | none => true
-      | some (_, _, k', cb', _) => k > k' || (k == k' && cb > cb')
-    unless better do continue
-    let some h ← factAt? d.toExpr m | continue
-    best := some (h, base, k, cb, rest)
-  if let some (h, base, _, cb, rest) := best then
-    return some ⟨h, base, ← mkOffset rest (c - cb), .none⟩
+    -- Each conjunct `Eq (bs.At base)` of the fact.
+    for atom in sepAtoms ty.appFn! do
+      let some base := eqAtAddr? atom | continue
+      let some (rest, k, cb) ← offsetFrom? as c base | continue
+      let better := match best with
+        | none => true
+        | some (_, _, _, _, k', cb', _) => k > k' || (k == k' && cb > cb')
+      unless better do continue
+      let some h ← factAt? d.toExpr m | continue
+      best := some (nm, ty.appFn!, atom, h, k, cb, rest)
+  if let some (nm, pred, atom, h, _, cb, rest) := best then
+    let some h ← pickAtom h (fun a => pure (a == atom)) | return none
+    let base := (eqAtAddr? atom).get!
+    return some ⟨h, base, ← mkOffset rest (c - cb), .none, some (nm, pred, atom)⟩
   let mut bestAt : Option (Nat × Nat × ObjFact) := none
   for nm in objs do
     let some d := (← getLCtx).findFromUserName? nm | continue
@@ -1291,7 +1347,7 @@ meta def objLen : TacticM Unit :=
     evalTactic (← `(tactic| (
       try simp only [Int.toBytes_length, LeanObjectModel.wordBytes_length, Array.length_toList,
         ByteArray.size_data, List.length_map, String.size_toByteArray, FloatArray.At.length_words,
-        Array.At.length_words] at *
+        Array.At.length_words, List.length_append, List.length_take, List.length_drop] at *
       lia)))
 
 /-- An offset `x * c` or `x * c + k` with literals `c ≥ 2` and `k` (a scaled index): `x`, `c` and
@@ -1365,11 +1421,26 @@ meta def readBack (g : MVarId) (f : ObjFact) (N n hin : Expr) : MetaM MVarId := 
   let some r := r | return g
   g.replaceTargetEq r.eNew r.eqProof
 
+/-- After a load at the offset and of the width of a store before it (`hin`, the load's bounds
+goal, about the bytes that the store left, `slice_store`): the value the store wrote. -/
+meta def readStored (g : MVarId) (hin : Expr) : TacticM MVarId := do
+  let r? ← g.withContext do
+    let eq? ← try some <$> mkAppOptM ``AsmExtern.Exec.slice_store #[none, none, none, none, hin]
+      catch _ => pure none
+    let some eq := eq? | return none
+    try some <$> g.rewrite (← g.getType) eq catch _ => pure none
+  let some r := r? | return g
+  let g ← g.replaceTargetEq r.eNew r.eqProof
+  setGoals [g]
+  evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) (disch := decide) only
+    [BitVec.ofInt_ofBytes_toBytes, BitVec.ofInt_toInt]))
+  getMainGoal
+
 /-- At an integer load from an object, discharge the premises of `kstep`'s load lemma (the goals
 `sep` and `len`) from the object fact `f`, for the load's address `addr`: by `obj_slice`, with the
 offset as `offsetForm` gives it. Returns the goal to continue from and the bounds goals left. -/
 meta def objLoad (sep len main : MVarId) (f : ObjFact) (addr : Expr) :
-    TacticM (MVarId × List MVarId) := do
+    TacticM (MVarId × List MVarId × Array Expr) := do
   let scaled ← sep.withContext <| scaledOffset? f.off
   for sc in (if scaled.isSome then [scaled, none] else [none]) do
     let s ← saveState
@@ -1402,11 +1473,12 @@ meta def objLoad (sep len main : MVarId) (f : ObjFact) (addr : Expr) :
       throwError "asm_exec: internal error: the offset of a load from an object"
     sep.assign (mkAppN lem xs)
     let main ← readBack main f xs[9]! xs[11]! xs[12]!
+    let main ← readStored main (← instantiateMVars xs[12]!)
     setGoals [main]
     normAddr
     let main ← getMainGoal
     let bounds ← if sc.isSome then pure [] else boundGoal hin (objs := true)
-    return (main, bounds)
+    return (main, bounds, ← xs.mapM instantiateMVars)
   throwError "asm_exec: internal error: a load from an object"
 
 /-- At an SSE load from an object, at `addr` (`e` is the load in the goal `g`), rewrite it with
@@ -1588,7 +1660,8 @@ meta def intLoad (gs : List MVarId) (objs : Array Name := #[]) :
         let r ← whnfD r
         return r.nat? <|> r.rawNatLit?
       if let some f ← sep.withContext (pickObj objs addr sty.appArg! n) then
-        return some (← objLoad sep len main f addr)
+        let (main, bounds, _) ← objLoad sep len main f addr
+        return some (main, bounds)
   let some hc := hc? | return none
   let (lem, xs, ok) ← sep.withContext do
     let lem ← mkConstWithFreshMVarLevels ``AsmExtern.FloatStep.consts_slice
@@ -2198,11 +2271,13 @@ meta def ProgInfo.instrAt (info : ProgInfo) (k : Nat) : Nat := Id.run do
   return k
 
 /-- A label directive takes no time: the state at it is the state after it. -/
-theorem step_label {p : Program} [Kraken.WellFormedLayout p] {k : Nat} {l : Kraken.Label}
+theorem step_label {σ : MachineState → (MachineState → Prop) → Prop} {p : Program}
+    [Kraken.WellFormedLayout p] {k : Nat} {l : Kraken.Label}
     (hd : p[k]? = some (.label l)) {post : MachineState → Prop} {s : MachineData}
-    (h : Eventually (step1 p.toExecutable) post ⟨s, p.toExecutable.addrOf (k + 1)⟩) :
-    Eventually (step1 p.toExecutable) post ⟨s, p.toExecutable.addrOf k⟩ :=
-  step_at hd (by simpa [Directive.interp, Kraken.Effects.All] using h)
+    (h : Eventually σ post ⟨s, p.toExecutable.addrOf (k + 1)⟩) :
+    Eventually σ post ⟨s, p.toExecutable.addrOf k⟩ := by
+  rwa [Profile.addrOf_eq_of_labels (k := k) (j := k + 1) (by lia)
+    (fun m h1 h2 => ⟨l, by rw [show m = k by lia]; exact hd⟩)]
 
 /-- Move the goal at directive `k` to directive `j`, past the labels in `[k, j)`. -/
 meta def advanceLabels (g : MVarId) (k j : Nat) : TacticM MVarId := do
@@ -2487,6 +2562,8 @@ meta structure BlockSpec where
   proof : Expr
   start : Nat
   exits : Array (Expr × Option Nat)
+  /-- A spec of a checked block (`BlockC rd wr`). -/
+  checked : Bool := false
 
 /-- The index of a `Loc` or `Exit` literal: a label's index in `info`, or the index given.
 `none` for `Exit.ret`. -/
@@ -2523,6 +2600,12 @@ meta def exitStops (info : ProgInfo) (exits : Array (Expr × Option Nat)) : List
   if exits.any (·.2.isNone) then idx ++ info.rets else idx
 
 
+/-- A checked run (`BlockC rd wr`): the write span, and the proofs of the span conditions of the
+stores of the instruction being run, for the frame outside the write span (`h_out`). -/
+meta structure CheckedCtx where
+  wr : Expr
+  writes : IO.Ref (Array Expr)
+
 /-- What `run` needs along the way. -/
 meta structure RunCtx where
   info : ProgInfo
@@ -2536,6 +2619,8 @@ meta structure RunCtx where
   specs : Array BlockSpec := #[]
   /-- Whether a spec applies at the start of the run itself (not when proving a block). -/
   specsAtFirst : Bool := true
+  /-- A checked run, of a `BlockC` goal. -/
+  checked : Option CheckedCtx := none
 
 /-- Zeta-reduce the `let`s in the state of the goal `Eventually _ _ ⟨d, pc⟩`. -/
 meta def zetaState (g : MVarId) : MetaM MVarId := g.withContext do
@@ -2625,7 +2710,10 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
   -- `decide +kernel` here and below: `decide` evaluates them in the elaborator, past the default
   -- `maxRecDepth` on a program of a few hundred directives.
   withMsg m!"could not apply the block spec{indentExpr sp.proof}\nat directive {sp.start}" do
-    evalTactic (← `(tactic| refine AsmExtern.Block.apply_at (k := $kS) $h (by decide +kernel) ?_ ?_))
+    if sp.checked then
+      evalTactic (← `(tactic| refine AsmExtern.BlockC.apply_at (k := $kS) $h (by decide +kernel) ?_ ?_))
+    else
+      evalTactic (← `(tactic| refine AsmExtern.Block.apply_at (k := $kS) $h (by decide +kernel) ?_ ?_))
   let [pre, cont] ← getGoals | throwError "asm_exec: internal error: applying a block spec"
   let pre ← pre.withContext do pre.replaceTargetDefEq (← instantiateMVars (← pre.getType)).headBeta
   -- The precondition conjunct by conjunct, over the fields of the state; those left are goals
@@ -2757,6 +2845,270 @@ meta def applySpec (c : RunCtx) (g : MVarId) (sp : BlockSpec) : TacticM (List MV
   return out.toList
 
 
+/-! ### Checked runs
+
+In a checked run (a goal `BlockC rd wr p start exits P Q`), each instruction is run in two parts
+(`stepC_at`): its data requests (`Accesses`), which `simp` reduces to one span condition
+`SpanAt A addr n` per request, and the step itself, which `kstep` runs as in an unchecked run.
+
+A span condition is stated as arithmetic. For a conjunct `Region b len` of the span whose base `b`,
+or an expression equal to `b` by a hypothesis (`s.regs.rdi.toBitVec = r`), is a summand of the
+address, it becomes `(addr - b).toNat + n ≤ len` (`region_span`), with the offset as for a load from
+an object, and `lia` and `asm_lia` are tried on it (`boundGoal`). A condition they do not close is
+left, tagged `span`.
+
+A store to the bytes `bs` of a separating fact of the precondition, `(… ⋆ Eq (bs.At base) ⋆ …) m`
+with `base` a summand of the address, replaces those bytes in the fact (`obj_store`), which keeps
+its name, and the memory after the store becomes a fresh variable `mₖ`. `h_out : Outside wr s.dmem
+mₖ` says that memory outside the write span is that of the block's start (`outside_storeInt`). A
+later load at the offset and width of a store reads the stored value (`slice_store`). -/
+
+/-- The conjuncts `Region b len x` of the disjunctions of `body`, each with the path to it (`false`
+for the left side of an `Or`). -/
+meta partial def regionAtoms (x body : Expr) (path : List Bool := []) :
+    Array (List Bool × Expr × Expr) :=
+  if body.isAppOfArity ``Or 2 then
+    regionAtoms x (body.getArg! 0) (path ++ [false]) ++
+      regionAtoms x (body.getArg! 1) (path ++ [true])
+  else if body.isAppOfArity ``AsmExtern.Region 3 && body.appArg! == x &&
+      !(body.getArg! 0).containsFVar x.fvarId! && !(body.getArg! 1).containsFVar x.fvarId! then
+    #[(path, body.getArg! 0, body.getArg! 1)]
+  else #[]
+
+/-- `body` with its disjunctions and their sides in weak head normal form at reducible
+transparency (a span given by an `abbrev`). -/
+meta partial def spanBody (body : Expr) : MetaM Expr := do
+  let body ← whnfR body
+  if body.isAppOfArity ``Or 2 then
+    return mkApp2 (mkConst ``Or) (← spanBody (body.getArg! 0)) (← spanBody (body.getArg! 1))
+  return body
+
+/-- From `h` a proof of the conjunct at `path` of the disjunctions of `body`, a proof of `body`. -/
+meta partial def orInject (body : Expr) (path : List Bool) (h : Expr) : Expr :=
+  match path with
+  | [] => h
+  | false :: rest => mkApp3 (mkConst ``Or.inl) (body.getArg! 0) (body.getArg! 1)
+      (orInject (body.getArg! 0) rest h)
+  | true :: rest => mkApp3 (mkConst ``Or.inr) (body.getArg! 0) (body.getArg! 1)
+      (orInject (body.getArg! 1) rest h)
+
+/-- The expressions equal to `b` by a hypothesis, with a proof of `e = b` (`none` for `b`). -/
+meta def baseAliases (b : Expr) : MetaM (Array (Expr × Option Expr)) := do
+  let mut out := #[(b, none)]
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let some (_, l, r) := (← instantiateMVars d.type).eq? | continue
+    if r == b && l != b then out := out.push (l, some d.toExpr)
+    else if l == b && r != b then out := out.push (r, some (← mkEqSymm d.toExpr))
+  return out
+
+/-- The span condition `g : SpanAt A addr n` of a request, as arithmetic (see above). Returns
+the goal with the address normalized, and the goals left. -/
+meta def spanGoal (g : MVarId) : TacticM (MVarId × List MVarId) := do
+  setGoals [g]
+  -- The registers of the address, as `kstep` gives them in the goal of the step.
+  evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
+    [AddrExpr.interp, ConstExpr.interp!, BitVec.toAddressSize, BitVec.signed, Width.bits,
+     BitVec.ofInt_add, Int.add_zero, Reg64s.get64, BitVec.take, BitVec.extractLsb'_eq_self]))
+  normAddr
+  let g ← getMainGoal
+  let ty ← g.withContext do instantiateMVars (← g.getType)
+  unless ty.isAppOfArity ``AsmExtern.SpanAt 3 do
+    throwError "asm_exec: internal error: a span condition{indentExpr ty}"
+  let (A, addr, n) := (ty.getArg! 0, ty.getArg! 1, ty.getArg! 2)
+  -- The conjuncts `Region b len` of the span, and for each the expressions equal to its base
+  -- that are summands of the address.
+  let cands ← g.withContext do
+    let A ← etaExpand A
+    lambdaTelescope A fun xs body => do
+      let #[x] := xs | return #[]
+      let body ← spanBody body
+      let (as, c) ← linTerms addr
+      let mut out := #[]
+      for (path, b, len) in regionAtoms x body do
+        for (e, he) in ← baseAliases b do
+          if let some (rest, _, cb) ← offsetFrom? as c e then
+            out := out.push (path, b, len, e, he, rest, c - cb)
+      return out
+  let mut first? : Option (Tactic.SavedState × List MVarId) := none
+  for (path, b, len, e, he, rest, c) in cands do
+    let s ← saveState
+    let r ← try
+        let arith ← g.withContext do
+          let o ← mkOffset rest c
+          let ho ← offsetEq addr e o
+          -- `addr - b = o`, through `he : e = b`.
+          let hb ← match he with
+            | none => pure ho
+            | some he => do
+              let motive ← withLocalDeclD `z (← inferType b) fun z => do
+                mkLambdaFVars #[z] (← mkEq (← mkSub addr z) o)
+              mkEqNDRec motive ho he
+          let arith ← mkFreshExprSyntheticOpaqueMVar
+            (← mkLe (← mkAdd (← mkAppM ``BitVec.toNat #[o]) n) len) `span
+          let h' ← do
+            let motive ← withLocalDeclD `z (← inferType o) fun z => do
+              mkLambdaFVars #[z] (← mkLe (← mkAdd (← mkAppM ``BitVec.toNat #[z]) n) len)
+            mkEqNDRec motive arith (← mkEqSymm hb)
+          let A' ← etaExpand A
+          let hAB ← lambdaTelescope A' fun xs body => do
+            let #[x] := xs | throwError "asm_exec: internal error: a span"
+            let body ← spanBody body
+            withLocalDeclD `h (mkApp3 (mkConst ``AsmExtern.Region) b len x) fun h => do
+              mkLambdaFVars #[x, h] (orInject body path h)
+          let pf ← mkAppM ``AsmExtern.span_of #[hAB, ← mkAppM ``AsmExtern.region_span #[h']]
+          unless ← isDefEq (← inferType pf) ty do
+            throwError "asm_exec: internal error: a span proof"
+          g.assign pf
+          pure arith.mvarId!
+        let left ← boundGoal arith (objs := true)
+        for l in left do l.setTag `span
+        pure (some left)
+      catch _ => pure none
+    match r with
+    | some [] => return (g, [])
+    | some left =>
+      if first?.isNone then first? := some (← saveState, left)
+      s.restore
+    | none => s.restore
+  if let some (st, left) := first? then
+    st.restore
+    return (g, left)
+  g.setTag `span
+  return (g, [g])
+
+/-- The data requests of the instruction of goal `g` (`Accesses rd wr (Profile.tree i s q)`): its
+span conditions (`spanGoal`). Returns the goals left and, for each write, the proof of its span
+condition. -/
+meta def accessGoals (cc : CheckedCtx) (g : MVarId) :
+    TacticM (List MVarId × Array Expr) := do
+  setGoals [g]
+  evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only
+    [AsmExtern.Profile.tree, Instr.interp, Operation.interp, Operand.interp, RegOrMem.interp,
+     RelRegOrMem.interp, ShiftCountExpr.interp, ShiftCountExpr.interpMasked,
+     MachineData.set, AsmExtern.accesses_exec, AsmExtern.accesses_done,
+     AsmExtern.accesses_undefined, AsmExtern.accesses_load, AsmExtern.accesses_store,
+     AsmExtern.accesses_ite, Width.bytes, Reg64s.get64, BitVec.take, BitVec.extractLsb'_eq_self,
+     implies_true, forall_const, and_true, true_and, and_self]))
+  if (← getGoals).isEmpty then return ([], #[])
+  evalTactic (← `(tactic| and_intros))
+  let mut left := []
+  let mut writes := #[]
+  for sg in ← getGoals do
+    let ty ← sg.withContext do instantiateMVars (← sg.getType)
+    unless ty.isAppOfArity ``AsmExtern.SpanAt 3 do
+      sg.withContext <| throwError "asm_exec: could not reduce the data requests of an instruction to span \
+        conditions. In a checked block asm_exec checks the integer loads and stores, and the \
+        instructions without a memory operand. The goal:{indentExpr ty}"
+    let isW ← sg.withContext do withReducible (isDefEq (ty.getArg! 0) cc.wr)
+    let (sg', l) ← spanGoal sg
+    left := left ++ l
+    if isW then writes := writes.push (.mvar sg')
+  return (left, writes)
+
+/-- In a checked run, the step at instruction `k` (the goal `g`): its requests (`accessGoals`,
+whose goals left go to `c.bounds`), and the goal of the step itself, for `kstep`. -/
+meta def checkedStep (c : RunCtx) (cc : CheckedCtx) (g : MVarId) (k : Nat) : TacticM MVarId := do
+  setGoals [g]
+  evalTactic (← `(tactic| refine AsmExtern.stepC_at (k := $(Syntax.mkNumLit (toString k))) rfl ?_ ?_))
+  let [acc, all] ← getGoals | throwError "asm_exec: internal error: a checked step"
+  let (left, ws) ← accessGoals cc acc
+  c.bounds.modify (· ++ left.toArray)
+  cc.writes.set ws
+  return all
+
+/-- At a store in a checked run, where `kstep` stops at the premises of its store lemma (`gs`):
+frame it with the separating fact that holds its address (`pickObj`, `objLoad`), replace the
+bytes in that fact (`obj_store`, keeping its name and the order of its conjuncts), extend `h_out`
+(`outside_storeInt`), and make the memory after the store a fresh variable. Returns the goal to
+continue from and the bounds goals left, or `none` if `gs` is not at a store. -/
+meta def heapStore (c : RunCtx) (cc : CheckedCtx) (gs : List MVarId) :
+    TacticM (Option (MVarId × List MVarId)) := do
+  let gs ← gs.filterM fun g => return !(← g.isAssigned)
+  let mut sep? := none
+  let mut len? := none
+  let mut main? := none
+  for g in gs do
+    let ty ← instantiateMVars (← g.getType)
+    if ty.getAppFn.isConstOf ``Std.ExtHashMap.sep && ty.hasExprMVar then sep? := some g
+    else if let some (_, l, _) := ty.eq? then
+      if l.isAppOf ``List.length && l.hasExprMVar then len? := some g
+    else if ty.isAppOfArity ``Kraken.Effects.All 3 then main? := some g
+  let (some sep, some len, some main) := (sep?, len?, main?) | return none
+  let mainTy ← instantiateMVars (← main.getType)
+  unless (mainTy.find? (·.isAppOfArity ``Mem.storeInt 5)).isSome do return none
+  setGoals [sep]
+  normAddr
+  let sep ← getMainGoal
+  let sty ← instantiateMVars (← sep.getType)
+  let some addr := eqAtAddr? (sepLeft sty)
+    | throwError "asm_exec: internal error: the address of a store"
+  let n ← len.withContext do
+    let some (_, _, r) := (← instantiateMVars (← len.getType)).eq? | return none
+    let r ← whnfD r
+    return r.nat? <|> r.rawNatLit?
+  let some f ← sep.withContext (pickObj c.objs addr sty.appArg! n)
+    | throwError "asm_exec: a store of {n.getD 0} bytes at{indentExpr addr}\nto memory that no \
+        separating fact of the precondition holds. In a checked block asm_exec runs a store to \
+        the bytes `bs` of a fact `(… ⋆ Eq (bs.At base) ⋆ …) s.dmem` of the precondition whose \
+        `base` is part of the address"
+  let some (nm, pred, atom) := f.src
+    | throwError "asm_exec: a store at{indentExpr addr}\nto an object of the precondition \
+        (`X.At p x m`), which says what memory holds but not that the routine may write it. In a \
+        checked block asm_exec runs a store to the bytes of a separating fact \
+        `(… ⋆ Eq (bs.At base) ⋆ …) s.dmem`"
+  let (main, bounds, xs) ← objLoad sep len main f addr
+  let mainTy ← instantiateMVars (← main.getType)
+  let some e := mainTy.find? (·.isAppOfArity ``Mem.storeInt 5)
+    | throwError "asm_exec: internal error: a store"
+  let mName ← freshName c.counters "m"
+  let g ← main.withContext do
+    let hnew := mkAppN (mkConst ``AsmExtern.Exec.obj_store) (xs ++ #[e.getArg! 4])
+    let hty ← instantiateMVars (← inferType hnew)
+    unless ← isDefEq (sepMem hty) e do
+      throwError "asm_exec: internal error: the memory after a store{indentExpr (sepMem hty)}"
+    -- The conjuncts of the fact in their order, with the new bytes in place of the old.
+    let newPred := hty.appFn!
+    let target := pred.replace fun x => if x == atom then some (sepLeft hty) else none
+    let hnew ← if newPred == target then pure hnew else do
+      let heq ← mkFreshExprMVar (← mkEq newPred target)
+      Lean.Meta.AC.rewriteUnnormalizedRefl heq.mvarId!
+      mkEqMP (← mkCongrFun (← instantiateMVars heq) (sepMem hty)) hnew
+    let hnew ← mkExpectedTypeHint hnew (mkApp target e)
+    let mut g ← main.assert nm (mkApp target e) hnew
+    -- The frame outside the write span.
+    let hout? := (← getLCtx).findFromUserName? `h_out
+    if let some hout := hout? then
+      let ws ← cc.writes.get
+      let want ← mkAppM ``AsmExtern.SpanAt #[cc.wr, e.getArg! 2, e.getArg! 3]
+      let mut pf? := none
+      for pf in ws do
+        if ← isDefEq (← inferType pf) want then pf? := some pf; break
+      let some pf := pf?
+        | throwError "asm_exec: internal error: no span condition for the store at\
+            {indentExpr (e.getArg! 2)}"
+      let (m, a, n, v) := (e.getArg! 1, e.getArg! 2, e.getArg! 3, e.getArg! 4)
+      let step := mkAppN (mkConst ``AsmExtern.outside_storeInt) #[cc.wr, m, a, n, pf, v]
+      let houtTy ← instantiateMVars hout.type
+      unless houtTy.isAppOfArity ``AsmExtern.Outside 3 do
+        throwError "asm_exec: internal error: `h_out`{indentExpr houtTy}"
+      let hout' := mkAppN (mkConst ``AsmExtern.Outside.trans)
+        #[cc.wr, houtTy.getArg! 1, m, e, hout.toExpr, step]
+      let ty' ← mkAppM ``AsmExtern.Outside #[cc.wr, houtTy.getArg! 1, e]
+      g ← g.assert `h_out ty' hout'
+    let (_, g₁) ← g.generalize #[{ expr := e, xName? := mName }]
+    let (_, g₂) ← g₁.intro1P
+    if hout?.isSome then
+      let (_, g₃) ← g₂.intro1P
+      pure g₃
+    else pure g₂
+  -- The offset and width of the store in the new fact as numbers.
+  setGoals [g]
+  let h := mkIdent nm
+  evalTactic (← `(tactic| simp (config := { failIfUnchanged := false }) only [Width.bytes,
+    BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod, Nat.reduceAdd] at $h:ident))
+  return some (← getMainGoal, bounds)
+
 /-- The end of a path: it left the routine (or stopped, for `frame` to report), or reached one
 of the stopping points, at directive `k`. -/
 meta inductive PathEnd where
@@ -2769,10 +3121,11 @@ meta inductive PathEnd where
 run, `visited` the instructions on the path, to detect loops. -/
 meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops : List Nat)
     (first : Bool) (cur : Nat) (visited : Std.HashSet Nat) : TacticM (List PathEnd) := do
+  let g0 := g
   let ty ← instantiateMVars (← g.getType)
   let ty ← if ty.isAppOfArity ``Eventually 4 || ty.isAppOfArity ``Kraken.Effects.All 3 then pure ty
     else g.withContext (whnfR ty)
-  let (count, cur, visited') ← match ← pcIdx? ty with
+  let (g, count, cur, visited') ← match ← pcIdx? ty with
     | some k =>
       if !first then
         if let some j := stops.find? (c.info.labelRun k ·) then
@@ -2788,11 +3141,16 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
       if visited.contains i then
         throwError "asm_exec: the routine has a loop (a path reaches instruction {i} twice). \
           asm_exec runs a loop given as a block spec with an invariant (`Block.loop`)"
-      pure (1, i, visited.insert i)
+      if let some cc := c.checked then
+        -- The requests of the instruction, then the step itself.
+        let g ← advanceLabels g k i
+        pure (← checkedStep c cc g i, 0, i, visited.insert i)
+      else pure (g, 1, i, visited.insert i)
     | none =>
       -- After the `ret`, or a side condition that `kstep` left: for `frame` to check.
       unless ty.isAppOfArity ``Kraken.Effects.All 3 do return [.done g stk]
-      pure (0, cur, visited)
+      pure (g, 0, cur, visited)
+  let ty ← if g == g0 then pure ty else instantiateMVars (← g.getType)
   let s ← saveState
   let gs ← runKStep g (some count)
   -- A kernel workaround, see `commuteLitAdds`.
@@ -2808,6 +3166,10 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
       return ← run c g' (some st') stops first cur visited
     | .done g' st' => return ← run c g' (some st') stops false cur visited'
     | .none => pure ()
+  if let some cc := c.checked then
+    if let some (g', bs) ← heapStore c cc gs then
+      c.bounds.modify (· ++ bs.toArray)
+      return ← run c g' stk stops false cur visited'
   if let some (g', bs) ← intLoad gs c.objs then
     c.bounds.modify (· ++ bs.toArray)
     return ← run c g' stk stops false cur visited'
@@ -3664,8 +4026,8 @@ meta def introObjects (objs : Array Name) (hpre hpart : Name) (stack : Bool := f
 
 /-- Close the path ending at directive `j` of a block with exits `exits`: the exit there
 (`Block.exit_label`, `Block.exit_idx`, `Block.exit_ret`). Leaves the postcondition. -/
-meta def closeExit (info : ProgInfo) (exits : Array (Expr × Option Nat)) (j : Nat) (g : MVarId) :
-    TacticM MVarId := do
+meta def closeExit (info : ProgInfo) (exits : Array (Expr × Option Nat)) (j : Nat) (g : MVarId)
+    (checked : Bool := false) : TacticM MVarId := do
   setGoals [g]
   let jS := Syntax.mkNumLit (toString j)
   let some (e, _) := exits.find? (·.2 == some j) <|>
@@ -3674,10 +4036,20 @@ meta def closeExit (info : ProgInfo) (exits : Array (Expr × Option Nat)) (j : N
   let e ← whnfD e
   if e.isAppOfArity ``AsmExtern.Exit.label 1 then
     let l ← g.withContext <| Term.exprToSyntax (e.getArg! 0)
-    evalTactic (← `(tactic|
-      refine AsmExtern.Block.exit_label (l := $l) (k := $jS) (by decide) (by decide +kernel) ?_))
+    if checked then
+      evalTactic (← `(tactic|
+        refine AsmExtern.BlockC.exit_label (l := $l) (k := $jS) (by decide) (by decide +kernel) ?_))
+    else
+      evalTactic (← `(tactic|
+        refine AsmExtern.Block.exit_label (l := $l) (k := $jS) (by decide) (by decide +kernel) ?_))
   else if e.isAppOfArity ``AsmExtern.Exit.idx 1 then
-    evalTactic (← `(tactic| refine AsmExtern.Block.exit_idx (k := $jS) (by decide) ?_))
+    if checked then
+      evalTactic (← `(tactic| refine AsmExtern.BlockC.exit_idx (k := $jS) (by decide) ?_))
+    else
+      evalTactic (← `(tactic| refine AsmExtern.Block.exit_idx (k := $jS) (by decide) ?_))
+  else if checked then
+    evalTactic (← `(tactic|
+      refine AsmExtern.BlockC.exit_ret (k := $jS) (by decide) (by decide +kernel) ?_))
   else
     evalTactic (← `(tactic| refine AsmExtern.Block.exit_ret (k := $jS) (by decide) (by decide +kernel) ?_))
   let g ← getMainGoal
@@ -3690,7 +4062,7 @@ meta def blockPost (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
     TacticM (List MVarId) := do
   setGoals [g]
   evalTactic (← `(tactic| simp (config := { failIfUnchanged := false, decide := true }) only [AsmExtern.Writes,
-    AsmExtern.Keeps, Kraken.X64.SysV.SavedRegs, Reg64s.mk.injEq, RegZmms.mk.injEq,
+    AsmExtern.Keeps, AsmExtern.KeepsOut, Kraken.X64.SysV.SavedRegs, Reg64s.mk.injEq, RegZmms.mk.injEq,
     MachineData.mk.injEq, Prod.mk.injEq, eq_self_iff_true, and_true, true_and, true_implies,
     forall_const, AsmExtern.Exit.label.injEq, AsmExtern.Loc.toExit,
     AsmExtern.Exit.idx.injEq, reduceCtorEq, ne_eq, not_true_eq_false, not_false_eq_true,
@@ -3743,20 +4115,34 @@ meta def blockPost (g : MVarId) (counters : IO.Ref (Std.HashMap String Nat)) :
     out := out ++ (← tryClose g #[] #[])
   return out.toList
 
-/-- `asm_exec` on a goal `Block p start exits P Q`, with the block specs `specs`. -/
+/-- `asm_exec` on a goal `Block p start exits P Q`, or a checked block `BlockC rd wr p start exits
+P Q`, with the block specs `specs`. -/
 meta def blockMode (specs : Array BlockSpec) : TacticM Unit := do
   let g ← getMainGoal
   let ty ← g.withContext do whnfR (← instantiateMVars (← g.getType))
-  let #[p, _, start, exits, _, _] := ty.getAppArgs
+  let checked := ty.isAppOfArity ``AsmExtern.BlockC 8
+  let args := if checked then ty.getAppArgs.extract 2 8 else ty.getAppArgs
+  let #[p, _, start, exits, _, _] := args
     | throwError "asm_exec: internal error: a block goal"
+  if checked then
+    if let some sp := specs.find? (!·.checked) then
+      throwError "asm_exec: in a checked block, the block spec{indentExpr sp.proof}
+is not         checked (`BlockC`)"
+  else if let some sp := specs.find? (·.checked) then
+    throwError "asm_exec: the block spec{indentExpr sp.proof}
+is checked (`BlockC`), and the       block is not"
   let info ← g.withContext <| progInfo p
   let some k0 ← g.withContext <| locIndex? info start
     | throwError "asm_exec: a block starts at a label or an index"
   let ex ← g.withContext <| exitIndices info exits
   let k0S := Syntax.mkNumLit (toString k0)
   withMsg m!"the start of the block is not directive {k0} of the program" do
-    evalTactic (← `(tactic|
-      refine AsmExtern.Block.intro (k := $k0S) (by decide +kernel) (fun $(mkIdent `s):ident $(mkIdent `h_pre):ident => ?_)))
+    if checked then
+      evalTactic (← `(tactic|
+        refine AsmExtern.BlockC.intro (k := $k0S) (by decide +kernel) (fun $(mkIdent `s):ident $(mkIdent `h_pre):ident => ?_)))
+    else
+      evalTactic (← `(tactic|
+        refine AsmExtern.Block.intro (k := $k0S) (by decide +kernel) (fun $(mkIdent `s):ident $(mkIdent `h_pre):ident => ?_)))
   -- The precondition, split into its conjuncts; those about memory are read by loads.
   let g ← getMainGoal
   let g ← g.withContext do
@@ -3834,13 +4220,26 @@ meta def blockMode (specs : Array BlockSpec) : TacticM Unit := do
     else if (← g0.withContext (objAt? ty)).isSome then
       mems := mems.push n
       g0 ← objBounds g0 d.toExpr (Name.mkSimple s!"{n.toString.drop 2}")
+  -- In a checked block, the frame outside the write span: `h_out : Outside wr s.dmem s.dmem`,
+  -- extended at each store.
+  let mut checkedCtx := none
+  if checked then
+    let wr := ty.getArg! 1
+    g0 ← g0.withContext do
+      let some d := (← getLCtx).findFromUserName? `s
+        | throwError "asm_exec: internal error: the state of a checked block"
+      let dm ← mkAppM ``MachineData.dmem #[d.toExpr]
+      let pf ← mkAppM ``AsmExtern.Outside.refl #[wr, dm]
+      let (_, g) ← (← g0.assert `h_out (← inferType pf) pf).intro1P
+      return g
+    checkedCtx := some { wr, writes := ← IO.mkRef #[] }
   let g := g0
   let bounds ← IO.mkRef #[]
   let counters ← IO.mkRef {}
   let branches ← IO.mkRef 0
   let rc : RunCtx :=
     { info := info, branches := branches, bounds := bounds, objs := mems, counters := counters,
-      joins := true, specs := specs, specsAtFirst := false }
+      joins := true, specs := specs, specsAtFirst := false, checked := checkedCtx }
   let stops := exitStops info ex
   let ends ← tryCatchRuntimeEx (run rc g none stops true k0 {}) fun e => do
     if e.isRuntime then
@@ -3851,7 +4250,7 @@ meta def blockMode (specs : Array BlockSpec) : TacticM Unit := do
   for e in ends do
     match e with
     | .stop j g _ =>
-      let g ← closeExit info ex j g
+      let g ← closeExit info ex j g checked
       out := out ++ (← blockPost g counters)
     | .done g _ =>
       let ty ← instantiateMVars (← g.getType)
@@ -3864,13 +4263,15 @@ meta def blockMode (specs : Array BlockSpec) : TacticM Unit := do
 /-- The block spec of a proof of `Block p start exits P Q`. -/
 meta def blockSpec (h : Expr) : MetaM BlockSpec := do
   let ty ← whnfR (← instantiateMVars (← inferType h))
-  unless ty.isAppOfArity ``AsmExtern.Block 6 do
-    throwError "asm_exec: a block spec must be a proof of `Block p start exits P Q`, but it is a \
-      proof of{indentExpr ty}"
-  let info ← progInfo (ty.getArg! 0)
-  let some start ← locIndex? info (ty.getArg! 2)
+  let checked := ty.isAppOfArity ``AsmExtern.BlockC 8
+  unless ty.isAppOfArity ``AsmExtern.Block 6 || checked do
+    throwError "asm_exec: a block spec must be a proof of `Block p start exits P Q` or \
+      `BlockC rd wr p start exits P Q`, but it is a proof of{indentExpr ty}"
+  let args := if checked then ty.getAppArgs.extract 2 8 else ty.getAppArgs
+  let info ← progInfo args[0]!
+  let some start ← locIndex? info args[2]!
     | throwError "asm_exec: a block starts at a label or an index"
-  return { proof := h, start, exits := ← exitIndices info (ty.getArg! 3) }
+  return { proof := h, start, exits := ← exitIndices info args[3]!, checked }
 
 end AsmExtern.Exec
 
@@ -3942,7 +4343,7 @@ elab_rules : tactic
           blockSpec (← instantiateMVars e)
     let ty0 ← (← getMainGoal).withContext do
       whnfR (← instantiateMVars (← (← getMainGoal).getType))
-    if ty0.isAppOfArity ``AsmExtern.Block 6 then
+    if ty0.isAppOfArity ``AsmExtern.Block 6 || ty0.isAppOfArity ``AsmExtern.BlockC 8 then
       blockMode (← elabSpecs)
       return
     -- The premise `System.Platform.numBits = 64` of a `USize` or `ISize` spec, as `h_bits`.
