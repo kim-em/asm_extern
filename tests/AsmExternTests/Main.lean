@@ -39,6 +39,7 @@ import AsmExternTests.Arrays
 import AsmExternTests.Command
 import AsmExternTests.InPlace
 import AsmExternTests.AddN
+import AsmExternTests.SubN
 import Lean.Environment
 
 /-! # Runs the linked assembly and checks its results
@@ -343,6 +344,162 @@ unsafe def addNCallerChecks (check : String → Bool → IO Unit) : IO Unit := d
   check "addN caller distinct: in place" ((← addrOf r) == pd)
   check "addN caller distinct: value" (r.toList == addNRef 24 b b 0)
 
+/-- `subN` computed with `Nat`, for `r` of `8 (n + 1)` bytes: `x - y - [bin ≠ 0]` modulo `2 ^ (64 n)`
+over the low `n` limbs of `x` and `y`, and the borrow out in limb `n`. -/
+def subNRef (rsize : Nat) (x y : ByteArray) (bin : UInt64) : List UInt8 :=
+  let n := rsize / 8 - 1
+  let X := natOfBytes x (8 * n)
+  let Y := natOfBytes y (8 * n) + if bin != 0 then 1 else 0
+  let borrow := if X < Y then 1 else 0
+  bytesOfNat ((X + 2 ^ (64 * n) - Y) % 2 ^ (64 * n) + 2 ^ (64 * n) * borrow) (8 * (n + 1))
+
+/-- A persistent `r` of three limbs (count 0), for `subN`; its bytes differ from those of
+`persistentLimbs`, so the compiler does not share the two closed terms. -/
+def persistentLimbs9 : ByteArray := ⟨Array.replicate 24 9⟩
+
+/-- `f r x y bin`, not inlined. Applied to `SubN.subN.proto`, it makes the prototype a closure, so
+the image keeps the closure-ABI wrapper `subN.proto._boxed`, which the `_boxed` mutant of
+`tests/inplace/mutants.sh` makes the fallback target. -/
+@[noinline] def applySubN (f : ByteArray → ByteArray → ByteArray → UInt64 → ByteArray)
+    (r x y : ByteArray) (bin : UInt64) : ByteArray :=
+  f r x y bin
+
+/-- The in-place routine `subN` (`AsmExternTests.SubN`): on an exclusive `r` it must update `r` in
+place; on a shared or persistent `r`, or one that fails a size check, it must leave through the
+fallback, the compiled prototype, which copies. The values are checked against `subNRef`. Each
+case names the mutant of `tests/inplace/mutants.sh` it kills. -/
+unsafe def subNChecks (check : String → Bool → IO Unit) : IO Unit := do
+  -- Two limbs of all ones minus one, without a borrow; and `x - x - 1`, all ones with a borrow
+  -- out into the borrow limb.
+  let x : ByteArray := ⟨Array.replicate 16 0xff⟩
+  let y : ByteArray := ⟨#[1] ++ Array.replicate 15 0⟩
+  -- Exclusive (count 1): the same object, updated. Kills: the fallback always taken (the
+  -- prototype copies, so the address differs), and the saved pointer restored to the wrong
+  -- register (the result is not the array).
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let b := SubN.subN a x y 0
+  check "subN exclusive: in place" ((← addrOf b) == pa)
+  check "subN exclusive: value" (b.toList == subNRef 24 x y 0)
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let b := SubN.subN a x x 7
+  check "subN exclusive, borrow in: in place" ((← addrOf b) == pa)
+  check "subN exclusive, borrow in: value" (b.toList == subNRef 24 x x 7)
+  -- Shared (count 2, the caller uses `s` after the call). Kills: the fast path at a count above
+  -- 1 (`jl` in place of `jne`), which would change `s` under the caller.
+  let s ← freshBytes 24
+  let s' := SubN.subN s x y 1
+  check "subN shared: value" (s'.toList == subNRef 24 x y 1)
+  check "subN shared: original unchanged" (s.toList == List.replicate 24 7)
+  check "subN shared: copied" ((← addrOf s') != (← addrOf s))
+  -- Persistent (count 0): a closed term, built at initialization and marked persistent, in the
+  -- writable heap. Kills: the fast path at a count of at most 1 (`jg` in place of `jne`), which
+  -- would change it.
+  let p' := SubN.subN persistentLimbs9 x y 0
+  check "subN persistent: value" (p'.toList == subNRef 24 x y 0)
+  check "subN persistent: original unchanged" (persistentLimbs9.toList == List.replicate 24 9)
+  -- Exclusive, with `x` shorter than the limbs of `r`: the size check falls back, and the
+  -- prototype reads the missing limb as 0.
+  let u ← freshBytes 24
+  let pu ← addrOf u
+  let short : ByteArray := ⟨Array.replicate 8 0xff⟩
+  let u' := SubN.subN u short y 0
+  check "subN short x: value" (u'.toList == subNRef 24 short y 0)
+  check "subN short x: copied" ((← addrOf u') != pu)
+  -- Exclusive, with a size that is not a multiple of 8: limb 0 is the borrow in, the rest is kept.
+  let v ← freshBytes 12
+  let pv ← addrOf v
+  let v' := SubN.subN v x y 1
+  check "subN size 12: value" (v'.toList == [1, 0, 0, 0, 0, 0, 0, 0, 7, 7, 7, 7])
+  check "subN size 12: copied" ((← addrOf v') != pv)
+  -- Exclusive and empty: the size check `m_size ≥ 8` falls back.
+  let e ← freshBytes 0
+  check "subN empty: value" ((SubN.subN e x y 1).size == 0)
+  -- The prototype as a closure agrees with the reference.
+  let c ← freshBytes 24
+  check "subN prototype: value" ((applySubN SubN.subN.proto c x y 1).toList == subNRef 24 x y 1)
+
+/-! The aliasing callers of `addN` above, for `subN`. -/
+
+/-- `a` owned and dead after the call. -/
+@[noinline] def subAAA (a : ByteArray) : ByteArray := SubN.subN a a a 0
+/-- `a` passed as `r` and `y`. -/
+@[noinline] def subABA (a b : ByteArray) : ByteArray := SubN.subN a b a 1
+/-- `a` borrowed by the caller. -/
+@[noinline] def subBorrowed (a : @& ByteArray) : ByteArray := SubN.subN a a a 0
+/-- `a` used after the call. -/
+@[noinline] def subLater (a : ByteArray) : ByteArray × List UInt8 × Nat :=
+  (SubN.subN a a a 0, a.toList, a.size)
+/-- `r` and `x` a projection of an owned pair. -/
+@[noinline] def subProj (s : ByteArray × ByteArray) : ByteArray := SubN.subN s.1 s.1 s.2 0
+/-- `r`, `x` and `y` bound by a `match` on an owned pair. -/
+@[noinline] def subMatch (s : ByteArray × ByteArray) : ByteArray :=
+  match s with
+  | (p, _) => SubN.subN p p p 0
+/-- `subN a a a 0` as the argument of a tail call, `n` times. -/
+@[noinline] def subLoopy (a : ByteArray) : Nat → ByteArray
+  | 0 => a
+  | n + 1 => subLoopy (SubN.subN a a a 0) n
+/-- `a` owned and distinct from `b`. -/
+@[noinline] def subDistinct (a b : ByteArray) : ByteArray := SubN.subN a b b 0
+
+/-- The callers above on fresh arrays: values against `subNRef`, results at a new address (the
+fallback copies), inputs still in use unchanged, and the distinct caller in place. The reference
+values are computed from fresh arrays too, not from a closed term that the compiler could share
+with `persistentLimbs9`. Kills: the fast path at a count of 2 (the guard `cmpl $2`), by every
+`copied` check. -/
+unsafe def subNCallerChecks (check : String → Bool → IO Unit) : IO Unit := do
+  let ra ← freshBytes 24
+  let seven := ra.toList
+  let ref (bin : UInt64) := subNRef 24 ra ra bin
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let r := subAAA a
+  check "subN caller a a a: value" (r.toList == ref 0)
+  check "subN caller a a a: copied" ((← addrOf r) != pa)
+  let b : ByteArray := ⟨Array.replicate 16 0xff⟩
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let r := subABA a b
+  check "subN caller a b a: value" (r.toList == subNRef 24 b ra 1)
+  check "subN caller a b a: copied" ((← addrOf r) != pa)
+  let a ← freshBytes 24
+  let r := subBorrowed a
+  check "subN caller borrowed: value" (r.toList == ref 0)
+  check "subN caller borrowed: input unchanged" (a.toList == seven)
+  check "subN caller borrowed: copied" ((← addrOf r) != (← addrOf a))
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let (r, after, size) := subLater a
+  check "subN caller later: value" (r.toList == ref 0)
+  check "subN caller later: input unchanged" (after == seven && size == 24)
+  check "subN caller later: copied" ((← addrOf r) != pa)
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let r := subProj (a, (← freshBytes 24))
+  check "subN caller projection: value" (r.toList == ref 0)
+  check "subN caller projection: copied" ((← addrOf r) != pa)
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let r := subMatch (a, (← freshBytes 24))
+  check "subN caller match: value" (r.toList == ref 0)
+  check "subN caller match: copied" ((← addrOf r) != pa)
+  -- One step, so that the input is still allocated when the copy is made; three for the value.
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let r := subLoopy a 1
+  check "subN caller subLoopy: copied" ((← addrOf r) != pa)
+  let l := subLoopy (← freshBytes 24) 3
+  let l' := (List.range 3).foldl (fun (acc : ByteArray) _ => ⟨(subNRef 24 acc acc 0).toArray⟩) ra
+  check "subN caller subLoopy: value" (l.toList == l'.toList)
+  let d ← freshBytes 24
+  let pd ← addrOf d
+  let r := subDistinct d b
+  check "subN caller distinct: in place" ((← addrOf r) == pd)
+  check "subN caller distinct: value" (r.toList == subNRef 24 b b 0)
+
+
 unsafe def main : IO UInt32 := do
   let failures ← IO.mkRef 0
   let check {α} [BEq α] [ToString α] := @check α _ _ failures
@@ -404,6 +561,8 @@ unsafe def main : IO UInt32 := do
   inPlaceChecks fun name ok => check name ok true
   addNChecks fun name ok => check name ok true
   addNCallerChecks fun name ok => check name ok true
+  subNChecks fun name ok => check name ok true
+  subNCallerChecks fun name ok => check name ok true
   let objFailures ← AsmExternTests.ObjCheck.run
   failures.modify (· + objFailures)
   check "ident 0x8000000000000001" (Subset.ident 0x8000000000000001) 0x8000000000000001

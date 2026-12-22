@@ -487,6 +487,9 @@ Its proof composes checked blocks: the checks, a loop with an invariant over the
 far, and the carry. The test module also proves the precondition satisfiable for a count of 1 and
 for a count other than 1, so neither case of the precondition is vacuous. That the fast path
 runs is shown by the runtime tests, not by the theorem.
+Its sibling `subN` (`tests/AsmExternTests/SubN.lean`), subtraction with a borrow in and the borrow
+out in the last limb, has the same program with `sbbq` in place of `adcq`, and the same proof; the
+lemmas they share are in `tests/AsmExternTests/Limbs.lean`.
 {ref "in-place-objects"}[Why the in-place assumptions hold] explains why the separation of the
 data from the borrowed arguments holds for every call that Lean's compiler emits.
 

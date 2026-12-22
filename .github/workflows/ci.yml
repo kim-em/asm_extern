@@ -130,7 +130,7 @@ jobs:
           grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/replay.json
           .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/elf/asm_extern_demo
 
-      # Mutants of the in-place routines `zeroFirst` and `addN`, patched into the checked test
+      # Mutants of the in-place routines `zeroFirst`, `addN` and `subN`, patched into the checked test
       # executable, each killed by its runtime checks.
       - name: In-place guard mutants
         run: tests/inplace/mutants.sh
