@@ -47,8 +47,8 @@ msb16:
   proof by asm_exec
 
 /-- The programs are admitted by the profile (checked by the kernel). -/
-theorem ctz64_admits : Profile.admits ctz64.prog "ctz64" = true := by decide +kernel
-theorem ctz32_admits : Profile.admits ctz32.prog "ctz32" = true := by decide +kernel
-theorem msb16_admits : Profile.admits msb16.prog "msb16" = true := by decide +kernel
+theorem ctz64_admits : Profile.admits ctz64.prog "ctz64" [] = true := by decide +kernel
+theorem ctz32_admits : Profile.admits ctz32.prog "ctz32" [] = true := by decide +kernel
+theorem msb16_admits : Profile.admits msb16.prog "msb16" [] = true := by decide +kernel
 
 end AsmExternTests.BitScan

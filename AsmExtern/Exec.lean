@@ -4198,7 +4198,8 @@ is checked (`BlockC`), and the       block is not"
       let entryS := Syntax.mkStrLit entry
       withMsg m!"could not read the constants of the program from `{n}`" do
         evalTactic (← `(tactic|
-          (rw [AsmExtern.FloatStep.consts_at_code (p := $prog) (entry := $entryS) (S := 0) (K := 0)
+          (rw [AsmExtern.FloatStep.consts_at_code (p := $prog) (entry := $entryS)
+              (C := [AsmExtern.Profile.Cap.bmi2, AsmExtern.Profile.Cap.adx]) (S := 0) (K := 0)
               (by decide),
             show (Profile.code $prog).length = $len from rfl,
             show dataBytes $prog = $bytes by rw [AsmExtern.FloatStep.dataBytes_eq_data]; rfl]
@@ -4457,7 +4458,9 @@ elab_rules : tactic
     let mut stk : Option StackState := none
     let mut constsRw : Option (TSyntax `tactic) := none
     if general then
-      -- The constants, at a literal address, as the first conjunct of the memory.
+      -- The constants, at a literal address, as the first conjunct of the memory. The subset
+      -- check is used only for the program's shape, which does not depend on the capability set,
+      -- so it is checked with every capability: a routine with BMI2 or ADX rows steps too.
       let g ← getMainGoal
       let (len, bytes) ← g.withContext <| constLiterals (ty.getArg! 2)
       let prog ← g.withContext <| Term.exprToSyntax (ty.getArg! 2)
@@ -4471,7 +4474,9 @@ elab_rules : tactic
           {k} stack argument words" do
         evalTactic (← `(tactic|
           have $hc:ident := AsmExtern.FloatStep.consts_frame
-            (p := $prog) (entry := $entry) (S := $dS) (K := $kS) (by decide +kernel) $hmem:ident))
+            (p := $prog) (entry := $entry) (C :=
+            [AsmExtern.Profile.Cap.bmi2, AsmExtern.Profile.Cap.adx]) (S := $dS) (K := $kS)
+            (by decide +kernel) $hmem:ident))
       let litRw ← `(tactic|
         rw [show (Profile.code $prog).length = $len from rfl,
           show dataBytes $prog = $bytes by
@@ -4487,7 +4492,9 @@ elab_rules : tactic
             not 16)" do
           evalTactic (← `(tactic|
             (replace $hal:ident := AsmExtern.FloatStep.aligned_at_code (p := $prog) (entry := $entry)
-              (S := $dS) (K := $kS) (by decide +kernel) (by decide +kernel) $hal:ident
+              (C := [AsmExtern.Profile.Cap.bmi2, AsmExtern.Profile.Cap.adx]) (S := $dS) (K := $kS)
+              (by decide +kernel) (by decide +kernel)
+              $hal:ident
              rw [show (Profile.code $prog).length = $len from rfl] at $hal:ident)))
       if stackMode then
         -- The stack arguments one word per conjunct, and the reservation one owned piece.
@@ -4509,8 +4516,9 @@ elab_rules : tactic
         let st0 : StackState := { d := d, k := k, consts := cAtom, fresh := 1, splits := #[], pieces := pieces }
         stk := some st0
         constsRw := some (← `(tactic|
-          (rw [AsmExtern.FloatStep.consts_at_code (p := $prog) (entry := $entry) (S := $dS)
-            (K := $kS) (by decide +kernel)]
+          (rw [AsmExtern.FloatStep.consts_at_code (p := $prog) (entry := $entry)
+            (C := [AsmExtern.Profile.Cap.bmi2, AsmExtern.Profile.Cap.adx]) (S := $dS) (K := $kS)
+            (by decide +kernel)]
            $litRw:tactic)))
     -- 2. Symbolic execution, to every `ret`.
     let specs ← elabSpecs

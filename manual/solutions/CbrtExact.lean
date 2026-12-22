@@ -1127,8 +1127,9 @@ namespace AsmExtern.KClean
 
 /-- In an admitted program, the `n` bytes at the `j`-th directive of the tail (a label, say) are
 the bytes of the constants at its data offset, framed. -/
-theorem tail_slice {p : Program} [WellFormedLayout p] {entry : Kraken.Label} {S K : Nat}
-    (h : Profile.admits p entry S K = true) {R : DataMem → Prop} {m : DataMem}
+theorem tail_slice {p : Program} [WellFormedLayout p] {entry : Kraken.Label} {C : Profile.Caps}
+    {S K : Nat}
+    (h : Profile.admits p entry C S K = true) {R : DataMem → Prop} {m : DataMem}
     (hm : (Consts p ⋆ R) m) (j n : Nat) (hj : j ≤ (Profile.tail p).length)
     (hn : (((Profile.tail p).take j).map unitSize).sum + n ≤ (dataBytes p).length) :
     ∃ R', m =⋆ Eq ((((dataBytes p).drop (((Profile.tail p).take j).map unitSize).sum).take
@@ -1224,7 +1225,7 @@ theorem range_spec : Blk cbrt.prog 0 [47, 14] (fun _ => True)
 /-! ## The constants -/
 
 omit [WellFormedLayout cbrt.prog] in
-theorem admits_cbrt : Profile.admits cbrt.prog "cbrt" = true := by decide +kernel
+theorem admits_cbrt : Profile.admits cbrt.prog "cbrt" [] = true := by decide +kernel
 
 /-- The `k`-th binary64 constant's bytes. -/
 def cbytes (k : Nat) : List UInt8 := ((dataBytes cbrt.prog).drop (8 * k)).take 8

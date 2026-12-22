@@ -141,7 +141,7 @@ theorem mem_code_of_not_isTail {p : Program} {d : Directive} (hd : d ∈ p)
 ones by `sub_op`, and each SSE one is in the code of the program with the fallback retargeted,
 which `admits` checks in its frame. -/
 theorem subOK_of_admitsInPlace {p : Program} {entry fb : Kraken.Label} {owned : Reg64}
-    {S K : Nat} (h : Profile.admitsInPlace p entry fb owned S K = true) :
+    {C : Profile.Caps} {S K : Nat} (h : Profile.admitsInPlace p entry fb owned C S K = true) :
     ∀ d ∈ p, ∀ i, d = .instr i → SubOK i := by
   rintro d hd i rfl
   rcases i with ⟨aw, w, o⟩ | ⟨aw, w, o⟩

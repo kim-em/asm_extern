@@ -9,20 +9,22 @@ public import AsmExtern.Subset
 public import AsmExtern.Spec
 
 /-!
-# The profile (ISA baseline x86-64-v1)
+# The profile (ISA baseline x86-64-v1, and the BMI2 and ADX rows)
 
-`Profile.admits p entry stack args` is the subset check. It is a Boolean function, and the
+`Profile.admits p entry caps stack args` is the subset check. It is a Boolean function, and the
 attribute has the kernel evaluate it on the frozen literal
-(`foo._asm_subset : Profile.admits lit entry d k = true := Eq.refl true`), so its code is not
+(`foo._asm_subset : Profile.admits lit entry [] d k = true := Eq.refl true`), so its code is not
 trusted, only its meaning.
 
 An admitted program is `code ++ tail`:
 - `code` starts with the entry label, ends with `ret`, and contains only labels, integer
-  instructions (`Profile.intInstr`) and the SSE/SSE2 rows of `sseOp`;
+  instructions (`Profile.intInstr`), the SSE/SSE2 rows of `sseOp`, and the rows of `capOp` that
+  the capability set allows;
 - `tail` contains only labels and `byteArray` directives: the routine's read-only constants,
   one contiguous block right after the code;
 - a memory operand is a source of an SSE row, of a `mov` to a register, or of an integer row
-  (`aluLoad`: `add`, `adc`, `sub`, `sbb`, `and`, `or`, `xor`, `cmp`, `test`, `imul`), and is either
+  (`aluLoad`: `add`, `adc`, `sub`, `sbb`, `and`, `or`, `xor`, `cmp`, `test`, `imul`) or of a
+  capability row (`capOp`), and is either
   a constant `L(%rip)`, with `L` a label of the tail whose access span lies inside the data block
   (`constOk`), or an indexed address `disp(%base,%index,scale)` (`indexedOk`), whose value is
   not known here: that its span lies in the data is proved with the routine;
@@ -50,11 +52,17 @@ An admitted program is `code ++ tail`:
 - no other integer instruction refers to a tail label (so no jump goes past the last instruction);
 - the program is closed, defines each label once, and its labels are assembler identifiers.
 
-`Profile.admitsFallback p entry fb` admits a program whose one other exit is the direct jump
+Every check takes the routine's capability set `caps` (`Caps`): the CPU features beyond
+x86-64-v1 that its rows may need. With `caps = []`, the profile is the x86-64-v1 baseline. The
+rows of `capOp` need a capability: `mulx` needs BMI2, and `adcx` and `adox` need ADX. Nothing
+here checks that the CPU has the features in `caps`, so `@[asm_extern]` passes `[]` until a
+routine can be kept off CPUs without them.
+
+`Profile.admitsFallback p entry fb caps` admits a program whose one other exit is the direct jump
 `jmp fb` to a symbol `fb` outside it: the same conditions, checked on the program with that jump
 retargeted to the entry label.
 
-`Profile.admitsInPlace p entry fb owned` admits a routine that updates the object at register
+`Profile.admitsInPlace p entry fb owned caps` admits a routine that updates the object at register
 `owned` in place: `admitsFallback` with stores, and the guard (`guardOk`). Instruction 0 is
 `cmpl $1, 0(%owned)`, instruction 1 is `jne l` with `l: jmp fb`, no jump goes to either, and no
 other memory operand based on `owned` has a displacement below 8.
@@ -66,6 +74,17 @@ open Kraken.X64
 
 namespace AsmExtern.Profile
 
+/-- A CPU feature beyond the x86-64-v1 baseline that a row of the profile needs. -/
+inductive Cap where
+  /-- BMI2, `CPUID.(EAX=07H,ECX=0):EBX[bit 8]`: `mulx`. -/
+  | bmi2
+  /-- ADX, `CPUID.(EAX=07H,ECX=0):EBX[bit 19]`: `adcx` and `adox`. -/
+  | adx
+  deriving DecidableEq, Repr
+
+/-- A routine's capability set: the CPU features beyond x86-64-v1 that its rows may need. `[]` is
+the x86-64-v1 baseline. -/
+abbrev Caps := List Cap
 
 /-- A directive of the tail: a label or a data directive. -/
 def isTail : Directive → Bool
@@ -273,6 +292,8 @@ def instrIndexed : Instr → Bool
   | .regular .W64 _ (.or _ s) | .regular .W64 _ (.xor _ s) => oIdx s
   | .regular .W64 _ (.cmp a b) | .regular .W64 _ (.test a b) | .regular .W64 _ (.imul _ a b) =>
     gIdx a || oIdx b
+  | .regular .W64 _ (.mulx _ _ s) | .regular .W64 _ (.adcx _ s) | .regular .W64 _ (.adox _ s) =>
+    gIdx s
   | .avx .W64 .W128 o =>
     match o with
     | .movScalar _ _ s | .adds _ _ s | .subs _ _ s | .muls _ _ s | .divs _ _ s | .sqrts _ _ s
@@ -339,6 +360,19 @@ def aluLoad (t : Program) (stack args : Nat) (f : Frame) {w : Width} (o : Operat
     Profile.wide w && gdst d && memOkS t stack args f w.bytes a && Profile.imm w c
   | _ => false
 
+/-- The rows that need a capability (`Cap`), each at 64 bits only, with a readable register or an
+8-byte constant, indexed or stack load as the source (`gsrcC`): `mulx` (BMI2) into two different
+writable registers, and `adcx` and `adox` (ADX) into a writable register. None writes memory or
+names a label. -/
+def capOp (t : Program) (caps : Caps) (stack args : Nat) (f : Frame) {w : Width}
+    (o : Operation w) : Bool :=
+  w == .W64 &&
+    match o with
+    | .mulx hi lo s =>
+      caps.contains .bmi2 && Profile.wr hi && Profile.wr lo && hi != lo && gsrcC t stack args f s
+    | .adcx d s | .adox d s => caps.contains .adx && Profile.wr d && gsrcC t stack args f s
+    | _ => false
+
 /-- An integer row that names no tail label (so no jump goes past the last instruction). -/
 def intRow (t : Program) {w : Width} (o : Operation w) : Bool :=
   Profile.intInstr (.regular .W64 w o) &&
@@ -346,14 +380,14 @@ def intRow (t : Program) {w : Width} (o : Operation w) : Bool :=
 
 /-- An admitted general-purpose instruction that does not write `rsp`: `lea` of a tail label, a
 load into a register, a store to the stack (or, with `stores`, to an indexed address), an integer
-row with a memory source, or an integer row. -/
-def regularOp (t : Program) (stack args : Nat) (stores : Bool) (f : Frame) {w : Width}
-    (o : Operation w) : Bool :=
+row with a memory source, a row of the capability set `caps`, or an integer row. -/
+def regularOp (t : Program) (caps : Caps) (stack args : Nat) (stores : Bool) (f : Frame)
+    {w : Width} (o : Operation w) : Bool :=
   match o with
   | .lea d a => if dataLabel t a then w == .W64 && Profile.wr d else intRow t (.lea d a)
   | .mov d (.regOrMem (.mem a)) => movLoad t stack args f w d a
   | .mov (.mem a) s => movStore stack f w a s || (stores && heapStore w a s)
-  | o => aluLoad t stack args f o || intRow t o
+  | o => aluLoad t stack args f o || capOp t caps stack args f o || intRow t o
 
 /-! ### Moving `rsp` -/
 
@@ -381,12 +415,13 @@ def isRetI : Instr → Bool | .regular .W64 .W64 .ret => true | _ => false
 def isJmpI : Instr → Bool | .regular .W64 .W64 (.jmp _) => true | _ => false
 
 /-- An admitted instruction of the code part, in frame `f`. -/
-def instr (t : Program) (stack args : Nat) (stores : Bool) (f : Frame) (i : Instr) : Bool :=
+def instr (t : Program) (caps : Caps) (stack args : Nat) (stores : Bool) (f : Frame) (i : Instr) :
+    Bool :=
   match rspDelta i with
   | some c => (adjust stack f c).isSome
   | none =>
     match i with
-    | .regular .W64 _ o => regularOp t stack args stores f o
+    | .regular .W64 _ o => regularOp t caps stack args stores f o
     | .avx .W64 .W128 o => sseOp t stack args f o
     | _ => false
 
@@ -404,23 +439,23 @@ def labelFrame (L : List (Kraken.Label × Frame)) (l : Kraken.Label) : Frame := 
 /-- An instruction in frame `f`: the frame lies inside the reservation, the instruction is
 admitted, a `ret` is only at the entry `rsp`, and every label of the code it names (a jump target)
 has the frame `f`. -/
-def instrOk (t : Program) (stack args : Nat) (stores : Bool) (L : List (Kraken.Label × Frame))
-    (f : Frame) (i : Instr) : Bool :=
-  decide (f.depth ≤ stack) && instr t stack args stores f i && (!isRetI i || f.depth == 0) &&
+def instrOk (t : Program) (caps : Caps) (stack args : Nat) (stores : Bool)
+    (L : List (Kraken.Label × Frame)) (f : Frame) (i : Instr) : Bool :=
+  decide (f.depth ≤ stack) && instr t caps stack args stores f i && (!isRetI i || f.depth == 0) &&
     (Instr.usedLabels i).all fun l => (labelOffset t l).isSome || labelFrame L l == f
 
 /-- The frame check of the code `c`, for the label annotation `L`. `cur` is the frame that falls
 through into the next directive (`none` after `ret` and `jmp`). Each label has its annotated
 frame, which must be the frame falling through into it; each instruction is checked in the frame
 of the directive before it, or `{}` if nothing falls through into it (unreachable code). -/
-def codeOk (t : Program) (stack args : Nat) (stores : Bool) (L : List (Kraken.Label × Frame)) :
-    Program → Option Frame → Bool
+def codeOk (t : Program) (caps : Caps) (stack args : Nat) (stores : Bool)
+    (L : List (Kraken.Label × Frame)) : Program → Option Frame → Bool
   | [], _ => true
   | .label l :: ds, cur =>
-    cur.all (· == labelFrame L l) && codeOk t stack args stores L ds (some (labelFrame L l))
+    cur.all (· == labelFrame L l) && codeOk t caps stack args stores L ds (some (labelFrame L l))
   | .instr i :: ds, cur =>
-    instrOk t stack args stores L (cur.getD {}) i &&
-      codeOk t stack args stores L ds (after stack (cur.getD {}) i)
+    instrOk t caps stack args stores L (cur.getD {}) i &&
+      codeOk t caps stack args stores L ds (after stack (cur.getD {}) i)
   | _ :: _, _ => false
 
 /-- One forward pass of the label annotation: each label not yet annotated gets the frame that
@@ -452,16 +487,16 @@ def solve (t : Program) (stack : Nat) (c : Program) :
 def labelFrames (p : Program) (stack : Nat) : List (Kraken.Label × Frame) :=
   solve (tail p) stack (code p) ((code p).length + 1) []
 
-/-- The subset check, for a stack budget `stack` and `args` stack argument words (both `0` by
-default: no stack access at all), and, with `stores` (`false` by default), stores to indexed
-addresses (`heapStore`) for a routine that declares a write span. -/
-def admits (p : Program) (entry : Kraken.Label) (stack : Nat := 0) (args : Nat := 0)
+/-- The subset check, for the capability set `caps`, a stack budget `stack` and `args` stack
+argument words (both `0` by default: no stack access at all), and, with `stores` (`false` by
+default), stores to indexed addresses (`heapStore`) for a routine that declares a write span. -/
+def admits (p : Program) (entry : Kraken.Label) (caps : Caps) (stack : Nat := 0) (args : Nat := 0)
     (stores : Bool := false) : Bool :=
   let c := code p
   let t := tail p
   p.head? == some (.label entry) &&                              -- entry is the first directive
   ((c.reverse.head?.map isRet).getD false) &&                    -- the last instruction is `ret`
-  codeOk t stack args stores (labelFrames p stack) c (some {}) && -- the frame check
+  codeOk t caps stack args stores (labelFrames p stack) c (some {}) && -- the frame check
   p.usedLabels.all (· ∈ Kraken.Program.labels p) &&               -- closed
   ((Kraken.Program.labels p).Nodup &&
     (Kraken.Program.labels p).all labelOk)                        -- printable as identifiers
@@ -489,12 +524,12 @@ of `p` names it, that directive is the direct jump `jmp fb`, and `p` with that j
 the entry label is admitted (`admits`). So every other condition is `admits`'s, and the frame
 check gives the jump the entry frame `{}`: `rsp` is at its entry value, as the fallback's caller
 needs. -/
-def admitsFallback (p : Program) (entry fb : Kraken.Label) (stack : Nat := 0) (args : Nat := 0)
-    (stores : Bool := false) : Bool :=
+def admitsFallback (p : Program) (entry fb : Kraken.Label) (caps : Caps) (stack : Nat := 0)
+    (args : Nat := 0) (stores : Bool := false) : Bool :=
   labelOk fb && fb.toList.head? != some '.' && !(Kraken.Program.labels p).contains fb &&
     (p.filter fun d => d.usedLabels.contains fb).length == 1 &&
     (p.filter (jumpsTo fb)).length == 1 &&
-    admits (p.map (retarget fb entry)) entry stack args stores
+    admits (p.map (retarget fb entry)) entry caps stack args stores
 
 /-! ### The in-place guard -/
 
@@ -609,8 +644,8 @@ def guardOk (p : Program) (entry fb : Kraken.Label) (owned : Reg64) : Bool :=
 /-- The subset check for a routine that updates the object at `owned` in place: the guard
 (`guardOk`), and the fallback exit `fb` with stores to indexed addresses (`admitsFallback … true`),
 since the routine writes the object's data. -/
-def admitsInPlace (p : Program) (entry fb : Kraken.Label) (owned : Reg64) (stack : Nat := 0)
-    (args : Nat := 0) : Bool :=
-  guardOk p entry fb owned && admitsFallback p entry fb stack args true
+def admitsInPlace (p : Program) (entry fb : Kraken.Label) (owned : Reg64) (caps : Caps)
+    (stack : Nat := 0) (args : Nat := 0) : Bool :=
+  guardOk p entry fb owned && admitsFallback p entry fb caps stack args true
 
 end AsmExtern.Profile

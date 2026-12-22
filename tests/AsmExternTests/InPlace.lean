@@ -62,7 +62,7 @@ zeroFirst:
 
 theorem zf_admits :
     Profile.admitsInPlace zf.prog "zeroFirst"
-      "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst" .rdi = true := by
+      "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst" .rdi [] = true := by
   decide +kernel
 
 /-- The program of the body: the stub's jump made a jump to its own label `.Lfallback`. -/
@@ -334,7 +334,7 @@ zeroFirst:
 
 theorem bad_admits :
     Profile.admitsInPlace bad.prog "zeroFirst"
-      "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst" .rdi = true := by
+      "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst" .rdi [] = true := by
   decide +kernel
 
 set_option hygiene false in

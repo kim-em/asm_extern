@@ -69,7 +69,7 @@ addN:
   ret⸩
 
 theorem an_admits :
-    Profile.admitsInPlace an.prog "addN" "asm_extern__fallback_AsmExternTests_AddN_addN" .rdi 8
+    Profile.admitsInPlace an.prog "addN" "asm_extern__fallback_AsmExternTests_AddN_addN" .rdi [] 8
       = true := by
   decide +kernel
 

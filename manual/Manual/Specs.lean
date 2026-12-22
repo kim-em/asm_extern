@@ -406,7 +406,7 @@ also from the stack arguments), and loads from borrowed objects. The attribute c
 with a decision procedure that the kernel evaluates, and the check can be stated directly:
 
 ```lean
-theorem double_admits : Profile.admits prog "double" = true := by decide +kernel
+theorem double_admits : Profile.admits prog "double" [] = true := by decide +kernel
 ```
 
 {include 1 Manual.NumericFacts}

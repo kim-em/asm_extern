@@ -42,7 +42,7 @@ usize_xor:
 theorem usizeXor.spec : Implements usizeXor.prog "usize_xor" usizeXor.prototype := by asm_exec
 
 /-- The program is admitted by the profile (checked by the kernel). -/
-theorem xor_admits : Profile.admits usizeXor.prog "usize_xor" = true := by decide +kernel
+theorem xor_admits : Profile.admits usizeXor.prog "usize_xor" [] = true := by decide +kernel
 
 @[asm_extern usizeXor.spec] def usizeXor := usizeXor.prototype
 

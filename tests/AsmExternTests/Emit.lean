@@ -72,7 +72,7 @@ asm_extern_double:
 	.p2align	3
 -/
 #guard_msgs in
-#eval display (emit "asm_extern_double" "double" "Demo.Double" double "double")
+#eval display (emit "asm_extern_double" "double" "Demo.Double" double "double" [])
 
 /-- A label named like an outside symbol becomes a local `.L` label. -/
 meta def memcpyLabel : Program := ⸨prog|
@@ -108,45 +108,45 @@ asm_extern_f:
 	.p2align	3
 -/
 #guard_msgs in
-#eval display (emit "asm_extern_f" "f" "M" memcpyLabel "f")
+#eval display (emit "asm_extern_f" "f" "M" memcpyLabel "f" [])
 
 -- Names in the header cannot end the comment line.
 /--
 info: # asm_extern emitter 1: `a?.section evil` in module `M`. Generated; do not edit.
 -/
 #guard_msgs in
-#eval display ((emit "asm_extern_f" "a\n.section evil" "M" memcpyLabel "f").map
+#eval display ((emit "asm_extern_f" "a\n.section evil" "M" memcpyLabel "f" []).map
   fun s => (s.splitOn "\n").head! ++ "\n")
 
 /-- info: error: `asm_extern f` is not a valid symbol name -/
 #guard_msgs in
-#eval display (emit "asm_extern f" "f" "M" memcpyLabel "f")
+#eval display (emit "asm_extern f" "f" "M" memcpyLabel "f" [])
 
 /-- info: error: directive 1: `xchg` is not supported (its encoding does not determine its operand order) -/
 #guard_msgs in
-#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: xchgq %rax, %rcx; ret⸩ "f")
+#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: xchgq %rax, %rcx; ret⸩ "f" [])
 
 /--
 info: error: directive 2: alignment directives are not allowed inside a routine: GNU as may emit any number of padding bytes for them
 -/
 #guard_msgs in
-#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: nop; .align 16; ret⸩ "f")
+#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: nop; .align 16; ret⸩ "f" [])
 
 /-- info: error: directive 1: immediate 300 does not fit in 8 bits -/
 #guard_msgs in
-#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: addb $300, %al; ret⸩ "f")
+#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: addb $300, %al; ret⸩ "f" [])
 
 /-- info: error: directive 1: shift count 64 is 0 after masking -/
 #guard_msgs in
-#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: shlq $64, %rax; ret⸩ "f")
+#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: shlq $64, %rax; ret⸩ "f" [])
 
 /-- info: error: directive 1: `%ah`, `%bh`, `%ch` and `%dh` are not supported -/
 #guard_msgs in
-#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: movb %ah, %al; ret⸩ "f")
+#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: movb %ah, %al; ret⸩ "f" [])
 
 /-- info: error: directive 1: `popcnt` is not in the x86-64-v1 baseline -/
 #guard_msgs in
-#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: popcntq %rdi, %rax; ret⸩ "f")
+#eval display (emit "asm_extern_f" "f" "M" ⸨prog| f: popcntq %rdi, %rax; ret⸩ "f" [])
 
 /-- Indexed loads and `lea` of a data label. -/
 meta def table : Program := ⸨prog|
@@ -172,7 +172,7 @@ info: .Lasm_extern_f_0:
 .Lasm_extern_f_end:
 -/
 #guard_msgs in
-#eval display ((emit "asm_extern_f" "f" "M" table "f").map
+#eval display ((emit "asm_extern_f" "f" "M" table "f" []).map
   fun s => "\n".intercalate (((s.splitOn "\n").drop 7).take 10) ++ "\n")
 
 end AsmExternTests.Emit

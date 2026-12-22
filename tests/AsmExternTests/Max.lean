@@ -20,6 +20,6 @@ asm_extern def umax (a b : UInt64) : UInt64 := if a < b then b else a
   proof by asm_exec
 
 /-- The program is admitted by the profile (checked by the kernel). -/
-theorem umax_admits : Profile.admits umax.prog "umax" = true := by decide +kernel
+theorem umax_admits : Profile.admits umax.prog "umax" [] = true := by decide +kernel
 
 end AsmExternTests.Max

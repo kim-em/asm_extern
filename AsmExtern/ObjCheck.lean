@@ -110,13 +110,13 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
   -- The literal must be an admitted program (with its fallback exit, if it has one).
   match e.inPlace with
   | none =>
-    if let .error m := Emit.admitProgram e.program e.entry e.stack e.stackArgs then
+    if let .error m := Emit.admitProgram e.program e.entry [] e.stack e.stackArgs then
       fail sym s!"the literal is not an admitted program: {m}"
   | some (fb, owned) =>
     unless fb.startsWith fallbackPrefix && fb != sym do
       fail sym s!"the fallback symbol `{fb}` does not start with `{fallbackPrefix}`, or is the \
         routine's own"
-    if let .error m := Emit.admitInPlace e.program e.entry fb owned e.stack e.stackArgs then
+    if let .error m := Emit.admitInPlace e.program e.entry fb owned [] e.stack e.stackArgs then
       fail sym s!"the literal is not an admitted program: {m}"
   let (data, relOff) ← (checkElf sym file readobj e.fallback).mapError
     (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
@@ -225,7 +225,7 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
   for (i, k) in instrIdx.zipIdx do
     let d := decoded[k]!
     let some (.instr j) := p[i]? | fail sym "internal error: not an instruction"
-    let jText := display ((Emit.instrText (Profile.tail p) e.stack e.stackArgs
+    let jText := display ((Emit.instrText (Profile.tail p) [] e.stack e.stackArgs
       ((Emit.frames p e.stack).getD i {}) id j e.inPlace.isSome).toOption.getD (reprStr j))
     let expected ← match canonInstr addr j with
       | .ok n => pure n

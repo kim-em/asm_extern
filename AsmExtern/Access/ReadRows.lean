@@ -655,6 +655,44 @@ theorem stepOKA_aluLoad {w} {o : Operation w} (h : aluLoad t S K f o = true) :
     exact stepOKA_aluLoad_imulImm hd hm
   · cases h
 
+/-! The rows of `capOp`: a register source, or one load from a constant, an indexed address or a
+stack slot, then register writes (and one flag for `adcx` and `adox`), and `next`. -/
+
+/-- `mulx` into two writable registers. -/
+theorem stepOKA_mulx {w hi lo m} (hhi : Profile.wr hi = true) (hlo : Profile.wr lo = true)
+    (hm : gsrcC t S K f m = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.mulx hi lo m)) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  simp only [Instr.interp, Operation.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
+  exact gsrcC_ok hC hm (fun hx => hG (by simp [instrIndexed, hx])) s0 hs p _ P Q
+    (fun _ hx => hn _ (by rw [Profile.setReg_rsp _ _ hhi, Profile.setReg_rsp _ _ hlo]) rfl hx)
+    hall
+
+/-- `adcx` into a writable register. -/
+theorem stepOKA_adcx {w d m} (hd : Profile.wr d = true) (hm : gsrcC t S K f m = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.adcx d m)) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  simp only [Instr.interp, Operation.interp, Reg.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
+  exact gsrcC_ok hC hm (fun hx => hG (by simp [instrIndexed, hx])) s0 hs p _ P Q
+    (fun _ hx => hn _ (Profile.rsp_set d hd _ _) rfl hx) hall
+
+/-- `adox` into a writable register. -/
+theorem stepOKA_adox {w d m} (hd : Profile.wr d = true) (hm : gsrcC t S K f m = true) :
+    StepOKA t base G r S K f (.regular .W64 w (.adox d m)) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  simp only [Instr.interp, Operation.interp, Reg.interp, safeR_exec, Kraken.Effects.All] at hall ⊢
+  exact gsrcC_ok hC hm (fun hx => hG (by simp [instrIndexed, hx])) s0 hs p _ P Q
+    (fun _ hx => hn _ (Profile.rsp_set d hd _ _) rfl hx) hall
+
+/-- A row of the capability set (`capOp`). -/
+theorem stepOKA_capOp {C : Caps} {w} {o : Operation w} (h : capOp t C S K f o = true) :
+    StepOKA t base G r S K f (.regular .W64 w o) := by
+  unfold capOp at h
+  cases o <;> simp only [Bool.and_eq_true, Bool.false_eq_true, and_false] at h
+  case mulx hi lo m => exact stepOKA_mulx h.2.1.1.1.2 h.2.1.1.2 h.2.2
+  case adcx d m => exact stepOKA_adcx h.2.1.2 h.2.2
+  case adox d m => exact stepOKA_adox h.2.1.2 h.2.2
+
 /-- A store of `w` bytes into the reservation: the span lies in `InRes`, and the continuation
 sees memory changed only inside the reservation. -/
 theorem stackStore_ok {w : Width} {a : AddrExpr} (hw : stackWrite S f w.bytes a = true)

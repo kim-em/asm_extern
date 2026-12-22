@@ -161,7 +161,7 @@ theorem siphash13.spec : Implements prog "siphash13" siphash13.prototype := by
   grind -lia -linarith
 
 /-- The program is admitted by the profile (also checked by `@[asm_extern]`). -/
-theorem siphash13_admits : Profile.admits prog "siphash13" = true := by decide +kernel
+theorem siphash13_admits : Profile.admits prog "siphash13" [] = true := by decide +kernel
 
 /-! ## The binding -/
 

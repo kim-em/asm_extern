@@ -33,7 +33,7 @@ elab "hand_written_triple" : command => liftTermElabM do
     hints := .opaque
     safety := .safe }
   addDecl (.defnDecl cert)
-  let some src := (Emit.emit sym decl.toString "Cases.NonTheorem" prog "inc").toOption
+  let some src := (Emit.emit sym decl.toString "Cases.NonTheorem" prog "inc" []).toOption
     | throwError "cannot emit"
   let m : Manifest.Manifest := {
     module := `Cases.NonTheorem, decl := decl, symbol := sym, stack := 0, entry := "inc",

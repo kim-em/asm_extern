@@ -46,7 +46,7 @@ xor_k:
 
 def xorK.prototype (x : UInt64) : UInt64 := x ^^^ 0x0123456789abcdef
 
-theorem admits : Profile.admits prog "xor_k" = true := by decide +kernel
+theorem admits : Profile.admits prog "xor_k" [] = true := by decide +kernel
 
 theorem constAlign_prog : constAlign prog = 16 := by decide
 
@@ -74,7 +74,7 @@ add_k:
 
 def addK.prototype (x : UInt64) : UInt64 := x + 7
 
-theorem admits : Profile.admits prog "add_k" = true := by decide +kernel
+theorem admits : Profile.admits prog "add_k" [] = true := by decide +kernel
 
 theorem addK.spec : Implements prog "add_k" addK.prototype := by
   asm_exec
@@ -98,7 +98,7 @@ sub_k:
 
 def subK.prototype (x : UInt64) : UInt64 := 100 - x
 
-theorem admits : Profile.admits prog "sub_k" = true := by decide +kernel
+theorem admits : Profile.admits prog "sub_k" [] = true := by decide +kernel
 
 theorem subK.spec : Implements prog "sub_k" subK.prototype := by
   asm_exec
@@ -129,7 +129,7 @@ def eqK.prototype (x : UInt64) : UInt64 :=
   .ofBitVec (((x.toBitVec.setWidth 128).cmpeqBytes
     (BitVec.ofInt 128 (Int.ofBytes bytes))).byteMask.setWidth 64)
 
-theorem admits : Profile.admits prog "eq_k" = true := by decide +kernel
+theorem admits : Profile.admits prog "eq_k" [] = true := by decide +kernel
 
 /-- `pmovmskb` writes the 16-bit mask zero-extended to 32 bits, and the 32-bit write clears the
 upper half. -/
@@ -157,7 +157,7 @@ f:
 ⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]⟩, .label ".LCk",
       .byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]⟩] : Program)
 
-example : Profile.admits second "f" = true := by decide +kernel
+example : Profile.admits second "f" [] = true := by decide +kernel
 
 /-! ## Rejected forms -/
 
@@ -170,13 +170,13 @@ f:
 ⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0]⟩, .label ".LCk",
       .byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]⟩] : Program)
 
-example : Profile.admits misaligned "f" = false := by decide +kernel
+example : Profile.admits misaligned "f" [] = false := by decide +kernel
 
 /--
 info: Except.error "directive 1: the 16-byte aligned load at label `.LCk` is at offset 8 of the constants, which is not a multiple of 16"
 -/
 #guard_msgs in
-#eval show Except String Unit from Emit.admitProgram misaligned "f"
+#eval show Except String Unit from Emit.admitProgram misaligned "f" []
 
 /-- A 16-byte load that runs past the end of the constants. -/
 def short : Program := ⸨prog|
@@ -186,13 +186,13 @@ f:
 .LCk:
 ⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0]⟩] : Program)
 
-example : Profile.admits short "f" = false := by decide +kernel
+example : Profile.admits short "f" [] = false := by decide +kernel
 
 /--
 info: Except.error "directive 1: the 16-byte load at label `.LCk` does not lie inside the constants"
 -/
 #guard_msgs in
-#eval show Except String Unit from Emit.admitProgram short "f"
+#eval show Except String Unit from Emit.admitProgram short "f" []
 
 /-- An aligned load through an indexed address, whose alignment the profile cannot know. -/
 def indexed : Program := ⸨prog|
@@ -203,13 +203,13 @@ f:
 .LCk:
 ⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]⟩] : Program)
 
-example : Profile.admits indexed "f" = false := by decide +kernel
+example : Profile.admits indexed "f" [] = false := by decide +kernel
 
 /--
 info: Except.error "directive 2: `movapd` from memory needs a 16-byte aligned operand, so its source must be a constant `L(%rip)`"
 -/
 #guard_msgs in
-#eval show Except String Unit from Emit.admitProgram indexed "f"
+#eval show Except String Unit from Emit.admitProgram indexed "f" []
 
 /-- A load from the stack, whose alignment the profile does not track. -/
 def stackLoad : Program := ⸨prog|
@@ -218,13 +218,13 @@ f:
   ret
 ⸩
 
-example : Profile.admits stackLoad "f" 16 = false := by decide +kernel
+example : Profile.admits stackLoad "f" [] 16 = false := by decide +kernel
 
 /--
 info: Except.error "directive 1: `movaps` from memory needs a 16-byte aligned operand, so its source must be a constant `L(%rip)`"
 -/
 #guard_msgs in
-#eval show Except String Unit from Emit.admitProgram stackLoad "f" 16
+#eval show Except String Unit from Emit.admitProgram stackLoad "f" [] 16
 
 /-- A store, which the profile never admits for `movaps`. -/
 def store : Program := ⸨prog|
@@ -233,13 +233,13 @@ f:
   ret
 ⸩
 
-example : Profile.admits store "f" 16 = false := by decide +kernel
+example : Profile.admits store "f" [] 16 = false := by decide +kernel
 
 /--
 info: Except.error "directive 1: stores are not allowed"
 -/
 #guard_msgs in
-#eval show Except String Unit from Emit.admitProgram store "f" 16
+#eval show Except String Unit from Emit.admitProgram store "f" [] 16
 
 /-! ## The emitted padding
 
@@ -280,6 +280,6 @@ asm_extern_M_xorK:
 	.p2align	3
 -/
 #guard_msgs in
-#eval IO.print ((Emit.emit "asm_extern_M_xorK" "xorK" "M" XorK.prog "xor_k").toOption.getD "")
+#eval IO.print ((Emit.emit "asm_extern_M_xorK" "xorK" "M" XorK.prog "xor_k" []).toOption.getD "")
 
 end AsmExternTests.Aligned

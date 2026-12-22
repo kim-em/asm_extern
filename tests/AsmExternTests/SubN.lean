@@ -70,7 +70,7 @@ subN:
   ret⸩
 
 theorem sn_admits :
-    Profile.admitsInPlace sn.prog "subN" "asm_extern__fallback_AsmExternTests_SubN_subN" .rdi 8
+    Profile.admitsInPlace sn.prog "subN" "asm_extern__fallback_AsmExternTests_SubN_subN" .rdi [] 8
       = true := by
   decide +kernel
 

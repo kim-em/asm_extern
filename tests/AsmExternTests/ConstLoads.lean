@@ -40,7 +40,7 @@ def prog : Program :=
   code ++ [.byteArray ⟨#[0, 0, 0, 0, 0, 0, 8, 0x40]⟩, .label ".LCh",
     .byteArray ⟨#[0, 0, 0, 0, 0, 0, 0xe0, 0x3f]⟩]
 
-theorem admits : Profile.admits prog "fma3" = true := by decide
+theorem admits : Profile.admits prog "fma3" [] = true := by decide
 
 theorem code_length : (Profile.code prog).length = 4 := by decide
 

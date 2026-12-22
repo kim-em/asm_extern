@@ -303,7 +303,7 @@ def caseEmit (c : Ctx) (name : String) (p : Program) (v : Verdict)
     (edit : String → String := id) (lit : Program := p) (flags : Array String := asFlags)
     (stack args : Nat := 0) : IO Unit := do
   let sym := s!"asm_extern_{name}"
-  match emit sym name "AsmExternTests.ObjCheck" p (entryOf p) stack args with
+  match emit sym name "AsmExternTests.ObjCheck" p (entryOf p) [] stack args with
   | .error m => report c name false s!"emit failed: {m}"
   | .ok src =>
     let r ← checkSource c sym (edit src) lit (entryOf lit) flags stack args
@@ -327,7 +327,7 @@ def caseSource (c : Ctx) (name : String) (body : String) (lit : Program) (v : Ve
 /-- The emitter must reject `p` with a message containing `msg`. -/
 def caseEmitRejects (c : Ctx) (name : String) (p : Program) (msg : String)
     (stack args : Nat := 0) : IO Unit := do
-  match emit s!"asm_extern_{name}" name "AsmExternTests.ObjCheck" p (entryOf p) stack args with
+  match emit s!"asm_extern_{name}" name "AsmExternTests.ObjCheck" p (entryOf p) [] stack args with
   | .ok _ => report c name false "the emitter accepted it"
   | .error m => report c name ((m.splitOn msg).length > 1) s!"expected `{msg}`, got: {m}"
 
@@ -638,9 +638,9 @@ def runCases (c : Ctx) : IO Unit := do
   caseEmitRejects c "label_quote" [.label "f", .instr (.regular .W64 .W64 (.jmp
     (.rel (.sub (.label "a\"b") .after_current_instruction)))), .label "a\"b", .instr (.regular .W64 .W64 .ret)]
     "is not of the form"
-  report c "symbol_injection" (emit "f\n\tnop" "d" "M" nopRet "f").toOption.isNone "accepted"
+  report c "symbol_injection" (emit "f\n\tnop" "d" "M" nopRet "f" []).toOption.isNone "accepted"
   -- The header comment stays one line: the next line is the section directive.
-  let hdrOk : Bool := match emit "asm_extern_h" "a\n\tmovq\t$1, %rax" "M\r\n\tnop" nopRet "f" with
+  let hdrOk : Bool := match emit "asm_extern_h" "a\n\tmovq\t$1, %rax" "M\r\n\tnop" nopRet "f" [] with
     | .ok s => ((s.splitOn "\n").drop 1).head? == some "\t.section\t.text.asm_extern_h,\"ax\",@progbits"
     | .error _ => false
   report c "header_injection" hdrOk "the header comment let a line break through"
@@ -995,16 +995,16 @@ def floatCases (c : Ctx) : IO Unit := do
         for (stack, args) in [(0, 0), (8, 1), (16, 2), (128, 16), (256, 1)] do
           for f in frames do
             n := n + 1
-            unless (Emit.admitInstr t stack args f i).isOk ==
-                Profile.instr t stack args false f i do
+            unless (Emit.admitInstr t [] stack args f i).isOk ==
+                Profile.instr t [] stack args false f i do
               bad := bad ++ [s!"{reprStr i} (stack {stack}, args {args}, frame {reprStr f})"]
   report c s!"admitInstr agrees with Profile.instr ({n} instruction, budget and frame triples)"
     bad.isEmpty s!"{bad}"
   for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("packed", packedForms),
       ("aligned_movdqa", alignedDqa), ("aligned_pcmpeqb", alignedEqb), ("all_forms", allForms),
       ("branches", branches), ("indexed", indexedForms), ("int_table", intTable)] do
-    report c s!"Profile admits {name}" (Profile.admits p (entryOf p)) "rejected"
-  report c "Profile admits alu_mem_forms" (Profile.admits aluMemForms ".Lf" 8 2) "rejected"
+    report c s!"Profile admits {name}" (Profile.admits p (entryOf p) []) "rejected"
+  report c "Profile admits alu_mem_forms" (Profile.admits aluMemForms ".Lf" [] 8 2) "rejected"
   -- The record round-trips SSE rows and data.
   for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("packed", packedForms),
       ("aligned_pcmpeqb", alignedEqb), ("indexed", indexedForms)] do
@@ -1063,11 +1063,11 @@ def admissionCases (c : Ctx) : IO Unit := do
     for d in p do
       if let .instr i := d then
         n := n + 1
-        unless (Emit.admitInstr t 0 0 {} i).isOk == Profile.instr t 0 0 false {} i do
+        unless (Emit.admitInstr t [] 0 0 {} i).isOk == Profile.instr t [] 0 0 false {} i do
           bad := bad ++ [reprStr i]
   report c s!"admitInstr agrees with Profile.instr ({n} instructions)" bad.isEmpty s!"{bad}"
   for (name, p) in [("all_forms", allForms), ("branches", branches)] ++ boundaryPrograms do
-    report c s!"admits {name}" (Profile.admits p (entryOf p)) "Profile.admits rejects it"
+    report c s!"admits {name}" (Profile.admits p (entryOf p) []) "Profile.admits rejects it"
 
 /-- The expected-object record round-trips through JSON. -/
 def jsonCases (c : Ctx) : IO Unit := do

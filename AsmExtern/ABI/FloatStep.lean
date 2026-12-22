@@ -256,7 +256,7 @@ theorem add_sub_base' (a b : BitVec 64) : a + b - a = b := by
 `(Profile.code p).length`, which is also the index of a tail label placed there, so the
 address `kstep` gives that label is the base of the constants. -/
 theorem consts_at_code {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
-    {S K : Nat} (h : Profile.admits p entry S K = true) :
+    {C : Profile.Caps} {S K : Nat} (h : Profile.admits p entry C S K = true) :
     Consts p = Eq ((dataBytes p).At
       (p.toExecutable.addrOf (Profile.code p).length).toBitVec) := by
   rw [consts_eq, Profile.addrOf_dataIdx (Profile.shape_of_admits h)]
@@ -264,7 +264,8 @@ theorem consts_at_code {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken
 /-- In an admitted program whose constants need 16-byte alignment, the alignment of the layout,
 at the address where `consts_at_code` puts the constants. -/
 theorem aligned_at_code {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
-    {S K : Nat} (h : Profile.admits p entry S K = true) (hc : constAlign p = 16)
+    {C : Profile.Caps} {S K : Nat} (h : Profile.admits p entry C S K = true)
+    (hc : constAlign p = 16)
     (hal : ConstsAligned p) :
     (p.toExecutable.addrOf (Profile.code p).length).toBitVec.toNat % 16 = 0 := by
   unfold ConstsAligned at hal
@@ -284,7 +285,8 @@ theorem toBitVec_addrOf_tail {p : Program} [Kraken.WellFormedLayout p] {c k n : 
 
 /-- The constants as the first conjunct of the call's memory, for `load_consts`. -/
 theorem consts_frame {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
-    {S K : Nat} (h : Profile.admits p entry S K = true) {d : Nat} {R : DataMem → Prop} {ra : Int64}
+    {C : Profile.Caps} {S K : Nat} (h : Profile.admits p entry C S K = true) {d : Nat}
+    {R : DataMem → Prop} {ra : Int64}
     {t : MachineData}
     (hm : (RetCell ra t.regs.rsp.toBitVec ⋆ (Reserve d t.regs.rsp.toBitVec ⋆ (Consts p ⋆ R)))
       t.dmem) :
@@ -320,8 +322,9 @@ theorem dataSize_eq_data (p : Program) :
 /-- In an admitted program, the `n` bytes at the `j`-th directive of the tail (a label, say) are
 the bytes of the constants at its data offset, framed: the premise `h_mem` of a load of the
 constants. -/
-theorem tail_slice {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label} {S K : Nat}
-    (h : Profile.admits p entry S K = true) {R : DataMem → Prop} {m : DataMem}
+theorem tail_slice {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
+    {C : Profile.Caps} {S K : Nat} (h : Profile.admits p entry C S K = true) {R : DataMem → Prop}
+    {m : DataMem}
     (hm : (Consts p ⋆ R) m) (j n : Nat) (hj : j ≤ (Profile.tail p).length)
     (hn : (((Profile.tail p).take j).map unitSize).sum + n ≤ (dataBytes p).length) :
     ∃ R', m =⋆ Eq ((((dataBytes p).drop (((Profile.tail p).take j).map unitSize).sum).take

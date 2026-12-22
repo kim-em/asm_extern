@@ -44,9 +44,9 @@ f:
   ret
 ⸩
 
-theorem storeForms_admits : Profile.admits storeForms "f" 0 0 true = true := by decide +kernel
+theorem storeForms_admits : Profile.admits storeForms "f" [] 0 0 true = true := by decide +kernel
 
-theorem storeForms_default : Profile.admits storeForms "f" = false := by decide +kernel
+theorem storeForms_default : Profile.admits storeForms "f" [] = false := by decide +kernel
 
 /-- An `add` into memory. -/
 def rmw : Program := ⸨prog| f: addq %rax, (%rdi); ret⸩
@@ -66,13 +66,13 @@ def vecStore : Program := ⸨prog| f: movsd %xmm0, (%rdi); ret⸩
 
 theorem rejected :
     [rmw, toConst, pastRes, wideImm, vecStore].all
-      (fun p => !Profile.admits p "f" 8 0 true) = true := by decide +kernel
+      (fun p => !Profile.admits p "f" [] 8 0 true) = true := by decide +kernel
 
 /-- The emitter refuses a store to an indexed address, as `@[asm_extern]` runs it for a routine
 that is not in place; with the store row (`stores`, which only `Emit.admitInPlace` sets) it admits
 every store form, and still rejects the other programs. -/
 def emitReason (p : Program) (stores : Bool) : String :=
-  match Emit.admitProgram p "f" 8 0 stores with
+  match Emit.admitProgram p "f" [] 8 0 stores with
   | .error m => m
   | .ok _ => "admitted"
 

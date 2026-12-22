@@ -26,11 +26,11 @@ namespace AsmExternTests.Guard
 
 /-- `admitsFallback` with stores, as `admitsInPlace` checks it, for the entry `f` and the fallback
 symbol `asm_extern__fallback_f`. -/
-def fb (p : Program) : Bool := admitsFallback p "f" "asm_extern__fallback_f" 0 0 true
+def fb (p : Program) : Bool := admitsFallback p "f" "asm_extern__fallback_f" [] 0 0 true
 
 /-- `admitsInPlace` for the entry `f`, the fallback symbol `asm_extern__fallback_f` and the owned
 register `rdi`. -/
-def ip (p : Program) : Bool := admitsInPlace p "f" "asm_extern__fallback_f" .rdi
+def ip (p : Program) : Bool := admitsInPlace p "f" "asm_extern__fallback_f" .rdi []
 
 /-- The admitted form: the guard, a read of the size and of the data, a store to the data, and
 the stub `.Lfb: jmp asm_extern__fallback_f` before the final `ret`. -/
@@ -52,11 +52,11 @@ f:
 theorem base_admits : ip base = true := by decide +kernel
 
 /-- The guard is checked against the owned register: `base` is not admitted for `rsi`. -/
-theorem base_other_owned : admitsInPlace base "f" "asm_extern__fallback_f" .rsi = false := by
+theorem base_other_owned : admitsInPlace base "f" "asm_extern__fallback_f" .rsi [] = false := by
   decide +kernel
 
 /-- The stores need the store row: without it, `admitsFallback` rejects `base`. -/
-theorem base_needs_stores : admitsFallback base "f" "asm_extern__fallback_f" = false := by
+theorem base_needs_stores : admitsFallback base "f" "asm_extern__fallback_f" [] = false := by
   decide +kernel
 
 /-- The guard on `rsi` (mutant: `isGuard` ignores the base register). -/
@@ -355,7 +355,7 @@ f:
 theorem emitted_admits : ip emitted = true := by decide +kernel
 
 def emitText (p : Program) : String :=
-  match Emit.emit "asm_extern_f" "f" "M" p "f" (inPlace := some ("asm_extern__fallback_f", .rdi))
+  match Emit.emit "asm_extern_f" "f" "M" p "f" [] (inPlace := some ("asm_extern__fallback_f", .rdi))
   with
   | .ok s => s
   | .error m => s!"error: {m}"
@@ -389,7 +389,7 @@ asm_extern_f:
 -- Without `inPlace`, the fallback symbol is an undefined label.
 /-- info: "the program refers to label `asm_extern__fallback_f`, which it does not define" -/
 #guard_msgs in
-#eval match Emit.emit "asm_extern_f" "f" "M" emitted "f" with
+#eval match Emit.emit "asm_extern_f" "f" "M" emitted "f" [] with
   | .ok _ => "admitted" | .error m => m
 
 -- The emitter's reason for each guard rejection.

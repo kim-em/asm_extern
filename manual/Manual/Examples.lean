@@ -607,7 +607,7 @@ copysign:
 .LCsign:
 ⸩ ++ ([.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0x80]⟩] : Program)
 
-theorem copysign_admits : Profile.admits copysignProg "copysign" = true := by decide +kernel
+theorem copysign_admits : Profile.admits copysignProg "copysign" [] = true := by decide +kernel
 ```
 
 Its proof, and that of `fabs`, are in

@@ -42,7 +42,7 @@ fabs64:
 
 open AsmExtern.FloatStep
 
-theorem fabs_admits : AsmExtern.Profile.admits prog "fabs64" = true := by decide +kernel
+theorem fabs_admits : AsmExtern.Profile.admits prog "fabs64" [] = true := by decide +kernel
 
 def fabs64.prototype (x : Float) : Float := Float.abs x
 

@@ -69,7 +69,7 @@ f:
   ret
 .Lfunc_end0:⸩
 
-theorem branchy_admits : admits branchy "f" = true := by decide +kernel
+theorem branchy_admits : admits branchy "f" [] = true := by decide +kernel
 
 /-- A jump to the trailing label is rejected: it would run past the last `ret`. -/
 def fallsOff : Program := ⸨prog|
@@ -79,7 +79,7 @@ f:
   ret
 .Lend:⸩
 
-theorem fallsOff_rejected : admits fallsOff "f" = false := by decide +kernel
+theorem fallsOff_rejected : admits fallsOff "f" [] = false := by decide +kernel
 
 /-- `btc` is rejected (its ZF: undefined in the AMD APM, kept by Kraken). -/
 def btcId.prog : Program := ⸨prog|
@@ -87,7 +87,7 @@ f:
   btcq $5, %rax
   ret⸩
 
-theorem btc_rejected : admits btcId.prog "f" = false := by decide +kernel
+theorem btc_rejected : admits btcId.prog "f" [] = false := by decide +kernel
 
 /-- `bsf` from memory is rejected (the integer rows take register operands only). -/
 def bsfMem : Program := ⸨prog|
@@ -95,7 +95,7 @@ f:
   bsfq (%rdi), %rax
   ret⸩
 
-theorem bsfMem_rejected : admits bsfMem "f" = false := by decide +kernel
+theorem bsfMem_rejected : admits bsfMem "f" [] = false := by decide +kernel
 
 /-- A store outside the reservation is rejected. -/
 def stores : Program := ⸨prog|
@@ -103,7 +103,7 @@ f:
   movq %rax, (%rdi)
   ret⸩
 
-theorem stores_rejected : admits stores "f" = false := by decide +kernel
+theorem stores_rejected : admits stores "f" [] = false := by decide +kernel
 
 /-! The fallback exit: one direct `jmp` to a symbol outside the program, at the entry frame. -/
 
@@ -120,10 +120,10 @@ f:
 .Ldone:
   ret⸩
 
-theorem fbStub_admits : admitsFallback fbStub "f" "asm_extern__fallback_f" = true := by
+theorem fbStub_admits : admitsFallback fbStub "f" "asm_extern__fallback_f" [] = true := by
   decide +kernel
-theorem fbStub_closed : admits fbStub "f" = false := by decide +kernel
-theorem fbStub_other : admitsFallback fbStub "f" "asm_extern__fallback_g" = false := by
+theorem fbStub_closed : admits fbStub "f" [] = false := by decide +kernel
+theorem fbStub_other : admitsFallback fbStub "f" "asm_extern__fallback_g" [] = false := by
   decide +kernel
 
 /-- `jne` straight to the fallback symbol is rejected (mutant: `jumpsTo` also accepts a `jcc`,
@@ -135,7 +135,7 @@ f:
   movq %rdi, %rax
   ret⸩
 
-theorem fbJne_rejected : admitsFallback fbJne "f" "asm_extern__fallback_f" = false := by
+theorem fbJne_rejected : admitsFallback fbJne "f" "asm_extern__fallback_f" [] = false := by
   decide +kernel
 
 /-- Two jumps to the fallback symbol are rejected (the object would need two relocations). -/
@@ -148,7 +148,7 @@ f:
   jmp asm_extern__fallback_f
   ret⸩
 
-theorem fbTwice_rejected : admitsFallback fbTwice "f" "asm_extern__fallback_f" = false := by
+theorem fbTwice_rejected : admitsFallback fbTwice "f" "asm_extern__fallback_f" [] = false := by
   decide +kernel
 
 /-- A jump to the fallback symbol with `rsp` below its entry value is rejected. -/
@@ -163,7 +163,7 @@ f:
   jmp asm_extern__fallback_f
   ret⸩
 
-theorem fbPushed_rejected : admitsFallback fbPushed "f" "asm_extern__fallback_f" 8 = false := by
+theorem fbPushed_rejected : admitsFallback fbPushed "f" "asm_extern__fallback_f" [] 8 = false := by
   decide +kernel
 
 /-- A fallback symbol that is also a label of the program is rejected. -/
@@ -177,7 +177,7 @@ f:
 asm_extern__fallback_f:
   ret⸩
 
-theorem fbLabel_rejected : admitsFallback fbLabel "f" "asm_extern__fallback_f" = false := by
+theorem fbLabel_rejected : admitsFallback fbLabel "f" "asm_extern__fallback_f" [] = false := by
   decide +kernel
 
 /-! The main theorems use only the standard axioms. -/

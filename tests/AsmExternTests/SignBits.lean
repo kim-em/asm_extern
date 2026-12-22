@@ -48,7 +48,7 @@ fabs:
 
 def fabs.prototype (x : Float) : Float := x.abs
 
-theorem fabs_admits : Profile.admits prog "fabs" = true := by decide +kernel
+theorem fabs_admits : Profile.admits prog "fabs" [] = true := by decide +kernel
 
 theorem fabs.spec : Implements prog "fabs" fabs.prototype := by
   asm_exec
@@ -85,7 +85,7 @@ fneg:
 
 def fneg.prototype (x : Float) : Float := -x
 
-theorem fneg_admits : Profile.admits prog "fneg" = true := by decide +kernel
+theorem fneg_admits : Profile.admits prog "fneg" [] = true := by decide +kernel
 
 theorem fneg.spec : Implements prog "fneg" fneg.prototype := by
   asm_exec
@@ -129,7 +129,7 @@ copysign:
 
 def copysign.prototype (x y : Float) : Float := if y.toBits.toBitVec.msb then -x.abs else x.abs
 
-theorem copysign_admits : Profile.admits prog "copysign" = true := by decide +kernel
+theorem copysign_admits : Profile.admits prog "copysign" [] = true := by decide +kernel
 
 /-- The bits the routine computes before its NaN test: `|a|`, with the sign bit of `b`. -/
 theorem sign_bits (a b : BitVec 64) :
