@@ -105,6 +105,56 @@ f:
 
 theorem stores_rejected : admits stores "f" = false := by decide +kernel
 
+/-! The fallback exit: one direct jump to a symbol outside the program, at the entry frame. -/
+
+/-- `jne` to the fallback symbol is admitted with that symbol as the exit, and not without. -/
+def fbJne : Program := ⸨prog|
+f:
+  cmpq $1, %rdi
+  jne asm_extern_fallback_f
+  movq %rdi, %rax
+  ret⸩
+
+theorem fbJne_admits : admitsFallback fbJne "f" "asm_extern_fallback_f" = true := by decide +kernel
+theorem fbJne_closed : admits fbJne "f" = false := by decide +kernel
+theorem fbJne_other : admitsFallback fbJne "f" "asm_extern_fallback_g" = false := by
+  decide +kernel
+
+/-- Two jumps to the fallback symbol are rejected (the object would need two relocations). -/
+def fbTwice : Program := ⸨prog|
+f:
+  cmpq $1, %rdi
+  jne asm_extern_fallback_f
+  jmp asm_extern_fallback_f
+  ret⸩
+
+theorem fbTwice_rejected : admitsFallback fbTwice "f" "asm_extern_fallback_f" = false := by
+  decide +kernel
+
+/-- A jump to the fallback symbol with `rsp` below its entry value is rejected. -/
+def fbPushed : Program := ⸨prog|
+f:
+  pushq %rbx
+  cmpq $1, %rdi
+  jne asm_extern_fallback_f
+  popq %rbx
+  ret⸩
+
+theorem fbPushed_rejected : admitsFallback fbPushed "f" "asm_extern_fallback_f" 8 = false := by
+  decide +kernel
+
+/-- A fallback symbol that is also a label of the program is rejected. -/
+def fbLabel : Program := ⸨prog|
+f:
+  cmpq $1, %rdi
+  jne asm_extern_fallback_f
+  ret
+asm_extern_fallback_f:
+  ret⸩
+
+theorem fbLabel_rejected : admitsFallback fbLabel "f" "asm_extern_fallback_f" = false := by
+  decide +kernel
+
 /-! The main theorems use only the standard axioms. -/
 /-- info: 'AsmExtern.Profile.firstReturn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms firstReturn

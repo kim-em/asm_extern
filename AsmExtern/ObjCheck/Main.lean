@@ -20,8 +20,9 @@ expected-object record (`AsmExtern.ObjCheck.Json`).
 It reads the object once, and runs the tools on a private copy of those bytes. Exits with 0 if it
 is, and with 1 and a message on standard error otherwise. With `--evidence FILE`, and only after a
 successful comparison, it writes the evidence for the routine: the symbol, the object's path
-and the SHA-256 of the bytes that were checked, and the size and bytes of its `.text.S` section.
-Nothing is written for an object that fails the check.
+and the SHA-256 of the bytes that were checked, and the size and bytes of its `.text.S` section;
+for a routine with a fallback symbol, also that symbol and the offset of the displacement its one
+relocation applies to. Nothing is written for an object that fails the check.
 
 The second form checks the `ld -r` aggregate of a module's routine objects against their evidence:
 each member object still has the digest its evidence records, and the aggregate contains exactly
@@ -49,6 +50,9 @@ structure Evidence where
   object : String
   objectSha256 : String
   bytes : ByteArray
+  /-- The fallback symbol, and the offset in `.text.S` of the displacement its relocation applies
+  to. -/
+  fallback : Option (String × Nat)
 
 def readEvidence (file : String) : IO (Except String Evidence) := do
   let text ← try IO.FS.readFile file catch e =>
@@ -61,8 +65,11 @@ def readEvidence (file : String) : IO (Except String Evidence) := do
     let symbol ← j.getObjValAs? String "symbol"
     unless (← j.getObjValAs? String "section") == s!".text.{symbol}" do throw "bad section"
     unless (← j.getObjValAs? Nat "size") == bytes.size do throw "bad size"
+    let fallback ← match j.getObjVal? "fallback" with
+      | .error _ => pure none
+      | .ok fb => pure (some (← fb.getObjValAs? String "symbol", ← fb.getObjValAs? Nat "offset"))
     return { symbol, object := ← j.getObjValAs? String "object",
-             objectSha256 := ← j.getObjValAs? String "objectSha256", bytes }
+             objectSha256 := ← j.getObjValAs? String "objectSha256", bytes, fallback }
   return parse.mapError (s!"asm_extern: the evidence {file} cannot be read: " ++ ·)
 
 def aggregate (record agg : String) (evidence : List String) : IO UInt32 := do
@@ -78,7 +85,7 @@ def aggregate (record agg : String) (evidence : List String) : IO UInt32 := do
       IO.eprintln s!"asm_extern: the member `{e.object}` of `{e.symbol}` has SHA-256 {now}, but \
         its evidence records {e.objectSha256}, the digest of the object that was checked"
       return 1
-    members := members.push (e.symbol, e.bytes)
+    members := members.push ({ symbol := e.symbol, bytes := e.bytes, fallback := e.fallback } : Checked)
     entries := entries.push <| Json.mkObj [("symbol", e.symbol),
       ("section", s!".text.{e.symbol}"), ("member", e.object), ("memberSha256", now),
       ("size", e.bytes.size)]
@@ -120,6 +127,9 @@ public def main (args : List String) : IO UInt32 := do
         ("symbol", e.symbol), ("object", obj), ("objectSha256", AsmExtern.Sha256.hexDigest raw),
         ("section", s!".text.{e.symbol}"), ("size", s.size),
         ("bytes", AsmExtern.Sha256.hex s.bytes)]
+      let record := match s.fallback with
+        | some (fb, o) => record.setObjVal! "fallback" (Json.mkObj [("symbol", fb), ("offset", o)])
+        | none => record
       IO.FS.writeFile f (record.pretty ++ "\n")
     IO.println s!"asm_extern_objcheck: `{e.symbol}` matches its program \
       ({s.instructions} instructions, {s.size} bytes)"

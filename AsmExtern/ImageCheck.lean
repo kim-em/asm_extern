@@ -39,9 +39,21 @@ bytes in the image, and must then be neither defined nor referenced.
   other relocation type (`R_X86_64_COPY`, `R_X86_64_IRELATIVE`, …);
 - *binding*: no dynamic relocation names `S`.
 
+**For a retained routine `S` with a fallback symbol `F`** (from its evidence, which must agree
+with the reader's record): the bytes are compared except for the 4 bytes of the displacement at
+the offset the evidence records, and the jump's target, the end of the displacement plus its
+value, sign-extended, must be the address of `F`'s single definition in `.symtab` (`STT_FUNC`),
+outside `S`; no dynamic relocation names `F`. A jump through a PLT stub has another target. The
+definition is the C object's of `S`'s module: the linker's symbol trace (`-y F`) shows exactly one
+definition, by that object, and references only from it and from the module's aggregate (so no
+`--defsym` or linker-script assignment); the map places that object's `.text.F` (Lean's C is
+compiled with `-ffunction-sections`) once, at `F`'s address, and places no `.text.F` from any
+other input; no other input defines `F` in its symbol tables (`checkInputs`, in
+`asm_extern_imagecheck`); and only that module's C file may name `F`.
+
 **For the image as a whole:** every `asm_extern_*` symbol of `.symtab` and `.dynsym` is a retained
-checked routine, and none is undefined (a reference from another component); the linker's
-symbol trace shows exactly one definition of each routine, from its aggregate, and references only
+checked routine or the fallback symbol of a routine of the image (each routine's own), and none
+is undefined (a reference from another component); the linker's symbol trace shows exactly one definition of each routine, from its aggregate, and references only
 from the checked caller objects; every caller C file declares each `asm_extern_*` symbol it uses
 exactly once, with the prototype the reader derived from the routine's final signature; and the
 image is not IBT-marked. Whether it is SHSTK-marked is reported.
@@ -61,12 +73,17 @@ structure Routine where
   certificate : String
   typeHash : String
   cPrototype : String
+  /-- The fallback symbol of the routine's expected-object record, if it has one. -/
+  fallback : Option String := none
 
 /-- A routine of an aggregate, from its member record and its evidence. -/
 structure Member where
   symbol : String
   member : String
   bytes : ByteArray
+  /-- The fallback symbol, and the offset in the routine of the 4-byte displacement that the
+  object's one relocation applies to (from the evidence). -/
+  fallback : Option (String × Nat) := none
 
 /-- A facet aggregate that was linked. -/
 structure Aggregate where
@@ -90,7 +107,8 @@ structure Input where
   image : ByteArray
   /-- The text of the linker's map (`-Map`), if the image was linked by the checked link. -/
   map? : Option String
-  /-- The linker's output: `--print-gc-sections` and the symbol trace (`-y S` for each routine). -/
+  /-- The linker's output: `--print-gc-sections` and the symbol trace (`-y S` for each routine and
+  fallback symbol). -/
   linkerOutput : String := ""
   routines : Array Routine
   /-- The digest of the reader's records of each module, from the reader run on the image. -/
@@ -290,6 +308,11 @@ def check (inp : Input) : Except String Report := do
     for r in relocs do
       if r.sym != 0 then
         let n ← e (symbolName b secs d r.sym)
+        if inp.routines.any (·.fallback == some n) then
+          fail s!"`{name}` binds the fallback symbol `{n}` at load time (a {relocName r.type} \
+            relocation): the jump to it must resolve to its definition in the image at link time \
+            (link the routine into an executable, or into a shared library in which `{n}` is not \
+            preemptible)"
         if n.startsWith symPrefix then
           fail s!"`{name}` references `{n}` from another component (a {relocName r.type} \
             relocation); calls across shared libraries are not covered (link the defining \
@@ -298,14 +321,30 @@ def check (inp : Input) : Except String Report := do
     if s.shndx == SHN_UNDEF then
       fail s!"`{name}` references `{s.name}` from another component; calls across shared \
         libraries are not covered (link the defining library's objects into this component)"
+  -- Each fallback symbol is one routine's, and no routine's symbol.
+  for r in inp.routines do
+    if let some fb := r.fallback then
+      unless (inp.routines.filter (·.fallback == some fb)).size == 1 &&
+          !inp.routines.any (·.symbol == fb) do
+        fail s!"the fallback symbol `{fb}` of `{r.symbol}` is another routine's symbol or fallback \
+          symbol"
   -- The routines of the image, from the link map.
   let placed := match inp.map? with
     | some m => mapRoutineSections m
     | none => #[]
   let removed := gcRoutineSections inp.linkerOutput
   let mut retained : Array Placed := #[]
+  -- The sections `.text.F` of fallback symbols `F` (Lean's C is compiled with
+  -- `-ffunction-sections`), each from the C object of the module of `F`'s routine.
+  let mut fallbackPlaced : Array (String × Nat) := #[]
   for ms in placed do
     let sym := (ms.sec.drop ".text.".length).toString
+    if let some r := inp.routines.find? (·.fallback == some sym) then
+      unless inp.callers.any fun c => c.object == ms.file && c.module == r.module do
+        fail s!"the section `{ms.sec}` comes from `{ms.file}`, which is not the C object of \
+          `{r.module}`"
+      fallbackPlaced := fallbackPlaced.push (sym, ms.address)
+      continue
     let some agg := inp.aggregates.find? (·.path == ms.file)
       | fail s!"the section `{ms.sec}` comes from `{ms.file}`, which is not a checked aggregate"
     let some mem := agg.members.find? (·.symbol == sym)
@@ -360,6 +399,11 @@ def check (inp : Input) : Except String Report := do
     unless mine.all ms.contains && ms.all mine.contains do
       fail s!"the aggregate `{agg.path}` holds {ms.toList}, but the routines of `{agg.module}` \
         are {mine.toList}"
+    for mem in agg.members do
+      let some r := inp.routines.find? (·.symbol == mem.symbol) | fail "internal error"
+      unless mem.fallback.map (·.1) == r.fallback do
+        fail s!"the evidence of `{mem.symbol}` in `{agg.path}` has the fallback symbol \
+          {mem.fallback.map (·.1)}, but its expected-object record has {r.fallback}"
   -- Each retained routine.
   for p in retained do
     let sym := p.routine.symbol
@@ -393,9 +437,29 @@ def check (inp : Input) : Except String Report := do
       fail s!"`{sym}` is in a segment that is not readable and executable, or is writable"
     let off := seg.offset + (lo - seg.vaddr)
     unless off + p.size ≤ b.size do fail s!"the bytes of `{sym}` are outside the file"
+    -- With a fallback symbol, the 4 bytes of the relocated displacement are the linker's.
+    let disp := mem.fallback.map (·.2)
     for i in [0:p.size] do
+      if disp.any fun o => o ≤ i && i < o + 4 then continue
       unless b.get! (off + i) == mem.bytes.get! i do
         fail s!"bytes of `{sym}` differ from the checked object at offset {i}"
+    -- The fallback jump: its displacement resolves to the address of the fallback symbol's
+    -- single definition, outside the routine. A jump through a PLT stub, or to anything else,
+    -- resolves to another address.
+    if let some (fb, o) := mem.fallback then
+      unless o + 4 ≤ p.size do fail s!"the displacement of the jump to `{fb}` is outside `{sym}`"
+      let v ← e (u32 b (off + o))
+      let target := (lo + o + 4 + v + (if v ≥ 2 ^ 31 then 2 ^ 64 - 2 ^ 32 else 0)) % 2 ^ 64
+      let fdefs := syms.filter fun s => s.name == fb && s.shndx != SHN_UNDEF
+      let #[fd] := fdefs
+        | fail s!"`.symtab` of `{name}` has {fdefs.size} definitions of the fallback symbol \
+            `{fb}` of `{sym}`, not one"
+      unless fd.type == 2 do fail s!"the fallback symbol `{fb}` is not STT_FUNC in `{name}`"
+      unless target == fd.value do
+        fail s!"the jump of `{sym}` to `{fb}` resolves to {hex target}, not to the definition \
+          of `{fb}` at {hex fd.value} (a jump through the PLT resolves to its stub)"
+      if lo ≤ target && target < hi then
+        fail s!"the jump of `{sym}` to `{fb}` resolves inside the routine"
     -- Loader writes.
     for r in relocs do
       if r.offset < hi && lo < r.offset + 8 then
@@ -403,7 +467,7 @@ def check (inp : Input) : Except String Report := do
           `{sym}` ({relocName r.type} at {hex r.offset}, in {r.table}), which overlaps the routine"
   -- Every reserved symbol of the image is a retained routine.
   for s in syms ++ dsyms do
-    unless retained.any (·.routine.symbol == s.name) do
+    unless retained.any (·.routine.symbol == s.name) || inp.routines.any (·.fallback == some s.name) do
       fail s!"`{name}` has the symbol `{s.name}`, which is not a checked routine of the image"
   -- Provenance, from the linker's symbol trace.
   let trace := traceLines inp.linkerOutput
@@ -426,10 +490,38 @@ def check (inp : Input) : Except String Report := do
     let n := trace.filter fun (_, k, s) => s == sym && k != "reference"
     unless n.size == 1 do
       fail s!"the linker's symbol trace has {n.size} definitions of `{sym}`, not one"
+  -- Fallback symbols: the trace shows exactly one definition, by the C object of the routine's
+  -- module, and references only from it and from the module's aggregate (so no `--defsym` or
+  -- linker-script assignment); and the map places that object's section `.text.F` at the address
+  -- of `F` in `.symtab`, so `F` is that object's code.
+  for p in retained do
+    let r := p.routine
+    let some fb := r.fallback | continue
+    let mine (file : String) := inp.callers.any fun c => c.object == file && c.module == r.module
+    let defs := trace.filter fun (_, k, s) => s == fb && k != "reference"
+    let #[(dfile, dkind, _)] := defs
+      | fail s!"the linker's symbol trace has {defs.size} definitions of the fallback symbol \
+          `{fb}`, not one"
+    unless dkind == "definition" && mine dfile do
+      fail s!"the fallback symbol `{fb}` comes from `{dfile}` ({dkind}), not from the C object \
+        of `{r.module}`"
+    for (file, k, s) in trace do
+      if s == fb && k == "reference" && !(mine file || file == p.aggregate) then
+        fail s!"`{file}` references the fallback symbol `{fb}`"
+    let fdefs := syms.filter fun s => s.name == fb && s.shndx != SHN_UNDEF
+    let places := fallbackPlaced.filter (·.1 == fb)
+    unless places.size == 1 && fdefs.size == 1 && places.all (some ·.2 == (fdefs[0]?.map (·.value))) do
+      fail s!"the link map does not place the section `.text.{fb}` of the C object of \
+        `{r.module}` once, at the address of `{fb}` in `.symtab`"
   -- The prototypes in the callers' C files: every reference.
   for c in inp.callers do
     let lines := c.cText.splitOn "\n"
     for sym in cSymbols c.cText do
+      -- The declaring module's C file defines the fallback symbols of its routines.
+      if let some r := inp.routines.find? (·.fallback == some sym) then
+        if r.module == c.module then continue
+        fail s!"the C file `{c.cFile}` of `{c.module}` names `{sym}`, the fallback symbol of \
+          `{r.symbol}` of `{r.module}`"
       let some r := inp.routines.find? (·.symbol == sym)
         | fail s!"the C file `{c.cFile}` of `{c.module}` uses `{sym}`, which is not a routine of \
             any module linked into `{name}`"

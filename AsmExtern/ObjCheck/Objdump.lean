@@ -133,10 +133,30 @@ With `limit = some m` (a routine with constants), the lane and RIP-target commen
 accepted, a RIP-target continuation line (`   # 0x… <S+0x…>`) is attached to the instruction
 before it, and only the first `m` instructions (with their continuation lines) are read: LLVM
 decodes the constants after the code as instructions too, and those lines are ignored here (the
-object check compares the constants' bytes with the section's contents instead). -/
-def parseListing (sym file : String) (out : String) (limit : Option Nat := none) :
-    Except String (Array Decoded) := do
+object check compares the constants' bytes with the section's contents instead).
+
+With `reloc = some (o, F)` (a routine with a fallback symbol), the listing has exactly one
+relocation line, `R_X86_64_PLT32 F-0x4` at offset `o`, right after the instruction whose last 4
+bytes start at `o`; it is removed before the lines are read. Any other relocation line is
+rejected, as before. -/
+def parseListing (sym file : String) (out : String) (limit : Option Nat := none)
+    (reloc : Option (Nat × String) := none) : Except String (Array Decoded) := do
   let lines := (out.splitOn "\n").filter (!·.trimAscii.isEmpty)
+  let lines ← match reloc with
+    | none => pure lines
+    | some (o, fb) =>
+      let hex := String.ofList (Nat.toDigits 16 o)
+      let want := s!"{String.ofList (List.replicate (16 - hex.length) '0')}{hex}:  \
+        R_X86_64_PLT32\t{fb}-0x4"
+      match lines.findIdx? (·.trimAscii.toString == want) with
+      | none => throw s!"the disassembly does not list the relocation `{want}`"
+      | some i =>
+        -- The line before it is the jump, whose bytes end at `o + 4`.
+        let ok := i > 0 && match (lines[i - 1]?).map (parseLine · (some sym)) with
+          | some (.ok d) => d.offset + d.bytes.length == o + 4
+          | _ => false
+        unless ok do throw s!"the relocation `{want}` does not follow the instruction it relocates"
+        pure (lines.eraseIdx i)
   match lines with
   | header :: secLine :: symbol :: insns =>
     unless header == s!"{file}:\tfile format elf64-x86-64" do

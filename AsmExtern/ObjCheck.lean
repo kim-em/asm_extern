@@ -45,6 +45,19 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
   displacement). Programs with SSE rows, constants, or integer instructions with a memory operand
   are read with the listing grammar for SSE rows.
 
+**The fallback exit.** If the record names a fallback symbol `F` (`Expected.fallback`, with the
+prefix `asm_extern_fallback_`), the literal must be admitted with `F` as its exit
+(`Profile.admitsFallback`: one direct `jmp F` or `jcc F`, `F` not a label of the program), and the
+conditions above change only as follows:
+- the ELF conditions admit exactly one relocation (`checkElf`, 2'–4'): `R_X86_64_PLT32` against
+  the undefined global symbol `F`, addend −4;
+- its offset is the last 4 bytes of the decoded jump to `F`, which is `e9 rel32` or `0f 8x rel32`
+  with no prefix, and those 4 bytes are zero; the listing shows the relocation, once, right after
+  that instruction (`parseListing`);
+- in the comparison, `F` resolves to the end of that jump (its target in the object, where the
+  displacement is zero), and the jump is exempt from the instruction-boundary check.
+The evidence then records `F` and the displacement's offset, for the aggregate and image checks.
+
 In the build, its input is the certified literal: the reader `asm_extern_read` takes it from the
 certificate's type, and the `asm_extern.o` facet runs the check (`asm_extern_objcheck`) on each
 routine's object, which writes the evidence only after the comparison succeeds.
@@ -76,11 +89,16 @@ def wellFormed (p : Program) (L : Layout p) : Bool :=
 a routine at the start of its 16-byte aligned section: up to the next multiple of `align`. -/
 def padSize (align off : Nat) : Nat := (align - off % align) % align
 
+/-- The prefix of fallback symbols, inside the reserved prefix `asm_extern_` of the image check. -/
+def fallbackPrefix : String := "asm_extern_fallback_"
+
 /-- What a successful check reports. -/
 structure Summary where
   instructions : Nat
   size : Nat
   bytes : ByteArray
+  /-- The fallback symbol and the offset of the displacement it relocates. -/
+  fallback : Option (String × Nat) := none
 
 def fail {α} (sym msg : String) : Except String α :=
   throw s!"asm_extern: object check failed for `{sym}`: {msg}"
@@ -89,10 +107,19 @@ def fail {α} (sym msg : String) : Except String α :=
 `objdump` with the literal. -/
 def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String) : Except String Summary := do
   let sym := e.symbol
-  -- The literal must be an admitted program.
-  if let .error m := Emit.admitProgram e.program e.entry e.stack e.stackArgs then
-    fail sym s!"the literal is not an admitted program: {m}"
-  let data ← (checkElf sym file readobj).mapError (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
+  -- The literal must be an admitted program (with its fallback exit, if it has one).
+  match e.fallback with
+  | none =>
+    if let .error m := Emit.admitProgram e.program e.entry e.stack e.stackArgs then
+      fail sym s!"the literal is not an admitted program: {m}"
+  | some fb =>
+    unless fb.startsWith fallbackPrefix && fb != sym do
+      fail sym s!"the fallback symbol `{fb}` does not start with `{fallbackPrefix}`, or is the \
+        routine's own"
+    if let .error m := Emit.admitFallback e.program e.entry fb e.stack e.stackArgs then
+      fail sym s!"the literal is not an admitted program: {m}"
+  let (data, relOff) ← (checkElf sym file readobj e.fallback).mapError
+    (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
   let p := e.program
   let consts := (dataBytes p).toArray
   -- Instruction `k` of the literal is decoded instruction `k`.
@@ -109,7 +136,10 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     | .instr (.regular _ _ o) => memOperand o
     | _ => false
   let limit := if consts.isEmpty && !hasSse then none else some instrIdx.length
-  let decoded ← match parseListing sym file objdump limit with
+  let reloc := match e.fallback, relOff with
+    | some fb, some o => some (o, fb)
+    | _, _ => none
+  let decoded ← match parseListing sym file objdump limit reloc with
     | .ok d => pure d
     | .error m => fail sym m
   -- The decoded instructions tile the code, `[0, c)`, and their bytes are the section's; the
@@ -158,10 +188,35 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
       let k := instrIdx.idxOf i
       unless a.addr.toBitVec.toNat == decoded[k]!.offset do
         fail sym s!"instruction {k + 1} is at offset {decoded[k]!.offset}, but at {a.addr.toBitVec.toNat} in the layout"
+  -- The jump to the fallback symbol: instruction `kf`, a `jmp` (`e9`) or `jcc` (`0f 8x`) with a
+  -- 4-byte displacement, the last 4 bytes of the instruction, which are zero in the object and are
+  -- where the one relocation applies. Its target in the object is therefore its own end, which is
+  -- where the comparison below resolves the fallback symbol.
+  let fbJump : Option (String × Nat × Nat) ← match e.fallback, relOff with
+    | some fb, some o =>
+      let some kf := instrIdx.findIdx? fun i => (p[i]?.map (Profile.jumpsTo fb)).getD false
+        | fail sym s!"the literal has no jump to `{fb}`"
+      let d := decoded[kf]!
+      let bs := d.bytes
+      let form := (bs.length == 5 && bs[0]? == some 0xe9) ||
+        (bs.length == 6 && bs[0]? == some 0x0f && (bs[1]?.map (· &&& 0xf0)) == some 0x80)
+      unless form do
+        fail sym s!"instruction {kf + 1} (`{display d.text}`), the jump to `{fb}`, is not a `jmp` \
+          or `jcc` with a 4-byte displacement and no prefix"
+      let disp := d.offset + bs.length - 4
+      unless o == disp do
+        fail sym s!"the relocation against `{fb}` is at offset {o}, not at {disp}, the \
+          displacement of instruction {kf + 1} (`{display d.text}`)"
+      unless bs.drop (bs.length - 4) == [0, 0, 0, 0] do
+        fail sym s!"the displacement of instruction {kf + 1} (`{display d.text}`) is not zero"
+      pure (some (fb, kf, d.offset + bs.length))
+    | _, _ => pure none
   let addr (l : Kraken.Label) : Except String Nat :=
-    match (Executable.labels exec).label? l with
-    | some a => pure a.toBitVec.toNat
-    | none => throw s!"the program refers to label `{l}`, which it does not define"
+    match (Executable.labels exec).label? l, fbJump with
+    | some a, _ => pure a.toBitVec.toNat
+    | none, some (fb, _, t) => if l == fb then pure t else
+      throw s!"the program refers to label `{l}`, which it does not define"
+    | none, none => throw s!"the program refers to label `{l}`, which it does not define"
   unless (addr e.entry).toOption == some 0 do fail sym s!"the entry label `{e.entry}` is not at offset 0"
   -- Branch targets are instruction boundaries, or the end of the routine if labels follow it
   -- (and there are no constants).
@@ -184,7 +239,7 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
       fail sym s!"instruction {k + 1} (`{display d.text}`) is not accepted: {m}"
     match actual with
     | .jcc _ t | .jrcxz t | .jmp t =>
-      unless boundaries.contains t do
+      unless boundaries.contains t || (fbJump.map (·.2.1 == k)).getD false do
         fail sym s!"instruction {k + 1} (`{display d.text}`) jumps to offset {t}, which is not an instruction boundary"
     | _ => pure ()
     -- A RIP-relative operand: LLVM's annotation, when present, must be its target.
@@ -202,7 +257,8 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     | none, _ => pure ()
     unless actual == expected do
       fail sym s!"instruction {k + 1} decodes as `{display d.text}`, but the literal has `{jText}`"
-  return { instructions := decoded.size, size := data.size, bytes := data }
+  let fallback := reloc.map fun (o, fb) => (fb, o)
+  return { instructions := decoded.size, size := data.size, bytes := data, fallback }
 
 /-! ## Running the tools -/
 
@@ -273,7 +329,7 @@ def checkObject (e : Expected) (obj : System.FilePath) : IO (Except String Summa
 
 /-- The aggregate check on the bytes `raw` of the `ld -r` output: exactly the checked routines
 (`checkAggregate`). -/
-def checkAggregateBytes (members : Array (String × ByteArray)) (raw : ByteArray) :
+def checkAggregateBytes (members : Array Checked) (raw : ByteArray) :
     IO (Except String Unit) := do
   if let .error m ← llvmVersion "llvm-readobj" then return .error m
   if let .error m := checkHeaderBytes raw then

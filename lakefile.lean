@@ -721,7 +721,7 @@ executable `exe` or the shared library of a library, `lib:shared`:
 6. performs the link itself, with Lake's link command for the target (the same arguments, the
    checked empty flag lists), adding only the linker's diagnostics: the map (`-Map`), the input
    trace (`--trace`), the discarded sections (`--print-gc-sections`) and the symbol trace of every
-   routine (`-y S`). It records the exact command and the SHA-256 of every input the linker
+   routine and every routine's fallback symbol (`-y S`). It records the exact command and the SHA-256 of every input the linker
    consumed: each caller object, each aggregate, and every archive, shared library and other
    file;
 7. runs `asm_extern_imagecheck` (the ELF checks, `AsmExtern.ImageCheck`) on the image it linked.
@@ -1055,6 +1055,16 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
     let symbols : Array String := match inv.getObjVal? "routines" >>= (·.getArr?) with
       | .ok rs => rs.filterMap fun r => (r.getObjValAs? String "symbol").toOption
       | .error _ => #[]
+    -- The routines' fallback symbols, from the reader's records, traced like the routines.
+    let mut fallbacks : Array String := #[]
+    for e in ← (scan / "modules").readDir do
+      let j ← match Lean.Json.parse (← IO.FS.readFile e.path) with
+        | .ok j => pure j
+        | .error err => error s!"asm_extern: cannot read the reader's record {e.path}: {err}"
+      let rs := ((j.getObjVal? "routines").bind (·.getArr?)).toOption.getD #[]
+      for r in rs do
+        if let .ok fb := (r.getObjVal? "expected").bind (·.getObjValAs? String "fallback") then
+          fallbacks := fallbacks.push fb
     -- 6. The checked link: Lake's command for the target (`buildLeanExeSync`,
     -- `buildLeanSharedLibSync`), with the linker's diagnostics added.
     -- The image goes in a directory of its own, so that no executable or library name (an
@@ -1069,7 +1079,7 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
     lakeArgs := lakeArgs ++ exeArgs ++ args ++ #["-L", lean.leanLibDir.toString] ++
       lean.ccLinkFlags sharedLean
     let diag := #[s!"-Wl,-Map={dir / "link.map"}", "-Wl,--trace", "-Wl,--print-gc-sections"] ++
-      symbols.map (s!"-Wl,-y,{·}")
+      (symbols ++ fallbacks).map (s!"-Wl,-y,{·}")
     let rsp := dir / "link.rsp"
     IO.FS.writeFile rsp <| "".intercalate <| (lakeArgs ++ diag).toList.map fun a =>
       "\"" ++ (a.foldl (fun s c => if c == '\\' || c == '"' then s.push '\\' |>.push c else s.push c) "") ++ "\"\n"

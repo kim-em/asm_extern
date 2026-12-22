@@ -511,18 +511,24 @@ structure Expected where
   the record, `0` when absent. -/
   stack : Nat := 0
   stackArgs : Nat := 0
+  /-- The fallback symbol, for a routine whose one exit other than `ret` is a direct jump to it
+  (`Profile.admitsFallback`): the object then has exactly one relocation, at that jump
+  (`checkCore`). Absent in the record for a routine without one. -/
+  fallback : Option String := none
 
 def schema : String := "asm_extern.expected-object"
 
 def Expected.toJson (e : Expected) : Except String Json := do
-  return .mkObj [("schema", schema), ("version", (1 : Nat)), ("symbol", e.symbol),
+  return .mkObj <| ([("schema", schema), ("version", (1 : Nat)), ("symbol", e.symbol),
     ("entry", e.entry), ("stack", e.stack), ("stackArgs", e.stackArgs),
-    ("program", ← encProgram e.program)]
+    ("program", ← encProgram e.program)] : List (String × Json)) ++
+    (e.fallback.map fun f => [("fallback", Json.str f)]).getD []
 
 def Expected.fromJson (j : Json) : Except String Expected := do
   let obj ← (j.getObj?).mapError fun _ => "the expected-object record must be a JSON object"
   for (k, _) in obj.toList do
-    unless ["schema", "version", "symbol", "entry", "stack", "stackArgs", "program"].contains k do
+    unless ["schema", "version", "symbol", "entry", "stack", "stackArgs", "program",
+        "fallback"].contains k do
       throw s!"unknown field `{k}` in the expected-object record"
   let get (k : String) : Except String Json :=
     (j.getObjVal? k).mapError fun _ => s!"the expected-object record has no field `{k}`"
@@ -534,7 +540,10 @@ def Expected.fromJson (j : Json) : Except String Expected := do
     match j.getObjVal? k with
     | .error _ => pure 0
     | .ok v => (v.getNat?).mapError fun _ => s!"field `{k}` must be a natural number"
+  let fallback ← match j.getObjVal? "fallback" with
+    | .error _ => pure none
+    | .ok v => some <$> (v.getStr?).mapError fun _ => "field `fallback` must be a string"
   return { symbol := ← str "symbol", entry := ← str "entry", stack := ← nat "stack",
-           stackArgs := ← nat "stackArgs", program := ← decProgram (← get "program") }
+           stackArgs := ← nat "stackArgs", program := ← decProgram (← get "program"), fallback }
 
 end AsmExtern.ObjCheck.Json

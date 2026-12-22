@@ -20,7 +20,7 @@ the request can also be written by hand for an image linked elsewhere (the CET, 
 and constructed-ELF fixtures do this). It names:
 - `name`, `image`: the image and the name used in messages;
 - `map`, `linkerOutput` (optional): LLD's link map and the linker's standard output for the link
-  (`--print-gc-sections` and the symbol trace `-y S` of every routine);
+  (`--print-gc-sections` and the symbol trace `-y S` of every routine and fallback symbol);
 - `scan` (optional): the output directory of the certificate reader `asm_extern_read`, run on every
   module linked into the image: its inventory and per-module records, each checked against the
   digest the inventory lists (as the `asm_extern.o` facet does);
@@ -110,7 +110,11 @@ def scanRoutines (dir : System.FilePath) :
                  decl := ← nameStr (← r.getObjVal? "decl"),
                  certificate := ← nameStr (← r.getObjVal? "certificate"),
                  typeHash := ← r.getObjValAs? String "typeHash",
-                 cPrototype := ← r.getObjValAs? String "cPrototype" } : Routine)
+                 cPrototype := ← r.getObjValAs? String "cPrototype",
+                 fallback := ← match (← r.getObjVal? "expected").getObjVal? "fallback" with
+                   | .error _ => pure none
+                   | .ok v => some <$> v.getStr? }
+                 : Routine)
   -- Exactly the inventory's routines.
   let invRs ← lift "the reader's inventory" do
     (← (← inv.getObjVal? "routines").getArr?).mapM fun r => do
@@ -191,7 +195,7 @@ def readAggregate (j : Json) : ExceptT String IO (Aggregate × String × String)
     let ev ← match Json.parse (String.fromUTF8? evBytes |>.getD "") with
       | .ok j => pure j
       | .error e => throw s!"imagecheck: the evidence {evFile} is not JSON: {e}"
-    let bytes ← lift s!"the evidence of `{sym}`" do
+    let (bytes, fallback) ← lift s!"the evidence of `{sym}`" do
       unless (← ev.getObjValAs? String "schema") == "asm_extern.evidence" &&
         (← ev.getObjValAs? Nat "version") == 1 do throw "not evidence, version 1"
       unless (← ev.getObjValAs? String "symbol") == sym do throw "it is another routine's"
@@ -200,8 +204,11 @@ def readAggregate (j : Json) : ExceptT String IO (Aggregate × String × String)
         throw "its object digest is not the member's"
       let some bytes := unhex (← ev.getObjValAs? String "bytes") | throw "bad bytes"
       unless bytes.size == size && (← ev.getObjValAs? Nat "size") == size do throw "bad size"
-      return bytes
-    members := members.push { symbol := sym, member, bytes }
+      let fallback ← match ev.getObjVal? "fallback" with
+        | .error _ => pure none
+        | .ok fb => pure (some (← fb.getObjValAs? String "symbol", ← fb.getObjValAs? Nat "offset"))
+      return (bytes, fallback)
+    members := members.push { symbol := sym, member, bytes, fallback }
   unless bEvidence.size == members.size do
     throw s!"imagecheck: the binding of `{path}` lists other evidence than its member record"
   return ({ module := mod, path, members, recordsSha256 := bRecords }, bInvPath, bInvSha)
@@ -290,14 +297,20 @@ undefined, at any binding; a checked caller object has only undefined, globally 
 (references, not weak), each a routine that its C file names as an identifier (whose prototype
 `check` compares); a checked aggregate has only definitions of its own members. The symbol trace
 (`-y`) is not relied on for this: LLD does not report a weak definition that loses, or the
-references from it. -/
+references from it.
+
+Fallback symbols: the aggregate of a routine with a fallback symbol `F` may also have `F`
+undefined and global (the reference of its one relocation); the caller object of the routine's
+module, and no other input, may also define `F`, globally, as a function its C file names; and
+each fallback symbol of a routine of the image is defined exactly once among all inputs. -/
 def checkInputs (inputs : Array (String × Option String)) (aggregates : Array Aggregate)
-    (callers : Array Caller) : ExceptT String IO Unit := do
+    (callers : Array Caller) (routines : Array Routine) : ExceptT String IO Unit := do
   let syms (what : String) (b : ByteArray) : ExceptT String IO (Array Elf.Sym) :=
     lift s!"the link input {what}" (Elf.fileSymbolsWithPrefix b symPrefix)
   let bind (n : Nat) : String := match n with
     | 0 => "local" | 1 => "global" | 2 => "weak" | _ => s!"binding {n}"
   let mut archives : Std.HashMap String (Std.HashSet String) := {}
+  let mut fallbackDefs : Array String := #[]
   -- The trace must list the checked objects (so that it is the trace of this link).
   for a in aggregates do
     unless inputs.contains (a.path, none) do
@@ -315,11 +328,23 @@ def checkInputs (inputs : Array (String × Option String)) (aggregates : Array A
       let ss ← syms file b
       if let some agg := aggregates.find? (·.path == file) then
         for x in ss do
+          if x.shndx == Elf.SHN_UNDEF && x.bind == 1 &&
+              agg.members.any (·.fallback.map (·.1) == some x.name) then continue
           unless x.shndx != Elf.SHN_UNDEF && agg.members.any (·.symbol == x.name) do
             throw s!"imagecheck: the aggregate {file} has the symbol `{x.name}`, which is not one \
               of its routines' definitions"
       else if let some c := callers.find? (·.object == file) then
         for x in ss do
+          if let some r := routines.find? (·.fallback == some x.name) then
+            if x.shndx != Elf.SHN_UNDEF then
+              unless r.module == c.module do
+                throw s!"imagecheck: the caller object {file} of `{c.module}` defines `{x.name}`, \
+                  the fallback symbol of `{r.symbol}`, which belongs to `{r.module}`"
+              unless x.bind == 1 && x.type == 2 && (cSymbols c.cText).contains x.name do
+                throw s!"imagecheck: the definition of the fallback symbol `{x.name}` in {file} \
+                  is not a global function that its C file {c.cFile} names"
+              fallbackDefs := fallbackDefs.push x.name
+              continue
           unless x.shndx == Elf.SHN_UNDEF && x.bind == 1 do
             throw s!"imagecheck: the caller object {file} has the symbol `{x.name}` \
               ({if x.shndx == Elf.SHN_UNDEF then "undefined" else "defined"}, {bind x.bind}): \
@@ -345,6 +370,12 @@ def checkInputs (inputs : Array (String × Option String)) (aggregates : Array A
         throw s!"imagecheck: the link input {file}({nm}) has the symbol `{x.name}` \
           ({if x.shndx == Elf.SHN_UNDEF then "undefined" else "defined"}, {bind x.bind}), but it \
           is neither a checked aggregate nor a checked caller object"
+  for r in routines do
+    let some fb := r.fallback | continue
+    let n := (fallbackDefs.filter (· == fb)).size
+    unless n == 1 do
+      throw s!"imagecheck: the link inputs define the fallback symbol `{fb}` of `{r.symbol}` \
+        {n} times, not once, in the caller object of `{r.module}`"
 
 def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let req ← readJson "the request" reqFile
@@ -417,7 +448,7 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
     | .error e => throw e
   -- Every link input's symbol tables (when the request has the linker's output).
   unless linkerOutput.isEmpty do
-    checkInputs (← traceInputs linkerOutput) aggregates callers
+    checkInputs (← traceInputs linkerOutput) aggregates callers inp.routines
   let link := (req.getObjVal? "link").toOption.getD .null
   let out := Json.mkObj [("schema", "asm_extern.image"), ("version", (1 : Nat)),
     ("name", name), ("target", (req.getObjVal? "target").toOption.getD .null),

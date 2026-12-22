@@ -917,6 +917,25 @@ def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat :=
   unless Profile.admits p entry stack args do
     throw "internal error: `Profile.admits` rejects a program the emitter admits"
 
+/-- Admission of a routine with the fallback exit `fb` (`Profile.admitsFallback p entry fb stack
+args`), with a reason for the first clause that fails: `fb` is a valid label that `p` does not
+define, named by exactly one directive, a direct `jmp` or `jcc`; and `p` with that jump retargeted
+to the entry label is admitted (`admitProgram`). -/
+def admitFallback (p : Program) (entry fb : Label) (stack : Nat := 0) (args : Nat := 0) :
+    Except String Unit := do
+  unless validLabel fb && fb.toList.head? != some '.' do
+    throw s!"the fallback symbol `{commentSafe fb}` is not of the form [A-Za-z_][A-Za-z0-9_]*"
+  if fb ∈ Kraken.Program.labels p then
+    throw s!"the program defines the fallback symbol `{fb}` as a label"
+  unless (p.filter fun d => d.usedLabels.contains fb).length == 1 do
+    throw s!"the fallback symbol `{fb}` must be named by exactly one directive"
+  unless (p.filter (Profile.jumpsTo fb)).length == 1 do
+    throw s!"the fallback symbol `{fb}` must be the target of a direct `jmp` or `jcc`"
+  (admitProgram (p.map (Profile.retarget fb entry)) entry stack args).mapError
+    (s!"with the jump to `{fb}` retargeted to the entry label: " ++ ·)
+  unless Profile.admitsFallback p entry fb stack args do
+    throw "internal error: `Profile.admitsFallback` rejects a program the emitter admits"
+
 /-- Emit the source for `p` as the routine `sym`. `p` must be admitted (`admitProgram`, which is
 `Profile.admits p entry stack args`). `decl` and `module` only appear in the header comment. -/
 def emit (sym : String) (decl module : String) (p : Program) (entry : Label)

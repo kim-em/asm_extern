@@ -106,6 +106,15 @@ jobs:
       - name: Object checker adversarial regressions
         run: tests/objcheck/adversary.sh
 
+      # The one admitted relocation, the fallback jump's, and the objects that differ from it.
+      - name: Object checker fallback relocation
+        run: tests/objcheck/fallback.sh
+
+      # The fallback jump in linked images: direct in a PIE, rejected through the PLT, from
+      # another object, or with two definitions.
+      - name: Image check of the fallback jump
+        run: tests/image-fixture/fallback.sh
+
       # One process per test module: each certificate's closure is re-checked by the kernel
       # against the pinned modules (Init, Std, Lean, X86Float, Kraken, LeanObjectModel, AsmExtern).
       - name: Replay certificates
