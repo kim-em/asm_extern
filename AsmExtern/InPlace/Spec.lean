@@ -26,7 +26,8 @@ write of the four count bytes. So in the run from a memory that holds the call's
 count is read once, by the guard. A run in the process memory does the same, where another
 thread may change a negative count after the guard (`inplace-exclusive.md` §1.2):
 `CertifiedInPlace.firstExit_frame` (`InPlace/Frame.lean`) transfers the run to any larger memory,
-with the count cell written by other threads at any time after the guard.
+with other threads writing the count cell, and every other byte the body may not access, between
+any two steps after the guard.
 
 **Ownership.** When `v = 1` the data `[p + 24, p + 24 + r.size)` is the routine's (`Data p r`,
 writable), separated from the caller's frame `R`, which holds `m_size` and the object's address
@@ -50,8 +51,8 @@ of the frame, read-only (`ByteArray.At`), and nothing of it is writable. The cou
 
 Both exits state the memory of the run from the footprint memory, in which nothing writes the
 count, so they include the count cell at its entry value. In the process memory the exit memory
-is that, except at the count cell, which holds what other threads left there
-(`CertifiedInPlace.firstExit_frame`).
+is that, except at the count cell and every other byte the body may not access, which hold what
+other threads left there (`CertifiedInPlace.firstExit_frame`).
 
 The certificate `CertifiedInPlace` bundles the statement with the profile check of the literal
 (`Profile.admitsInPlace`: the guard row and the fallback exit, with stores) and the layout

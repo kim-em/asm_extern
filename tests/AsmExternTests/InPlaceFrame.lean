@@ -20,5 +20,5 @@ open AsmExtern
 /-- info: 'AsmExtern.subOK_of_admitsInPlace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms subOK_of_admitsInPlace
 
-/-- info: 'AsmExtern.FirstExit.over_writes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms FirstExit.over_writes
+/-- info: 'AsmExtern.FirstExit.rely' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms FirstExit.rely

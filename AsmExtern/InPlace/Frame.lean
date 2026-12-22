@@ -15,16 +15,17 @@ import all Kraken.Mem
 
 `CertifiedInPlace.firstExit` is stated for an entry memory that holds the call's footprint and
 nothing else (with the frame `R := Eq O`, `PreInPlace.mem`). The process memory also holds the
-rest of every object and everything else, and another thread may write the count of a shared
-object at any time. This file shows that the run in the process memory is the image of the run in
-the footprint memory, as `Certified.firstReturn_frame` does for `Certified`.
-`CertifiedInPlace.firstExit_frame` transfers the guard's step from `t` to `Frame.frame X t` (`t`
-with the memory `X` added underneath), and the run after it to the same states with any bytes of
-the count cell written over them, at every step (`FirstExit.over_writes`). The transferred steps
-are checked against the same spans, which are stated over the footprint memory `t.dmem`: the run
-reads only bytes of the footprint, never the count after the guard, and writes only the
-reservation and the owned data. Its exits are the exits of the run from `t`, with `X` added and
-the count cell as other threads left it.
+rest of every object and everything else, and other threads may write any of it, the count of a
+shared object included, while the routine runs. This file shows that the run in the process
+memory is the image of the run in the footprint memory, as `Certified.firstReturn_frame` does for
+`Certified`. `CertifiedInPlace.firstExit_frame` transfers the guard's step from `t` to
+`Frame.frame X t` (`t` with the memory `X` added underneath), and the run after it to a
+`FirstExitR`: between any two steps after the guard, other threads may write any byte that the
+body's spans do not allow (`Foreign`), which includes the count cell (`FirstExit.rely`). The
+transferred steps are checked against the same spans, which are stated over the entry memory
+`t.dmem`: the run never reads the count after the guard, and writes only the reservation and the
+owned data; for `R := Eq O` it reads only bytes of the footprint. Its exits are the exits of the
+run from `t`, with `X` added and foreign bytes as other threads left them.
 
 The proof extends the simulation `Frame.Sub` from one admitted instruction to the step with
 external labels (`sub_stepWith`): the step's directives are directives of the program, and each of
@@ -33,8 +34,7 @@ its instructions is regular or an admitted SSE instruction (`SubOK`), which `adm
 commutes with loads and stores of bytes in a set `ok`; adding `X` underneath (`Frame.under`)
 commutes with all of them, and writing bytes `B` over the memory (`Frame.over`) with those outside
 `B`. A Kraken access requests exactly the bytes it loads or stores (`Frame.Sub.access_read`), so a
-checked tree whose spans avoid `B` is simulated (`Sub.checked`); `bodySpans` avoids the count cell
-(`bodySpans_allowed_not_rc`).
+checked tree whose spans avoid `B` is simulated (`Sub.checked`).
 -/
 
 open Kraken (WellFormedLayout Labels)
@@ -251,19 +251,43 @@ theorem FirstExit.sim {p : Program} [WellFormedLayout p]
     rintro _ ⟨m, hm, rfl⟩
     exact ih m hm
 
+/-- The run from a state to its first exit while other threads write the addresses `C`: as
+`FirstExit`, with every state the step leads to followed by every write of bytes `B` at
+addresses of `C` (`Frame.over B`, which keeps `B`'s byte where both have one, with `B` empty for
+no write). So between any two steps, any bytes of `C` may change. -/
+inductive FirstExitR (e : Executable) (ext : List (Kraken.Label × Int64))
+    (C rd wr : BitVec 64 → Prop) (ra fb : Int64) (Ret Exit : MachineData → Prop) :
+    MachineState → Prop
+  | exit (st : MachineState) :
+      (st.pc = ra ∧ Ret st.data) ∨ (st.pc = fb ∧ Exit st.data) →
+      FirstExitR e ext C rd wr ra fb Ret Exit st
+  | step (st : MachineState) (mid : MachineState → Prop) : st.pc ≠ ra → st.pc ≠ fb →
+      step1CWith ext rd wr e st mid →
+      (∀ m, mid m → ∀ B : Mem 64, (∀ a ∈ B, C a) →
+        FirstExitR e ext C rd wr ra fb Ret Exit ⟨(Frame.over B).app m.data, m.pc⟩) →
+      FirstExitR e ext C rd wr ra fb Ret Exit st
+
+theorem FirstExitR.mono {e : Executable} {ext : List (Kraken.Label × Int64)}
+    {C rd wr : BitVec 64 → Prop} {ra fb : Int64} {Ret Exit Ret' Exit' : MachineData → Prop}
+    (hR : ∀ s, Ret s → Ret' s) (hE : ∀ s, Exit s → Exit' s) {st : MachineState}
+    (h : FirstExitR e ext C rd wr ra fb Ret Exit st) :
+    FirstExitR e ext C rd wr ra fb Ret' Exit' st := by
+  induction h with
+  | exit st h => exact .exit _ (h.imp (And.imp_right (hR _)) (And.imp_right (hE _)))
+  | step st mid hra hfb hstep _ ih => exact .step _ mid hra hfb hstep ih
+
 /-- **The run under writes by other threads.** If the spans allow no address of `C`, a
-`FirstExit` from `st` gives one from `st` with any bytes `B` at addresses of `C` written over its
-memory, whose every later state is again a state of the run from `st` with some such bytes
-written over it. Since such writes compose (`Frame.over_over`, `mem_union_of`), the set of states
-the run passes through is closed under any writes to `C` between its steps: the run is the run
-from `st`, up to the bytes at `C`, whatever another thread writes there and whenever. -/
-theorem FirstExit.over_writes {p : Program} [WellFormedLayout p]
+`FirstExit` from `st` gives a `FirstExitR` from `st` with any bytes `B` at addresses of `C`
+written over it: the run tolerates writes to `C` between any two steps, and its exits are the
+exits of the run from `st` with some bytes of `C` written over them. Successive writes compose
+into one (`Frame.over_over`, `mem_union_of`). -/
+theorem FirstExit.rely {p : Program} [WellFormedLayout p]
     (hp : ∀ d ∈ p, ∀ i, d = .instr i → SubOK i) {C : BitVec 64 → Prop}
     {ext : List (Kraken.Label × Int64)} {rd wr : BitVec 64 → Prop}
     (hC : ∀ a, rd a ∨ wr a → ¬ C a) {ra fb : Int64} {Ret Exit : MachineData → Prop}
     {st : MachineState} (h : FirstExit p.toExecutable ext rd wr ra fb Ret Exit st)
     (B : Mem 64) (hB : ∀ a ∈ B, C a) :
-    FirstExit p.toExecutable ext rd wr ra fb
+    FirstExitR p.toExecutable ext C rd wr ra fb
       (fun s' => ∃ s B, (∀ a ∈ B, C a) ∧ Ret s ∧ s' = (Frame.over B).app s)
       (fun s' => ∃ s B, (∀ a ∈ B, C a) ∧ Exit s ∧ s' = (Frame.over B).app s)
       ⟨(Frame.over B).app st.data, st.pc⟩ := by
@@ -281,28 +305,44 @@ theorem FirstExit.over_writes {p : Program} [WellFormedLayout p]
           (fun a h hm => hC a h (hB a hm)) hstep)
       rintro _ ⟨m, hm, rfl⟩
       exact ⟨m, B, hB, hm, rfl⟩
-    · rintro _ ⟨m, B', hB', hm, rfl⟩
-      exact ih m hm B' hB'
+    · rintro _ ⟨m, B', hB', hm, rfl⟩ B'' hB''
+      have := ih m hm (B'.union B'') (mem_union_of hB' hB'')
+      rwa [← Frame.over_over] at this
 
-/-- No step after the guard issues a read or write request covering a byte of the count: every
-address that `bodySpans` allows is outside the count cell. With `Frame.Sub.access_read`, which
-shows that a Kraken access requests exactly the bytes it loads or stores, this is what lets
-`FirstExit.over_writes` change the count between the steps. -/
-theorem bodySpans_allowed_not_rc (d : Nat) (t : MachineData) (g : Int32 × ByteArray) (a : BitVec 64)
-    (h : (bodySpans d t g).1 a ∨ (bodySpans d t g).2 a) : ¬ RcSpan t.regs.rdi.toBitVec a :=
+/-- No step after the guard issues a read or write request covering a byte of the count: the
+count cell is outside every address that `bodySpans` allows. With `Frame.Sub.access_read`, which
+shows that a Kraken access requests exactly the bytes it loads or stores, this is what lets other
+threads write the count between the steps. -/
+theorem bodySpans_allowed_not_rc (d : Nat) (t : MachineData) (g : Int32 × ByteArray)
+    (a : BitVec 64) (h : (bodySpans d t g).1 a ∨ (bodySpans d t g).2 a) :
+    ¬ RcSpan t.regs.rdi.toBitVec a :=
   fun hr => h.elim (bodySpans_not_rc d t g hr).1 (bodySpans_not_rc d t g hr).2
 
+/-- The addresses other threads may write while an in-place routine runs after its guard: every
+address that the body's spans allow neither to read nor to write. It holds the count cell
+(`bodySpans_allowed_not_rc`), and every byte outside the call's footprint. -/
+def Foreign (d : Nat) (t : MachineData) (g : Int32 × ByteArray) (a : BitVec 64) : Prop :=
+  ¬ ((bodySpans d t g).1 a ∨ (bodySpans d t g).2 a)
+
+theorem rc_foreign (d : Nat) (t : MachineData) (g : Int32 × ByteArray) {a : BitVec 64}
+    (h : RcSpan t.regs.rdi.toBitVec a) : Foreign d t g a :=
+  fun hb => bodySpans_allowed_not_rc d t g a hb h
+
 /-- **The first-exit theorem in the process memory**: `CertifiedInPlace.firstExit` for an entry
-state `t` (whose memory need hold only the call's footprint), transferred to `Frame.frame X t`, the
-same registers with any memory `X` added, and with the count cell `[rdi, rdi + 4)` written by
-other threads at any time after the guard. The guard's step from `frame X t` is checked against
-`guardSpans` of `t`. After it, for every state the guard leads to and any bytes `B` of the count
-cell written over it, the run is checked against `bodySpans` of `t` and its states stay closed
-under such writes (`FirstExit.over_writes`); its exits are the exits of the run from `t`, with
-`X` added and the count cell as another thread left it. So the routine reads nothing outside the footprint,
-does not read the count after the guard, writes only the reservation and the owned data, and its
-exit memory is the one of `RetInPlace` or `Intact` except at the count cell, which it did not
-write. -/
+state `t`, transferred to `Frame.frame X t` (the same registers with any memory `X` added
+underneath), with other threads writing any `Foreign` byte between any two steps after the guard.
+The guard's step from `frame X t` is checked against `guardSpans` of `t`. After it, for every
+state the guard leads to and any foreign bytes `B` written over it, the run is a `FirstExitR`:
+every step is checked against `bodySpans` of `t`, and after every step any foreign bytes may be
+written again. Its exits are the exits of the run from `t`, with `X` added and foreign bytes as
+other threads left them.
+
+So the routine reads no byte that `bodySpans` does not allow, in particular not the count after
+the guard, writes only the reservation and the owned data, and is unaffected by every write of
+other threads to foreign bytes, the count of a shared object among them. Its exit memory is that
+of `RetInPlace` or `Intact` except at foreign bytes. The spans are stated over the entry memory
+`t.dmem`; that they hold only the call's footprint, so that the routine reads nothing outside it,
+needs `t.dmem` to be the footprint, which is the instance `R := Eq O` (`PreInPlace.mem`). -/
 theorem CertifiedInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Program}
     {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
     (c : CertifiedInPlace lit entry fbSym f stack stackArgs) [L : WellFormedLayout lit]
@@ -312,12 +352,12 @@ theorem CertifiedInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Progra
     (ht : PreInPlace stack lit R β sa ra t g) (X : Mem 64) :
     step1CWith [(fbSym, fb)] (guardSpans stack t g).1 (guardSpans stack t g).2 lit.toExecutable
       ⟨Frame.frame X t, L.start⟩
-      (fun st' => ∀ B : Mem 64, (∀ a ∈ B, RcSpan t.regs.rdi.toBitVec a) →
-        FirstExit lit.toExecutable [(fbSym, fb)] (bodySpans stack t g).1 (bodySpans stack t g).2
-          ra fb
-          (fun s' => ∃ s B, (∀ a ∈ B, RcSpan t.regs.rdi.toBitVec a) ∧
+      (fun st' => ∀ B : Mem 64, (∀ a ∈ B, Foreign stack t g a) →
+        FirstExitR lit.toExecutable [(fbSym, fb)] (Foreign stack t g) (bodySpans stack t g).1
+          (bodySpans stack t g).2 ra fb
+          (fun s' => ∃ s B, (∀ a ∈ B, Foreign stack t g a) ∧
             RetInPlace stack lit R f sa ra t g s ∧ s' = (Frame.over B).app (Frame.frame X s))
-          (fun s' => ∃ s B, (∀ a ∈ B, RcSpan t.regs.rdi.toBitVec a) ∧
+          (fun s' => ∃ s B, (∀ a ∈ B, Foreign stack t g a) ∧
             Intact stack (InPlaceFrame lit R β sa t g) ra t s ∧
             s' = (Frame.over B).app (Frame.frame X s))
           ⟨(Frame.over B).app st'.data, st'.pc⟩) := by
@@ -327,8 +367,8 @@ theorem CertifiedInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Progra
     (fun _ _ => trivial) h
   refine Checked.mono (fun _ h => h) (fun _ h => h) ?_ h'
   rintro _ ⟨m, hm, rfl⟩ B hB
-  refine ((hm.sim hp (under X) fun _ _ => trivial).over_writes hp
-    (bodySpans_allowed_not_rc stack t g) B hB).mono ?_ ?_
+  refine FirstExitR.mono ?_ ?_ ((hm.sim hp (under X) fun _ _ => trivial).rely hp
+    (C := Foreign stack t g) (fun _ h hc => hc h) B hB)
   · rintro _ ⟨_, B, hB, ⟨s, hs, rfl⟩, rfl⟩
     exact ⟨s, B, hB, hs, rfl⟩
   · rintro _ ⟨_, B, hB, ⟨s, hs, rfl⟩, rfl⟩
