@@ -503,9 +503,12 @@ theorem firstReturn_frame {p : Program} [L : WellFormedLayout p] {S K : Nat} (X 
     {M : Mem 64 → Prop} {ra : Int64} {r : BitVec 64}
     {t : MachineData} {h : t.regs.rsp.toBitVec.toNat % 16 = 8} {Q : MachineState → Prop}
     {st : MachineState}
-    (hf : FirstReturnF p.toExecutable ok wok adv M ra t h (AtRet p S K r) (AtStep p S K r) Q st) :
+    {Z : MachineState → Prop}
+    (hf : FirstReturnF p.toExecutable ok wok adv M ra t h (AtRet p S K r) (AtStep p S K r) Z Q
+      st) :
     FirstReturnF p.toExecutable ok wok adv (fun m' => ∃ m, M m ∧ m' = X.union m) ra (frame X t) h
       (AtRet p S K r) (AtStep p S K r)
+      (fun st' => ∃ st, Z st ∧ st' = ⟨frame X st.data, st.pc⟩)
       (fun st' => ∃ st, Q st ∧ st' = ⟨frame X st.data, st.pc⟩) ⟨frame X st.data, st.pc⟩ := by
   induction hf with
   | ret st span hat hne hrsp hM hstep hQ =>
@@ -537,6 +540,7 @@ theorem firstReturn_frame {p : Program} [L : WellFormedLayout p] {S K : Nat} (X 
       exact hadv m hm
     · rintro m' ⟨m, hm, rfl⟩
       exact ih m hm
+  | stop st hz => exact .stop _ ⟨st, hz, rfl⟩
 
 end AsmExtern.Frame
 
@@ -561,11 +565,12 @@ theorem Certified.firstReturn_frame {α : Sort u} [SysVFn α] {lit : Program}
       (fun m' => ∃ m, Profile.Keep t.regs.rsp.toBitVec stack t.dmem m ∧ m' = X.union m)
       ra (Frame.frame X t) ht.1
       (Profile.AtRet lit stack stackArgs t.regs.rsp.toBitVec)
-      (Profile.AtStep lit stack stackArgs t.regs.rsp.toBitVec)
+      (Profile.AtStep lit stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
       (fun st' => ∃ st : MachineState, (SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t
           st.data ∧ SysVFn.Spec f (entryArgs t sa) st.data) ∧
         st' = ⟨Frame.frame X st.data, st.pc⟩)
       ⟨Frame.frame X t, L.start⟩ :=
-  Frame.firstReturn_frame X (c.firstReturn hal R ra hra sa hsa t ht)
+  (Frame.firstReturn_frame X (c.firstReturn hal R ra hra sa hsa t ht)).mono (fun _ h => h)
+    (fun _ h => h) (fun _ ⟨_, h, _⟩ => h) fun _ h => h
 
 end AsmExtern
