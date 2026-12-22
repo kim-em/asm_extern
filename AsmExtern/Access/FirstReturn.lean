@@ -34,6 +34,14 @@ instruction, in the frame `after` gives, or, for an integer row only, a label it
 `admits` requires not to be a tail label, so it is a label of the code (`code_label`) and leads to
 an instruction, in the same frame. A `StepOKA` row never jumps: the label of a constant operand or
 of a `lea` is not a successor, and a `jmp` never falls through (`jmp_interp`).
+
+The dispatcher also covers routines admitted with `stores` (`instrOk … W`, for an in-place
+routine): the store row (`heapStoreI`, `Profile.heapStore`) issues one write request and no read,
+falls through in the same frame, and is the one step that may write outside the reservation
+(`safeA_heapStore`; `NextF` and the write rule of `instr_safeR` admit it only if `W`). What it may
+write is for the routine's checked spans to say, not the profile. `FirstReturnF` may also stop
+early, at a state satisfying `Z` (the fallback stub of an in-place routine); `firstReturn` and
+its callers take `Z := False`.
 -/
 
 open Kraken (Labels label! WellFormedLayout Layout)
@@ -92,13 +100,17 @@ def writeSpan (p : Program) [Layout p] (r : BitVec 64) (S : Nat) (pc : Int64)
     (sp : Std.Rco Kraken.AddressBound) : Prop :=
   ∃ f, PcFrame p S pc f ∧ InResAbove r S (writeLo f) sp
 
-/-- A step at a `ret` of `p`, checked (`instrOk`) in its frame. -/
-abbrev AtRet (p : Program) [Layout p] (S K : Nat) (r : BitVec 64) : MachineState → Prop :=
-  AtFrame p S r fun i f => instrOk (tail p) S K false (labelFrames p S) f i = true ∧ i = retI
+/-- A step at a `ret` of `p`, checked (`instrOk`) in its frame, with stores to indexed addresses
+if `W`. -/
+abbrev AtRet (p : Program) [Layout p] (S K : Nat) (r : BitVec 64) (W : Bool := false) :
+    MachineState → Prop :=
+  AtFrame p S r fun i f => instrOk (tail p) S K W (labelFrames p S) f i = true ∧ i = retI
 
-/-- A step at an instruction of `p` other than `ret`, checked in its frame. -/
-abbrev AtStep (p : Program) [Layout p] (S K : Nat) (r : BitVec 64) : MachineState → Prop :=
-  AtFrame p S r fun i f => instrOk (tail p) S K false (labelFrames p S) f i = true ∧ i ≠ retI
+/-- A step at an instruction of `p` other than `ret`, checked in its frame, with stores to indexed
+addresses if `W`. -/
+abbrev AtStep (p : Program) [Layout p] (S K : Nat) (r : BitVec 64) (W : Bool := false) :
+    MachineState → Prop :=
+  AtFrame p S r fun i f => instrOk (tail p) S K W (labelFrames p S) f i = true ∧ i ≠ retI
 
 theorem instr_of_instrOk {t : Program} {S K : Nat} {W : Bool} {L : List (Kraken.Label × Frame)}
     {f : Frame} {i : Instr} (h : instrOk t S K W L f i = true) : instr t S K W f i = true := by
@@ -151,12 +163,19 @@ theorem frameStep_after {S : Nat} {f g : Frame} {i : Instr} (h : after S f i = s
     · cases h
     · cases h; exact frameStep_refl _
 
+/-- The store row (`heapStore`): `mov` of a register or an immediate to an indexed address. -/
+def heapStoreI : Instr → Bool
+  | .regular .W64 w (.mov (.mem a) src) => heapStore w a src
+  | _ => false
+
 /-- Where a successful step of an admitted instruction `i` in frame `f` may end: data memory as
-in `s` outside the reservation (`Keep`), and either the next instruction, with `rsp` in the frame
-`after` gives, or a label of the code that `i` names, whose frame is `f`, with `rsp` unchanged. -/
-def NextF [Labels] (t : Program) (S : Nat) (L : List (Kraken.Label × Frame)) (f : Frame)
-    (i : Instr) (r : BitVec 64) (s : MachineData) (p : Std.Rco Int64) (st : MachineState) : Prop :=
-  Keep r S s.dmem st.data.dmem ∧
+in `s` outside the reservation (`Keep`), unless `i` is a store to an indexed address (admitted
+only if `W`), and either the next instruction, with `rsp` in the frame `after` gives, or a label
+of the code that `i` names, whose frame is `f`, with `rsp` unchanged. -/
+def NextF [Labels] (t : Program) (S : Nat) (W : Bool) (L : List (Kraken.Label × Frame))
+    (f : Frame) (i : Instr) (r : BitVec 64) (s : MachineData) (p : Std.Rco Int64)
+    (st : MachineState) : Prop :=
+  (Keep r S s.dmem st.data.dmem ∨ (W = true ∧ heapStoreI i = true)) ∧
     ((∃ g, after S f i = some g ∧ st.pc = p.upper ∧
         st.data.regs.rsp.toBitVec = r - .ofNat 64 g.depth) ∨
       (∃ l ∈ i.usedLabels, labelOffset t l = none ∧ labelFrame L l = f ∧ st.pc = label! l ∧
@@ -204,18 +223,19 @@ theorem jmp_interp [Labels] {i : Instr} (h : isJmpI i = true) (s : MachineData)
   · rfl
   · cases h
 
-/-- **The dispatcher.** Every instruction that passes the frame check in frame `f` is `ret`, or,
+/-- The dispatcher for every instruction but the store row (`heapStoreI`). Every instruction that
+passes the frame check in frame `f` is `ret`, or,
 in a state meeting `Env` in frame `f`, its closed tree, if all its successful outcomes satisfy
 `Q`, reads only what `ReadOKS` allows in frame `f`, writes only inside the reservation above the
 red zone of the current `rsp`, and ends in states satisfying `Q` and `NextF`. -/
-theorem instr_safeR [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : BitVec 64}
-    {S K : Nat} {L : List (Kraken.Label × Frame)} {f : Frame} {i : Instr}
-    (h : instrOk t S K false L f i = true) :
+theorem instr_safeR_core [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : BitVec 64}
+    {S K : Nat} {W : Bool} {L : List (Kraken.Label × Frame)} {f : Frame} {i : Instr}
+    (h : instrOk t S K W L f i = true) (hh : ¬ (W = true ∧ heapStoreI i = true)) :
     i = retI ∨ ∀ (_ : ConstsOK t base) (_ : instrIndexed i = true → G) (s : MachineData)
       (p : Std.Rco Int64), Env t base r S K f s →
       ∀ Q : MachineState → Prop, (tree i s p).All Q →
       SafeA (ReadOKS base (dataSize t) G s.dmem r S K f) (InResAbove r S (writeLo f))
-        (fun st => Q st ∧ NextF t S L f i r s p st) (tree i s p) := by
+        (fun st => Q st ∧ NextF t S W L f i r s p st) (tree i s p) := by
   simp only [instrOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨-, hin⟩, -⟩, hjmp⟩ := h
   unfold instr at hin
@@ -225,7 +245,7 @@ theorem instr_safeR [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : Bi
     have hafter : after S f i = some g := by simp [after, hc, hg]
     exact .inr fun _ _ s p hs Q hall =>
       ((stepOKM_of_rspDelta hc hg).safe_tree s p hs Q hall).mono
-        fun st h => ⟨h.1, h.2.2.1, .inl ⟨g, hafter, h.2.2.2, h.2.1⟩⟩
+        fun st h => ⟨h.1, .inl h.2.2.1, .inl ⟨g, hafter, h.2.2.2, h.2.1⟩⟩
   · rename_i hnone
     -- Every row below falls through into the same frame, unless it is a `jmp`.
     have hafter : isJmpI i = false → i ≠ retI → after S f i = some f := fun hj hr => by
@@ -239,26 +259,28 @@ theorem instr_safeR [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : Bi
         (p : Std.Rco Int64), Env t base r S K f s →
         ∀ Q : MachineState → Prop, (tree i s p).All Q →
         SafeA (ReadOKS base (dataSize t) G s.dmem r S K f) (InResAbove r S (writeLo f))
-          (fun st => Q st ∧ NextF t S L f i r s p st) (tree i s p) :=
+          (fun st => Q st ∧ NextF t S W L f i r s p st) (tree i s p) :=
       fun hC hG s p hs Q hall => ((hA.safe_tree hC hG s p hs Q hall).safeA).mono
-        fun st h => ⟨h.1, h.2.2.1 ▸ Keep.refl r S _,
+        fun st h => ⟨h.1, .inl (h.2.2.1 ▸ Keep.refl r S _),
           .inl ⟨f, hafter hj hr, h.2.2.2, by rw [h.2.1]; exact hs.rsp⟩⟩
     have ofW (hW : StepOKW r S K f i) (hj : isJmpI i = false) (hr : i ≠ retI) :
         ∀ (_ : ConstsOK t base) (_ : instrIndexed i = true → G) (s : MachineData)
         (p : Std.Rco Int64), Env t base r S K f s →
         ∀ Q : MachineState → Prop, (tree i s p).All Q →
         SafeA (ReadOKS base (dataSize t) G s.dmem r S K f) (InResAbove r S (writeLo f))
-          (fun st => Q st ∧ NextF t S L f i r s p st) (tree i s p) :=
+          (fun st => Q st ∧ NextF t S W L f i r s p st) (tree i s p) :=
       fun _ _ s p hs Q hall => (hW.safe_tree _ hs.hS s p hs.rsp hs.stack Q hall).mono
-        fun st h => ⟨h.1, h.2.2.1, .inl ⟨f, hafter hj hr, h.2.2.2, by rw [h.2.1]; exact hs.rsp⟩⟩
+        fun st h => ⟨h.1, .inl h.2.2.1,
+          .inl ⟨f, hafter hj hr, h.2.2.2, by rw [h.2.1]; exact hs.rsp⟩⟩
     split at hin
     · rename_i w o
       rcases regularOp_cases hin with
-        ⟨d, a, rfl, hd⟩ | ⟨d, a, rfl, hm⟩ | ⟨a, src, rfl, hm⟩ | ⟨hW, -⟩ | hm | hi
+        ⟨d, a, rfl, hd⟩ | ⟨d, a, rfl, hm⟩ | ⟨a, src, rfl, hm⟩ | hh' | hm | hi
       · exact .inr (ofA (stepOKA_lea hd) (by cases w <;> rfl) (by cases w <;> simp [retI]))
       · exact .inr (ofA (stepOKA_movLoad hm) (by cases w <;> rfl) (by cases w <;> simp [retI]))
       · exact .inr (ofW (stepOKW_movStore hm) (by cases w <;> rfl) (by cases w <;> simp [retI]))
-      · cases hW
+      · obtain ⟨hW, a, src, rfl, hm⟩ := hh'
+        exact absurd ⟨hW, hm⟩ hh
       · exact .inr (ofA (stepOKA_aluLoad hm) (aluLoad_not_jmp hm) (aluLoad_not_ret hm))
       · simp only [intRow, Bool.and_eq_true] at hi
         by_cases hret : Instr.regular .W64 w o = retI
@@ -285,13 +307,13 @@ theorem instr_safeR [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : Bi
           rw [← heq] at hsafe
           refine ((Profile.Safe.safeR hsafe).safeA.and_all hall).mono ?_
           rintro st ⟨⟨h1, h2, l, hl, h3⟩, hq⟩
-          exact ⟨hq, h2 ▸ Keep.refl r S _,
+          exact ⟨hq, .inl (h2 ▸ Keep.refl r S _),
             .inr ⟨l, hl, (hjl l hl).1, (hjl l hl).2, h3, by rw [h1]; exact hs.rsp⟩⟩
         · refine ((Profile.Safe.safeR (hok.safe_tree s p)).safeA.and_all hall).mono ?_
           rintro st ⟨⟨h1, h2, h3 | ⟨l, hl, h3⟩⟩, hq⟩
-          · exact ⟨hq, h2 ▸ Keep.refl r S _,
+          · exact ⟨hq, .inl (h2 ▸ Keep.refl r S _),
               .inl ⟨f, hafter (by simpa using hj) hret, h3, by rw [h1]; exact hs.rsp⟩⟩
-          · exact ⟨hq, h2 ▸ Keep.refl r S _,
+          · exact ⟨hq, .inl (h2 ▸ Keep.refl r S _),
               .inr ⟨l, hl, (hjl l hl).1, (hjl l hl).2, h3, by rw [h1]; exact hs.rsp⟩⟩
     · rename_i o
       rcases sseOp_stepOKA (base := base) (G := G) (r := r) hin with hA | hW
@@ -299,12 +321,81 @@ theorem instr_safeR [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : Bi
       · exact .inr (ofW hW rfl (by simp [retI]))
     · cases hin
 
+theorem after_heapStore {S : Nat} {f : Frame} {i : Instr} (h : heapStoreI i = true) :
+    after S f i = some f := by
+  unfold heapStoreI at h
+  split at h
+  · rename_i w a src
+    cases w <;> rfl
+  · cases h
+
+theorem safeA_heapStore [Labels] {w : Width} {a : AddrExpr} {src : Operand w}
+    (h : heapStore w a src = true) (s : MachineData) (p : Std.Rco Int64)
+    {ok wok : Std.Rco Kraken.AddressBound → Prop} (hw : ∀ sp, wok sp) {Q : MachineState → Prop}
+    (hall : (tree (.regular .W64 w (.mov (.mem a) src)) s p).All Q) :
+    SafeA ok wok (fun st => Q st ∧ st.pc = p.upper ∧ st.data.regs = s.regs)
+      (tree (.regular .W64 w (.mov (.mem a) src)) s p) := by
+  have hsrc : ∀ (ret : w.type → MachineData → Effects),
+      @Operand.interp w _ ⟨.W64⟩ src s p ret = ret (match src with
+        | .regOrMem (.reg r) => s.regs.get r
+        | .imm c => (c.interp! p).toBitVec.truncate _
+        | .regOrMem (.mem _) => 0) s := by
+    intro ret
+    match src, h with
+    | .regOrMem (.reg r), _ => rfl
+    | .imm c, _ => rfl
+    | .regOrMem (.mem _), h => simp [heapStore] at h
+  simp only [tree, Instr.interp, Operation.interp] at hall ⊢
+  rw [hsrc] at hall ⊢
+  simp only [MachineData.set, MachineData.store, safeA_exec, Kraken.Effects.All,
+    Kraken.Effects.All_require_write_access] at hall ⊢
+  unfold Kraken.require_access
+  dsimp only
+  split
+  all_goals
+    simp only [safeA_write, hw, true_and]
+    split
+    · rename_i heq
+      rw [heq] at hall
+      exact ⟨hall, rfl, rfl⟩
+    · rename_i heq
+      rw [heq] at hall
+      exact hall.elim
+
+/-- **The dispatcher.** Every instruction that passes the frame check in frame `f`, with stores to
+indexed addresses if `W`, is `ret`, or, in a state meeting `Env` in frame `f`, its closed tree, if
+all its successful outcomes satisfy `Q`, reads only what `ReadOKS` allows in frame `f`, writes only
+inside the reservation above the red zone of the current `rsp` unless it is a store to an indexed
+address (`heapStoreI`, admitted only if `W`), and ends in states satisfying `Q` and `NextF`. -/
+theorem instr_safeR [Labels] {t : Program} {base : BitVec 64} {G : Prop} {r : BitVec 64}
+    {S K : Nat} {W : Bool} {L : List (Kraken.Label × Frame)} {f : Frame} {i : Instr}
+    (h : instrOk t S K W L f i = true) :
+    i = retI ∨ ∀ (_ : ConstsOK t base) (_ : instrIndexed i = true → G) (s : MachineData)
+      (p : Std.Rco Int64), Env t base r S K f s →
+      ∀ Q : MachineState → Prop, (tree i s p).All Q →
+      SafeA (ReadOKS base (dataSize t) G s.dmem r S K f)
+        (fun sp => InResAbove r S (writeLo f) sp ∨ (W = true ∧ heapStoreI i = true))
+        (fun st => Q st ∧ NextF t S W L f i r s p st) (tree i s p) := by
+  by_cases hh : W = true ∧ heapStoreI i = true
+  · refine .inr fun _ _ s p hs Q hall => ?_
+    have hfa := after_heapStore (S := S) (f := f) hh.2
+    obtain ⟨hW, hi⟩ := hh
+    unfold heapStoreI at hi
+    split at hi
+    · rename_i w a src
+      refine (safeA_heapStore hi s p (fun _ => .inr ⟨hW, hi⟩) hall).mono ?_
+      rintro st ⟨hq, hpc, hregs⟩
+      exact ⟨hq, .inr ⟨hW, hi⟩, .inl ⟨f, hfa, hpc, by rw [hregs]; exact hs.rsp⟩⟩
+    · cases hi
+  · exact (instr_safeR_core (base := base) (G := G) (r := r) h hh).imp_right
+      fun H hC hG s p hs Q hall => (H hC hG s p hs Q hall).ok_mono (fun _ h => h) fun _ h => .inl h
+
 /-- From any directive of the code, a run of labels leads to an instruction at the same
 address, checked in the same frame. -/
 theorem next_instr {p : Program} [l : WellFormedLayout p] {entry : Kraken.Label} {S K : Nat}
-    (hs : Shape p entry S K false) :
+    {W : Bool} (hs : Shape p entry S K W) :
     ∀ k : Nat, k < (code p).length → ∃ (j : Nat) (i : Instr), p[j]? = some (.instr i) ∧
-      j < (code p).length ∧ instrOk (tail p) S K false (labelFrames p S) (frameAt p S j) i = true ∧
+      j < (code p).length ∧ instrOk (tail p) S K W (labelFrames p S) (frameAt p S j) i = true ∧
       p.toExecutable.addrOf k = p.toExecutable.addrOf j ∧ frameAt p S j = frameAt p S k := by
   obtain ⟨c', hc'⟩ := hs.last
   have hlen : (code p).length = c'.length + 1 := by rw [hc']; simp
@@ -337,11 +428,14 @@ theorem next_instr {p : Program} [l : WellFormedLayout p] {entry : Kraken.Label}
 /-- `Profile.FirstReturn`, with the steps before the first `ret` required to be
 `SafeA (ok pc) (wok pc)` (reads in `ok pc` spans and writes in `wok pc` spans, for the step's PC)
 instead of issuing no data request, consecutive steps' PCs related by `adv`, and data memory
-required to satisfy `M` instead of being the entry memory. The `ret` is at the entry `rsp`. -/
+required to satisfy `M` instead of being the entry memory. The `ret` is at the entry `rsp`. The run
+may also stop early at a state satisfying `Z` (for the callers of `firstReturn`, `Z` is `False`;
+for an in-place routine, the stop is the fallback stub). -/
 inductive FirstReturnF (e : Executable) (ok wok : Int64 → Std.Rco Kraken.AddressBound → Prop)
     (adv : Int64 → Int64 → Prop) (M : Mem 64 → Prop) (ra : Int64)
     (t : MachineData) (h : t.regs.rsp.toBitVec.toNat % 16 = 8)
-    (atRet atStep : MachineState → Prop) (Q : MachineState → Prop) : MachineState → Prop
+    (atRet atStep : MachineState → Prop) (Z : MachineState → Prop) (Q : MachineState → Prop) :
+    MachineState → Prop
   | ret (st : MachineState) (span : Std.Rco Int64) : atRet st →
       st.pc ≠ ra → st.data.regs.rsp = t.regs.rsp → M st.data.dmem →
       Executable.step e st .done =
@@ -350,38 +444,41 @@ inductive FirstReturnF (e : Executable) (ok wok : Int64 → Std.Rco Kraken.Addre
             .done ⟨{ st.data with regs := st.data.regs.set64 .rsp (st.data.regs.get64 .rsp + 8) },
               ra⟩)) →
       Q ⟨{ st.data with regs := st.data.regs.set64 .rsp (st.data.regs.get64 .rsp + 8) }, ra⟩ →
-      FirstReturnF e ok wok adv M ra t h atRet atStep Q st
+      FirstReturnF e ok wok adv M ra t h atRet atStep Z Q st
   | step (st : MachineState) (mid : MachineState → Prop) : atStep st →
       st.pc ≠ ra → M st.data.dmem →
       SafeA (ok st.pc) (wok st.pc) (fun _ => True) (Executable.step e st .done) →
       step1 e st mid → (∀ m, mid m → adv st.pc m.pc) →
-      (∀ m, mid m → FirstReturnF e ok wok adv M ra t h atRet atStep Q m) →
-      FirstReturnF e ok wok adv M ra t h atRet atStep Q st
+      (∀ m, mid m → FirstReturnF e ok wok adv M ra t h atRet atStep Z Q m) →
+      FirstReturnF e ok wok adv M ra t h atRet atStep Z Q st
+  | stop (st : MachineState) : Z st → FirstReturnF e ok wok adv M ra t h atRet atStep Z Q st
 
 theorem FirstReturnF.mono {e : Executable} {ok wok : Int64 → Std.Rco Kraken.AddressBound → Prop}
     {adv : Int64 → Int64 → Prop} {M : Mem 64 → Prop} {ra : Int64}
     {t : MachineData} {h : t.regs.rsp.toBitVec.toNat % 16 = 8}
-    {atRet atStep atRet' atStep' Q Q' : MachineState → Prop}
+    {atRet atStep atRet' atStep' Z Z' Q Q' : MachineState → Prop}
     (hR : ∀ st, atRet st → atRet' st) (hS : ∀ st, atStep st → atStep' st)
-    (hQ : ∀ st, Q st → Q' st) {st : MachineState}
-    (hf : FirstReturnF e ok wok adv M ra t h atRet atStep Q st) :
-    FirstReturnF e ok wok adv M ra t h atRet' atStep' Q' st := by
+    (hZ : ∀ st, Z st → Z' st) (hQ : ∀ st, Q st → Q' st) {st : MachineState}
+    (hf : FirstReturnF e ok wok adv M ra t h atRet atStep Z Q st) :
+    FirstReturnF e ok wok adv M ra t h atRet' atStep' Z' Q' st := by
   induction hf with
   | ret st span h0 h1 h2 h3 h4 h5 => exact .ret st span (hR _ h0) h1 h2 h3 h4 (hQ _ h5)
   | step st mid h0 h1 h3 h4 h5 h6 _ ih => exact .step st mid (hS _ h0) h1 h3 h4 h5 h6 ih
+  | stop st hz => exact .stop st (hZ _ hz)
 
-/-- `FirstReturnF` refines the `Eventually` of `CallSpec`. -/
+/-- `FirstReturnF` refines the `Eventually` of `CallSpec`, if the early stops satisfy `Q`. -/
 theorem FirstReturnF.eventually {e : Executable}
     {ok wok : Int64 → Std.Rco Kraken.AddressBound → Prop} {adv : Int64 → Int64 → Prop}
     {M : Mem 64 → Prop}
     {ra : Int64} {t : MachineData} {h : t.regs.rsp.toBitVec.toNat % 16 = 8}
-    {atRet atStep Q : MachineState → Prop} {st : MachineState}
-    (hf : FirstReturnF e ok wok adv M ra t h atRet atStep Q st) : Eventually (step1 e) Q st := by
+    {atRet atStep Z Q : MachineState → Prop} (hZ : ∀ st, Z st → Q st) {st : MachineState}
+    (hf : FirstReturnF e ok wok adv M ra t h atRet atStep Z Q st) : Eventually (step1 e) Q st := by
   induction hf with
   | ret st span _ _ _ _ hstep hq =>
     refine .step _ (fun m => m = _) ?_ fun m hm => hm ▸ .done _ hq
     unfold step1; rw [hstep]; rfl
   | step st mid _ _ _ _ hstep _ _ ih => exact .step _ mid hstep ih
+  | stop st hz => exact .done _ (hZ _ hz)
 
 /-! ### Memory before the first `ret` -/
 
@@ -429,7 +526,7 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
     (hev : Eventually (step1 p.toExecutable) Q ⟨t, L.start⟩) :
     FirstReturnF p.toExecutable (readSpan p t.dmem t.regs.rsp.toBitVec S K)
       (writeSpan p t.regs.rsp.toBitVec S) (Advance p S) (Keep t.regs.rsp.toBitVec S t.dmem) ra t
-      halign (AtRet p S K t.regs.rsp.toBitVec) (AtStep p S K t.regs.rsp.toBitVec) Q
+      halign (AtRet p S K t.regs.rsp.toBitVec) (AtStep p S K t.regs.rsp.toBitVec) (fun _ => False) Q
       ⟨t, L.start⟩ := by
   have hs := shape_of_admits hadm
   have hC := constsOK hs
@@ -450,7 +547,7 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
   -- The successors of a step at instruction `j`, with their frames.
   have hnext : ∀ (j : Nat) (i : Instr), p[j]? = some (.instr i) → i ≠ retI →
       ∀ (s : MachineData) (m : MachineState),
-      NextF (tail p) S (labelFrames p S) (frameAt p S j) i t.regs.rsp.toBitVec s
+      NextF (tail p) S false (labelFrames p S) (frameAt p S j) i t.regs.rsp.toBitVec s
         ⟨p.toExecutable.addrOf j, p.toExecutable.addrOf (j + 1)⟩ m →
       ∃ (j' : Nat) (i' : Instr), p[j']? = some (.instr i') ∧
         instrOk (tail p) S K false (labelFrames p S) (frameAt p S j') i' = true ∧
@@ -498,7 +595,8 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
         (fun pc sp => ∃ f, PcFrame p S pc f ∧
           ReadOKS base (dataSize (tail p)) (indexed p = true) t.dmem t.regs.rsp.toBitVec S K f sp)
         (writeSpan p t.regs.rsp.toBitVec S) (Advance p S) (Keep t.regs.rsp.toBitVec S t.dmem) ra t
-        halign (AtRet p S K t.regs.rsp.toBitVec) (AtStep p S K t.regs.rsp.toBitVec) Q st by
+        halign (AtRet p S K t.regs.rsp.toBitVec) (AtStep p S K t.regs.rsp.toBitVec)
+        (fun _ => False) Q st by
     obtain ⟨j, i, hj, -, hadmi, heq, hfr⟩ := next_instr hs 0 (by lia)
     have h0 : frameAt p S 0 = {} := frameIn_zero hs.code_ok (by lia)
     refine H _ hev ⟨j, i, hj, hadmi, by rw [← heq, Kraken.Executable.addrOf_zero]; rfl, ?_⟩
@@ -564,9 +662,9 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
           | .inl (.inr ⟨hg, hm⟩) => .inl (.inr ⟨hg, fun a h1 h2 =>
               mem_of_owned_eq hsr hres _ (hm a h1 h2)⟩)
           | .inr h => .inr h⟩)
-        (fun sp h => ⟨_, hpcf, h⟩)
+        (fun sp h => ⟨_, hpcf, h.resolve_right fun h => Bool.false_ne_true h.1⟩)
       rw [← heq] at hsafe'
-      refine .step _ (fun m => mid m ∧ NextF (tail p) S (labelFrames p S) (frameAt p S j) i
+      refine .step _ (fun m => mid m ∧ NextF (tail p) S false (labelFrames p S) (frameAt p S j) i
           t.regs.rsp.toBitVec s _ m)
         ⟨j, i, hj, ⟨hadmi, hi⟩, rfl, hrsp⟩ hne hkeep (hsafe'.mono fun _ _ => trivial)
         (Profile.all_of_leaves hstep (hsafe'.mono fun _ h => h.2).leaves) ?_ ?_
@@ -576,7 +674,8 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
         exact hfs
       · rintro m ⟨hm, hm'⟩
         obtain ⟨j', i', hj', ha', hpc', hrsp', -⟩ := hnext j i hj hi s m hm'
-        exact ih m hm ⟨j', i', hj', ha', hpc', hrsp'⟩ (hkeep.trans hm'.1)
+        exact ih m hm ⟨j', i', hj', ha', hpc', hrsp'⟩
+          (hkeep.trans (hm'.1.resolve_right fun h => Bool.false_ne_true h.1))
 
 /-- The facts of the call precondition that the first-return theorem uses: the memory is the
 reservation and a frame `mr` holding the return cell, the constants and the stack arguments. -/
@@ -624,6 +723,7 @@ theorem firstReturn {α : Sort u} [SysVFn α] {p : Program} {entry : Kraken.Labe
     FirstReturnF p.toExecutable (readSpan p t.dmem t.regs.rsp.toBitVec d k)
       (writeSpan p t.regs.rsp.toBitVec d) (Advance p d) (Keep t.regs.rsp.toBitVec d t.dmem) ra t
       ht.1 (AtRet p d k t.regs.rsp.toBitVec) (AtStep p d k t.regs.rsp.toBitVec)
+      (fun _ => False)
       (fun st => SysV.Ret d (Consts p ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t st.data ∧
         SysVFn.Spec f (entryArgs t sa) st.data)
       ⟨t, L.start⟩ := by
@@ -632,7 +732,7 @@ theorem firstReturn {α : Sort u} [SysVFn α] {p : Program} {entry : Kraken.Labe
   rw [Profile.entry_pc (shape_of_admits hadm).head hm] at hev
   obtain ⟨mr, hres, ⟨R1, hcell⟩, hcon, ⟨R2, hargs⟩⟩ := call_parts hsa ht
   exact (firstReturn_of_eventually hadm hd hk ra hra t ht.1 mr hres R1 hcell hcon R2 hargs
-    (fun _ h => h.1) hev).mono (fun _ => id) (fun _ => id) fun _ h => h.2
+    (fun _ h => h.1) hev).mono (fun _ => id) (fun _ => id) (fun _ h => h) fun _ h => h.2
 
 /-! ### The footprint of the call -/
 
@@ -655,13 +755,14 @@ def CallSpan (p : Program) [Layout p] (O : Mem 64) (r : BitVec 64) (S K : Nat)
 theorem FirstReturnF.ok_mono {e : Executable}
     {ok ok' wok : Int64 → Std.Rco Kraken.AddressBound → Prop} {adv : Int64 → Int64 → Prop}
     {M : Mem 64 → Prop} {ra : Int64} {t : MachineData} {h : t.regs.rsp.toBitVec.toNat % 16 = 8}
-    {atRet atStep Q : MachineState → Prop} (hok : ∀ pc sp, ok pc sp → ok' pc sp)
-    {st : MachineState} (hf : FirstReturnF e ok wok adv M ra t h atRet atStep Q st) :
-    FirstReturnF e ok' wok adv M ra t h atRet atStep Q st := by
+    {atRet atStep Z Q : MachineState → Prop} (hok : ∀ pc sp, ok pc sp → ok' pc sp)
+    {st : MachineState} (hf : FirstReturnF e ok wok adv M ra t h atRet atStep Z Q st) :
+    FirstReturnF e ok' wok adv M ra t h atRet atStep Z Q st := by
   induction hf with
   | ret st span h0 h1 h2 h3 h4 h5 => exact .ret st span h0 h1 h2 h3 h4 h5
   | step st mid h0 h1 h2 h3 h4 h5 _ ih =>
     exact .step st mid h0 h1 h2 (h3.ok_mono (hok _) fun _ h => h) h4 h5 ih
+  | stop st hz => exact .stop st hz
 
 /-- An address of a span that `InConsts base n` allows is one of the `n` bytes at `base`. -/
 theorem inConsts_addr {base : BitVec 64} {n : Nat} {sp : Std.Rco Kraken.AddressBound}
@@ -721,6 +822,7 @@ theorem firstReturn_footprint {α : Sort u} [SysVFn α] {p : Program} {entry : K
     FirstReturnF p.toExecutable (fun _ => CallSpan p O t.regs.rsp.toBitVec d k)
       (writeSpan p t.regs.rsp.toBitVec d) (Advance p d) (Keep t.regs.rsp.toBitVec d t.dmem) ra t
       ht.1 (AtRet p d k t.regs.rsp.toBitVec) (AtStep p d k t.regs.rsp.toBitVec)
+      (fun _ => False)
       (fun st => SysV.Ret d (Consts p ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ Eq O)) ra t st.data ∧
         SysVFn.Spec f (entryArgs t sa) st.data)
       ⟨t, L.start⟩ := by
@@ -752,7 +854,7 @@ theorem Certified.firstReturn {α : Sort u} [SysVFn α] {lit : Program} {entry :
       (Profile.writeSpan lit t.regs.rsp.toBitVec stack) (Profile.Advance lit stack)
       (Profile.Keep t.regs.rsp.toBitVec stack t.dmem) ra t ht.1
       (Profile.AtRet lit stack stackArgs t.regs.rsp.toBitVec)
-      (Profile.AtStep lit stack stackArgs t.regs.rsp.toBitVec)
+      (Profile.AtStep lit stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
       (fun st => SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t st.data ∧
         SysVFn.Spec f (entryArgs t sa) st.data)
       ⟨t, L.start⟩ :=
@@ -774,7 +876,7 @@ theorem Certified.firstReturn_footprint {α : Sort u} [SysVFn α] {lit : Program
       (Profile.writeSpan lit t.regs.rsp.toBitVec stack) (Profile.Advance lit stack)
       (Profile.Keep t.regs.rsp.toBitVec stack t.dmem) ra t ht.1
       (Profile.AtRet lit stack stackArgs t.regs.rsp.toBitVec)
-      (Profile.AtStep lit stack stackArgs t.regs.rsp.toBitVec)
+      (Profile.AtStep lit stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
       (fun st => SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ Eq O)) ra t
           st.data ∧ SysVFn.Spec f (entryArgs t sa) st.data)
       ⟨t, L.start⟩ :=
