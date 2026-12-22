@@ -32,7 +32,17 @@ for the object of routine `S`, and checks:
    there are relocations, so it is not used. The disassembly is also run with `-r`, which lists
    relocations inline, and the listing parser rejects such lines.)
 
-It returns the contents of `.text.S`.
+For a routine with a fallback symbol `F` (`Expected.fallback`), conditions 2–4 admit exactly one
+relocation, as GNU `as` emits it for `jmp F` and `jcc F` with `F` undefined:
+- 2'. one more section, `.rela.text.S` (`SHT_RELA`, flags exactly `SHF_INFO_LINK`, linked to
+  `.symtab`, applying to `.text.S`, alignment 8, one 24-byte entry), right after `.text.S`; and
+  `.symtab` holds three symbols;
+- 3'. symbol 2 is `F`: undefined, `STB_GLOBAL`, `STT_NOTYPE`, `STV_DEFAULT`, value and size 0;
+- 4'. the one entry, read from the section's bytes, is `R_X86_64_PLT32` against symbol 2 with
+  addend −4. Its offset is returned: the caller checks that it is the 4-byte displacement of the
+  literal's jump to `F`.
+
+It returns the contents of `.text.S`, and the relocation's offset if there is a fallback.
 -/
 
 open Lean
@@ -124,9 +134,13 @@ def checkHeaderBytes (b : ByteArray) : Except String Unit := do
   need (le 52 2 == 64 && le 54 2 == 0 && le 56 2 == 0 && le 58 2 == 64)
     "the ELF header's sizes are not those of `as`"
 
-/-- Check conditions 1–4 for routine `sym` in the file `path`, and return the bytes of
-`.text.sym`. -/
-def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := do
+/-- `R_X86_64_PLT32`, the type of the one admitted relocation. -/
+def R_X86_64_PLT32 : Nat := 4
+
+/-- Check conditions 1–4 for routine `sym` in the file `path` (2'–4' with a fallback symbol), and
+return the bytes of `.text.sym` and the offset of the fallback relocation. -/
+def checkElf (sym path : String) (readobj : Json) (fallback : Option String := none) :
+    Except String (ByteArray × Option Nat) := do
   let files ← (readobj.getArr?).mapError fun _ => "llvm-readobj output is not an array"
   let #[file] := files | throw "llvm-readobj output does not describe exactly one file"
   let obj ← (file.getObj?).mapError fun _ => "llvm-readobj output is not an object"
@@ -156,8 +170,9 @@ def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := d
   let some null := secs[0]? | throw "the object has no sections"
   need (null.type == 0 && null.name == "") "section 0 is not the null section"
   let text := s!".text.{sym}"
-  let expected := ["", ".text", ".data", ".bss", text, ".note.GNU-stack", ".note.gnu.property",
-    ".symtab", ".strtab", ".shstrtab"]
+  let rela := s!".rela.text.{sym}"
+  let expected := ["", ".text", ".data", ".bss", text] ++ (if fallback.isSome then [rela] else []) ++
+    [".note.GNU-stack", ".note.gnu.property", ".symtab", ".strtab", ".shstrtab"]
   for s in secs do
     unless expected.contains s.name do
       throw s!"the object has an unexpected section `{s.name}`"
@@ -193,7 +208,15 @@ def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := d
   -- `.symtab` links to `.strtab`; `info` is the index of the first global symbol (after the null
   -- symbol); each entry is 24 bytes, and there are two.
   role symtab 2 0 strtab.index 1 24
-  need (symtab.size == 48) "`.symtab` must hold exactly two symbols"
+  let nsyms := if fallback.isSome then 3 else 2
+  need (symtab.size == 24 * nsyms)
+    s!"`.symtab` must hold exactly {if fallback.isSome then "three" else "two"} symbols"
+  -- The relocation section: `SHT_RELA = 4`, `SHF_INFO_LINK = 0x40`, right after `.text.S`.
+  if fallback.isSome then
+    let r ← get rela
+    role r 4 0x40 symtab.index t.index 24
+    need (r.index == t.index + 1 && r.align == 8 && r.size == 24 && r.data.size == 24)
+      s!"section `{rela}` is not one relocation entry for `{text}`, right after it"
   role strtab 3 0 0 0 0
   role shstrtab 3 0 0 0 0
   need ((← str f ["ElfHeader", "StringTableSectionIndex"]) == toString shstrtab.index)
@@ -207,8 +230,12 @@ def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := d
     need ((← get n).size == 0) s!"section `{n}` must be empty"
   -- 3. Symbols.
   let syms ← arr f ["Symbols"]
-  let #[s0, s1] := syms |
-    throw s!"the object must have exactly one symbol, `{sym}`, but has {syms.size - 1}"
+  need (syms.size == nsyms) <| match fallback with
+    | none => s!"the object must have exactly one symbol, `{sym}`, but has {syms.size - 1}"
+    | some fb => s!"the object must have exactly two symbols, `{sym}` and `{fb}`, but has \
+        {syms.size - 1}"
+  let some s0 := syms[0]? | throw "the object has no symbols"
+  let some s1 := syms[1]? | throw "the object has no symbols"
   let s0 ← field s0 "Symbol"
   need ((← str s0 ["Name", "Value"]) == "" && (← nat s0 ["Value"]) == 0 &&
     (← nat s0 ["Size"]) == 0 && (← nat s0 ["Binding", "RawValue"]) == 0 &&
@@ -223,19 +250,52 @@ def checkElf (sym path : String) (readobj : Json) : Except String ByteArray := d
   need ((← nat s1 ["Value"]) == 0) s!"`{sym}` is not at the start of `{text}`"
   need ((← nat s1 ["Size"]) == t.size)
     s!"the size of `{sym}` is not the size of `{text}` ({t.size})"
-  -- 4. Relocations: no relocation section (checked with the section list above).
+  -- 4. Relocations: no relocation section (checked with the section list above), or, with a
+  -- fallback symbol, only `.rela.text.S`.
   for s in secs do
-    need (s.type != 4 && s.type != 9) s!"the object has a relocation section `{s.name}`"
-  return ⟨t.data⟩
+    need ((s.type != 4 && s.type != 9) || (fallback.isSome && s.name == rela))
+      s!"the object has a relocation section `{s.name}`"
+  let some fb := fallback | return (⟨t.data⟩, none)
+  -- 3'. The fallback symbol.
+  let some s2 := syms[2]? | throw "the object has no fallback symbol"
+  let s2 ← field s2 "Symbol"
+  need ((← str s2 ["Name", "Value"]) == fb) s!"the object's second symbol is not `{fb}`"
+  need ((← nat s2 ["Section", "RawValue"]) == 0) s!"`{fb}` is defined in the object"
+  need ((← nat s2 ["Binding", "RawValue"]) == 1) s!"`{fb}` is not STB_GLOBAL"
+  need ((← nat s2 ["Type", "RawValue"]) == 0) s!"`{fb}` is not STT_NOTYPE"
+  need ((← symOther s2) == 0) s!"`{fb}` is not STV_DEFAULT"
+  need ((← nat s2 ["Value"]) == 0 && (← nat s2 ["Size"]) == 0) s!"`{fb}` has a value or a size"
+  -- 4'. The relocation entry: `r_offset`, `r_info` (symbol index in the high 32 bits, type in
+  -- the low ones) and `r_addend`, little-endian.
+  let r ← get rela
+  let le (i n : Nat) : Nat := (List.range n).foldr (fun k acc => acc * 256 + (r.data[i + k]!).toNat) 0
+  let info := le 8 8
+  need (info % 2 ^ 32 == R_X86_64_PLT32)
+    s!"the relocation in `{rela}` has type {info % 2 ^ 32}, not R_X86_64_PLT32"
+  need (info / 2 ^ 32 == 2) s!"the relocation in `{rela}` is not against `{fb}`"
+  need (le 16 8 == 2 ^ 64 - 4) s!"the relocation in `{rela}` does not have the addend -4"
+  return (⟨t.data⟩, some (le 0 8))
 
-/-- The checks on the `ld -r` aggregate of a module's routine objects, `members` (each routine's
-symbol and the bytes of its `.text.S`, from its evidence): ELF64 x86-64 `ET_REL`; the sections
+/-- A checked routine, from its evidence: its symbol, the bytes of its `.text.S`, and its fallback
+symbol with the offset of the displacement that the one relocation applies to. -/
+structure Checked where
+  symbol : String
+  bytes : ByteArray
+  fallback : Option (String × Nat) := none
+
+/-- The checks on the `ld -r` aggregate of a module's routine objects, `members` (from their
+evidence): ELF64 x86-64 `ET_REL`; the sections
 are the null section, empty `.text`, `.data`, `.bss` and `.note.GNU-stack`, the SHSTK property
 note `.note.gnu.property`, `.symtab`, `.strtab`, `.shstrtab`, and one `.text.S` per routine (`SHT_PROGBITS`, `AX`, alignment 16) whose contents are
-exactly the routine's checked bytes, and nothing else (in particular no relocation section); the
-symbols are the null symbol, local section symbols, and for each routine `S`: `STB_GLOBAL`,
-`STT_FUNC`, `STV_HIDDEN`, at offset 0 of `.text.S`, covering it. -/
-def checkAggregate (path : String) (readobj : Json) (members : Array (String × ByteArray)) :
+exactly the routine's checked bytes, and nothing else (in particular no relocation section other
+than those below); the symbols are the null symbol, local section symbols, and for each routine
+`S`: `STB_GLOBAL`, `STT_FUNC`, `STV_HIDDEN`, at offset 0 of `.text.S`, covering it.
+
+A routine with a fallback symbol `F` also has `.rela.text.S` (`SHT_RELA`, `SHF_INFO_LINK`, linked
+to `.symtab`, applying to `.text.S`), with exactly one entry: `R_X86_64_PLT32` against `F` at
+the offset its evidence records, addend −4; and `F` is a symbol of the aggregate: undefined,
+`STB_GLOBAL`, `STT_NOTYPE`, `STV_DEFAULT`, once. -/
+def checkAggregate (path : String) (readobj : Json) (members : Array Checked) :
     Except String Unit := do
   let files ← (readobj.getArr?).mapError fun _ => "llvm-readobj output is not an array"
   let #[file] := files | throw "llvm-readobj output does not describe exactly one file"
@@ -248,15 +308,16 @@ def checkAggregate (path : String) (readobj : Json) (members : Array (String × 
   let secs ← (← arr f ["Sections"]).mapM readSection
   for h : i in [:secs.size] do
     need (secs[i].index == i) "llvm-readobj lists the sections out of order"
-  let texts := members.map fun (sym, _) => s!".text.{sym}"
+  let texts := members.map fun m => s!".text.{m.symbol}"
+  let relas := (members.filter (·.fallback.isSome)).map fun m => s!".rela.text.{m.symbol}"
   let fixed := ["", ".text", ".data", ".bss", ".note.GNU-stack", ".note.gnu.property", ".symtab",
     ".strtab", ".shstrtab"]
   for s in secs do
-    unless fixed.contains s.name || texts.contains s.name do
+    unless fixed.contains s.name || texts.contains s.name || relas.contains s.name do
       throw s!"the aggregate has an unexpected section `{s.name}`"
   -- An object without symbols (a module without routines) has no symbol table.
   let optional := if members.isEmpty then [".symtab", ".strtab"] else []
-  for n in fixed ++ texts.toList do
+  for n in fixed ++ texts.toList ++ relas.toList do
     let k := (secs.filter (·.name == n)).size
     need (k == 1 || (k == 0 && optional.contains n))
       s!"the aggregate must have exactly one section `{n}`"
@@ -285,15 +346,36 @@ def checkAggregate (path : String) (readobj : Json) (members : Array (String × 
       "`.symtab` of the aggregate does not have the expected type, link and entry size"
     need (strtab.type == 3) "`.strtab` is not SHT_STRTAB"
   for s in secs do
-    need (s.type != 4 && s.type != 9) s!"the aggregate has a relocation section `{s.name}`"
-  for (sym, bytes) in members do
+    need ((s.type != 4 && s.type != 9) || relas.contains s.name)
+      s!"the aggregate has a relocation section `{s.name}`"
+  let syms ← (← arr f ["Symbols"]).mapM (field · "Symbol")
+  for m in members do
+    let some (fb, off) := m.fallback | continue
+    let sym := m.symbol
+    need (!members.any (·.symbol == fb) &&
+        (members.filter (·.fallback.map (·.1) == some fb)).size == 1)
+      s!"the fallback symbol `{fb}` of `{sym}` is a routine's symbol, or another routine's fallback"
+    let t ← get s!".text.{sym}"
+    let r ← get s!".rela.text.{sym}"
+    need (r.type == 4 && r.flags == 0x40 && r.link == (← get ".symtab").index &&
+        r.info == t.index && r.entsize == 24 && r.size == 24 && r.data.size == 24)
+      s!"section `{r.name}` of the aggregate is not one relocation entry for `{t.name}`"
+    let le (i n : Nat) : Nat := (List.range n).foldr (fun k acc => acc * 256 + (r.data[i + k]!).toNat) 0
+    let info := le 8 8
+    let some x := syms[info / 2 ^ 32]? | throw s!"the relocation in `{r.name}` names no symbol"
+    need (le 0 8 == off && info % 2 ^ 32 == R_X86_64_PLT32 && le 16 8 == 2 ^ 64 - 4 &&
+        (← str x ["Name", "Value"]) == fb)
+      s!"the relocation in `{r.name}` of the aggregate is not R_X86_64_PLT32 against `{fb}` at \
+        offset {off}, addend -4, as the evidence of `{sym}` records"
+  for m in members do
+    let sym := m.symbol
+    let bytes := m.bytes
     let t ← get s!".text.{sym}"
     role t 1 6
     need (t.align == 16) s!"the alignment of `{t.name}` in the aggregate is {t.align}, not 16"
     need (t.size == bytes.size && t.data == bytes.data)
       s!"the bytes of `{t.name}` in the aggregate are not the checked bytes of `{sym}`"
   -- Symbols.
-  let syms ← (← arr f ["Symbols"]).mapM (field · "Symbol")
   if let some s0 := syms[0]? then
     need ((← str s0 ["Name", "Value"]) == "" && (← nat s0 ["Binding", "RawValue"]) == 0 &&
       (← nat s0 ["Type", "RawValue"]) == 0 && (← nat s0 ["Section", "RawValue"]) == 0)
@@ -308,10 +390,18 @@ def checkAggregate (path : String) (readobj : Json) (members : Array (String × 
         (← nat s ["Size"]) == 0 && (← symOther s) == 0)
         s!"the section symbol for `{name}` in the aggregate is not local, at 0, of size 0"
       continue
-    let some (_, bytes) := members.find? (·.1 == name) |
-      throw s!"the aggregate has an unexpected symbol `{name}`"
-    need (!seen.contains name) s!"the aggregate defines `{name}` more than once"
+    need (!seen.contains name) s!"the aggregate has the symbol `{name}` more than once"
     seen := seen.push name
+    if members.any (·.fallback.map (·.1) == some name) then
+      -- A fallback symbol: the reference of the one relocation.
+      need ((← nat s ["Section", "RawValue"]) == 0 && (← nat s ["Binding", "RawValue"]) == 1 &&
+        ty == 0 && (← symOther s) == 0 && (← nat s ["Value"]) == 0 && (← nat s ["Size"]) == 0)
+        s!"the fallback symbol `{name}` is not undefined, STB_GLOBAL, STT_NOTYPE and STV_DEFAULT \
+          in the aggregate"
+      continue
+    let some m := members.find? (·.symbol == name) |
+      throw s!"the aggregate has an unexpected symbol `{name}`"
+    let bytes := m.bytes
     let t ← get s!".text.{name}"
     need ((← nat s ["Binding", "RawValue"]) == 1) s!"`{name}` is not STB_GLOBAL in the aggregate"
     need (ty == 2) s!"`{name}` is not STT_FUNC in the aggregate"
@@ -319,7 +409,9 @@ def checkAggregate (path : String) (readobj : Json) (members : Array (String × 
     need ((← nat s ["Section", "RawValue"]) == t.index) s!"`{name}` is not in `{t.name}`"
     need ((← nat s ["Value"]) == 0 && (← nat s ["Size"]) == bytes.size)
       s!"`{name}` does not cover `{t.name}` in the aggregate"
-  for (sym, _) in members do
-    need (seen.contains sym) s!"the aggregate does not define `{sym}`"
+  for m in members do
+    need (seen.contains m.symbol) s!"the aggregate does not define `{m.symbol}`"
+    if let some (fb, _) := m.fallback then
+      need (seen.contains fb) s!"the aggregate has no symbol `{fb}`"
 
 end AsmExtern.ObjCheck

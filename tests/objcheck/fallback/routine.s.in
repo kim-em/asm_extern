@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
+# Released under Apache 2.0 license as described in the file LICENSE.
+# The routine of the fallback fixtures, `asm_extern_foo`: `fallback.sh` replaces the body line
+# with each case's instructions.
+	.section	.text.asm_extern_foo,"ax",@progbits
+	.p2align	4
+	.globl	asm_extern_foo
+	.hidden	asm_extern_foo
+	.type	asm_extern_foo,@function
+asm_extern_foo:
+.Lasm_extern_foo_0:
+@BODY@
+.Lasm_extern_foo_end:
+	.size	asm_extern_foo, .Lasm_extern_foo_end-asm_extern_foo
+	.section	.note.GNU-stack,"",@progbits
+	.section	.note.gnu.property,"a",@note
+	.p2align	3
+	.long	4
+	.long	16
+	.long	5
+	.asciz	"GNU"
+	.long	0xc0000002
+	.long	4
+	.long	2
+	.p2align	3

@@ -1,0 +1,6 @@
+{"schema": "asm_extern.expected-object", "version": 1, "symbol": "asm_extern_foo", "entry": "foo", "fallback": "asm_extern_fallback_foo", "stack": 0, "stackArgs": 0,
+ "program":
+ [["Kraken.Directive.label", {"str": "foo"}], ["Kraken.Directive.instr", ["Instr.regular", ["Width.W64"], ["Width.W64"], ["Operation.cmp", ["Width.W64"], ["RegOrMem.reg", ["Reg.low", ["Reg64.rdi"], ["Width.W64"]]], ["Operand.imm", ["ConstExpr.int64", {"int64": "1"}]]]]],
+  ["Kraken.Directive.instr", ["Instr.regular", ["Width.W64"], ["Width.W64"], ["Operation.jcc", ["Width.W64"], ["CondCode.nz"], {"str": "asm_extern_fallback_foo"}]]],
+  ["Kraken.Directive.instr", ["Instr.regular", ["Width.W64"], ["Width.W64"], ["Operation.mov", ["Width.W64"], ["RegOrMem.reg", ["Reg.low", ["Reg64.rax"], ["Width.W64"]]], ["Operand.regOrMem", ["RegOrMem.reg", ["Reg.low", ["Reg64.rdi"], ["Width.W64"]]]]]]],
+  ["Kraken.Directive.instr", ["Instr.regular", ["Width.W64"], ["Width.W64"], ["Operation.ret", ["Width.W64"]]]]]}

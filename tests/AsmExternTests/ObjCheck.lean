@@ -292,7 +292,7 @@ def checkSource (c : Ctx) (sym : String) (src : String) (p : Program) (entry : S
   IO.FS.writeFile s src
   if let .error m ← runTool "as" (flags ++ #["-o", o.toString, s.toString]) then
     return .error s!"assembly failed: {m}"
-  checkObject ⟨sym, entry, p, stack, args⟩ o
+  checkObject { symbol := sym, entry, program := p, stack, stackArgs := args } o
 
 /-- The first label of `p`. -/
 def entryOf (p : Program) : String :=
@@ -1008,7 +1008,7 @@ def floatCases (c : Ctx) : IO Unit := do
   -- The record round-trips SSE rows and data.
   for (name, p) in [("fmin", fminLike), ("forms", floatForms), ("packed", packedForms),
       ("aligned_pcmpeqb", alignedEqb), ("indexed", indexedForms)] do
-    let e : Expected := ⟨"asm_extern_x", entryOf p, p, 0, 0⟩
+    let e : Expected := { symbol := "asm_extern_x", entry := entryOf p, program := p }
     let r := do
       let j ← e.toJson
       let e' ← Json.Expected.fromJson (← Lean.Json.parse j.compress)
@@ -1073,7 +1073,7 @@ def admissionCases (c : Ctx) : IO Unit := do
 def jsonCases (c : Ctx) : IO Unit := do
   for (n, p) in [("all_forms", allForms), ("branches", branches), ("xchg", xchgId.prog),
       ("align", alignId.prog), ("mem", memLoad)] ++ boundaryPrograms do
-    let e : Expected := ⟨"asm_extern_x", entryOf p, p, 0, 0⟩
+    let e : Expected := { symbol := "asm_extern_x", entry := entryOf p, program := p }
     let r := do
       let j ← e.toJson
       let e' ← Json.Expected.fromJson (← Lean.Json.parse j.compress)

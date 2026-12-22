@@ -19,6 +19,7 @@ copies a linked image with one change that the check must reject.
   elfpatch.py dyn-def  IN OUT SYM      rename a `.dynsym` entry that no relocation names to SYM,
                                        defined at SYM's address
   elfpatch.py dyn-undef IN OUT SYM     the same, left undefined
+  elfpatch.py rel32 IN OUT SYM:OFF     add 16 to the 32-bit value at SYM + OFF (a displacement)
 """
 import struct
 import sys
@@ -187,6 +188,10 @@ def main():
             struct.pack_into("<Q", b, o + 8, symbol(b, arg))
         else:
             struct.pack_into("<H", b, o + 6, 0)
+    elif cmd == "rel32":
+        name, off = arg.split(":")
+        o = file_offset(b, symbol(b, name) + int(off))
+        struct.pack_into("<I", b, o, (u32(b, o) + 16) % 2**32)
     else:
         sys.exit(f"elfpatch: unknown command {cmd}")
     open(dst, "wb").write(b)

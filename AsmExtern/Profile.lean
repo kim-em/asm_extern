@@ -49,6 +49,10 @@ An admitted program is `code ++ tail`:
   default, and what `@[asm_extern]` checks) the only stores are the stack stores above;
 - no other integer instruction refers to a tail label (so no jump goes past the last instruction);
 - the program is closed, defines each label once, and its labels are assembler identifiers.
+
+`Profile.admitsFallback p entry fb` admits a program whose one other exit is a direct jump to a
+symbol `fb` outside it: the same conditions, checked on the program with that jump retargeted to
+the entry label.
 -/
 
 open Kraken.X64
@@ -456,5 +460,35 @@ def admits (p : Program) (entry : Kraken.Label) (stack : Nat := 0) (args : Nat :
   p.usedLabels.all (· ∈ Kraken.Program.labels p) &&               -- closed
   ((Kraken.Program.labels p).Nodup &&
     (Kraken.Program.labels p).all labelOk)                        -- printable as identifiers
+
+/-! ### The fallback exit -/
+
+/-- Whether `d` is a direct jump to `fb`: `jmp fb` or `jcc fb`. -/
+def jumpsTo (fb : Kraken.Label) : Directive → Bool
+  | .instr (.regular .W64 .W64 (.jmp (.rel (.sub (.label l) .after_current_instruction)))) => l == fb
+  | .instr (.regular .W64 .W64 (.jcc _ l)) => l == fb
+  | _ => false
+
+/-- `d` with a direct jump to `fb` made a jump to `l`. -/
+def retarget (fb l : Kraken.Label) (d : Directive) : Directive :=
+  match d with
+  | .instr (.regular .W64 .W64 (.jmp (.rel (.sub (.label l') .after_current_instruction)))) =>
+    if l' == fb then .instr (.regular .W64 .W64 (.jmp (.rel (.sub (.label l)
+      .after_current_instruction)))) else d
+  | .instr (.regular .W64 .W64 (.jcc cc l')) =>
+    if l' == fb then .instr (.regular .W64 .W64 (.jcc cc l)) else d
+  | d => d
+
+/-- The subset check for a routine with the fallback exit `fb`, a symbol outside the program:
+`fb` is a valid label, not a local one (`.L…`), that `p` does not define, exactly one directive of `p` names it, that
+directive is a direct `jmp` or `jcc` to it, and `p` with that jump retargeted to the entry label is
+admitted (`admits`). So every other condition is `admits`'s, and the frame check gives the jump
+the entry frame `{}`: `rsp` is at its entry value, as the fallback's caller needs. -/
+def admitsFallback (p : Program) (entry fb : Kraken.Label) (stack : Nat := 0) (args : Nat := 0)
+    (stores : Bool := false) : Bool :=
+  labelOk fb && fb.toList.head? != some '.' && !(Kraken.Program.labels p).contains fb &&
+    (p.filter fun d => d.usedLabels.contains fb).length == 1 &&
+    (p.filter (jumpsTo fb)).length == 1 &&
+    admits (p.map (retarget fb entry)) entry stack args stores
 
 end AsmExtern.Profile
