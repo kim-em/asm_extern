@@ -23,10 +23,10 @@ and no later step may: the run is Kraken's step with the external label bound (`
 step checked (`step1CWith`), with the spans of the first step (`guardSpans`) allowing any byte of
 the entry memory, and the spans of every later step (`bodySpans`) allowing neither a read nor a
 write of the four count bytes. So in the run from a memory that holds the call's footprint, the
-count is read once, by the guard. That a run in the process memory does the same, where another
-thread may change a negative count after the guard (`inplace-exclusive.md` §1.2), is informal
-here: it needs a frame theorem for this statement, as `Certified.firstReturn_frame` is for
-`Certified`.
+count is read once, by the guard. A run in the process memory does the same, where another
+thread may change a negative count after the guard (`inplace-exclusive.md` §1.2):
+`CertifiedInPlace.firstExit_frame` (`InPlace/Frame.lean`) transfers the run to any larger memory,
+with the count cell written by other threads at any time after the guard.
 
 **Ownership.** When `v = 1` the data `[p + 24, p + 24 + r.size)` is the routine's (`Data p r`,
 writable), separated from the caller's frame `R`, which holds `m_size` and the object's address
@@ -47,6 +47,11 @@ of the frame, read-only (`ByteArray.At`), and nothing of it is writable. The cou
 * At the fallback's address (`Intact`): a call of the same procedure with the same frame, return
   address and budget (`SysV.Call`), with `rsp`, the argument registers, the callee-saved registers
   and the memory outside the reservation those of the entry.
+
+Both exits state the memory of the run from the footprint memory, in which nothing writes the
+count, so they include the count cell at its entry value. In the process memory the exit memory
+is that, except at the count cell, which holds what other threads left there
+(`CertifiedInPlace.firstExit_frame`).
 
 The certificate `CertifiedInPlace` bundles the statement with the profile check of the literal
 (`Profile.admitsInPlace`: the guard row and the fallback exit, with stores) and the layout

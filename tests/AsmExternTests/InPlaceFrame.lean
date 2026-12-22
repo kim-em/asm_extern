@@ -9,7 +9,8 @@ public import AsmExtern
 
 /-! # Locality of in-place routines
 
-`CertifiedInPlace.firstExit_frame` uses only the standard axioms. -/
+`CertifiedInPlace.firstExit_frame` and the run under writes to the count use only the standard
+axioms. -/
 
 open AsmExtern
 
@@ -18,3 +19,6 @@ open AsmExtern
 
 /-- info: 'AsmExtern.subOK_of_admitsInPlace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms subOK_of_admitsInPlace
+
+/-- info: 'AsmExtern.FirstExit.over_writes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms FirstExit.over_writes
