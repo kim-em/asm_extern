@@ -29,8 +29,9 @@ and the label `.Lfallback` is directly followed by `jmp fbSym`, the one use of t
   the fallback is a self-loop, so a run of it that steps there stays there, and every other step is
   the step of `p` with the external label bound (`setLayout` gives it the layout of `p`). A run of
   it is a run of `p`.
-* `Outside.mono`, `SizeAt.byteArray_at`, `ByteArray.At.write`: the frame and object facts that
-  the exits need.
+* `Outside.mono`, `SizeAt.byteArray_at`, `sep_disj`, `Part.mem`, `ByteArray.At.mem_size`,
+  `ByteArray.At.mem_data`, `ByteArray.At.outside`: the frame and object facts that the exits
+  need, and the facts that place the bytes of one part of the entry memory outside another.
 -/
 
 open Kraken (WellFormedLayout Labels)
@@ -513,6 +514,76 @@ theorem SizeAt.byteArray_at {p : BitVec 64} {r : ByteArray} {m' m : Mem 64} (hs 
       r.data.toList) : ByteArray.At p r m :=
   LeanObjectModel.ValueAt.byteArray_ofView hs.1
     (fun i hi => memReader_part hp _ _ (hs.2 i hi)) hd
+
+/-- The two sides of a separating conjunction are parts of the memory that share no address. -/
+theorem sep_disj {P Q : Mem 64 → Prop} {m : Mem 64} (h : m =⋆ P ⋆ Q) :
+    ∃ x y, P x ∧ Q y ∧ Part x m ∧ Part y m ∧ ∀ k, k ∈ x → k ∉ y := by
+  obtain ⟨x, y, hu, hd, hx, hy⟩ := h
+  refine ⟨x, y, hx, hy, ⟨Q, x, y, hu, hd, rfl, hy⟩, ⟨P, ?_⟩, ?_⟩
+  · rw [Std.ExtHashMap.sep_comm]; exact ⟨x, y, hu, hd, hx, rfl⟩
+  · intro k hk hy'
+    exact Std.ExtHashMap.eq_empty_iff_forall_not_mem.mp hd k
+      (by rw [Std.ExtHashMap.inter_eq, Std.ExtHashMap.mem_inter_iff]; exact ⟨hk, hy'⟩)
+
+/-- An address of a part of the memory is in the memory. -/
+theorem Part.mem {m' m : Mem 64} (hp : Part m' m) {k : BitVec 64} (h : k ∈ m') : k ∈ m := by
+  rw [Std.ExtHashMap.mem_iff_isSome_getElem?] at h ⊢
+  obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp h
+  rw [hp.get? hb]; rfl
+
+/-- A byte that `memReader` reads at `p + o + i` is in the memory. -/
+theorem mem_of_memReader {m : Mem 64} {p : BitVec 64} {o i : Nat} {b : UInt8}
+    (h : memReader m (p.toNat + o + i) = some b) :
+    p + BitVec.ofNat 64 o + BitVec.ofNat 64 i ∈ m := by
+  unfold memReader at h
+  split at h
+  · have e : BitVec.ofNat 64 (p.toNat + o + i) = p + BitVec.ofNat 64 o + BitVec.ofNat 64 i := by
+      apply BitVec.eq_of_toNat_eq
+      simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
+      lia
+    rw [Std.ExtHashMap.mem_iff_isSome_getElem?, ← e, h]
+    rfl
+  · cases h
+
+/-- The bytes of `m_size` of `SizeAt` are in the memory. -/
+theorem SizeAt.mem {p : BitVec 64} {r : ByteArray} {m : Mem 64} (h : SizeAt p r m)
+    {a : BitVec 64} (ha : Region (p + 8) 8 a) : a ∈ m := by
+  obtain ⟨i, hi, rfl⟩ := ha
+  exact mem_of_memReader (o := 8) (h.2 i (by simpa [LeanObjectModel.leBytes_length] using hi))
+
+/-- The bytes of `m_size` of a `ByteArray` are in the memory. -/
+theorem _root_.ByteArray.At.mem_size {p : BitVec 64} {b : ByteArray} {m : Mem 64}
+    (h : ByteArray.At p b m) {a : BitVec 64} (ha : Region (p + 8) 8 a) : a ∈ m := by
+  obtain ⟨i, hi, rfl⟩ := ha
+  exact mem_of_memReader (o := 8) (LeanObjectModel.ValueAt.byteArray_size h i
+    (by simpa [LeanObjectModel.leBytes_length] using hi))
+
+/-- The bytes of the data of a `ByteArray` are in the memory. -/
+theorem _root_.ByteArray.At.mem_data {p : BitVec 64} {b : ByteArray} {m : Mem 64}
+    (h : ByteArray.At p b m) {a : BitVec 64} (ha : Region (p + 24) b.size a) : a ∈ m := by
+  obtain ⟨i, hi, rfl⟩ := ha
+  exact mem_of_memReader (o := 24) (LeanObjectModel.ValueAt.byteArray_bytes h i (by simpa using hi))
+
+theorem memReader_outside {W : BitVec 64 → Prop} {m m' : Mem 64} (ho : Outside W m m') {a : Nat}
+    (ha : ¬ W (BitVec.ofNat 64 a)) : memReader m' a = memReader m a := by
+  simp only [memReader, ho _ ha]
+
+/-- A `ByteArray` survives writes outside `m_size` and its data. -/
+theorem _root_.ByteArray.At.outside {W : BitVec 64 → Prop} {p : BitVec 64} {b : ByteArray}
+    {m m' : Mem 64} (h : ByteArray.At p b m) (ho : Outside W m m')
+    (hW : ∀ a, Region (p + 8) 8 a ∨ Region (p + 24) b.size a → ¬ W a) : ByteArray.At p b m' := by
+  refine LeanObjectModel.ValueAt.byteArray_ofView (LeanObjectModel.ValueAt.byteArray_addr h)
+    (fun i hi => ?_) (fun i hi => ?_)
+  · rw [memReader_outside ho, LeanObjectModel.ValueAt.byteArray_size h i hi]
+    refine hW _ (.inl ⟨i, by simpa [LeanObjectModel.leBytes_length] using hi, ?_⟩)
+    apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_add, BitVec.toNat_ofNat, LeanObjectModel.Layout.offSize]
+    lia
+  · rw [memReader_outside ho, LeanObjectModel.ValueAt.byteArray_bytes h i hi]
+    refine hW _ (.inr ⟨i, by simpa using hi, ?_⟩)
+    apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_add, BitVec.toNat_ofNat, LeanObjectModel.Layout.sarrayDataOff]
+    lia
 
 /-! ### No later step touches the count -/
 
