@@ -29,13 +29,15 @@ come.
    {name}`Char`, {name}`Float32`, {name}`Float`, enumerations, single-field structures and {name}`Subtype` over these,
    and erased {lean}`Prop` and `(α : Type)` arguments; borrowed `@& ByteArray`, `@& FloatArray`,
    `@& String` and `@& Array T` arguments for `T` one of {name}`UInt8`, {name}`UInt32`, {name}`UInt64` and
-   {name}`Float`, read only; at most six
+   {name}`Float`, read only; an owned `ByteArray` first argument with a `ByteArray` result, updated
+   in place when its count is 1 ({ref "in-place"}[In-place routines]); at most six
    integer and eight floating-point arguments in registers (up to 16 more
-   on the stack), and one result. Other type arguments, {name}`Unit`, closures, monadic types, owned
-   objects, object results and other boxed values are rejected.
- * *Leaf routines*: no calls, no indirect jumps, a stack frame of at most 4096 bytes.
-   Memory operands are the routine's constants, its stack slots at `disp(%rsp)`, and loads
-   from borrowed objects.
+   on the stack), and one result. Other type arguments, {name}`Unit`, closures, monadic types, other owned
+   objects and object results, and other boxed values are rejected.
+ * *Leaf routines*: no calls, no indirect jumps, no jump out of the routine except an in-place
+   routine's jump to its fallback, a stack frame of at most 4096 bytes.
+   Memory operands are the routine's constants, its stack slots at `disp(%rsp)`, loads
+   from borrowed objects, and stores into the data of an in-place routine's owned array.
  * *{name}`USize` specs may assume a 64-bit platform, and nothing more.* A spec stated as
    `System.Platform.numBits = 64 → Implements …` can use the premise, so wrapping arithmetic such
    as `x + y` can be proved; a spec without it must also be true for 32-bit {name}`USize`.
@@ -55,7 +57,8 @@ come.
    a jump table, is refused. An alignment directive aligns a constant relative to the start of
    the constants, which is at a multiple of 16 only when an aligned 16-byte load (`movaps`,
    `movapd`, `movdqa` or `pcmpeqb`) reads a constant.
- * *{tactic}`asm_exec` handles leaf routines whose memory accesses are loads* of the
+ * *{tactic}`asm_exec` handles leaf routines whose memory accesses are loads*, and an in-place
+   routine's stores into its owned array, of the
    routine's own constants (at `L(%rip)` or through a table index) and of its object arguments,
    whose bounds it states as arithmetic goals, and accesses to its stack slots and stack
    arguments. A loop needs a block spec at its head, proved by {name}`Block.loop` from one
@@ -64,7 +67,7 @@ come.
 
 # What is coming
 
- * *Owned Lean objects and object results*, which need a contract for the allocator and the
-   reference counts.
+ * *Owned Lean objects and object results* beyond the in-place update of an exclusive `ByteArray`,
+   which need a contract for the allocator and the reference counts.
  * *AArch64*, as a stretch goal: Kraken has a model of the AAPCS64 calling convention, so one
    declaration could carry an implementation and proof per architecture.
