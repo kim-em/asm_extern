@@ -5,9 +5,11 @@ Authors: Kim Morrison
 -/
 module
 
-public import AsmExternTests.Limbs
+public import AsmExternTests.WordLimbs
 
-open Kraken.X64 Kraken.X64.Stack Kraken.Stack AsmExtern AsmExternTests.Limbs
+open Kraken.X64 Kraken.X64.Stack Kraken.Stack AsmExtern
+open AsmExternTests.Limbs hiding go upTo length_upTo go_upTo proto_eq proto_size
+open AsmExternTests.WordLimbs
 
 /-! # `mul1`: a limb vector times a limb, with `mulx`, in place
 
@@ -37,20 +39,14 @@ def mulLimb (a v c : UInt64) : UInt64 × UInt64 :=
   let p := a.toNat * v.toNat + c.toNat
   (UInt64.ofNat p, UInt64.ofNat (p / 2 ^ 64))
 
-/-- Limbs `i` to `n - 1` of `x * v` with the carry `c` into limb `i`, written into `r`, and the
-carry out of limb `n - 1` written into limb `n`. -/
-def go (x : ByteArray) (v : UInt64) (n i : Nat) (c : UInt64) (r : ByteArray) : ByteArray :=
-  if i < n then
-    let q := mulLimb (limb x i) v c
-    go x v n (i + 1) q.2 (setLimb r i q.1)
-  else setLimb r n c
-termination_by n - i
+/-- The limb operation of `mul1`: limb `i` of `x` times `v`, plus the carry. -/
+def mulOp (x : ByteArray) (v : UInt64) : LimbOp := fun i c => mulLimb (limb x i) v c
 
 /-- `r` holds `n + 1` limbs, `n = r.size / 8 - 1`; the result holds `x * v`, over the low `n`
 limbs of `x` (zero past its end), in limbs `0` to `n`: limbs `0` to `n - 1` are the product modulo
-`2 ^ (64 n)`, and limb `n` is the carry out. The prototype works on a copy of `r`. -/
+`2 ^ (64 n)`, and limb `n` is the carry out. -/
 def mul1.proto (r : ByteArray) (x : @& ByteArray) (v : UInt64) : ByteArray :=
-  go x v (r.size / 8 - 1) 0 0 (r.extract 0 r.size)
+  WordLimbs.proto (mulOp x v) r
 
 /-! ## The routine -/
 
@@ -106,10 +102,6 @@ abbrev mu.body : Program := mu.prog.set 24 (.instr (jmpInstr ".Lfallback"))
 
 /-! ## The blocks of the body -/
 
-/-- The read span of the body: `m_size` of `r` and `x`, and the data of `x`. -/
-abbrev rdS (p px : BitVec 64) (x : ByteArray) : BitVec 64 → Prop := fun a =>
-  Region (p + 8) 8 a ∨ Region (px + 8) 8 a ∨ Region (px + 24) x.size a
-
 /-- The size checks, from index 3 to the setup: each failed check reaches `.Lfallback` with the
 argument registers, the frame and memory unchanged. -/
 theorem mu_checks [Kraken.WellFormedLayout mu.body] (p px : BitVec 64) (r x : ByteArray) :
@@ -126,61 +118,6 @@ theorem mu_checks [Kraken.WellFormedLayout mu.body] (p px : BitVec 64) (r x : By
   case span => exact span_of (fun _ h => .inl (.inl h)) (span_size h_pre₁)
   case span => exact span_of (fun _ h => .inl (.inr (.inl h))) (span_size h_pre₂)
   exact mod8_of_and (Classical.not_not.mp hb₁)
-
-/-! ## Limbs as the routine writes them -/
-
-/-- The bytes of limbs `0` to `i - 1` of `x * v`, and the carry out of limb `i - 1`. -/
-def upTo (x : ByteArray) (v : UInt64) : Nat → List UInt8 × UInt64
-  | 0 => ([], 0)
-  | i + 1 =>
-    let p := upTo x v i
-    let q := mulLimb (limb x i) v p.2
-    (p.1 ++ leBytes 8 q.1, q.2)
-
-theorem length_upTo (x : ByteArray) (v : UInt64) (i : Nat) : (upTo x v i).1.length = 8 * i := by
-  induction i with
-  | zero => rfl
-  | succ i ih => simp [upTo, ih, length_leBytes]; lia
-
-/-- `go` from limb `i`, with the limbs below `i` already written, is the whole result. -/
-theorem go_upTo (x : ByteArray) (v : UInt64) (n : Nat) (rb : List UInt8)
-    (hrb : rb.length = 8 * (n + 1)) (i : Nat) (hi : i ≤ n) :
-    go x v n i (upTo x v i).2 ⟨((upTo x v i).1 ++ rb.drop (8 * i)).toArray⟩ =
-      ⟨((upTo x v n).1 ++ leBytes 8 (upTo x v n).2).toArray⟩ := by
-  have hl := length_upTo x v i
-  induction h : n - i generalizing i with
-  | zero =>
-    obtain rfl : i = n := by lia
-    rw [go]
-    simp only [Nat.lt_irrefl, ↓reduceIte]
-    rw [setLimb_data _ _ (by simp [hl]; lia)]
-    simp [hl, List.drop_append, hrb]
-    lia
-  | succ k ih =>
-    rw [go]
-    simp only [show i < n by lia, ↓reduceIte]
-    rw [setLimb_data _ _ (by simp [hl]; lia),
-      ← ih (i + 1) (by lia) (length_upTo x v (i + 1)) (by lia)]
-    have h8 : 8 * (i + 1) = 8 * i + 8 := by lia
-    simp [hl, List.drop_append, upTo, List.drop_eq_nil_of_le, h8]
-
-/-- The prototype's result, when `r` holds `n + 1` limbs. -/
-theorem proto_eq (r x : ByteArray) (v : UInt64) (n : Nat) (hr : r.size = 8 * (n + 1)) :
-    (mul1.proto r x v).data.toList = (upTo x v n).1 ++ leBytes 8 (upTo x v n).2 := by
-  obtain ⟨⟨rb⟩⟩ := r
-  have hn : (8 * (n + 1)) / 8 - 1 = n := by lia
-  simp only [ByteArray.size, Array.size] at hr
-  have := go_upTo x v n rb hr 0 (Nat.zero_le _)
-  simp only [upTo, List.nil_append, Nat.mul_zero, List.drop_zero] at this
-  rw [mul1.proto, ByteArray.extract_zero_size]
-  simp only [ByteArray.size, Array.size, hr, hn, this]
-
-theorem proto_size (r x : ByteArray) (v : UInt64) (n : Nat) (hr : r.size = 8 * (n + 1)) :
-    (mul1.proto r x v).size = r.size := by
-  have := congrArg List.length (proto_eq r x v n hr)
-  simp only [Array.length_toList, ByteArray.size_data, List.length_append, length_upTo,
-    length_leBytes] at this
-  lia
 
 /-! ## One limb -/
 
@@ -225,10 +162,10 @@ def LoopInv (p d px : BitVec 64) (x : ByteArray) (v : UInt64) (n : Nat) (rb : Li
   s.regs.rdi.toBitVec = p ∧ s.regs.r11.toBitVec = d ∧ s.regs.rsi.toBitVec = px ∧
     s.regs.rdx = v ∧ s.regs.r10.toNat + s.regs.rcx.toNat = 8 * n ∧ s.regs.r10.toNat % 8 = 0 ∧
     s.regs.r11.toBitVec.toNat + 8 * (n + 1) ≤ 2 ^ 47 ∧
-    ((upTo x v (s.regs.r10.toNat / 8)).1 ++ rb.drop s.regs.r10.toNat).length = 8 * (n + 1) ∧
-    s.regs.r9.toNat + s.status.cf.toNat = (upTo x v (s.regs.r10.toNat / 8)).2.toNat ∧
+    ((upTo (mulOp x v) (s.regs.r10.toNat / 8)).1 ++ rb.drop s.regs.r10.toNat).length = 8 * (n + 1) ∧
+    s.regs.r9.toNat + s.status.cf.toNat = (upTo (mulOp x v) (s.regs.r10.toNat / 8)).2.toNat ∧
     ByteArray.At s.regs.rsi.toBitVec x s.dmem ∧
-    (Eq (((upTo x v (s.regs.r10.toNat / 8)).1 ++ rb.drop s.regs.r10.toNat).At
+    (Eq (((upTo (mulOp x v) (s.regs.r10.toNat / 8)).1 ++ rb.drop s.regs.r10.toNat).At
       s.regs.r11.toBitVec) ⋆ F) s.dmem
 
 /-- One iteration of the loop: limb `i` of the product stored, and the carry out of it in
@@ -272,14 +209,14 @@ theorem mu_iter [Kraken.WellFormedLayout mu.body] (p d px : BitVec 64) (x : Byte
   · lia
   · simp only [List.length_append, length_upTo, List.length_drop, hrb]; lia
   · rw [limb_toBitVec' x hk, h_pre₄, hk1]
-    simp only [upTo, UInt64.toNat_ofBitVec, UInt64.toNat_toBitVec]
+    simp only [upTo, mulOp, UInt64.toNat_ofBitVec, UInt64.toNat_toBitVec]
     exact mulLimb_snd _ _ _ _ _ h_pre₉
   · exact h_pre₁₀.outside h_out (h_pre₃ ▸ hdx)
   · simp only [UInt64.toNat_toBitVec] at h_pre₁₁
     rw [limb_toBitVec' x hk, h_pre₄, UInt64.toNat_toBitVec, mulLimb_fst _ _ _ _ _ h_pre₉,
       ← leBytes_eq, splice _ _ _ (by rw [length_upTo]; lia)] at h_pre₁₁
     rw [hk1, ← List.drop_drop]
-    simp only [upTo]
+    simp only [upTo, mulOp]
     exact h_pre₁₁
   · lia
 
@@ -310,18 +247,18 @@ theorem mu_tail [Kraken.WellFormedLayout mu.body] (p d px : BitVec 64) (x : Byte
     BlockC (rdS p px x) (Region d (8 * (n + 1))) mu.body ".Ldone" [.idx 29]
       (fun s => s.regs.rdi.toBitVec = p ∧ s.regs.r11.toBitVec = d ∧ s.regs.r10.toNat = 8 * n ∧
         s.regs.r11.toBitVec.toNat + 8 * (n + 1) ≤ 2 ^ 47 ∧
-        ((upTo x v n).1 ++ rb.drop (8 * n)).length = 8 * (n + 1) ∧
-        s.regs.r9.toNat + s.status.cf.toNat = (upTo x v n).2.toNat ∧
-        (Eq (((upTo x v n).1 ++ rb.drop (8 * n)).At s.regs.r11.toBitVec) ⋆ F) s.dmem)
+        ((upTo (mulOp x v) n).1 ++ rb.drop (8 * n)).length = 8 * (n + 1) ∧
+        s.regs.r9.toNat + s.status.cf.toNat = (upTo (mulOp x v) n).2.toNat ∧
+        (Eq (((upTo (mulOp x v) n).1 ++ rb.drop (8 * n)).At s.regs.r11.toBitVec) ⋆ F) s.dmem)
       (fun _ s s' => KeepsOut (Region d (8 * (n + 1))) s s' ∧ s'.regs.rax.toBitVec = p ∧
-        (Eq (((upTo x v n).1 ++ leBytes 8 (upTo x v n).2).At d) ⋆ F) s'.dmem) := by
+        (Eq (((upTo (mulOp x v) n).1 ++ leBytes 8 (upTo (mulOp x v) n).2).At d) ⋆ F) s'.dmem) := by
   asm_exec
   all_goals simp only [List.length_append, length_upTo, List.length_drop] at h_pre₅
   case bound =>
     rw [length_upTo]
     lia
   simp only [UInt64.toNat_toBitVec, h_pre₃] at h_pre₇
-  rw [stored_carry _ _ _ h_pre₆, ← leBytes_eq, splice _ _ _ (length_upTo _ _ _),
+  rw [stored_carry _ _ _ h_pre₆, ← leBytes_eq, splice _ _ _ (length_upTo _ _),
     List.drop_eq_nil_of_le (by simp; lia), List.append_nil, h_pre₂] at h_pre₇
   exact h_pre₇
 
@@ -509,9 +446,10 @@ theorem mu_implements :
           fun hs => absurd (inS _ hs) (nK_S _ (inK _ ⟨i, hi, rfl⟩))⟩
       rintro _ rfl
       have hsize : ∀ x' c, (mul1.proto r x' c).size = r.size := fun x' c =>
-        proto_size r x' c n hrn
-      have hres := proto_eq r x t.regs.rdx n hrn
-      have hresl : ((upTo x t.regs.rdx n).1 ++ leBytes 8 (upTo x t.regs.rdx n).2).length =
+        proto_size (mulOp x' c) r n hrn
+      have hres : (mul1.proto r x t.regs.rdx).data.toList = _ :=
+        proto_eq (mulOp x t.regs.rdx) r n hrn
+      have hresl : ((upTo (mulOp x t.regs.rdx) n).1 ++ leBytes 8 (upTo (mulOp x t.regs.rdx) n).2).length =
           r.size := by
         simp only [List.length_append, length_upTo, length_leBytes]; lia
       have hzrax : ({ w with regs := w.regs.set64 .rsp (w.regs.get64 .rsp + 8) } :
