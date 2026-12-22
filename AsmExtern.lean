@@ -13,6 +13,7 @@ public import AsmExtern.Certify
 public import AsmExtern.Attr
 public import AsmExtern.Command
 public import AsmExtern.Info
+public import AsmExtern.Fallback
 public import AsmExtern.Eval
 public import AsmExtern.Include
 public import AsmExtern.Access

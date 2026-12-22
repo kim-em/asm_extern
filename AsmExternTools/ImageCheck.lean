@@ -113,7 +113,15 @@ def scanRoutines (dir : System.FilePath) :
                  cPrototype := ← r.getObjValAs? String "cPrototype",
                  fallback := ← match (← r.getObjVal? "expected").getObjVal? "fallback" with
                    | .error _ => pure none
-                   | .ok v => some <$> v.getStr? }
+                   | .ok v => some <$> v.getStr?
+                 wrapper := ← match r.getObjVal? "wrapper" with
+                   | .error _ => pure none
+                   | .ok w => do
+                     let d ← Manifest.decName (← r.getObjVal? "decl")
+                     let wd ← Manifest.decName (← w.getObjVal? "decl")
+                     unless wd == Manifest.wrapperFor d do
+                       throw s!"the wrapper of `{d}` is `{wd}`, not `{Manifest.wrapperFor d}`"
+                     pure (some (wd.toString, ← w.getObjValAs? String "cPrototype")) }
                  : Routine)
   -- Exactly the inventory's routines.
   let invRs ← lift "the reader's inventory" do

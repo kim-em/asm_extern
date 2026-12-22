@@ -728,18 +728,18 @@ theorem floatIn.spec : Implements floatIn.prog "floatIn" floatIn.prototype := by
 
 def ownedSize.prototype (b : ByteArray) : UInt64 := b.size.toUInt64
 
--- An owned object argument.
+-- An owned object argument, which is not an in-place routine's: the result is not a `ByteArray`.
 /--
-error: asm_extern: argument `b` is an owned `ByteArray`. An object argument must be borrowed, `(b : @& ByteArray)`: the callee of an owned object must release it (`lean_dec`), a call into the runtime, which a leaf routine cannot make.
+error: asm_extern: the first argument `b` is an owned `ByteArray`, but the result is not a `ByteArray`. An in-place routine returns the `ByteArray` it updates; any other routine takes its object arguments borrowed (`@&`).
 -/
 #guard_msgs in
 @[asm_extern sizeSum.spec] def ownedSize := ownedSize.prototype
 
 def mkBytes.prototype (x : UInt8) : ByteArray := ⟨#[x]⟩
 
--- An object result.
+-- A `ByteArray` result, with no `ByteArray` argument to update in place.
 /--
-error: asm_extern: the result has the object type `ByteArray`. Returning an object needs an allocation, a call into the runtime, which a leaf routine cannot make.
+error: asm_extern: the result is a `ByteArray`, which only an in-place routine returns, but the first argument is not a `ByteArray`. An in-place routine takes the `ByteArray` it updates as its first argument, owned.
 -/
 #guard_msgs in
 @[asm_extern sizeSum.spec] def mkBytes := mkBytes.prototype

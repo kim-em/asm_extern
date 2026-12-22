@@ -13,6 +13,8 @@ public import AsmExtern.ABI.Object
 public import AsmExtern.Emit
 public import AsmExtern.ObjCheck.Json
 public import AsmExtern.Sha256
+public import AsmExtern.InPlace.Spec
+public import Lean.Compiler.NameMangling
 
 /-!
 # The manifest
@@ -24,7 +26,8 @@ prototype, spec and certificate names, the `include_asm` inputs, and the emitted
 
 The manifest is a copy for tools, not an input that the build trusts: the reader
 (`asm_extern_read`) rebuilds the certificate's type from it and from `foo`'s type, and requires it
-to be *equal* to the type of `foo._asm_verified` (`certifiedTypeOf`), and the object check takes
+to be *equal* to the type of `foo._asm_verified` (`certifiedTypeOf`, or `certifiedInPlaceTypeOf`
+for an in-place routine), and the object check takes
 its literal from the certificate. The function type and its canonical `SysVFn` instance are built
 by `AsmExtern.Classify` from `foo`'s type and assembled here (`canonFn`), by the same code for the
 attribute and for the reader; the reader also requires the manifest's signature to be the one that
@@ -32,6 +35,10 @@ attribute and for the reader; the reader also requires the manifest's signature 
 
 Each parameter records its kind (`scalar`, `enum`, `struct`, `erased`, `type` or `object`), the
 name of an enumeration, structure or object type, and the scalar row it is passed as.
+
+An in-place routine (`Signature.isInPlace`: an owned `ByteArray` first, a `ByteArray` result)
+also records its fallback symbol (`fallbackSymbolFor foo`), its generated wrapper
+`foo._asm_fallback` (`wrapperFor foo`) and the register of the owned argument (`InPlaceInfo`).
 
 Decoding is strict: unknown fields, a different schema or version, and malformed values are errors.
 -/
@@ -117,9 +124,10 @@ end Scalar
   after unwrapping nested structures);
 * `erased`: a `Prop` argument, for which nothing is passed;
 * `type`: a type argument `(α : Type)`, for which nothing is passed;
-* `object`: a borrowed Lean object of one of the types of `objectTypes` (manual, "Object layouts"),
-  passed as a `lean_object*` in an INTEGER register (`ty` is `uint64`, the pointer's class). Only
-  a parameter. -/
+* `object`: a Lean object of one of the types of `objectTypes` (manual, "Object layouts"),
+  passed as a `lean_object*` in an INTEGER register (`ty` is `uint64`, the pointer's class). A
+  parameter is borrowed, except the first one of an in-place signature (`Signature.isInPlace`),
+  which is also the only signature with an object result. -/
 inductive Kind
   | scalar | enum | struct | erased | object | type
   deriving DecidableEq, Repr, Inhabited
@@ -229,6 +237,19 @@ def hasTypeArg (s : Signature) : Bool := s.params.any (·.kind == .type)
 The certificate's constants are applied at this level. -/
 def fnLevel (s : Signature) : Level := if s.hasTypeArg then 2 else 1
 
+/-- An in-place signature: the first parameter is an owned `ByteArray` and the result is a
+`ByteArray`. Every other object parameter of a classified signature is borrowed
+(`AsmExtern.Classify`). -/
+def isInPlace (s : Signature) : Bool :=
+  s.resultKind == .object && s.resultType == ``ByteArray &&
+    s.params[0]? == some { ty := .uint64, borrow := false, kind := .object, type := ``ByteArray }
+
+/-- The object parameters are borrowed, apart from the owned first parameter of an in-place
+signature, and only an in-place signature has an object result. -/
+def objectsOk (s : Signature) : Bool :=
+  (s.resultKind != .object || s.isInPlace) &&
+    s.params.zipIdx.all fun (p, i) => p.kind != .object || p.borrow || (i == 0 && s.isInPlace)
+
 /-- Whether the signature has a `USize` or an `ISize`. -/
 def hasPlatformWidth (s : Signature) : Bool :=
   s.result.isPlatformWidth || s.passed.any (·.ty.isPlatformWidth)
@@ -246,7 +267,7 @@ def stackWords (s : Signature) : Nat :=
 /-- The C prototype that Lean's C backend writes for the extern symbol `sym`: erased parameters
 have no C parameter. -/
 def cPrototype (s : Signature) (sym : String) : String :=
-  s!"{s.result.cType} {sym}({", ".intercalate (s.passed.toList.map (·.cType))});"
+  s!"{s.resultParam.cType} {sym}({", ".intercalate (s.passed.toList.map (·.cType))});"
 
 /-- `(UInt64, borrowed) → UInt64`, for messages. `impure` prints the final signature's types
 (`◾` for an erased parameter). -/
@@ -276,10 +297,14 @@ signature. An integer, SSE or object parameter on which the rest does not depend
 `instSysVFnArgInt`, `instSysVFnArgSSE` or `instSysVFnArgObj`, one on which it does
 `instSysVFnArgIntPi`, `instSysVFnArgSSEPi` or `instSysVFnArgObjPi`; an erased one uses
 `instSysVFnProp`, and a type argument `instSysVFnType`. The result uses `instSysVFnRetInt` or
-`instSysVFnRetSSE`. -/
+`instSysVFnRetSSE`, and a `ByteArray` result, which only an in-place signature has, the result
+instance of `ImplementsInPlace`, `InPlace.instSysVFnRetByteArray`. -/
 def canonFn (params : List Canon) (result : Canon) : Expr × Expr :=
   match params with
   | [] =>
+    if result.param.kind == .object then
+      (result.type, mkConst ``InPlace.instSysVFnRetByteArray)
+    else
     let ret := if result.param.ty.isSSE then ``instSysVFnRetSSE else ``instSysVFnRetInt
     (result.type, mkApp2 (mkConst ret) result.type result.inst)
   | p :: ps =>
@@ -333,6 +358,32 @@ def certifiedTypeOf (α inst : Expr) (lit : Expr) (elit : Expr) (decl : Name) (s
   withPlatformPremise premised <| mkAppN (mkConst ``Certified [level])
     #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
 
+/-- The type of the certificate `decl._asm_verified` of an in-place routine:
+`@CertifiedInPlace β inst lit elit fb decl stack stackArgs`, where `β` and `inst` are the canonical
+type and instance of the parameters after the owned `ByteArray` and of the result (`canonFn`),
+`fb` is the fallback symbol as a string literal, and the rest is as in `certifiedTypeOf`. -/
+def certifiedInPlaceTypeOf (β inst : Expr) (lit : Expr) (elit : Expr) (fb : String) (decl : Name)
+    (stack : Nat) (stackArgs : Nat := 0) (premised : Bool := false) (level : Level := 1) : Expr :=
+  withPlatformPremise premised <| mkAppN (mkConst ``CertifiedInPlace [level])
+    #[β, inst, lit, elit, mkStrLit fb, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
+
+/-- The fallback symbol of the in-place routine `decl`: `asm_extern__fallback_` and the mangled
+name. It is never a routine symbol `asm_extern_<mangled name>` (`ObjCheck.Json.fallbackPrefix`),
+and distinct declarations have distinct fallback symbols, since mangling is injective. -/
+def fallbackSymbolFor (decl : Name) : String := decl.mangle ObjCheck.Json.fallbackPrefix
+
+/-- The generated fallback wrapper of the in-place routine `decl`: `decl._asm_fallback`, defined
+as the prototype and exported as `fallbackSymbolFor decl`. -/
+def wrapperFor (decl : Name) : Name := decl ++ `_asm_fallback
+
+/-- The in-place part of a manifest: the fallback symbol, the generated wrapper exported as it, and
+the register of the owned argument (`rdi`, the first parameter). -/
+structure InPlaceInfo where
+  fallback : String
+  wrapper : Name
+  owned : Reg64
+  deriving DecidableEq, Repr
+
 /-- An `include_asm` file that contributed to the program: the module whose source contains the
 `include_asm`, the path as written there (relative to that module's source file), and the SHA-256
 of the bytes that were parsed. -/
@@ -358,6 +409,9 @@ structure Manifest where
   inputs : Array Input
   source : String
   sourceSha256 : String
+  /-- For an in-place signature (`Signature.isInPlace`), the fallback and the owned register;
+  `none` otherwise. -/
+  inPlace : Option InPlaceInfo := none
 
 def schema : String := "asm_extern.manifest"
 def version : Nat := 1
@@ -410,7 +464,11 @@ def Manifest.toJson (m : Manifest) : Except String Json := do
     ("prototype", encName m.prototype), ("spec", encName m.spec),
     ("certificate", encName m.certificate),
     ("inputs", .arr (m.inputs.map Input.toJson)),
-    ("source", m.source), ("sourceSha256", m.sourceSha256)]
+    ("source", m.source), ("sourceSha256", m.sourceSha256),
+    ("inPlace", match m.inPlace with
+      | none => Json.null
+      | some i => .mkObj [("fallback", i.fallback), ("wrapper", encName i.wrapper),
+          ("owned", ObjCheck.Json.encR64 i.owned)])]
 
 def Manifest.render (m : Manifest) : Except String String := return (← m.toJson).compress
 
@@ -471,7 +529,7 @@ def Input.fromJson (j : Json) : Except String Input := do
 def Manifest.fromJson (j : Json) : Except String Manifest := do
   let f ← fields "the manifest" j ["schema", "version", "module", "decl", "symbol", "isa",
     "emitter", "stack", "entry", "program", "signature", "prototype", "spec",
-    "certificate", "inputs", "source", "sourceSha256"]
+    "certificate", "inputs", "source", "sourceSha256", "inPlace"]
   unless (← str "schema" (f "schema")) == schema do throw s!"the schema is not `{schema}`"
   unless (← natField "version" (f "version")) == version do
     throw s!"unsupported manifest version (this reader knows version {version})"
@@ -486,10 +544,18 @@ def Manifest.fromJson (j : Json) : Except String Manifest := do
     return { q with borrow := ← boolField "borrow" (pf "borrow") }
   let r ← param "the result" (← fields "the result" (s "result") ["kind", "type", "lean", "c"])
   if r.kind.isErased then throw "the result cannot be erased"
-  if r.kind == .object then throw "the result cannot be an object"
-  if params.any (fun p => p.kind == .object && !p.borrow) then
-    throw "an object parameter must be borrowed"
   let sig : Signature := { params, result := r.ty, resultKind := r.kind, resultType := r.type }
+  unless sig.objectsOk do
+    throw "an object parameter must be borrowed, and only an in-place signature (an owned \
+      `ByteArray` first, a `ByteArray` result) may own one or return one"
+  let inPlace ← match f "inPlace" with
+    | .null => pure none
+    | j => do
+      let g ← fields "the in-place record" j ["fallback", "wrapper", "owned"]
+      pure (some { fallback := ← str "fallback" (g "fallback"), wrapper := ← decName (g "wrapper"),
+                   owned := ← ObjCheck.Json.decR64 (g "owned") })
+  unless inPlace.isSome == sig.isInPlace do
+    throw "the manifest records an in-place part exactly for an in-place signature"
   let inputs ← (← arrField "inputs" (f "inputs")).mapM Input.fromJson
   return {
     module := ← decName (f "module"), decl := ← decName (f "decl"),
@@ -498,7 +564,8 @@ def Manifest.fromJson (j : Json) : Except String Manifest := do
     signature := sig, cPrototype := ← str "cPrototype" (s "cPrototype"),
     prototype := ← decName (f "prototype"), spec := ← decName (f "spec"),
     certificate := ← decName (f "certificate"), inputs,
-    source := ← str "source" (f "source"), sourceSha256 := ← str "sourceSha256" (f "sourceSha256") }
+    source := ← str "source" (f "source"), sourceSha256 := ← str "sourceSha256" (f "sourceSha256"),
+    inPlace }
 
 def Manifest.parse (text : String) : Except String Manifest := do
   Manifest.fromJson (← Json.parse text)

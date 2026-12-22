@@ -47,7 +47,8 @@ re-checks, in the kernel, the certificates that the reader's inventory `FILE` li
    into the base environment with `Environment.replay`, the kernel replay of the toolchain's
    `leanchecker`.
 5. On the resulting kernel environment, it walks each theorem's closure again (no precomputed
-   summaries), checks that the theorem states `AsmExtern.Certified`, possibly under
+   summaries), checks that the theorem states `AsmExtern.Certified`, or
+   `AsmExtern.CertifiedInPlace` for an in-place routine, possibly under
    the premise `System.Platform.numBits = 64`, and requires that the only axioms are `propext`,
    `Classical.choice` and `Quot.sound`.
 6. With `--record FILE`, it writes a replay record: the inventory and its SHA-256, the
@@ -72,6 +73,10 @@ namespace AsmExtern.Replay
 def pinnedModules : Array Name := #[`Init, `Std, `Lean, `Kraken, `LeanObjectModel, `AsmExtern]
 
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+
+/-- The statements a certificate may have: `Certified`, and `CertifiedInPlace` for a routine that
+updates its owned argument in place. -/
+def certificateKinds : List Name := [`AsmExtern.Certified, `AsmExtern.CertifiedInPlace]
 
 /-- A certificate's statement without the premise `System.Platform.numBits = 64 → …` that a
 signature with `USize` or `ISize` gives it (`AsmExtern.Manifest.certifiedBody`, rebuilt here
@@ -339,8 +344,10 @@ unsafe def run (opts : Options) (mod : Name) : IO UInt32 := do
   for c in certs do
     match kenv.find? c with
     | some (.thmInfo t) =>
-      unless (certifiedBody t.type).getAppFn.constName? == some `AsmExtern.Certified do
-        IO.eprintln s!"asm_extern_replay: `{c}` does not state `AsmExtern.Certified`"
+      let kind := (certifiedBody t.type).getAppFn.constName?.getD .anonymous
+      unless certificateKinds.contains kind do
+        IO.eprintln s!"asm_extern_replay: `{c}` does not state `AsmExtern.Certified` or \
+          `AsmExtern.CertifiedInPlace`"
         failures := failures + 1
     | _ =>
       IO.eprintln s!"asm_extern_replay: `{c}` is not a theorem in the replayed environment"

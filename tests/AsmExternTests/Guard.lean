@@ -25,15 +25,15 @@ public section
 namespace AsmExternTests.Guard
 
 /-- `admitsFallback` with stores, as `admitsInPlace` checks it, for the entry `f` and the fallback
-symbol `asm_extern_fallback_f`. -/
-def fb (p : Program) : Bool := admitsFallback p "f" "asm_extern_fallback_f" 0 0 true
+symbol `asm_extern__fallback_f`. -/
+def fb (p : Program) : Bool := admitsFallback p "f" "asm_extern__fallback_f" 0 0 true
 
-/-- `admitsInPlace` for the entry `f`, the fallback symbol `asm_extern_fallback_f` and the owned
+/-- `admitsInPlace` for the entry `f`, the fallback symbol `asm_extern__fallback_f` and the owned
 register `rdi`. -/
-def ip (p : Program) : Bool := admitsInPlace p "f" "asm_extern_fallback_f" .rdi
+def ip (p : Program) : Bool := admitsInPlace p "f" "asm_extern__fallback_f" .rdi
 
 /-- The admitted form: the guard, a read of the size and of the data, a store to the data, and
-the stub `.Lfb: jmp asm_extern_fallback_f` before the final `ret`. -/
+the stub `.Lfb: jmp asm_extern__fallback_f` before the final `ret`. -/
 def base : Program := ⸨prog|
 f:
   cmpl $1, (%rdi)
@@ -45,18 +45,18 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
 theorem base_admits : ip base = true := by decide +kernel
 
 /-- The guard is checked against the owned register: `base` is not admitted for `rsi`. -/
-theorem base_other_owned : admitsInPlace base "f" "asm_extern_fallback_f" .rsi = false := by
+theorem base_other_owned : admitsInPlace base "f" "asm_extern__fallback_f" .rsi = false := by
   decide +kernel
 
 /-- The stores need the store row: without it, `admitsFallback` rejects `base`. -/
-theorem base_needs_stores : admitsFallback base "f" "asm_extern_fallback_f" = false := by
+theorem base_needs_stores : admitsFallback base "f" "asm_extern__fallback_f" = false := by
   decide +kernel
 
 /-- The guard on `rsi` (mutant: `isGuard` ignores the base register). -/
@@ -67,7 +67,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -80,7 +80,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -93,7 +93,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -105,7 +105,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -118,7 +118,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -131,7 +131,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -144,7 +144,7 @@ f:
   jne .Lfb
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -158,7 +158,7 @@ f:
   jmp .Ldone
 .Lfb:
   movq %rdx, %rsi
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -171,7 +171,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -184,7 +184,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -198,7 +198,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -212,7 +212,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -226,7 +226,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -240,7 +240,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -253,7 +253,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -267,7 +267,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -281,7 +281,7 @@ f:
   jnz f
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -297,7 +297,7 @@ f:
   jnz .Lg
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -318,7 +318,7 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
@@ -329,12 +329,12 @@ theorem disp8_admits : ip disp8 = true := by decide +kernel
 def jccExternal : Program := ⸨prog|
 f:
   cmpl $1, (%rdi)
-  jne asm_extern_fallback_f
+  jne asm_extern__fallback_f
   movq %rdi, %rax
   ret⸩
 
 theorem jccExternal_rejected :
-    fb jccExternal = false ∧ guardOk jccExternal "f" "asm_extern_fallback_f" .rdi = false := by
+    fb jccExternal = false ∧ guardOk jccExternal "f" "asm_extern__fallback_f" .rdi = false := by
   decide +kernel
 
 /-! ## The emitter -/
@@ -348,14 +348,14 @@ f:
   movq %rdi, %rax
   jmp .Ldone
 .Lfb:
-  jmp asm_extern_fallback_f
+  jmp asm_extern__fallback_f
 .Ldone:
   ret⸩
 
 theorem emitted_admits : ip emitted = true := by decide +kernel
 
 def emitText (p : Program) : String :=
-  match Emit.emit "asm_extern_f" "f" "M" p "f" (inPlace := some ("asm_extern_fallback_f", .rdi))
+  match Emit.emit "asm_extern_f" "f" "M" p "f" (inPlace := some ("asm_extern__fallback_f", .rdi))
   with
   | .ok s => s
   | .error m => s!"error: {m}"
@@ -376,7 +376,7 @@ asm_extern_f:
 	movq	%rdi, %rax
 	jmp	.Lasm_extern_f_2
 .Lasm_extern_f_1:
-	jmp	asm_extern_fallback_f
+	jmp	asm_extern__fallback_f
 .Lasm_extern_f_2:
 	ret
 .Lasm_extern_f_end:
@@ -387,7 +387,7 @@ asm_extern_f:
 #eval IO.print (emitText emitted)
 
 -- Without `inPlace`, the fallback symbol is an undefined label.
-/-- info: "the program refers to label `asm_extern_fallback_f`, which it does not define" -/
+/-- info: "the program refers to label `asm_extern__fallback_f`, which it does not define" -/
 #guard_msgs in
 #eval match Emit.emit "asm_extern_f" "f" "M" emitted "f" with
   | .ok _ => "admitted" | .error m => m
@@ -395,17 +395,18 @@ asm_extern_f:
 -- The emitter's reason for each guard rejection.
 /--
 info: ["error: instruction 0 must be the guard `cmpl $1, (%rdi)`",
-  "error: instruction 1 must be `jne` to a label whose only instruction is `jmp asm_extern_fallback_f`",
-  "error: the code at the target of instruction 1 must be `jmp asm_extern_fallback_f` alone",
+  "error: instruction 1 must be `jne` to a label whose only instruction is `jmp asm_extern__fallback_f`",
+  "error: the code at the target of instruction 1 must be `jmp asm_extern__fallback_f` alone",
   "error: directive 3: a memory operand based on %rdi with a displacement below 8 (only the guard may read the reference count)",
   "error: the program jumps to the entry label `f`, into the guard"]
 -/
 #guard_msgs in
 #eval [wrongReg, je, fatStub, secondRead, backTo0].map emitText
 
--- The emitter still refuses the store of `base`.
+-- The emitter prints the store of `base`, `movq %rax, 24(%rdi)`, which only an in-place routine
+-- may have.
 /--
-info: "error: with the jump to `asm_extern_fallback_f` retargeted to the entry label: directive 6: memory destinations are not allowed"
+info: "# asm_extern emitter 1: `f` in module `M`. Generated; do not edit.\n\t.section\t.text.asm_extern_f,\"ax\",@progbits\n\t.p2align\t4\n\t.globl\tasm_extern_f\n\t.hidden\tasm_extern_f\n\t.type\tasm_extern_f,@function\nasm_extern_f:\n.Lasm_extern_f_0:\n\tcmpl\t$1, (%rdi)\n\tjnz\t.Lasm_extern_f_1\n\tmovq\t8(%rdi), %rcx\n\tmovq\t24(%rdi), %rax\n\taddq\t%rcx, %rax\n\tmovq\t%rax, 24(%rdi)\n\tmovq\t%rdi, %rax\n\tjmp\t.Lasm_extern_f_2\n.Lasm_extern_f_1:\n\tjmp\tasm_extern__fallback_f\n.Lasm_extern_f_2:\n\tret\n.Lasm_extern_f_end:\n\t.size\tasm_extern_f, .Lasm_extern_f_end-asm_extern_f\n\t.section\t.note.GNU-stack,\"\",@progbits\n\t.section\t.note.gnu.property,\"a\",@note\n\t.p2align\t3\n\t.long\t4\n\t.long\t16\n\t.long\t5\n\t.asciz\t\"GNU\"\n\t.long\t0xc0000002\n\t.long\t4\n\t.long\t2\n\t.p2align\t3\n"
 -/
 #guard_msgs in
 #eval emitText base

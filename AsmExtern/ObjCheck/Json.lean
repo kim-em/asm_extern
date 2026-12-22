@@ -501,6 +501,13 @@ def decProgram (j : Json) : Except String Program := do
 
 /-! ## The record -/
 
+/-- The prefix of fallback symbols (`Manifest.fallbackSymbolFor`): `asm_extern__fallback_`,
+followed by the declaration's mangled name. No routine symbol `asm_extern_<mangled name>` starts
+with it, since a mangled name (`Name.mangle`) never starts with `_` followed by a character other
+than `_`: a leading `_` of a component is written `__`, and a component that would start with
+any other escape is prefixed with `00`. -/
+def fallbackPrefix : String := "asm_extern__fallback_"
+
 /-- What the object for one routine must contain. -/
 structure Expected where
   symbol : String
@@ -511,10 +518,14 @@ structure Expected where
   the record, `0` when absent. -/
   stack : Nat := 0
   stackArgs : Nat := 0
-  /-- The fallback symbol, for a routine whose one exit other than `ret` is a direct jump to it
-  (`Profile.admitsFallback`): the object then has exactly one relocation, at that jump
-  (`checkCore`). Absent in the record for a routine without one. -/
-  fallback : Option String := none
+  /-- For a routine that updates its owned argument in place, the fallback symbol and the
+  register of the owned argument: the literal is admitted by `Profile.admitsInPlace` with them,
+  and its object has exactly one relocation, at the jump to the fallback symbol (`checkCore`).
+  The record has both fields `fallback` and `owned`, or neither. -/
+  inPlace : Option (String × Reg64) := none
+
+/-- The fallback symbol, if the routine has one. -/
+def Expected.fallback (e : Expected) : Option String := e.inPlace.map (·.1)
 
 def schema : String := "asm_extern.expected-object"
 
@@ -522,13 +533,13 @@ def Expected.toJson (e : Expected) : Except String Json := do
   return .mkObj <| ([("schema", schema), ("version", (1 : Nat)), ("symbol", e.symbol),
     ("entry", e.entry), ("stack", e.stack), ("stackArgs", e.stackArgs),
     ("program", ← encProgram e.program)] : List (String × Json)) ++
-    (e.fallback.map fun f => [("fallback", Json.str f)]).getD []
+    (e.inPlace.map fun (f, r) => [("fallback", Json.str f), ("owned", encR64 r)]).getD []
 
 def Expected.fromJson (j : Json) : Except String Expected := do
   let obj ← (j.getObj?).mapError fun _ => "the expected-object record must be a JSON object"
   for (k, _) in obj.toList do
     unless ["schema", "version", "symbol", "entry", "stack", "stackArgs", "program",
-        "fallback"].contains k do
+        "fallback", "owned"].contains k do
       throw s!"unknown field `{k}` in the expected-object record"
   let get (k : String) : Except String Json :=
     (j.getObjVal? k).mapError fun _ => s!"the expected-object record has no field `{k}`"
@@ -540,10 +551,14 @@ def Expected.fromJson (j : Json) : Except String Expected := do
     match j.getObjVal? k with
     | .error _ => pure 0
     | .ok v => (v.getNat?).mapError fun _ => s!"field `{k}` must be a natural number"
-  let fallback ← match j.getObjVal? "fallback" with
-    | .error _ => pure none
-    | .ok v => some <$> (v.getStr?).mapError fun _ => "field `fallback` must be a string"
+  let inPlace ← match j.getObjVal? "fallback", j.getObjVal? "owned" with
+    | .error _, .error _ => pure none
+    | .ok f, .ok r => do
+      let f ← (f.getStr?).mapError fun _ => "field `fallback` must be a string"
+      pure (some (f, ← decR64 r))
+    | _, _ => throw "the expected-object record has one of the fields `fallback` and `owned` \
+      without the other"
   return { symbol := ← str "symbol", entry := ← str "entry", stack := ← nat "stack",
-           stackArgs := ← nat "stackArgs", program := ← decProgram (← get "program"), fallback }
+           stackArgs := ← nat "stackArgs", program := ← decProgram (← get "program"), inPlace }
 
 end AsmExtern.ObjCheck.Json

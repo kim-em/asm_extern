@@ -4,10 +4,11 @@
    `-DEVIL`, a function `evil` that `--defsym` or a linker script can make the fallback symbol. */
 #include <stdint.h>
 
+#define LEAN_EXPORT __attribute__((visibility("default")))
+typedef struct lean_object { int32_t m_rc; uint32_t m_other; } lean_object;
+
 #ifdef EVIL
-__attribute__((visibility("default"))) uint64_t evil(uint64_t x) { return x + 666; }
+LEAN_EXPORT lean_object* evil(lean_object* o) { return o + 1; }
 #else
-__attribute__((visibility("default"))) uint64_t asm_extern_fallback_foo(uint64_t x) {
-  return x + 200;
-}
+LEAN_EXPORT lean_object* asm_extern__fallback_foo(lean_object* o) { return o + 2; }
 #endif

@@ -2,10 +2,12 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
-# The image check of a routine with a fallback symbol. The routine `asm_extern_foo` of
-# `../objcheck/fallback` (`jne .Lfb` to the stub `.Lfb: jmp asm_extern_fallback_foo`) is object-checked and aggregated as the
-# `asm_extern.o` facet does it; the reader's records, the binding and the request are written by
-# hand for a module `Fb.Mod` whose C object (`fallback/fb.c`) defines the fallback symbol. Each
+# The image check of an in-place routine, which has a fallback symbol. The routine
+# `asm_extern_foo` of `../objcheck/fallback` (the guard `cmpl $1, (%rdi)`, then `jne .Lfb` to the
+# stub `.Lfb: jmp asm_extern__fallback_foo`) is object-checked and aggregated as the `asm_extern.o`
+# facet does it; the reader's records, the binding and the request are written by hand for a
+# module `Fb.Mod` whose C object (`fallback/fb.c`) defines the fallback symbol, as the exported
+# function of the generated wrapper `Fb.foo._asm_fallback` would. Each
 # image is linked with LLD, as the checked link does, and must be accepted, or rejected with the
 # expected message; each rejection names the change to the checker that would let it through
 # (the mutant it kills). Run from the package root after `lake build`.
@@ -21,13 +23,13 @@ fail=0
 # The C compiler's flags for Lean's C (`-ffunction-sections`, `-fvisibility=hidden`, ...), without
 # CET marking.
 cflags="$(leanc --print-cflags) -O2 -fcf-protection=none"
-F=asm_extern_fallback_foo
+F=asm_extern__fallback_foo
 
 # The routine's object, its evidence, the aggregate and its member record.
 mkdir -p "$t/agg"
 python3 -I -c 'import sys; print(open(sys.argv[1]).read().replace("@BODY@", sys.argv[2]), end="")' \
   ../objcheck/fallback/routine.s.in \
-  $'\tcmpq\t$1, %rdi\n\tjne\t.Lfb\n\tmovq\t%rdi, %rax\n\tjmp\t.Ldone\n.Lfb:\n\tjmp\t'"$F"$'\n.Ldone:\n\tret' \
+  $'\tcmpl\t$1, (%rdi)\n\tjne\t.Lfb\n\tmovq\t%rdi, %rax\n\tjmp\t.Ldone\n.Lfb:\n\tjmp\t'"$F"$'\n.Ldone:\n\tret' \
   > "$t/agg/asm_extern_foo.s"
 as --64 -mx86-used-note=no --fatal-warnings -o "$t/agg/asm_extern_foo.o" "$t/agg/asm_extern_foo.s"
 "$objcheck" --evidence "$t/agg/asm_extern_foo.evidence.json" ../objcheck/fallback/stub.json \
@@ -45,8 +47,11 @@ routine = dict(symbol="asm_extern_foo", module=mod, decl=["Fb", "foo"],
                certificate=["Fb", "foo", "_asm_verified"], typeHash="0")
 os.makedirs(t + "/scan/modules")
 rec = t + "/scan/modules/Fb.Mod.json"
-json.dump(dict(module=mod, routines=[dict(routine, cPrototype="uint64_t asm_extern_foo(uint64_t);",
-                                          expected=json.load(open(expected)))]), open(rec, "w"))
+wrapper = dict(decl=["Fb", "foo", "_asm_fallback"],
+               cPrototype="lean_object* asm_extern__fallback_foo(lean_object*);")
+json.dump(dict(module=mod, routines=[dict(routine, cPrototype="lean_object* asm_extern_foo(lean_object*);",
+                                          expected=json.load(open(expected)), wrapper=wrapper)]),
+          open(rec, "w"))
 inv = t + "/scan/inventory.json"
 json.dump(dict(schema="asm_extern.inventory", version=1,
                records=[dict(module=mod, sha256=sha(rec))], routines=[routine]), open(inv, "w"))
@@ -111,7 +116,8 @@ cc $cflags -c -o "$t/other.o" fallback/other.c
 cc $cflags -c -DEVIL -o "$t/evil.o" fallback/other.c
 
 # Accepted: a PIE, in which the jump resolves directly to the definition in `fb.o`; it runs both
-# paths (`asm_extern_foo(1)` returns from the routine, `asm_extern_foo(5)` from the fallback).
+# paths (an object with reference count 1 is returned by the routine, one with count 2 by the
+# fallback).
 link pie "$fb" "$t/fb.o" -- -pie
 accept pie "image-checked"
 "$t/pie/img" && echo "ok: pie runs both paths" || { echo "FAIL: pie: wrong result"; fail=1; }
@@ -127,7 +133,7 @@ link shared "Fb.Mod=$t/fb-pic.o=$PWD/fallback/fb.c" "$t/fb-pic.o" -- -shared
 reject shared "binds the fallback symbol \`$F\` at load time (a R_X86_64_JUMP_SLOT"
 # The PIE with the jump's displacement changed by 16: the 4 bytes are exempt from the byte
 # comparison, so only the resolution check sees it (mutant: the displacement is not resolved).
-python3 -I elfpatch.py rel32 "$t/pie/img" "$t/rel32.img" asm_extern_foo:12
+python3 -I elfpatch.py rel32 "$t/pie/img" "$t/rel32.img" asm_extern_foo:11
 request rel32 "$t/rel32.img" "$fb" pie
 reject rel32 "resolves to"
 # The fallback symbol defined in an object that is not the declaring module's, unchecked or the
@@ -159,4 +165,13 @@ cp "$t/defsym/link.map" "$t/defsym-map/link.map"
 cp "$t/defsym/notrace.out" "$t/defsym-map/link.out"
 request defsym-map "$t/defsym/img" "$fb" defsym-map
 reject defsym-map "does not place the section \`.text.$F\` of the C object of \`Fb.Mod\` once, at the address"
+# The declaring module's C file with the fallback symbol's declaration changed, or removed (mutant:
+# the C declaration of the fallback is not compared with the wrapper's final signature).
+sed 's/^LEAN_EXPORT lean_object\* asm_extern__fallback_foo(lean_object\*);$/LEAN_EXPORT lean_object* asm_extern__fallback_foo(lean_object*, uint8_t);/' \
+  fallback/fb.c > "$t/fb-decl.c"
+request decl "$t/pie/img" "Fb.Mod=$t/fb.o=$t/fb-decl.c" pie
+reject decl "declares \`LEAN_EXPORT lean_object* $F(lean_object*, uint8_t);\`, but the final signature of the fallback wrapper \`Fb.foo._asm_fallback\` gives \`LEAN_EXPORT lean_object* $F(lean_object*);\`"
+grep -v '^LEAN_EXPORT lean_object\* asm_extern__fallback_foo(lean_object\*);$' fallback/fb.c > "$t/fb-nodecl.c"
+request nodecl "$t/pie/img" "Fb.Mod=$t/fb.o=$t/fb-nodecl.c" pie
+reject nodecl "does not declare the fallback symbol \`$F\`"
 exit $fail

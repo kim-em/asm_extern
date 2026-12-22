@@ -129,6 +129,11 @@ jobs:
           grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/replay.json
           .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/elf/asm_extern_demo
 
+      # Mutants of the in-place guard of `zeroFirst`, patched into the checked test executable,
+      # each killed by its runtime checks.
+      - name: In-place guard mutants
+        run: tests/inplace/mutants.sh
+
       # The build level that `#asm_extern_info` reports, on the checked test executable.
       - name: Build level reported by #asm_extern_info
         run: tests/info/run.sh

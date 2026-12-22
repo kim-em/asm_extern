@@ -372,3 +372,63 @@ lean_lib NoFacet where
 
 lean_exe nofacet_app where
   root := `NoFacetApp
+
+lean_lib FallbackOrphan where
+  roots := #[`Cases.FallbackOrphan]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib FallbackMisnamed where
+  roots := #[`Cases.FallbackMisnamed]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InPlaceOk where
+  roots := #[`Cases.InPlaceOk]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InPlaceUnexported where
+  roots := #[`Cases.InPlaceUnexported]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InPlaceSquat where
+  roots := #[`Cases.InPlaceSquat]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib FallbackCollision where
+  roots := #[`Cases.FallbackCollision]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InPlaceLoop where
+  roots := #[`Cases.InPlaceLoop]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InPlaceBorrowedProto where
+  roots := #[`Cases.InPlaceBorrowedProto]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InPlaceProtoOverride where
+  roots := #[`Cases.InPlaceProtoOverride]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib FallbackNotInPlace where
+  roots := #[`Cases.FallbackNotInPlace]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InPlaceExternLoop where
+  roots := #[`Cases.InPlaceExternLoop]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InPlaceOpaqueExtern where
+  roots := #[`Cases.InPlaceOpaqueExtern]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]

@@ -32,7 +32,13 @@ and for the result, how Lean's C backend passes it:
 * a borrowed (`@&`) argument of an object type of `Manifest.objectTypes` (`ByteArray`,
   `FloatArray`, `String`, and `Array T` for `T` one of `UInt8`, `UInt32`, `UInt64` and `Float`),
   passed as a `lean_object*` (manual, "Object layouts"). An owned one is refused, and so is an
-  object result: both need the runtime (`lean_dec`, an allocator).
+  object result: both need the runtime (`lean_dec`, an allocator);
+* the one exception, an *in-place* signature (`Signature.isInPlace`): the first parameter is an
+  owned `ByteArray` and the result is a `ByteArray`. The routine returns its argument, updated in
+  place, or hands the call on to the compiled prototype, so it needs neither `lean_dec` nor an
+  allocator. Its other object parameters are borrowed, and the rest of the type must not depend
+  on the first parameter. A borrowed first parameter is refused: the routine would update the
+  caller's object in place.
 
 It builds the canonical type and instance of each (`Manifest.Canon`): the scalar's constant and
 instance; `SysVScalar.enum E w E.ctorIdx`; `SysVScalar.ofField proj` with the field's canonical
@@ -71,9 +77,12 @@ structure Classified where
   params : List Canon
   result : Canon
 
-/-- The canonical function type and instance (`canonFn`). -/
+/-- The canonical function type and instance (`canonFn`). For an in-place signature, those of
+the parameters after the owned `ByteArray` and of the result: the type `β` and the `SysVFn β`
+instance of `ImplementsInPlace` and `CertifiedInPlace`, about `f : ByteArray → β`. `classify`
+checks that they do not depend on the first parameter. -/
 def Classified.fn (c : Classified) : Expr × Expr :=
-  canonFn c.params c.result
+  if c.sig.isInPlace then canonFn c.params.tail c.result else canonFn c.params c.result
 
 /-- Heads of monadic types that unfold (by `whnfR`) to function types. -/
 def monadHeads : List Name := [``IO, ``BaseIO, ``EIO, ``ST, ``EST]
@@ -220,10 +229,12 @@ partial def classify (ty : Expr) : MetaM Classified := do
           pure ({ ty := .uint8, borrow, kind := .type }, mkSort 1, mkConst ``Unit)
         else
           let (p, t, i) ← classifyValue a what
-          if p.kind == .object && !borrow then
+          if p.kind == .object && !borrow && !(xs.isEmpty && p.type == ``ByteArray) then
             throwError "asm_extern: {what} is an owned `{p.leanText}`. An object argument must be \
               borrowed, `({n} : @& {p.leanText})`: the callee of an owned object must release it \
-              (`lean_dec`), a call into the runtime, which a leaf routine cannot make."
+              (`lean_dec`), a call into the runtime, which a leaf routine cannot make. Only an \
+              in-place routine owns an object: its first argument, a `ByteArray`, with a \
+              `ByteArray` result."
           pure ({ p with borrow }, t, i)
       withLocalDecl n bi a fun x =>
         go (b.instantiate1 x) (xs.push x) (ps.push entry) (names.push n)
@@ -231,16 +242,40 @@ partial def classify (ty : Expr) : MetaM Classified := do
       if ← isProp r then
         throwError "asm_extern: the result is a proof{indentExpr r}\nwhich Lean erases."
       let (p, t, i) ← classifyValue ty m!"the result"
+      let first : Option Param := ps[0]?.map (·.1)
+      let ownedFirst := first.any fun q => q.kind == .object && !q.borrow
       if p.kind == .object then
-        throwError "asm_extern: the result has the object type `{p.leanText}`. Returning an \
-          object needs an allocation, a call into the runtime, which a leaf routine cannot make."
+        unless p.type == ``ByteArray do
+          throwError "asm_extern: the result has the object type `{p.leanText}`. Returning an \
+            object needs an allocation, a call into the runtime, which a leaf routine cannot \
+            make. Only an in-place routine returns one: its first argument, an owned \
+            `ByteArray`, updated in place."
+        unless first.any fun q => q.kind == .object && q.type == ``ByteArray do
+          throwError "asm_extern: the result is a `ByteArray`, which only an in-place routine \
+            returns, but the first argument is not a `ByteArray`. An in-place routine takes the \
+            `ByteArray` it updates as its first argument, owned."
+        if first.any (·.borrow) then
+          throwError "asm_extern: the first argument `{names[0]!}` of an in-place routine is \
+            borrowed (`@&`). The routine writes into the object when its count is 1, and a \
+            borrowed object with count 1 is still the caller's, which would see it change. \
+            Declare it owned: `({names[0]!} : ByteArray)`."
+      else if ownedFirst then
+        throwError "asm_extern: the first argument `{names[0]!}` is an owned `ByteArray`, but the \
+          result is not a `ByteArray`. An in-place routine returns the `ByteArray` it updates; \
+          any other routine takes its object arguments borrowed (`@&`)."
       let params := ps.toList.zipIdx.map fun ((p, t, i), k) =>
         let ys := xs.extract 0 k
         ({ param := p, type := t.abstract ys, inst := i.abstract ys } : Canon)
       let result : Canon := { param := p, type := t.abstract xs, inst := i.abstract xs }
       let sig : Signature :=
         { params := ps.map (·.1), result := p.ty, resultKind := p.kind, resultType := p.type }
-      return { sig, names, params, result }
+      let c : Classified := { sig, names, params, result }
+      if sig.isInPlace then
+        let (β, inst) := c.fn
+        if β.hasLooseBVars || inst.hasLooseBVars then
+          throwError "asm_extern: the type of an in-place routine depends on its first argument \
+            `{names[0]!}`; the rest of the type must not mention it"
+      return c
   go (← instantiateMVars ty) #[] #[] #[]
 
 end AsmExtern.Classify

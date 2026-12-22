@@ -41,6 +41,9 @@ profile, and differs from it exactly here:
   into a stack slot `NInstr.store w d s`, a `mov` of an immediate into a stack slot
   `NInstr.storeImm w d bits` (effective bits, as above), and `movss`/`movsd` from an xmm register
   into a stack slot `NInstr.sse` with the slot as destination.
+- **Stores to indexed addresses** (the store row, an in-place routine's only): a `mov` from a
+  register or of an immediate into `disp(%base,%index,scale)` is `NInstr.store` or
+  `NInstr.storeImm`, with the address an `NX.mem` compared exactly, as for a stack slot.
 - **Moves of `rsp`**: `pushq %reg` is `NInstr.push`, `popq %reg` is `NInstr.pop`, and
   `subq $c, %rsp` and `addq $c, %rsp` are `NInstr.bin` with destination `rsp`.
 - **Integer rows with a memory source** (`Profile.aluLoad`): `NInstr.binLoad op w d s` for
