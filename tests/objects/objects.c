@@ -38,6 +38,16 @@ scalars, linked by `run.sh` with the object-checked aggregates of `FNV1a`,
    boxes placed by hand in a read-only mapping, with the header of the array or of a box on an
    inaccessible page, or the element words against one.
 
+5. The count that the guard of an in-place routine reads (claim C12 of the in-place design):
+   `m_rc` is the 32-bit field at offset 0 (a `static_assert`), and for a fresh object (count 1),
+   after `lean_inc` (2), after `lean_mark_persistent` (0, the count of a compacted object too),
+   after `lean_mark_mt` (negative) and after an increment that overflows into the sticky range,
+   the guard's `cmpl $1, (%rdi)` followed by `jne` (run here as inline assembly) takes the fast
+   path exactly when `lean_is_exclusive` holds. Three variants of the guard disagree with
+   `lean_is_exclusive` on one of the states, so this check kills them: `jge` in place of `jne`
+   (passes the count 2), `jle` (passes 0 and the negative counts) and a 64-bit `cmpq`, which
+   reads `m_cs_sz`, `m_other` and `m_tag` with the count and fails on the fresh object.
+
 The compacted form (objects in an `.olean`-style region) is covered from Lean, by
 `examples/FNV1a/FNV1aDemo.lean` for `ByteArray` and by `tests/AsmExternTests/Main.lean` for
 `FloatArray`, `String` and the arrays of scalars.
@@ -45,6 +55,9 @@ The compacted form (objects in an `.olean`-style region) is covered from Lean, b
 
 #define _DEFAULT_SOURCE /* MAP_ANONYMOUS */
 #include <lean/lean.h>
+#include <assert.h>
+#include <limits.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -684,6 +697,76 @@ static void mapped_array(size_t n, enum kind k, int header_guarded) {
   munmap(base, span);
 }
 
+/* The guard of an in-place routine reads the 32-bit count at offset 0. */
+static_assert(offsetof(lean_object, m_rc) == 0, "m_rc is at offset 0");
+static_assert(sizeof(((lean_object *)0)->m_rc) == 4, "m_rc is 32 bits");
+
+/* Whether the guard `cmpl $1, (%rdi); jne fallback` falls through to the fast path on `o`. */
+static int guard_fast(lean_object *o) {
+  unsigned char fast;
+  __asm__ volatile("cmpl $1, (%1)\n\tsete %0" : "=r"(fast) : "r"(o) : "cc", "memory");
+  return fast;
+}
+
+/* The three variants of the guard that the states below tell apart from it: `jge` and `jle` in
+   place of `jne` (fall through when the count is at least 1, or at most 1), and `cmpq $1`. */
+static int guard_jge(lean_object *o) {
+  unsigned char fast;
+  __asm__ volatile("cmpl $1, (%1)\n\tsetge %0" : "=r"(fast) : "r"(o) : "cc", "memory");
+  return fast;
+}
+static int guard_jle(lean_object *o) {
+  unsigned char fast;
+  __asm__ volatile("cmpl $1, (%1)\n\tsetle %0" : "=r"(fast) : "r"(o) : "cc", "memory");
+  return fast;
+}
+static int guard_cmpq(lean_object *o) {
+  unsigned char fast;
+  __asm__ volatile("cmpq $1, (%1)\n\tsete %0" : "=r"(fast) : "r"(o) : "cc", "memory");
+  return fast;
+}
+
+/* One count state: the count is `rc` (with `rc == 0` for "negative" when `neg`), and the guard
+   agrees with `lean_is_exclusive`. Records which variants disagree. */
+static void count_state(lean_object *o, const char *name, int want_rc, int neg, int *kills) {
+  char what[160];
+  int rc;
+  memcpy(&rc, (const unsigned char *)o, 4);
+  snprintf(what, sizeof what, "count %s: m_rc = %d", name, rc);
+  check(rc == lean_internal_get_rc(o) && (neg ? rc < 0 : rc == want_rc), what);
+  snprintf(what, sizeof what, "count %s: guard %s, lean_is_exclusive %s", name,
+           guard_fast(o) ? "fast" : "fallback", lean_is_exclusive(o) ? "true" : "false");
+  check(guard_fast(o) == lean_is_exclusive(o), what);
+  if (guard_jge(o) != lean_is_exclusive(o)) kills[0] = 1;
+  if (guard_jle(o) != lean_is_exclusive(o)) kills[1] = 1;
+  if (guard_cmpq(o) != lean_is_exclusive(o)) kills[2] = 1;
+}
+
+/* Section 5: the five count states, each on its own fresh `ByteArray`. */
+static void count_states(void) {
+  int kills[3] = {0, 0, 0};
+  lean_object *o = lean_alloc_sarray(1, 8, 8);
+  count_state(o, "fresh", 1, 0, kills);
+  lean_inc(o);
+  count_state(o, "after lean_inc", 2, 0, kills);
+  lean_dec(o);
+  lean_dec(o);
+  o = lean_alloc_sarray(1, 8, 8);
+  lean_mark_persistent(o);
+  count_state(o, "persistent", 0, 0, kills);
+  o = lean_alloc_sarray(1, 8, 8);
+  lean_mark_mt(o);
+  count_state(o, "after lean_mark_mt", 0, 1, kills);
+  lean_dec(o);
+  o = lean_alloc_sarray(1, 8, 8);
+  lean_inc_ref_n(o, (size_t)INT_MAX);
+  count_state(o, "sticky", 0, 1, kills);
+  check(lean_internal_get_rc(o) <= LEAN_RC_STICKY, "count sticky: m_rc <= LEAN_RC_STICKY");
+  check(kills[0], "count: the states kill `jge` in place of `jne`");
+  check(kills[1], "count: the states kill `jle` in place of `jne`");
+  check(kills[2], "count: the states kill a 64-bit `cmpq`");
+}
+
 int main(void) {
   setvbuf(stdout, NULL, _IONBF, 0);
   lean_initialize_runtime_module();
@@ -725,6 +808,7 @@ int main(void) {
     }
   }
   array_controls();
+  count_states();
   if (failures == 0) {
     printf("all checks passed\n");
     return 0;

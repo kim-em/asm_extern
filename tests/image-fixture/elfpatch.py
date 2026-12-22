@@ -21,6 +21,7 @@ copies a linked image with one change that the check must reject.
   elfpatch.py dyn-undef IN OUT SYM     the same, left undefined
   elfpatch.py rel32 IN OUT SYM:OFF     add 16 to the 32-bit value at SYM + OFF (a displacement)
   elfpatch.py byte  IN OUT SYM:OFF:HEX set the byte at SYM + OFF to HEX
+  elfpatch.py jmp-to IN OUT SYM:OFF:TGT point the rel32 of the `jmp` at SYM + OFF (its `e9`) at TGT
 """
 import struct
 import sys
@@ -196,6 +197,13 @@ def main():
         name, off = arg.split(":")
         o = file_offset(b, symbol(b, name) + int(off))
         struct.pack_into("<I", b, o, (u32(b, o) + 16) % 2**32)
+    elif cmd == "jmp-to":
+        name, off, tgt = arg.split(":")
+        at = symbol(b, name) + int(off)
+        o = file_offset(b, at)
+        if b[o] != 0xE9:
+            sys.exit(f"elfpatch: no `jmp rel32` at {name}+{off}")
+        struct.pack_into("<i", b, o + 1, symbol(b, tgt) - (at + 5))
     else:
         sys.exit(f"elfpatch: unknown command {cmd}")
     open(dst, "wb").write(b)

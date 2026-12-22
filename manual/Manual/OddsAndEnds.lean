@@ -481,6 +481,18 @@ with the values the real stack had at those times. A theorem proved for every ce
 states the facts this uses: the frame of each step, `rsp` at its depth, the bounds of each access,
 and the order of consecutive frames ({name}`AsmExtern.Certified.firstReturn`).
 
+An {ref "in-place"}[in-place routine] stores into its stack budget like any other routine, and the
+same argument applies to it up to its first `ret` or its jump to the fallback.
+{name}`AsmExtern.CertifiedInPlace.firstReturn` states the facts for every certified in-place
+routine, for the program with the fallback stub made a jump back to the entry: each step is at an
+admitted instruction with `rsp` at the depth of its frame, writes only at or above the red zone of
+that `rsp` (or into the array's data, when the count is 1), and is followed by a step whose frame
+follows its own ({name}`AsmExtern.Profile.Advance`), so that `rsp` only moves down and then only moves up.
+The spec states the red-zone bound too: every step after the guard may read or write the budget
+only at or above the red zone of its own `rsp` ({name}`AsmExtern.AboveRed`). At the jump to the
+fallback, `rsp` is back at its entry value, so the stores of the routine lie below it, where the
+prototype's own frame may overwrite them, and the call it receives depends on none of them.
+
 # Why the borrowed-object assumptions hold
 %%%
 tag := "borrowed-objects"
@@ -509,6 +521,41 @@ whole extent lies below `2 ^ 47`, the top of the address profile
 {name}`LeanObjectModel.ObjAddrOK` and {name}`LeanObjectModel.LeanHeap`). Lean's allocators and its
 compactor align every object to 8 bytes, and the object tests check this for each allocator and
 for compacted objects.
+
+# Why the in-place assumptions hold
+%%%
+tag := "in-place-objects"
+%%%
+
+An {ref "in-place"}[in-place routine] writes its owned argument's data when the count is 1, and
+its spec separates that data from everything the caller's frame holds, including every borrowed
+argument. Lean's compiler and runtime give that separation for every call that Lean code makes.
+
+ * *An exclusive object has no other reference.* A count of 1, with the caller holding a
+   reference, means the caller's reference is the only one: no other object refers to it
+   (`lean_object_model`'s {name}`LeanObjectModel.Uniq.sole`), and no other thread can reach it.
+   The count can change only by an increment from a holder of a reference, so it stays 1 during
+   the call.
+ * *A borrowed argument is never the owned one.* Lean's RC pass increments a variable that it
+   passes as owned and also as borrowed, or uses after the call, before the call
+   (`addIncBeforeAux`, `src/Lean/Compiler/LCNF/ExplicitRC.lean:454-472` at Lean `v4.38.0-rc2`).
+   So when the same object is passed as the owned `r` and a borrowed `x`, its count is at least 2
+   and the routine falls back. This is the premise {name}`LeanObjectModel.BorrowKept`
+   of `lean_object_model`: an invariant of the RC pass, not a theorem about the compiler.
+ * *The runtime relies on the same premise.* Every in-place primitive of Lean's runtime writes an
+   exclusive argument while the caller may pass others borrowed. `lean_byte_array_copy_slice`
+   (`src/runtime/object.cpp:2347-2350` at `v4.38.0-rc2`) makes its destination exclusive and
+   copies into it from a borrowed source with `memcpy`, relying on the ranges being disjoint.
+ * *A persistent or multi-threaded object.* Its count is 0 or negative, so the guard falls back.
+   Another thread may change a negative count while the routine runs, which is why only the guard
+   may read the count ({name}`AsmExtern.CertifiedInPlace.firstExit_frame`).
+
+The tests compile the aliasing callers of the design, in which one array is the owned argument
+and a borrowed one, or is used after the call, or comes from a projection, a `match` or a tail
+call, run them, and check that the results are right and that an array still in use is unchanged
+(`tests/AsmExternTests/Main.lean`). A C caller that passes one reference as both owned and
+borrowed breaks Lean's calling convention, and is outside the guarantee, like any C caller
+(B12).
 
 # Extern and export names
 %%%

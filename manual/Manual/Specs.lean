@@ -411,6 +411,85 @@ theorem double_admits : Profile.admits prog "double" = true := by decide +kernel
 
 {include 1 Manual.NumericFacts}
 
+# In-place routines
+%%%
+tag := "in-place"
+%%%
+
+A routine whose first argument is an owned {name}`ByteArray` and whose result is a {name}`ByteArray`,
+with every other object argument borrowed, may update its first argument in place when no one
+else holds a reference to it, and otherwise hand the call to Lean's compiled code for the
+prototype. Its spec is a theorem of the form
+
+```lean -keep
+open scoped AsmExtern.InPlace in
+example (prog : Program) (f : ByteArray → ByteArray → ByteArray → UInt64 → ByteArray) : Prop :=
+  ImplementsInPlace prog "addN" "asm_extern__fallback_AsmExternTests_AddN_addN" f (stack := 8)
+```
+
+where the third argument is the _fallback symbol_ of the declaration: `asm_extern__fallback_`
+followed by the mangled name of the declaration (here `AsmExternTests.AddN.addN`). The attribute
+defines that symbol as the C function of a wrapper whose body is the prototype, with the
+declaration's own ABI, and the program may leave by a single `jmp` to it.
+Informally, {name}`ImplementsInPlace` says:
+
+:::paragraph
+_Wherever the code is placed, whatever the return address, the address of the fallback symbol
+(outside the code) and the rest of memory, if you call the procedure at `entry` the way the System
+V calling convention says, with an object whose reference count is `v` in `rdi`, then every
+execution either returns to the caller or jumps to the fallback symbol, and:_
+
+ * _it returns only if `v = 1`; then `rax` is `rdi`, the object at `rax` holds `f` applied to the
+   arguments, and the rest is as for {name}`Implements`, except that the bytes of the array's data
+   may have changed;_
+ * _when it jumps to the fallback symbol, the state is again a call of the same procedure with the
+   same memory, return address and budget: `rsp`, the argument registers and the callee-saved
+   registers are those of the entry, and memory is unchanged outside the stack budget._
+:::
+
+The details:
+
+ * *The count.* `m_rc` is the four bytes at offset 0 of the object, and the statement holds for
+   every value there ({name}`RcCell`). The routine's first instruction must be the guard
+   `cmpl $1, (%rdi)`, followed by `jne` to the fallback stub; no later instruction may read the
+   count, since another thread may change a negative count at any time.
+ * *Ownership.* When the count is 1, the array's data, `r.size` bytes at offset 24, is the
+   routine's to write, separated from the caller's frame, which holds `m_size` and every borrowed
+   argument ({name}`InPlaceFrame`). When it is not, the whole object is part of the caller's frame,
+   read-only. The count, `m_size` and `m_capacity` are never writable, so a routine cannot change
+   the size, and a prototype that changes it cannot be proved.
+ * *The fallback.* Any check that fails may jump to the stub, as long as the arguments are as
+   they came: {name}`Intact` requires the argument registers, the callee-saved registers, `rsp` and
+   the memory outside the stack budget to be those of the entry. The stub `jmp F` is the only jump
+   out of the program.
+ * *The stack budget.* As for {name}`Implements`, and every step after the guard may read or
+   write the budget only at or above the red zone of its own `rsp`
+   ({ref "call-profile"}[The call profile]).
+ * *Vacuity.* A routine that always jumps to the fallback satisfies the spec for every `f`. The
+   theorem says the fast path is correct when it runs; the runtime tests show that it runs.
+
+The example is `addN` (`tests/AsmExternTests/AddN.lean`), multi-limb addition with a carry in:
+
+```
+def addN.proto (r : ByteArray) (x y : @& ByteArray) (cin : UInt64) : ByteArray := …
+
+theorem an_implements :
+    ImplementsInPlace an.prog "addN" "asm_extern__fallback_AsmExternTests_AddN_addN"
+      addN.proto 8 := …
+
+@[asm_extern an_implements] def addN := addN.proto
+```
+
+Its program checks the count, that `r.size` is a nonzero multiple of 8, and that `x` and `y` hold
+at least `r.size - 8` bytes, falling back if any check fails; then it saves `rdi` on the stack,
+adds the limbs, writes the carry into the last limb of `r`, and pops the saved pointer into `rax`.
+Its proof composes checked blocks: the checks, a loop with an invariant over the limbs written so
+far, and the carry. The test module also proves the precondition satisfiable for a count of 1 and
+for a count other than 1, so neither case of the precondition is vacuous. That the fast path
+runs is shown by the runtime tests, not by the theorem.
+{ref "in-place-objects"}[Why the in-place assumptions hold] explains why the separation of the
+data from the borrowed arguments holds for every call that Lean's compiler emits.
+
 # `include_asm` versus inline assembly
 %%%
 tag := "include-asm"
@@ -458,7 +537,8 @@ tag := "object-layouts"
 %%%
 
 The layouts of the borrowed objects, from `lean.h` (offsets in bytes from the object pointer;
-the header, at 0, is never read). These are the footprints of `lean_object_model`'s
+the header, at 0, is never read, except for the count of an {ref "in-place"}[in-place routine]'s
+owned argument, by its guard). These are the footprints of `lean_object_model`'s
 {name}`LeanObjectModel.Obj.footprint`:
 
 :::table +header

@@ -96,7 +96,8 @@ jobs:
       # Borrowed `ByteArray`s, `FloatArray`s, `String`s and arrays of scalars from C: objects from
       # the runtime's allocators and constructors match the models (`lean_object_model`'s
       # `IsByteArray`, `IsFloatArray`, `IsString` and `IsArray`, seen through `EncodesView`), and
-      # the verified routines run on objects in a read-only mapping next to inaccessible pages.
+      # the verified routines run on objects in a read-only mapping next to inaccessible pages; and
+      # the in-place guard agrees with `lean_is_exclusive` on the five count states.
       - name: Objects from C
         run: tests/objects/run.sh
 
@@ -129,8 +130,8 @@ jobs:
           grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/replay.json
           .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/elf/asm_extern_demo
 
-      # Mutants of the in-place guard of `zeroFirst`, patched into the checked test executable,
-      # each killed by its runtime checks.
+      # Mutants of the in-place routines `zeroFirst` and `addN`, patched into the checked test
+      # executable, each killed by its runtime checks.
       - name: In-place guard mutants
         run: tests/inplace/mutants.sh
 
