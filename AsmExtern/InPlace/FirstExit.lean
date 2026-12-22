@@ -118,14 +118,36 @@ theorem head_of_guardOk {p : Program} {entry fb : Kraken.Label} {owned : Reg64}
     rfl
   · contradiction
 
-/-- **The first-exit theorem.** For a certified in-place routine, in a layout in which the
-constants are aligned, with the return address `ra` and the fallback's address `fb` outside the
-program, from an entry state `t` meeting the precondition with the count `g.1` and the object
-`g.2`: the first step, at the entry, is checked against `guardSpans` (it may read the count
-cell), and from every state it leads to, the run reaches its first exit with every step checked
-against `stepSpans` of the state it starts from (none reads or writes the count cell,
-`bodySpans_not_rc`, or the reservation below the red zone of its `rsp`), ending in
-`RetInPlace` at `ra` or `Intact` at `fb`. -/
+/-- **The first-exit theorem.** For an in-place routine `lit` that implements `f` (`hi`) and that
+the profile admits with a capability set `C` (`hadm`), in a layout in which the constants are
+aligned, with the return address `ra` and the fallback's address `fb` outside the program,
+from an entry state `t` meeting the precondition with the count `g.1` and the object `g.2`: the
+first step, at the entry, is checked against `guardSpans` (it may read the count cell), and from
+every state it leads to, the run reaches its first exit with every step checked against
+`stepSpans` of the state it starts from (none reads or writes the count cell, `bodySpans_not_rc`,
+or the reservation below the red zone of its `rsp`), ending in `RetInPlace` at `ra` or `Intact`
+at `fb`. -/
+theorem ImplementsInPlace.firstExit {β : Sort u} [SysVFn β] {lit : Program}
+    {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
+    {C : Profile.Caps} (hi : ImplementsInPlace lit entry fbSym f stack stackArgs)
+    (hadm : Profile.admitsInPlace lit entry fbSym .rdi C stack stackArgs = true)
+    [L : WellFormedLayout lit]
+    (hal : ConstsAligned lit) (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr lit fb)
+    (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra)
+    (sa : List UInt64) (hsa : sa.length = stackArgs) (t : MachineData) (g : Int32 × ByteArray)
+    (ht : PreInPlace stack lit R β sa ra t g) :
+    step1CWith [(fbSym, fb)] (guardSpans stack t g).1 (guardSpans stack t g).2 lit.toExecutable
+      ⟨t, L.start⟩
+      (FirstExit lit.toExecutable [(fbSym, fb)] (stepSpans stack t g) ra fb
+        (RetInPlace stack lit R f sa ra t g)
+        (Intact stack (InPlaceFrame lit R β sa t g) ra t)) := by
+  obtain ⟨-, -, hm, hspec⟩ := hi
+  have h := hspec hal fb hfb R ra sa hsa t g ht
+  rw [Profile.entry_pc (head_of_guardOk (Bool.and_eq_true _ _ ▸ hadm).1) hm] at h
+  exact h.mono (fun _ h => h) (fun _ h => h) fun _ hm' =>
+    firstExit_of_eventually (stepWith_outside _ hra) (stepWith_outside _ hfb) hm'
+
+/-- The first-exit theorem, for a certified in-place routine. -/
 theorem CertifiedInPlace.firstExit {β : Sort u} [SysVFn β] {lit : Program}
     {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
     (c : CertifiedInPlace lit entry fbSym f stack stackArgs) [L : WellFormedLayout lit]
@@ -137,12 +159,8 @@ theorem CertifiedInPlace.firstExit {β : Sort u} [SysVFn β] {lit : Program}
       ⟨t, L.start⟩
       (FirstExit lit.toExecutable [(fbSym, fb)] (stepSpans stack t g) ra fb
         (RetInPlace stack lit R f sa ra t g)
-        (Intact stack (InPlaceFrame lit R β sa t g) ra t)) := by
-  obtain ⟨-, -, hm, hspec⟩ := c.implements
-  have h := hspec hal fb hfb R ra sa hsa t g ht
-  rw [Profile.entry_pc (head_of_guardOk (Bool.and_eq_true _ _ ▸ c.subset).1) hm] at h
-  exact h.mono (fun _ h => h) (fun _ h => h) fun _ hm' =>
-    firstExit_of_eventually (stepWith_outside _ hra) (stepWith_outside _ hfb) hm'
+        (Intact stack (InPlaceFrame lit R β sa t g) ra t)) :=
+  c.implements.firstExit c.subset hal fb hfb R ra hra sa hsa t g ht
 
 /-- **The footprint of the call.** For a frame that is the memory `O`, every byte of the entry
 memory of an in-place call is in the reservation `[rsp - d, rsp)`, the return slot, the stack

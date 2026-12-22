@@ -339,7 +339,7 @@ theorem rc_foreign (d : Nat) (t : MachineData) (g : Int32 × ByteArray) {a : Bit
     (h : RcSpan t.regs.rdi.toBitVec a) : Foreign d t g a :=
   fun hb => bodySpans_allowed_not_rc d t g a hb h
 
-/-- **The first-exit theorem in the process memory**: `CertifiedInPlace.firstExit` for an entry
+/-- **The first-exit theorem in the process memory**: `ImplementsInPlace.firstExit` for an entry
 state `t`, transferred to `Frame.frame X t` (the same registers with any memory `X` added
 underneath), with other threads writing any `Foreign` byte between any two steps after the guard.
 The guard's step from `frame X t` is checked against `guardSpans` of `t`. After it, for every
@@ -355,6 +355,40 @@ other threads to foreign bytes, the count of a shared object among them. Its exi
 of `RetInPlace` or `Intact` except at foreign bytes. The spans are stated over the entry memory
 `t.dmem`; that they hold only the call's footprint, so that the routine reads nothing outside it,
 needs `t.dmem` to be the footprint, which is the instance `R := Eq O` (`PreInPlace.mem`). -/
+theorem ImplementsInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Program}
+    {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
+    {C : Profile.Caps} (hi : ImplementsInPlace lit entry fbSym f stack stackArgs)
+    (hadm : Profile.admitsInPlace lit entry fbSym .rdi C stack stackArgs = true)
+    [L : WellFormedLayout lit]
+    (hal : ConstsAligned lit) (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr lit fb)
+    (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra)
+    (sa : List UInt64) (hsa : sa.length = stackArgs) (t : MachineData) (g : Int32 × ByteArray)
+    (ht : PreInPlace stack lit R β sa ra t g) (X : Mem 64) :
+    step1CWith [(fbSym, fb)] (guardSpans stack t g).1 (guardSpans stack t g).2 lit.toExecutable
+      ⟨Frame.frame X t, L.start⟩
+      (fun st' => ∀ B : Mem 64, (∀ a ∈ B, Foreign stack t g a) →
+        FirstExitR lit.toExecutable [(fbSym, fb)] (Foreign stack t g) (stepSpans stack t g) ra fb
+          (fun s' => ∃ s B, (∀ a ∈ B, Foreign stack t g a) ∧
+            RetInPlace stack lit R f sa ra t g s ∧ s' = (Frame.over B).app (Frame.frame X s))
+          (fun s' => ∃ s B, (∀ a ∈ B, Foreign stack t g a) ∧
+            Intact stack (InPlaceFrame lit R β sa t g) ra t s ∧
+            s' = (Frame.over B).app (Frame.frame X s))
+          ⟨(Frame.over B).app st'.data, st'.pc⟩) := by
+  have hp := subOK_of_admitsInPlace hadm
+  have h := hi.firstExit hadm hal fb hfb R ra hra sa hsa t g ht
+  have h' := (sub_stepWith (M := under X) hp [(fbSym, fb)] ⟨t, L.start⟩).checked
+    (fun _ _ => trivial) h
+  refine Checked.mono (fun _ h => h) (fun _ h => h) ?_ h'
+  rintro _ ⟨m, hm, rfl⟩ B hB
+  have hs := hm.sim hp (under X) (fun _ _ _ => trivial) (stepSpans_dmem stack t g)
+  refine FirstExitR.mono ?_ ?_ (hs.rely hp (C := Foreign stack t g) (sp := stepSpans stack t g)
+    (fun _ _ h hc => hc (stepSpans_body h)) (stepSpans_dmem stack t g) B hB)
+  · rintro _ ⟨_, B, hB, ⟨s, hs, rfl⟩, rfl⟩
+    exact ⟨s, B, hB, hs, rfl⟩
+  · rintro _ ⟨_, B, hB, ⟨s, hs, rfl⟩, rfl⟩
+    exact ⟨s, B, hB, hs, rfl⟩
+
+/-- The first-exit theorem in the process memory, for a certified in-place routine. -/
 theorem CertifiedInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Program}
     {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
     (c : CertifiedInPlace lit entry fbSym f stack stackArgs) [L : WellFormedLayout lit]
@@ -371,19 +405,7 @@ theorem CertifiedInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Progra
           (fun s' => ∃ s B, (∀ a ∈ B, Foreign stack t g a) ∧
             Intact stack (InPlaceFrame lit R β sa t g) ra t s ∧
             s' = (Frame.over B).app (Frame.frame X s))
-          ⟨(Frame.over B).app st'.data, st'.pc⟩) := by
-  have hp := subOK_of_admitsInPlace c.subset
-  have h := c.firstExit hal fb hfb R ra hra sa hsa t g ht
-  have h' := (sub_stepWith (M := under X) hp [(fbSym, fb)] ⟨t, L.start⟩).checked
-    (fun _ _ => trivial) h
-  refine Checked.mono (fun _ h => h) (fun _ h => h) ?_ h'
-  rintro _ ⟨m, hm, rfl⟩ B hB
-  have hs := hm.sim hp (under X) (fun _ _ _ => trivial) (stepSpans_dmem stack t g)
-  refine FirstExitR.mono ?_ ?_ (hs.rely hp (C := Foreign stack t g) (sp := stepSpans stack t g)
-    (fun _ _ h hc => hc (stepSpans_body h)) (stepSpans_dmem stack t g) B hB)
-  · rintro _ ⟨_, B, hB, ⟨s, hs, rfl⟩, rfl⟩
-    exact ⟨s, B, hB, hs, rfl⟩
-  · rintro _ ⟨_, B, hB, ⟨s, hs, rfl⟩, rfl⟩
-    exact ⟨s, B, hB, hs, rfl⟩
+          ⟨(Frame.over B).app st'.data, st'.pc⟩) :=
+  c.implements.firstExit_frame c.subset hal fb hfb R ra hra sa hsa t g ht X
 
 end AsmExtern

@@ -671,13 +671,14 @@ theorem PreInPlace.parts {β : Sort u} [SysVFn β] {d : Nat} {prog : Program}
     refine ⟨_, sep_mono (fun _ hm => (keySet_of_owned hm).congr fun a => ?_) (fun _ h => h) h⟩
     exact ⟨.inl, fun h => h.elim id fun h => absurd h.1 h1⟩
 
-/-- **The stack frame of an in-place routine.** For a certified in-place routine `lit`, called as
-in `CertifiedInPlace.firstExit`, and `js` the index of its fallback stub `jmp fbSym`: the program
+/-- **The stack frame of an in-place routine.** For an in-place routine `lit` that implements `f`
+and that the profile admits with a capability set `C`, called as in
+`ImplementsInPlace.firstExit`, and `js` the index of its fallback stub `jmp fbSym`: the program
 the profile checks, `lit` with the stub made `jmp entry`, in the layout of `lit`, runs from the
 entry to its first `ret` or to the stub, as `Certified.firstReturn` describes, with stores. Away
 from the stub its steps are those of `lit` with `fbSym` bound at `fb` (`step_setLayout`). Before
-the `ret` or the stub, every step is at an admitted instruction with `rsp` in its frame (`AtStep`);
-reads only what the profile allows (`readSpan`) and what the specification allows (`guardSpans`
+the `ret` or the stub, every step is at an instruction admitted with `C`, with `rsp` in its frame
+(`AtStep`); reads only what the profile allows (`readSpan`) and what the specification allows (`guardSpans`
 for the guard, `spansAt` the frame's `rsp` after it); writes only inside the reservation at or above
 the red zone of the frame's `rsp`, or by a store to an indexed address, and in either case only what
 the specification allows (`writeSpanS`), which after the guard is the reservation at or above that
@@ -687,9 +688,11 @@ at the entry `rsp`, and the state right after it is at `ra` and satisfies `RetIn
 `ra = fb`, possibly `Intact` instead. At the stub, memory is still kept outside the
 reservation and that data, and the state satisfies `Intact` (the jump changes nothing but the
 PC), or, when `ra = fb`, possibly `RetInPlace` instead. -/
-theorem CertifiedInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
+theorem ImplementsInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
     {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
-    (c : CertifiedInPlace lit entry fbSym f stack stackArgs) [L : WellFormedLayout lit]
+    {C : Caps} (hi : ImplementsInPlace lit entry fbSym f stack stackArgs)
+    (hadm : admitsInPlace lit entry fbSym .rdi C stack stackArgs = true)
+    [L : WellFormedLayout lit]
     (hal : ConstsAligned lit) (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr lit fb)
     (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra)
     (sa : List UInt64) (hsa : sa.length = stackArgs) (t : MachineData) (g : Int32 × ByteArray)
@@ -703,8 +706,8 @@ theorem CertifiedInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
         (runSpans stack t g L.start))
       (Advance (lit.set js (.instr (jmpInstr entry))) stack) (KeepU (Writable stack t g) t.dmem)
       ra t ht.1
-      (AtRet (lit.set js (.instr (jmpInstr entry))) [] stack stackArgs t.regs.rsp.toBitVec true)
-      (AtStep (lit.set js (.instr (jmpInstr entry))) [] stack stackArgs t.regs.rsp.toBitVec true)
+      (AtRet (lit.set js (.instr (jmpInstr entry))) C stack stackArgs t.regs.rsp.toBitVec true)
+      (AtStep (lit.set js (.instr (jmpInstr entry))) C stack stackArgs t.regs.rsp.toBitVec true)
       (fun st => (st.pc = lit.toExecutable.addrOf js ∧
           ((fb = ra ∧ RetInPlace stack lit R f sa ra t g st.data) ∨
             Intact stack (InPlaceFrame lit R β sa t g) ra t st.data)) ∧
@@ -712,12 +715,13 @@ theorem CertifiedInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
       (fun st => (st.pc = ra ∧ RetInPlace stack lit R f sa ra t g st.data) ∨
         (st.pc = fb ∧ Intact stack (InPlaceFrame lit R β sa t g) ra t st.data))
       ⟨t, L.start⟩ := by
-  obtain ⟨hSb, hKb, -⟩ := c.implements
-  have hsub := c.subset
+  have hSb := hi.1
+  have hKb := hi.2.1
+  have hsub := hadm
   simp only [admitsInPlace, Bool.and_eq_true] at hsub
   obtain ⟨-, hfbk⟩ := hsub
   have hadm' :
-      admits (lit.set js (.instr (jmpInstr entry))) entry [] stack stackArgs true = true := by
+      admits (lit.set js (.instr (jmpInstr entry))) entry C stack stackArgs true = true := by
     have h := hfbk
     simp only [admitsFallback, Bool.and_eq_true] at h
     rw [← retarget_eq_set hfbk hjs]
@@ -751,7 +755,7 @@ theorem CertifiedInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
     rw [h, ← setLayout_addrOf hjs js]
     exact Profile.containsAddr_instr
       (List.getElem?_set_self (List.getElem?_eq_some_iff.mp hjs).1)
-  · have hfe := c.firstExit hal fb hfb R ra hra sa hsa t g ht
+  · have hfe := hi.firstExit hadm hal fb hfb R ra hra sa hsa t g ht
     by_cases hpc : L.start = lit.toExecutable.addrOf js
     · rw [hpc] at hfe
       refine .done _ (.inr ⟨hpc, (stub_step hjs hF hfe).at_fb⟩)
@@ -777,5 +781,33 @@ theorem CertifiedInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
         rw [e]
         exact hfe
       exact .step _ _ h0 fun m hm => eventually_of_firstExit hjs hF hcl hsp hm
+
+/-- The stack frame of an in-place routine, for a certified one. -/
+theorem CertifiedInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
+    {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
+    (c : CertifiedInPlace lit entry fbSym f stack stackArgs) [L : WellFormedLayout lit]
+    (hal : ConstsAligned lit) (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr lit fb)
+    (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra)
+    (sa : List UInt64) (hsa : sa.length = stackArgs) (t : MachineData) (g : Int32 × ByteArray)
+    (ht : PreInPlace stack lit R β sa ra t g) {js : Nat}
+    (hjs : lit[js]? = some (.instr (jmpInstr fbSym))) :
+    letI := setLayout lit js (jmpInstr entry) (jmpInstr fbSym) hjs
+    FirstReturnF (lit.set js (.instr (jmpInstr entry))).toExecutable
+      (readSpanS (lit.set js (.instr (jmpInstr entry))) t.dmem t.regs.rsp.toBitVec stack stackArgs
+        (runSpans stack t g L.start))
+      (writeSpanS (lit.set js (.instr (jmpInstr entry))) t.regs.rsp.toBitVec stack
+        (runSpans stack t g L.start))
+      (Advance (lit.set js (.instr (jmpInstr entry))) stack) (KeepU (Writable stack t g) t.dmem)
+      ra t ht.1
+      (AtRet (lit.set js (.instr (jmpInstr entry))) [] stack stackArgs t.regs.rsp.toBitVec true)
+      (AtStep (lit.set js (.instr (jmpInstr entry))) [] stack stackArgs t.regs.rsp.toBitVec true)
+      (fun st => (st.pc = lit.toExecutable.addrOf js ∧
+          ((fb = ra ∧ RetInPlace stack lit R f sa ra t g st.data) ∨
+            Intact stack (InPlaceFrame lit R β sa t g) ra t st.data)) ∧
+        KeepU (Writable stack t g) t.dmem st.data.dmem)
+      (fun st => (st.pc = ra ∧ RetInPlace stack lit R f sa ra t g st.data) ∨
+        (st.pc = fb ∧ Intact stack (InPlaceFrame lit R β sa t g) ra t st.data))
+      ⟨t, L.start⟩ :=
+  c.implements.firstReturn c.subset hal fb hfb R ra hra sa hsa t g ht hjs
 
 end AsmExtern
