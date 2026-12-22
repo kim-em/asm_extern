@@ -9,8 +9,8 @@ public import AsmExtern
 
 /-! # Locality of in-place routines
 
-`CertifiedInPlace.firstExit_frame` and the run under writes to the count use only the standard
-axioms. -/
+`CertifiedInPlace.firstExit_frame`, the run under writes to the count, and the stack-frame
+theorem `CertifiedInPlace.firstReturn` use only the standard axioms. -/
 
 open AsmExtern
 
@@ -22,3 +22,9 @@ open AsmExtern
 
 /-- info: 'AsmExtern.FirstExit.rely' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms FirstExit.rely
+
+/-- info: 'AsmExtern.CertifiedInPlace.firstReturn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms CertifiedInPlace.firstReturn
+
+/-- info: 'AsmExtern.firstReturnS_of_eventually' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms firstReturnS_of_eventually

@@ -170,6 +170,18 @@ theorem _root_.Eventually.checkedWith_mono {ext : List (Kraken.Label × Int64)}
   | done s hq => exact .done s hq
   | step s mid hstep _ ih => exact .step s mid (Checked.mono hrd hwr (fun _ h => h) hstep) ih
 
+/-- A checked run with fixed spans is checked against spans that depend on the state, if those
+contain the fixed spans at every state. -/
+theorem _root_.Eventually.checkedSWith_of {ext : List (Kraken.Label × Int64)}
+    {rd wr : BitVec 64 → Prop} {sp : MachineData → Spans} {e : Executable}
+    (hrd : ∀ s a, rd a → (sp s).1 a) (hwr : ∀ s a, wr a → (sp s).2 a) {Q : MachineState → Prop}
+    {s : MachineState} (h : Eventually (step1CWith ext rd wr e) Q s) :
+    Eventually (step1CSWith ext sp e) Q s := by
+  induction h with
+  | done s hq => exact .done s hq
+  | step s mid hstep _ ih =>
+    exact .step s mid (Checked.mono (hrd s.data) (hwr s.data) (fun _ h => h) hstep) ih
+
 /-- Memory that agrees outside a span agrees outside a larger one. -/
 theorem Outside.mono {A B : BitVec 64 → Prop} (hAB : ∀ a, A a → B a) {m m' : Mem 64}
     (h : Outside A m m') : Outside B m m' := fun a ha => h a fun hA => ha (hAB a hA)
