@@ -38,6 +38,6 @@ public import AsmExtern.Classify
 public import AsmExtern.Block
 public import AsmExtern.BlockC
 public import AsmExtern.Exec
-public import AsmExtern.InPlace.Pending
 public import AsmExtern.InPlace.Spec
 public import AsmExtern.InPlace.FirstExit
+public import AsmExtern.InPlace.NonVacuity

@@ -8,7 +8,6 @@ module
 public import AsmExtern.ABI.Object
 public import AsmExtern.Access.Checked
 public import AsmExtern.Certificate
-public import AsmExtern.InPlace.Pending
 
 /-!
 # In-place update of an exclusive `ByteArray`
@@ -23,16 +22,22 @@ holds for every value `v` there (`RcCell p v`). The routine's first instruction 
 and no later step may: the run is Kraken's step with the external label bound (`stepWith`), each
 step checked (`step1CWith`), with the spans of the first step (`guardSpans`) allowing any byte of
 the entry memory, and the spans of every later step (`bodySpans`) allowing neither a read nor a
-write of the four count bytes. So in a real run the count is read once, by the guard, and every
-later step sees the value the model fixed (`inplace-exclusive.md` §1.2).
+write of the four count bytes. So in the run from a memory that holds the call's footprint, the
+count is read once, by the guard. That a run in the process memory does the same, where another
+thread may change a negative count after the guard (`inplace-exclusive.md` §1.2), is informal
+here: it needs a frame theorem for this statement, as `Certified.firstReturn_frame` is for
+`Certified`.
 
-**Ownership.** When `v = 1` the caller's reference is the only one, so the data
-`[p + 24, p + 24 + r.size)` is the routine's (`Data p r`, writable), separated from the caller's
-frame `R`, which holds `m_size` and the object's address facts (`SizeAt`) and every borrowed
-argument. That separation of the data from the borrowed arguments is the premise `BorrowKept`
-(`LeanObjectModel.Uniq.not_borrowed`). When `v ≠ 1` the object is part of the frame, read-only
-(`ByteArray.At`), and nothing of it is writable. The count, `m_size` and `m_capacity` are never
-writable.
+**Ownership.** When `v = 1` the data `[p + 24, p + 24 + r.size)` is the routine's (`Data p r`,
+writable), separated from the caller's frame `R`, which holds `m_size` and the object's address
+facts (`SizeAt`) and every borrowed argument. The premise is that separation itself, the shape of
+`InPlaceFrame`, which the caller must establish. In Lean's object model it rests on the count
+being 1 with the caller holding a reference, so that no heap object refers to `p`
+(`LeanObjectModel.Uniq.sole`), and on no borrowed argument being `p`
+(`LeanObjectModel.Uniq.not_borrowed`, from the compiler premise `BorrowKept`). Neither lemma is
+used here, and `BorrowKept` is not a hypothesis of the statement. When `v ≠ 1` the object is part
+of the frame, read-only (`ByteArray.At`), and nothing of it is writable. The count, `m_size` and
+`m_capacity` are never writable.
 
 **The two exits.**
 * At the return address (`RetInPlace`): `v = 1`, `rax = rdi`, the result is `f` applied to the
