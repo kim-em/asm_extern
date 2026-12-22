@@ -131,6 +131,21 @@ checked, and a kernel-checked theorem, in Kraken's model of x86-64, proves that 
 to the caller with the Lean definition's value in `rax`._
 :::
 
+For an {ref "in-place"}[in-place routine], the theorem proves something weaker about its
+bytes, and the sentence becomes:
+
+:::paragraph
+_… the CPU runs exactly the bytes that were checked, and either they return to the caller with
+the Lean definition's value, or they transfer to Lean's compiled code for the definition's
+prototype with the call intact._
+:::
+
+The second case runs what a program without the attribute would have run for the call: the
+wrapper that the attribute defines, whose body is the prototype, compiled by Lean's compiler, and
+entered with the caller's arguments, return address and ownership. The image check requires the
+jump to land on that wrapper's definition. So the fallback adds no trust beyond Lean's compiler,
+the C compiler and the runtime, which the caller of the routine already relies on.
+
 "In the standard way" is a precise list, the {ref "call-profile"}[call profile]: among other
 things, an aligned stack, a usable red zone and stack frame, a clear direction flag, no unwinding
 through the routine, a caller compiled by Lean's C backend in the supported configuration, the
@@ -262,7 +277,20 @@ The guarantee rests on the following trusted components and assumptions:
     in the object's bytes reads ({name}`AsmExtern.Certified.firstReturn_frame`), and that run reads
     only the reservation, the return slot, the stack arguments, the constants and the object's
     bytes ({name}`AsmExtern.Certified.firstReturn_footprint`), so the header is never read
-    ({ref "borrowed-objects"}[Why the borrowed-object assumptions hold]).
+    ({ref "borrowed-objects"}[Why the borrowed-object assumptions hold]). The guard of an
+    in-place routine reads the count of its owned argument once, as its first instruction.
+*
+  * An owned argument with count 1 has no other reference, and no borrowed argument of the same
+    call is the same object
+  * The spec of an {ref "in-place"}[in-place routine] separates the owned array's data from the
+    caller's frame and the borrowed arguments when the count is 1, and the caller must establish
+    that separation. In `lean_object_model` it follows from {name}`LeanObjectModel.Uniq.sole` and
+    the compiler premise {name}`LeanObjectModel.BorrowKept`, which Lean's RC pass maintains by
+    incrementing an argument that is passed both owned and borrowed
+    (`src/Lean/Compiler/LCNF/ExplicitRC.lean:454-471` at `v4.38.0-rc2`). The runtime's own
+    in-place updates rely on the same premise (`src/runtime/object.cpp:2347-2350` at
+    `v4.38.0-rc2`). Compiled aliasing callers are tested
+    ({ref "in-place-objects"}[Why the in-place assumptions hold]).
 *
   * No other code in the image writes the routine's bytes at run time
   * The image check shows what the file maps, not what the process does later: any FFI or C linked

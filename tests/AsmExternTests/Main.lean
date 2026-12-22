@@ -38,6 +38,7 @@ import AsmExternTests.Objects
 import AsmExternTests.Arrays
 import AsmExternTests.Command
 import AsmExternTests.InPlace
+import AsmExternTests.AddN
 import Lean.Environment
 
 /-! # Runs the linked assembly and checks its results
@@ -178,6 +179,140 @@ unsafe def inPlaceChecks (check : String → Bool → IO Unit) : IO Unit := do
   check "zeroFirst multi-threaded: original unchanged" (m.toList == [7, 7, 7, 7])
   check "zeroFirst multi-threaded: copied" ((← addrOf m') != (← addrOf m))
 
+/-- The little-endian value of the bytes `[0, len)` of `b`, a byte past the end read as 0. -/
+def natOfBytes (b : ByteArray) (len : Nat) : Nat :=
+  (List.range len).foldr (fun i acc => acc * 256 + b[i]!.toNat) 0
+
+/-- The `len` low bytes of `v`, little-endian. -/
+def bytesOfNat (v len : Nat) : List UInt8 :=
+  (List.range len).map fun i => (v / 256 ^ i % 256).toUInt8
+
+/-- `addN` computed with `Nat`, for `r` of `8 (n + 1)` bytes: the `8 (n + 1)` bytes of
+`x + y + [cin ≠ 0]` over the low `n` limbs of `x` and `y`. -/
+def addNRef (rsize : Nat) (x y : ByteArray) (cin : UInt64) : List UInt8 :=
+  let n := rsize / 8 - 1
+  bytesOfNat (natOfBytes x (8 * n) + natOfBytes y (8 * n) + if cin != 0 then 1 else 0) (8 * (n + 1))
+
+/-- A persistent `r` of three limbs (count 0). -/
+def persistentLimbs : ByteArray := ⟨Array.replicate 24 7⟩
+
+/-- `f r x y cin`, not inlined. Applied to `AddN.addN.proto`, it makes the prototype a closure, so
+the image keeps the closure-ABI wrapper `addN.proto._boxed`, which the `_boxed` mutant of
+`tests/inplace/mutants.sh` makes the fallback target. -/
+@[noinline] def applyAddN (f : ByteArray → ByteArray → ByteArray → UInt64 → ByteArray)
+    (r x y : ByteArray) (cin : UInt64) : ByteArray :=
+  f r x y cin
+
+/-- The in-place routine `addN` (`AsmExternTests.AddN`): on an exclusive `r` it must update `r` in
+place; on a shared or persistent `r`, or one that fails a size check, it must leave through the
+fallback, the compiled prototype, which copies. The values are checked against `addNRef`. Each
+case names the mutant of `tests/inplace/mutants.sh` it kills. -/
+unsafe def addNChecks (check : String → Bool → IO Unit) : IO Unit := do
+  -- Two limbs of all ones plus one, with a carry into the carry limb, and a carry in.
+  let x : ByteArray := ⟨Array.replicate 16 0xff⟩
+  let y : ByteArray := ⟨#[1] ++ Array.replicate 15 0⟩
+  -- Exclusive (count 1): the same object, updated. Kills: the fallback always taken (the
+  -- prototype copies, so the address differs), and the saved pointer restored to the wrong
+  -- register (the result is not the array).
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let b := AddN.addN a x y 0
+  check "addN exclusive: in place" ((← addrOf b) == pa)
+  check "addN exclusive: value" (b.toList == addNRef 24 x y 0)
+  let a ← freshBytes 24
+  let pa ← addrOf a
+  let b := AddN.addN a x x 7
+  check "addN exclusive, carry in: in place" ((← addrOf b) == pa)
+  check "addN exclusive, carry in: value" (b.toList == addNRef 24 x x 7)
+  -- Shared (count 2, the caller uses `s` after the call). Kills: the fast path at a count above
+  -- 1 (`jl` in place of `jne`), which would change `s` under the caller.
+  let s ← freshBytes 24
+  let s' := AddN.addN s x y 1
+  check "addN shared: value" (s'.toList == addNRef 24 x y 1)
+  check "addN shared: original unchanged" (s.toList == List.replicate 24 7)
+  check "addN shared: copied" ((← addrOf s') != (← addrOf s))
+  -- Persistent (count 0), static data in a read-only segment.
+  let p' := AddN.addN persistentLimbs x y 0
+  check "addN persistent: value" (p'.toList == addNRef 24 x y 0)
+  check "addN persistent: original unchanged" (persistentLimbs.toList == List.replicate 24 7)
+  -- Exclusive, with `x` shorter than the limbs of `r`: the size check falls back, and the
+  -- prototype reads the missing limb as 0.
+  let u ← freshBytes 24
+  let pu ← addrOf u
+  let short : ByteArray := ⟨Array.replicate 8 0xff⟩
+  let u' := AddN.addN u short y 0
+  check "addN short x: value" (u'.toList == addNRef 24 short y 0)
+  check "addN short x: copied" ((← addrOf u') != pu)
+  -- Exclusive, with a size that is not a multiple of 8: limb 0 is the carry in, the rest is kept.
+  let v ← freshBytes 12
+  let pv ← addrOf v
+  let v' := AddN.addN v x y 1
+  check "addN size 12: value" (v'.toList == [1, 0, 0, 0, 0, 0, 0, 0, 7, 7, 7, 7])
+  check "addN size 12: copied" ((← addrOf v') != pv)
+  -- Exclusive and empty: the size check `m_size ≥ 8` falls back.
+  let e ← freshBytes 0
+  check "addN empty: value" ((AddN.addN e x y 1).size == 0)
+  -- The prototype as a closure agrees with the reference.
+  let c ← freshBytes 24
+  check "addN prototype: value" ((applyAddN AddN.addN.proto c x y 1).toList == addNRef 24 x y 1)
+
+/-! The aliasing callers of the in-place design (§3.2), compiled: each passes one array as the
+owned `r` and as a borrowed `x` or `y`, and the compiler's RC pass increments it first, so the
+count at the call is at least 2 and `addN` falls back. A compiler or attribute change that dropped
+the increment would let the fast path overwrite an array the caller still uses (`callLater`,
+`callBorrowed`). The last caller passes distinct arrays and takes the fast path. -/
+
+/-- `a` owned and dead after the call. -/
+@[noinline] def callAAA (a : ByteArray) : ByteArray := AddN.addN a a a 0
+/-- `a` passed as `r` and `y`. -/
+@[noinline] def callABA (a b : ByteArray) : ByteArray := AddN.addN a b a 1
+/-- `a` borrowed by the caller. -/
+@[noinline] def callBorrowed (a : @& ByteArray) : ByteArray := AddN.addN a a a 0
+/-- `a` used after the call. -/
+@[noinline] def callLater (a : ByteArray) : ByteArray × List UInt8 × Nat :=
+  (AddN.addN a a a 0, a.toList, a.size)
+/-- `r` and `x` a projection of an owned pair. -/
+@[noinline] def callProj (s : ByteArray × ByteArray) : ByteArray := AddN.addN s.1 s.1 s.2 0
+/-- `r`, `x` and `y` bound by a `match` on an owned pair. -/
+@[noinline] def callMatch (s : ByteArray × ByteArray) : ByteArray :=
+  match s with
+  | (p, _) => AddN.addN p p p 0
+/-- `addN a a a 0` as the argument of a tail call, `n` times. -/
+@[noinline] def loopy (a : ByteArray) : Nat → ByteArray
+  | 0 => a
+  | n + 1 => loopy (AddN.addN a a a 0) n
+/-- `a` owned and distinct from `b`. -/
+@[noinline] def callDistinct (a b : ByteArray) : ByteArray := AddN.addN a b b 0
+
+/-- The callers above on fresh arrays: values against `addNRef`, inputs still in use unchanged,
+and the distinct caller in place. -/
+unsafe def addNCallerChecks (check : String → Bool → IO Unit) : IO Unit := do
+  let seven := List.replicate 24 (7 : UInt8)
+  let ref (cin : UInt64) := addNRef 24 ⟨Array.replicate 24 7⟩ ⟨Array.replicate 24 7⟩ cin
+  check "addN caller a a a: value" ((callAAA (← freshBytes 24)).toList == ref 0)
+  let b : ByteArray := ⟨Array.replicate 16 0xff⟩
+  check "addN caller a b a: value"
+    ((callABA (← freshBytes 24) b).toList == addNRef 24 b ⟨Array.replicate 24 7⟩ 1)
+  let a ← freshBytes 24
+  let r := callBorrowed a
+  check "addN caller borrowed: value" (r.toList == ref 0)
+  check "addN caller borrowed: input unchanged" (a.toList == seven)
+  let (r, after, size) := callLater (← freshBytes 24)
+  check "addN caller later: value" (r.toList == ref 0)
+  check "addN caller later: input unchanged" (after == seven && size == 24)
+  check "addN caller projection: value"
+    ((callProj ((← freshBytes 24), (← freshBytes 24))).toList == ref 0)
+  check "addN caller match: value" ((callMatch ((← freshBytes 24), (← freshBytes 24))).toList == ref 0)
+  let l := loopy (← freshBytes 24) 3
+  let l' := (List.range 3).foldl (fun (acc : ByteArray) _ => ⟨(addNRef 24 acc acc 0).toArray⟩)
+    (⟨Array.replicate 24 7⟩ : ByteArray)
+  check "addN caller loopy: value" (l.toList == l'.toList)
+  let d ← freshBytes 24
+  let pd ← addrOf d
+  let r := callDistinct d b
+  check "addN caller distinct: in place" ((← addrOf r) == pd)
+  check "addN caller distinct: value" (r.toList == addNRef 24 b b 0)
+
 unsafe def main : IO UInt32 := do
   let failures ← IO.mkRef 0
   let check {α} [BEq α] [ToString α] := @check α _ _ failures
@@ -237,6 +372,8 @@ unsafe def main : IO UInt32 := do
   check "first 7" (Command.first 7 (ByteArray.mk #[1, 2])) 7
   check "stackMix" (Signatures.stackMix 1 2 3 4 5 6 0 0 0 0 0 0 0 0 1.5 (2^64 - 1) 255) 254
   inPlaceChecks fun name ok => check name ok true
+  addNChecks fun name ok => check name ok true
+  addNCallerChecks fun name ok => check name ok true
   let objFailures ← AsmExternTests.ObjCheck.run
   failures.modify (· + objFailures)
   check "ident 0x8000000000000001" (Subset.ident 0x8000000000000001) 0x8000000000000001
