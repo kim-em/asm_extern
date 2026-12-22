@@ -2,10 +2,10 @@
 # Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 #
-# Mutants of the in-place routines `zeroFirst` (`tests/AsmExternTests/InPlace.lean`) and `addN`
-# (`tests/AsmExternTests/AddN.lean`) in the checked copy of the test executable `asm_extern_demo`,
-# each killed by the runtime checks of `inPlaceChecks` and `addNChecks`
-# (`tests/AsmExternTests/Main.lean`). Both routines start with the guard `cmpl $1, (%rdi)`
+# Mutants of the in-place routines `zeroFirst` (`tests/AsmExternTests/InPlace.lean`), `addN`
+# (`tests/AsmExternTests/AddN.lean`) and `subN` (`tests/AsmExternTests/SubN.lean`) in the checked
+# copy of the test executable `asm_extern_demo`, each killed by the runtime checks of
+# `tests/AsmExternTests/Main.lean`. The routines start with the guard `cmpl $1, (%rdi)`
 # (`83 3f 01`) and `jne` to the stub (`75 rel8`); each mutant patches the image, which the image
 # check would reject, and the patched copy must fail the named check.
 # Run from the repository root after `lake run asm_extern_imagecheck asm_extern_demo`.
@@ -17,10 +17,11 @@ trap 'rm -rf "$t"' EXIT
 fail=0
 # The unpatched copy passes every check of the routines.
 "$img" > "$t/out" 2>&1 || true
-if grep -q '^FAIL: zeroFirst\|^FAIL: addN' "$t/out" ||
+if grep -q '^FAIL: zeroFirst\|^FAIL: addN\|^FAIL: subN' "$t/out" ||
    ! grep -qF 'ok: zeroFirst multi-threaded: value' "$t/out" ||
-   ! grep -qF 'ok: addN prototype: value' "$t/out"; then
-  echo "FAIL: the checked image does not pass the checks of zeroFirst and addN"; fail=1
+   ! grep -qF 'ok: addN prototype: value' "$t/out" ||
+   ! grep -qF 'ok: subN prototype: value' "$t/out"; then
+  echo "FAIL: the checked image does not pass the checks of zeroFirst, addN and subN"; fail=1
 fi
 # No core files from the mutants that crash.
 ulimit -c 0
@@ -83,4 +84,17 @@ mutant addN-pop-rdi "SIGSEGV:FAIL: addN exclusive: in place = false, expected tr
 # reads the raw carry in `rcx` as a boxed `UInt64`, so the first fallback (the shared case, carry
 # 1) loads from address 9 and faults.
 mutant addN-boxed "SIGSEGV:ok: addN exclusive, carry in: value = true" jmp:90:lp_asm__extern_AsmExternTests_AddN_addN_proto___boxed
+sym=asm_extern_AsmExternTests_SubN_subN
+# The program of `subN` is that of `addN` with `sbbq` in the loop, so the offsets are the same.
+mutant subN-always-fallback "subN exclusive: in place" 3:eb
+mutant subN-jl "subN shared: original unchanged" 3:7c
+mutant subN-cmp2 "subN caller a a a: copied" 2:02
+mutant subN-jg "subN persistent: original unchanged" 3:7f
+# For a borrow in of 0 the clobbered `rcx` takes the fallback with a nonzero borrow in.
+mutant subN-sub-rcx "subN short x: value" 19:e9
+# The loop's `sbbq %r8, %rax` (`4c 19 c0`, at +0x43) made `adcq %r8, %rax` (`4c 11 c0`).
+mutant subN-adc "subN exclusive: value" 68:11
+mutant subN-pop-rdi "SIGSEGV:FAIL: subN exclusive: in place = false, expected true" 111:5f
+# The stub aimed at `subN.proto._boxed`: the first fallback (the shared case, borrow in 1) faults.
+mutant subN-boxed "SIGSEGV:ok: subN exclusive, borrow in: value = true" jmp:90:lp_asm__extern_AsmExternTests_SubN_subN_proto___boxed
 exit $fail
