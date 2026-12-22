@@ -25,8 +25,8 @@ the entry memory, and the spans of every later step (`stepSpans`, inside `bodySp
 neither a read nor a write of the four count bytes. A later step may read or write the
 reservation only at or above the red zone of its own `rsp` (`AboveRed`), since a signal handler
 may overwrite the stack below it at any time. So in the run from a memory that holds the call's
-footprint, the count is read once, by the guard. A run in the process memory does the same, where another
-thread may change a negative count after the guard (`inplace-exclusive.md` §1.2):
+footprint, the count is read once, by the guard. A run in the process memory does the same, where
+another thread may change a negative count after the guard (`inplace-exclusive.md` §1.2):
 `CertifiedInPlace.firstExit_frame` (`InPlace/Frame.lean`) transfers the run to any larger memory,
 with other threads writing the count cell, and every other byte the body may not access, between
 any two steps after the guard.
@@ -118,8 +118,7 @@ def step1CSWith (ext : List (Kraken.Label × Int64)) (sp : MachineData → Spans
 entry state `t` with `Pre t g`, the first step, checked against `guard t g`, leads to runs whose
 steps are checked against `body t g s`, for the state `s` at the start of each step, and that
 reach either the return address `ra` with `Post` or the external label `ext`, bound at `fb`, with
-`Exit`. It refines Kraken's `CallSpec2`
-(`CallSpec2C.callSpec2`). -/
+`Exit`. It refines Kraken's `CallSpec2` (`CallSpec2C.callSpec2`). -/
 def CallSpec2C {G : Sort u} (p : Program) [WellFormedLayout p] (entry : Kraken.Label) (ra : Int64)
     (ext : Kraken.Label) (fb : Int64) (Pre : MachineData → G → Prop)
     (guard : MachineData → G → Spans) (body : MachineData → G → MachineData → Spans)
@@ -179,20 +178,24 @@ cell. -/
 def bodySpans (d : Nat) (t : MachineData) (g : Int32 × ByteArray) : Spans :=
   (fun a => a ∈ t.dmem ∧ ¬ RcSpan t.regs.rdi.toBitVec a, (guardSpans d t g).2)
 
-/-- The address `a` is at or above the red zone of the current `rsp`, measured as depths below
-the entry `rsp`: the depth of `a` is at most 128 more than that of `s.rsp`, which is signed, so
-negative if `s.rsp` is above `t.rsp`. The System V red zone is the 128 bytes below `rsp`, which a
-signal handler does not overwrite; below it, the stack may be overwritten at any time. -/
-def AboveRed (t s : MachineData) (a : BitVec 64) : Prop :=
-  ((t.regs.rsp.toBitVec - a).toNat : Int) ≤ (t.regs.rsp.toBitVec - s.regs.rsp.toBitVec).toInt + 128
+/-- The address `a` is at or above the red zone of `rsp`, measured as depths below the entry
+`rsp`: the depth of `a` is at most 128 more than that of `rsp`, which is signed, so negative if
+`rsp` is above `t.rsp`. The System V red zone is the 128 bytes below `rsp`, which a signal handler
+does not overwrite; below it, the stack may be overwritten at any time. -/
+def AboveRed (t : MachineData) (rsp a : BitVec 64) : Prop :=
+  ((t.regs.rsp.toBitVec - a).toNat : Int) ≤ (t.regs.rsp.toBitVec - rsp).toInt + 128
 
-/-- The spans of a step after the first, from the state `s`: those of `bodySpans`, with the
-reservation only at or above the red zone of `s`'s `rsp` (`AboveRed`), for reads and writes
-alike. A byte of the reservation below the red zone may be overwritten by a signal handler
-between any two steps, so a write there may be lost and a read there may return anything. -/
+/-- The spans of a step after the first, with `rsp` at `rsp`: those of `bodySpans`, with the
+reservation only at or above the red zone of `rsp` (`AboveRed`), for reads and writes alike. A
+byte of the reservation below the red zone may be overwritten by a signal handler between any two
+steps, so a write there may be lost and a read there may return anything. -/
+def spansAt (d : Nat) (t : MachineData) (g : Int32 × ByteArray) (rsp : BitVec 64) : Spans :=
+  (fun a => (bodySpans d t g).1 a ∧ (ResSpan d t a → AboveRed t rsp a),
+    fun a => (bodySpans d t g).2 a ∧ (ResSpan d t a → AboveRed t rsp a))
+
+/-- The spans of a step after the first, from the state `s`: `spansAt` its `rsp`. -/
 def stepSpans (d : Nat) (t : MachineData) (g : Int32 × ByteArray) (s : MachineData) : Spans :=
-  (fun a => (bodySpans d t g).1 a ∧ (ResSpan d t a → AboveRed t s a),
-    fun a => (bodySpans d t g).2 a ∧ (ResSpan d t a → AboveRed t s a))
+  spansAt d t g s.regs.rsp.toBitVec
 
 /-- The spans of a step do not depend on the memory. -/
 theorem stepSpans_dmem (d : Nat) (t : MachineData) (g : Int32 × ByteArray) (s : MachineData)

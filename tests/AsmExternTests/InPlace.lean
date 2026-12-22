@@ -20,7 +20,8 @@ stub `.Lfallback: jmp asm_extern_fallback_zeroFirst`. `zf_implements` proves
   its own label, `bridge`) by `asm_exec`, writes byte 0 of the data, and the `ret` returns the
   object (`RetInPlace`).
 
-`zf_certified` is the certificate, and `zf_firstExit` the first-exit theorem for it.
+`zf_certified` is the certificate, `zf_firstExit` the first-exit theorem for it, and an
+`example` applies the stack-frame theorem `CertifiedInPlace.firstReturn` to it.
 
 The negative tests: `bad.prog` passes the profile (`Profile.admitsInPlace`), but each of its
 accesses to the count after the guard, through a copy of the pointer, an index register, or
@@ -268,6 +269,13 @@ theorem zf_firstExit [L : Kraken.WellFormedLayout zf.prog] (hal : ConstsAligned 
         (stepSpans 0 t g) ra fb (RetInPlace 0 zf.prog R zeroFirst [] ra t g)
         (Intact 0 (InPlaceFrame zf.prog R ByteArray [] t g) ra t)) :=
   zf_certified.firstExit hal fb hfb R ra hra [] rfl t g ht
+
+/-- The stack-frame theorem for `zeroFirst`, with the stub at index 8. -/
+example [L : Kraken.WellFormedLayout zf.prog] (hal : ConstsAligned zf.prog)
+    (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr zf.prog fb) (R : Mem 64 → Prop) (ra : Int64)
+    (hra : ¬ Kraken.Program.ContainsAddr zf.prog ra) (t : MachineData) (g : Int32 × ByteArray)
+    (ht : PreInPlace 0 zf.prog R ByteArray [] ra t g) :=
+  zf_certified.firstReturn hal fb hfb R ra hra [] rfl t g ht (js := 8) rfl
 
 /-! The theorems use only the standard axioms. -/
 

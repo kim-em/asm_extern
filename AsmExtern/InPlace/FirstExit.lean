@@ -16,14 +16,13 @@ import all Kraken.Separation
 routine, called with a return address and a fallback address both outside it, takes its first
 step (the guard) checked against `guardSpans`, and from there runs to its first exit
 (`FirstExit`): until the first time the PC is the return address or the fallback's address, every
-step is checked against `stepSpans` of the state it starts from, so it reads neither the count
-cell nor anything outside the entry memory, reads and writes the reservation only at or above the
-red zone of its own `rsp`, and writes only the reservation and, when the count is 1, the object's
-data; at that
-first exit the state satisfies `RetInPlace` or `Intact`. The proof is shorter than that of
+step is checked against `stepSpans` of the state it starts from, so it reads neither the count cell
+nor anything outside the entry memory, reads and writes the reservation only at or above the red
+zone of its own `rsp`, and writes only the reservation and, when the count is 1, the object's data;
+at that first exit the state satisfies `RetInPlace` or `Intact`. The proof is shorter than that of
 `firstReturn`, because the access rule is part of the statement: a step at an address outside the
-program changes nothing (`stepWith_outside`), so the first visit of an exit address is where the
-run ends.
+program changes nothing (`stepWith_outside`), so the first visit of an exit address is where the run
+ends.
 
 `PreInPlace.mem` is the footprint of the call, as `Profile.mem_call` is for `Implements`: for a
 frame that is a memory `O`, every byte of the entry memory, and so every byte a step reads, is in

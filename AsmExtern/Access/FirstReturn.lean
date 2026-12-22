@@ -484,6 +484,76 @@ theorem FirstReturnF.eventually {e : Executable}
 
 /-! ### Memory before the first `ret` -/
 
+/-- An instruction of an admitted program is in its code. -/
+theorem lt_code_of_instr {p : Program} {j : Nat} {i : Instr} (hj : p[j]? = some (.instr i)) :
+    j < (code p).length := by
+  refine Nat.lt_of_not_le fun hge => ?_
+  have := getElem?_tail p (j - (code p).length)
+  rw [show (code p).length + (j - (code p).length) = j by lia, hj] at this
+  have := isTail_of_mem_tail (List.mem_of_getElem? this.symm)
+  simp [isTail] at this
+
+/-- The code of an admitted program is not empty: it ends in `ret`. -/
+theorem code_pos {p : Program} {entry : Kraken.Label} {S K : Nat} {W : Bool}
+    (hs : Shape p entry S K W) : 0 < (code p).length := by
+  obtain ⟨c', hc'⟩ := hs.last
+  rw [hc']; simp
+
+/-- An instruction of a program that reads through an indexed address makes the program one that
+does. -/
+theorem indexed_of_instr {p : Program} {j : Nat} {i : Instr} (hj : p[j]? = some (.instr i)) :
+    instrIndexed i = true → indexed p = true := fun hx => by
+  have hcj : (code p)[j]? = some (.instr i) := by
+    rw [← getElem?_code p (lt_code_of_instr hj)]; exact hj
+  exact List.any_eq_true.mpr ⟨_, List.mem_of_getElem? hcj, hx⟩
+
+/-- **The successors of a step** at instruction `j` that is not `ret`, from the places `NextF`
+allows: an admitted instruction `j'`, with `rsp` in its frame, which follows the frame of `j`. -/
+theorem next_of_nextF {p : Program} [WellFormedLayout p] {entry : Kraken.Label} {S K : Nat}
+    {W : Bool} (hs : Shape p entry S K W) (r : BitVec 64) {j : Nat} {i : Instr}
+    (hj : p[j]? = some (.instr i)) (hi : i ≠ retI) (s : MachineData) (m : MachineState)
+    (hm : @NextF p.toExecutable.labels (tail p) S W (labelFrames p S) (frameAt p S j) i r s
+      ⟨p.toExecutable.addrOf j, p.toExecutable.addrOf (j + 1)⟩ m) :
+    ∃ (j' : Nat) (i' : Instr), p[j']? = some (.instr i') ∧
+      instrOk (tail p) S K W (labelFrames p S) (frameAt p S j') i' = true ∧
+      m.pc = p.toExecutable.addrOf j' ∧
+      m.data.regs.rsp.toBitVec = r - .ofNat 64 (frameAt p S j').depth ∧
+      FrameStep (frameAt p S j) (frameAt p S j') := by
+  letI : Labels := p.toExecutable.labels
+  obtain ⟨c', hc'⟩ := hs.last
+  have hclen : (code p).length = c'.length + 1 := by rw [hc']; simp
+  obtain ⟨_, hm⟩ := hm
+  have hjc := lt_code_of_instr hj
+  have hcj : (code p)[j]? = some (.instr i) := by rw [← getElem?_code p hjc]; exact hj
+  rcases hm with ⟨g, hg, hpc, hrsp⟩ | ⟨lb, hlb, hnone, hlf, hpc, hrsp⟩
+  · have hjL : j < c'.length := by
+      rcases Nat.lt_or_ge j c'.length with h | h
+      · exact h
+      · obtain rfl : j = c'.length := by lia
+        rw [getElem?_code p (by lia), hc'] at hj
+        simp at hj
+        exact absurd hj.symm hi
+    have hfg := frameIn_succ_instr hs.code_ok hcj hg (by lia)
+    obtain ⟨j', i', hj', -, ha', heq', hfr⟩ := next_instr hs (j + 1) (by lia)
+    have hfr' : frameAt p S j' = g := hfr.trans hfg
+    exact ⟨j', i', hj', ha', hpc.trans heq', by rw [hfr']; exact hrsp,
+      hfr' ▸ frameStep_after hg⟩
+  · have hlbp : lb ∈ p.usedLabels :=
+      List.mem_flatMap.mpr ⟨_, List.mem_of_getElem? hj, hlb⟩
+    obtain ⟨k, hk, hkL⟩ := code_label hs hlbp hnone
+    have hck : (code p)[k]? = some (.label lb) := by
+      obtain ⟨hklen, hkl, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hk
+      rw [← getElem?_code p hkL, List.getElem?_eq_getElem hklen]
+      congr 1
+      revert hkl
+      generalize p[k] = d
+      cases d <;> simp [Kraken.Directive.isLabel]
+    have hfk : frameAt p S k = frameAt p S j := (frameIn_label hck).trans hlf
+    obtain ⟨j', i', hj', -, ha', heq', hfr⟩ := next_instr hs k hkL
+    refine ⟨j', i', hj', ha', ?_, by rw [hfr, hfk]; exact hrsp, by
+      rw [hfr, hfk]; exact frameStep_refl _⟩
+    rw [hpc, Labels.label!_of_label? (Kraken.label?_eq_some_addrOf hk), heq']
+
 /-- Two memories that are the same frame `mr` with a reservation of `S` bytes at `b` have the
 same addresses. -/
 theorem mem_of_owned_eq {S : Nat} {b : BitVec 64} {mr m1 m2 : Mem 64}
@@ -537,56 +607,7 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
   rw [hdb] at hcon ⊢
   generalize (p.toExecutable.addrOf (dataIdx p)).toBitVec = base at hC hcon ⊢
   obtain ⟨Rc, hRc⟩ := hcon
-  obtain ⟨c', hc'⟩ := hs.last
-  have hclen : (code p).length = c'.length + 1 := by rw [hc']; simp
-  have hcode : ∀ j, ∀ i, p[j]? = some (.instr i) → j < (code p).length := fun j i hj => by
-    refine Nat.lt_of_not_le fun hge => ?_
-    have := getElem?_tail p (j - (code p).length)
-    rw [show (code p).length + (j - (code p).length) = j by lia, hj] at this
-    have := isTail_of_mem_tail (List.mem_of_getElem? this.symm)
-    simp [isTail] at this
   letI : Labels := p.toExecutable.labels
-  -- The successors of a step at instruction `j`, with their frames.
-  have hnext : ∀ (j : Nat) (i : Instr), p[j]? = some (.instr i) → i ≠ retI →
-      ∀ (s : MachineData) (m : MachineState),
-      NextF (tail p) S false (labelFrames p S) (frameAt p S j) i t.regs.rsp.toBitVec s
-        ⟨p.toExecutable.addrOf j, p.toExecutable.addrOf (j + 1)⟩ m →
-      ∃ (j' : Nat) (i' : Instr), p[j']? = some (.instr i') ∧
-        instrOk (tail p) S K false (labelFrames p S) (frameAt p S j') i' = true ∧
-        m.pc = p.toExecutable.addrOf j' ∧
-        m.data.regs.rsp.toBitVec = t.regs.rsp.toBitVec - .ofNat 64 (frameAt p S j').depth ∧
-        FrameStep (frameAt p S j) (frameAt p S j') := by
-    intro j i hj hi s m ⟨_, hm⟩
-    have hjc := hcode j i hj
-    have hcj : (code p)[j]? = some (.instr i) := by rw [← getElem?_code p hjc]; exact hj
-    rcases hm with ⟨g, hg, hpc, hrsp⟩ | ⟨lb, hlb, hnone, hlf, hpc, hrsp⟩
-    · have hjL : j < c'.length := by
-        rcases Nat.lt_or_ge j c'.length with h | h
-        · exact h
-        · obtain rfl : j = c'.length := by lia
-          rw [getElem?_code p (by lia), hc'] at hj
-          simp at hj
-          exact absurd hj.symm hi
-      have hfg := frameIn_succ_instr hs.code_ok hcj hg (by lia)
-      obtain ⟨j', i', hj', -, ha', heq', hfr⟩ := next_instr hs (j + 1) (by lia)
-      have hfr' : frameAt p S j' = g := hfr.trans hfg
-      exact ⟨j', i', hj', ha', hpc.trans heq', by rw [hfr']; exact hrsp,
-        hfr' ▸ frameStep_after hg⟩
-    · have hlbp : lb ∈ p.usedLabels :=
-        List.mem_flatMap.mpr ⟨_, List.mem_of_getElem? hj, hlb⟩
-      obtain ⟨k, hk, hkL⟩ := code_label hs hlbp hnone
-      have hck : (code p)[k]? = some (.label lb) := by
-        obtain ⟨hklen, hkl, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hk
-        rw [← getElem?_code p hkL, List.getElem?_eq_getElem hklen]
-        congr 1
-        revert hkl
-        generalize p[k] = d
-        cases d <;> simp [Kraken.Directive.isLabel]
-      have hfk : frameAt p S k = frameAt p S j := (frameIn_label hck).trans hlf
-      obtain ⟨j', i', hj', -, ha', heq', hfr⟩ := next_instr hs k hkL
-      refine ⟨j', i', hj', ha', ?_, by rw [hfr, hfk]; exact hrsp, by
-        rw [hfr, hfk]; exact frameStep_refl _⟩
-      rw [hpc, Labels.label!_of_label? (Kraken.label?_eq_some_addrOf hk), heq']
   suffices H : ∀ st, Eventually (step1 p.toExecutable) Q st →
       (∃ (j : Nat) (i : Instr), p[j]? = some (.instr i) ∧
         instrOk (tail p) S K false (labelFrames p S) (frameAt p S j) i = true ∧
@@ -599,8 +620,9 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
         (writeSpan p t.regs.rsp.toBitVec S) (Advance p S) (Keep t.regs.rsp.toBitVec S t.dmem) ra t
         halign (AtRet p S K t.regs.rsp.toBitVec) (AtStep p S K t.regs.rsp.toBitVec)
         (fun _ => False) Q st by
-    obtain ⟨j, i, hj, -, hadmi, heq, hfr⟩ := next_instr hs 0 (by lia)
-    have h0 : frameAt p S 0 = {} := frameIn_zero hs.code_ok (by lia)
+    have hc0 := code_pos hs
+    obtain ⟨j, i, hj, -, hadmi, heq, hfr⟩ := next_instr hs 0 hc0
+    have h0 : frameAt p S 0 = {} := frameIn_zero hs.code_ok hc0
     refine H _ hev ⟨j, i, hj, hadmi, by rw [← heq, Kraken.Executable.addrOf_zero]; rfl, ?_⟩
       (Keep.refl _ _ _)
     rw [hfr, h0]
@@ -645,10 +667,7 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
       have hall : (Profile.tree i s ⟨p.toExecutable.addrOf j, p.toExecutable.addrOf (j + 1)⟩).All
           mid := by
         unfold step1 at hstep; rwa [heq] at hstep
-      have hG : instrIndexed i = true → indexed p = true := fun hx => by
-        have hjc := hcode j i hj
-        have hcj : (code p)[j]? = some (.instr i) := by rw [← getElem?_code p hjc]; exact hj
-        exact List.any_eq_true.mpr ⟨_, List.mem_of_getElem? hcj, hx⟩
+      have hG := indexed_of_instr hj
       have henv : Env (tail p) base t.regs.rsp.toBitVec S K (frameAt p S j) s :=
         ⟨⟨_, sep_of_owned_eq hsr hRc⟩, hrsp, ⟨R2, sep_mono (fun _ h => h)
           (fun m' (h : mr = m') => h ▸ hargs) hsr⟩, hSb, hKb, hdS⟩
@@ -671,11 +690,12 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {S K : Na
         ⟨j, i, hj, ⟨hadmi, hi⟩, rfl, hrsp⟩ hne hkeep (hsafe'.mono fun _ _ => trivial)
         (Profile.all_of_leaves hstep (hsafe'.mono fun _ h => h.2).leaves) ?_ ?_
       · rintro m ⟨-, hm⟩ f g hf hg
-        obtain ⟨j', i', hj', -, hpc', -, hfs⟩ := hnext j i hj hi s m hm
+        obtain ⟨j', i', hj', -, hpc', -, hfs⟩ := next_of_nextF hs t.regs.rsp.toBitVec hj hi s m hm
         rw [PcFrame.unique hf hpcf, PcFrame.unique hg ⟨j', i', hj', hpc', rfl⟩]
         exact hfs
       · rintro m ⟨hm, hm'⟩
-        obtain ⟨j', i', hj', ha', hpc', hrsp', -⟩ := hnext j i hj hi s m hm'
+        obtain ⟨j', i', hj', ha', hpc', hrsp', -⟩ :=
+          next_of_nextF hs t.regs.rsp.toBitVec hj hi s m hm'
         exact ih m hm ⟨j', i', hj', ha', hpc', hrsp'⟩
           (hkeep.trans (hm'.1.resolve_right fun h => Bool.false_ne_true h.1))
 
