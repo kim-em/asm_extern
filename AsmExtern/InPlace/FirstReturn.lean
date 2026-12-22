@@ -295,8 +295,8 @@ satisfying `Z`: before it, every step is at an admitted instruction with `rsp` i
 only what `readSpanS` allows and writes only what `writeSpanS` allows, memory changes only inside
 `U` (`KeepU`), and the frames of consecutive steps are in the order `Advance`; the `ret` is at the
 entry `rsp`, and the state right after it satisfies `Q`. -/
-theorem firstReturnS_of_eventually {p : Program} {entry : Kraken.Label} {S K : Nat}
-    (hadm : admits p entry S K true = true) (hSb : S ≤ maxStack) (hKb : K ≤ maxStackArgs)
+theorem firstReturnS_of_eventually {p : Program} {entry : Kraken.Label} {C : Caps} {S K : Nat}
+    (hadm : admits p entry C S K true = true) (hSb : S ≤ maxStack) (hKb : K ≤ maxStackArgs)
     [L : WellFormedLayout p] (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr p ra) (t : MachineData)
     (halign : t.regs.rsp.toBitVec.toNat % 16 = 8) (U : BitVec 64 → Prop)
@@ -311,7 +311,7 @@ theorem firstReturnS_of_eventually {p : Program} {entry : Kraken.Label} {S K : N
     (hev : Eventually (step1CS sp p.toExecutable) (fun st => Q st ∨ Z st) ⟨t, L.start⟩) :
     FirstReturnF p.toExecutable (readSpanS p t.dmem t.regs.rsp.toBitVec S K sp)
       (writeSpanS p t.regs.rsp.toBitVec S sp) (Advance p S) (KeepU U t.dmem) ra t halign
-      (AtRet p S K t.regs.rsp.toBitVec true) (AtStep p S K t.regs.rsp.toBitVec true)
+      (AtRet p C S K t.regs.rsp.toBitVec true) (AtStep p C S K t.regs.rsp.toBitVec true)
       (fun st => Z st ∧ KeepU U t.dmem st.data.dmem) Q ⟨t, L.start⟩ := by
   have hs := shape_of_admits hadm
   have hC := constsOK hs
@@ -324,7 +324,7 @@ theorem firstReturnS_of_eventually {p : Program} {entry : Kraken.Label} {S K : N
   letI : Labels := p.toExecutable.labels
   suffices H : ∀ st, Eventually (step1CS sp p.toExecutable) (fun st => Q st ∨ Z st) st →
       (∃ (j : Nat) (i : Instr), p[j]? = some (.instr i) ∧
-        instrOk (tail p) S K true (labelFrames p S) (frameAt p S j) i = true ∧
+        instrOk (tail p) C S K true (labelFrames p S) (frameAt p S j) i = true ∧
         st.pc = p.toExecutable.addrOf j ∧
         st.data.regs.rsp.toBitVec = t.regs.rsp.toBitVec - .ofNat 64 (frameAt p S j).depth) →
       KeepU U t.dmem st.data.dmem →
@@ -335,7 +335,7 @@ theorem firstReturnS_of_eventually {p : Program} {entry : Kraken.Label} {S K : N
             (sp pc (t.regs.rsp.toBitVec - .ofNat 64 f.depth)).1 a ∨
             (sp pc (t.regs.rsp.toBitVec - .ofNat 64 f.depth)).2 a) x)
         (writeSpanS p t.regs.rsp.toBitVec S sp) (Advance p S) (KeepU U t.dmem) ra t halign
-        (AtRet p S K t.regs.rsp.toBitVec true) (AtStep p S K t.regs.rsp.toBitVec true)
+        (AtRet p C S K t.regs.rsp.toBitVec true) (AtStep p C S K t.regs.rsp.toBitVec true)
         (fun st => Z st ∧ KeepU U t.dmem st.data.dmem) Q st by
     have hc0 := code_pos hs
     obtain ⟨j, i, hj, -, hadmi, heq, hfr⟩ := next_instr hs 0 hc0
@@ -459,8 +459,8 @@ theorem retarget_of_not_used {fb l : Kraken.Label} {d : Directive}
   · rfl
 
 /-- The program that `admitsFallback` checks is `p` with its one `jmp fb` made a `jmp entry`. -/
-theorem retarget_eq_set {p : Program} {entry fb : Kraken.Label} {S K : Nat} {W : Bool}
-    (h : admitsFallback p entry fb S K W = true) {js : Nat}
+theorem retarget_eq_set {p : Program} {entry fb : Kraken.Label} {C : Caps} {S K : Nat}
+    {W : Bool} (h : admitsFallback p entry fb C S K W = true) {js : Nat}
     (hjs : p[js]? = some (.instr (jmpInstr fb))) :
     p.map (retarget fb entry) = p.set js (.instr (jmpInstr entry)) := by
   simp only [admitsFallback, Bool.and_eq_true, beq_iff_eq] at h
@@ -494,8 +494,9 @@ theorem retarget_eq_set {p : Program} {entry fb : Kraken.Label} {S K : Nat} {W :
       simpa using h0 d hm
 
 /-- The fallback symbol of an admitted routine is not a label of it. -/
-theorem findIdx_none_of_admitsFallback {p : Program} {entry fb : Kraken.Label} {S K : Nat}
-    {W : Bool} (h : admitsFallback p entry fb S K W = true) : p.findIdx? (·.isLabel fb) = none := by
+theorem findIdx_none_of_admitsFallback {p : Program} {entry fb : Kraken.Label} {C : Caps}
+    {S K : Nat} {W : Bool} (h : admitsFallback p entry fb C S K W = true) : p.findIdx?
+    (·.isLabel fb) = none := by
   simp only [admitsFallback, Bool.and_eq_true] at h
   have hn : (Kraken.Program.labels p).contains fb = false := by
     have := h.1.1.1.2
@@ -702,8 +703,8 @@ theorem CertifiedInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
         (runSpans stack t g L.start))
       (Advance (lit.set js (.instr (jmpInstr entry))) stack) (KeepU (Writable stack t g) t.dmem)
       ra t ht.1
-      (AtRet (lit.set js (.instr (jmpInstr entry))) stack stackArgs t.regs.rsp.toBitVec true)
-      (AtStep (lit.set js (.instr (jmpInstr entry))) stack stackArgs t.regs.rsp.toBitVec true)
+      (AtRet (lit.set js (.instr (jmpInstr entry))) [] stack stackArgs t.regs.rsp.toBitVec true)
+      (AtStep (lit.set js (.instr (jmpInstr entry))) [] stack stackArgs t.regs.rsp.toBitVec true)
       (fun st => (st.pc = lit.toExecutable.addrOf js ∧
           ((fb = ra ∧ RetInPlace stack lit R f sa ra t g st.data) ∨
             Intact stack (InPlaceFrame lit R β sa t g) ra t st.data)) ∧
@@ -715,7 +716,8 @@ theorem CertifiedInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
   have hsub := c.subset
   simp only [admitsInPlace, Bool.and_eq_true] at hsub
   obtain ⟨-, hfbk⟩ := hsub
-  have hadm' : admits (lit.set js (.instr (jmpInstr entry))) entry stack stackArgs true = true := by
+  have hadm' :
+      admits (lit.set js (.instr (jmpInstr entry))) entry [] stack stackArgs true = true := by
     have h := hfbk
     simp only [admitsFallback, Bool.and_eq_true] at h
     rw [← retarget_eq_set hfbk hjs]

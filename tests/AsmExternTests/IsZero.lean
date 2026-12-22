@@ -25,6 +25,6 @@ is_zero:
   proof by asm_exec
 
 /-- The program is admitted by the profile (checked by the kernel). -/
-theorem isZero_admits : Profile.admits isZero.prog "is_zero" = true := by decide +kernel
+theorem isZero_admits : Profile.admits isZero.prog "is_zero" [] = true := by decide +kernel
 
 end AsmExternTests.IsZero

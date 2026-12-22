@@ -60,7 +60,7 @@ copy:
 .Ldone:
   ret⸩
 
-theorem copy_admits : Profile.admits copy.prog "copy" 0 0 true = true := by decide +kernel
+theorem copy_admits : Profile.admits copy.prog "copy" [] 0 0 true = true := by decide +kernel
 
 /-- The read span: `x`'s `n` limbs, and the return slot at `sp`. -/
 abbrev rdS (x : BitVec 64) (n : Nat) (sp : BitVec 64) : BitVec 64 → Prop :=

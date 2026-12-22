@@ -188,8 +188,8 @@ error: asm_extern: the program is outside the profile: label `f;nop` is not of t
 @[asm_extern injectEntryIdent.spec] def injectEntryIdent := id.prototype
 
 -- The subset itself rejects them, in the kernel.
-example : Profile.admits injectIdent.prog "f" = false := by decide +kernel
-example : Profile.admits injectEntryIdent.prog "f;nop" = false := by decide +kernel
+example : Profile.admits injectIdent.prog "f" [] = false := by decide +kernel
+example : Profile.admits injectEntryIdent.prog "f;nop" [] = false := by decide +kernel
 example : Profile.labelOk ".LBB0_1" = true := by decide +kernel
 example : Profile.labelOk "_f9" = true := by decide +kernel
 example : Profile.labelOk "." = false := by decide +kernel
@@ -562,6 +562,8 @@ error: asm_extern: the program is outside the profile: directive 3: `shlx` is no
 #guard_msgs in
 @[asm_extern shlxId.spec] def shlxId := id.prototype
 
+-- The capability rows (`mulx`, `adcx`, `adox`) are admitted only with a capability set that
+-- includes their feature, and the attribute checks with none (`tests/AsmExternTests/Caps.lean`).
 def adcxId.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
@@ -572,10 +574,25 @@ f:
 theorem adcxId.spec : Implements adcxId.prog "f" id.prototype := by id_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `adcx` is not in the x86-64-v1 baseline
+error: asm_extern: the program is outside the profile: directive 3: `adcx` needs ADX, which is not in the routine's capability set (`@[asm_extern]` admits no capability yet: nothing keeps the routine off CPUs without it)
 -/
 #guard_msgs in
 @[asm_extern adcxId.spec] def adcxId := id.prototype
+
+def mulxId.prog : Program := ⸨prog|
+f:
+  movq %rdi, %rax
+  ret
+  mulxq %rdi, %rax, %rcx
+  ret⸩
+
+theorem mulxId.spec : Implements mulxId.prog "f" id.prototype := by id_proof
+
+/--
+error: asm_extern: the program is outside the profile: directive 3: `mulx` needs BMI2, which is not in the routine's capability set (`@[asm_extern]` admits no capability yet: nothing keeps the routine off CPUs without it)
+-/
+#guard_msgs in
+@[asm_extern mulxId.spec] def mulxId := id.prototype
 
 -- `bsf` and `bsr` take a register source and a writable register destination.
 def bsfMemId.prog : Program := ⸨prog|

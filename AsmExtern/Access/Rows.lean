@@ -17,8 +17,8 @@ treated separately (`AsmExtern.Access.Ret`).
 
 ## Citations (verified)
 
-The table below, the Q16 paragraph and the memory-source table were checked, row by row, against
-these editions:
+The table below, the Q16 paragraph, the memory-source table and the capability rows were checked,
+row by row, against these editions:
 
 - **SDM**: Intel 64 and IA-32 Architectures Software Developer's Manual, Combined Volumes 1, 2A-2D,
   3A-3D and 4, order number 325462-093US, September 2026. Page numbers are the printed ones
@@ -30,9 +30,8 @@ these editions:
 - **APM 1**: AMD64 Architecture Programmer's Manual, Volume 1: Application Programming,
   publication 24592, revision 3.25, May 2026.
 
-Two parts were added later and have not been checked against these editions: the `adc`, `sbb`
-row of the memory-source table and the table of stores. Their SDM and APM pages are those of the
-register `adc`, `sbb` and `mov` rows.
+One part was added later and has not been checked against these editions: the table of stores.
+Its SDM and APM pages are those of the register `mov` row.
 
 The proofs in this file do not depend on the table: it documents the trusted-base row "the ISA
 documentation agrees with Kraken for the admitted rows" (manual, "What you trust"). Kraken's model
@@ -131,7 +130,7 @@ do not depend on where the source operand is.
 | Form (AT&T) | SDM | APM 3 | Kraken |
 |---|---|---|---|
 | `add`, `sub`, `and`, `or`, `xor` `mem, reg` | ADD `02`/`03` (RM) 2A 3-14 to 3-15; SUB `2A`/`2B` 2B 4-685 to 4-686; AND `22`/`23` 2A 3-60 to 3-61; OR `0A`/`0B` 2B 4-163 to 4-164; XOR `32`/`33` 2D 6-40 to 6-41 | ADD pp. 89-90; SUB pp. 356-357; AND pp. 93-94; OR pp. 274-276; XOR pp. 373-375; B-1 pp. 589, 610, 589, 603, 612 | 479-487, 534-542, 635-641 |
-| `adc`, `sbb` `mem, reg` | ADC `12`/`13` (RM) 2A 3-9; SBB `1A`/`1B` (RM) 2B 4-613 | ADC p. 85; SBB p. 332 | 488-497, 543-552 |
+| `adc`, `sbb` `mem, reg` | ADC `12`/`13` (RM) 2A 3-9 to 3-11; SBB `1A`/`1B` (RM) 2B 4-613 to 4-615 | ADC pp. 85-86; SBB pp. 332-333; B-1 pp. 589, 608 | 488-497, 543-552 |
 | `cmp mem, reg` | CMP `3A`/`3B` (RM), 2A 3-161 to 3-162 | CMP pp. 163-164; B-1 p. 592 | 553-561 |
 | `cmp reg, mem`, `cmp $imm, mem` | CMP `38`/`39` (MR), `80`/`81`/`83` `/7` (MI), 2A 3-161 to 3-162 | CMP pp. 162, 164 | 553-561 |
 | `test reg, mem`, `test $imm, mem` | TEST `84`/`85` (MR), `F6`/`F7` `/0` (MI), 2B 4-721 to 4-722 | TEST pp. 360-361; B-1 p. 611 | 628-634 |
@@ -160,17 +159,17 @@ What the entries fix, for these forms:
   APM 3 p. 186, where the truncation follows from the destination's size); there is no 8-bit
   form, as `Profile.wide` requires.
 - Faults. Each entry's 64-bit-mode exception table (SDM 2A 3-15, 2B 4-686, 2A 3-61, 2B 4-164,
-  2D 6-41, 2A 3-162, 2B 4-722, 2A 3-454; APM 3, the "Protected" column on the pages above, which
-  covers long mode, §2.2, Figure 2-1, p. 41) lists `#SS(0)` and `#GP(0)` for a non-canonical address, `#PF` for a page
-  fault, `#AC(0)` for an unaligned reference with alignment checking enabled, and `#UD` for a
-  `LOCK` prefix (SDM: for `add` to `xor` when the destination is not memory, which holds for every
-  admitted form; for `cmp`, `test` and `imul` always). Kraken models none of them. The access rule
-  allows the read only inside the constants, a borrowed object, the reservation or the stack
+  2D 6-41, 2A 3-10 to 3-11, 2B 4-615, 2A 3-162, 2B 4-722, 2A 3-454; APM 3, the "Protected"
+  column on the pages above, which covers long mode, §2.2, Figure 2-1, p. 41) lists `#SS(0)` and
+  `#GP(0)` for a non-canonical address, `#PF` for a page fault, `#AC(0)` for an unaligned
+  reference with alignment checking enabled, and `#UD` for a `LOCK` prefix (SDM: for `add` to
+  `xor`, `adc` and `sbb` when the destination is not memory, which holds for every admitted form;
+  for `cmp`, `test` and `imul` always). Kraken models none of them. The access rule allows the read only inside the constants, a borrowed object, the reservation or the stack
   arguments (`ReadOK`), which the call profile makes mapped and readable; B15 turns alignment
   checking off; and the object check rejects a `LOCK` prefix (`checkEncoding`; fixture
   `alu_mem_lock` in `tests/AsmExternTests/ObjCheck.lean`).
 - `adc` and `sbb` add or subtract CF as well (`DEST := DEST + SRC + CF`, `DEST := DEST - (SRC +
-  CF)`, 2A 3-9 and 2B 4-613; APM 3 pp. 85 and 332); with a memory source this is the register
+  CF)`, 2A 3-10 and 2B 4-614; APM 3 pp. 85 and 332); with a memory source this is the register
   form's computation on the loaded value. Kraken reads the source first (`src.interp`), then the
   register, then CF.
 - Not admitted: every form with a memory destination (read-modify-write).
@@ -202,6 +201,36 @@ What the entries fix, for these forms:
   MOV entry's 64-bit-mode exceptions, 2B 4-28 to 4-31). Kraken models none of them. The checked
   step allows the store only inside the declared write span, which the routine's precondition
   must make writable memory.
+
+**Capability rows.** `Profile.capOp` admits the rows below at 64 bits, each only when its
+capability is in the routine's capability set (`Profile.Cap`), with a register, an indexed
+address or a constant as source. Their lemmas are `stepOK_mulx`, `stepOK_adcx`, `stepOK_adox`
+below and `stepOKA_capOp` (`AsmExtern/Access/ReadRows.lean`). Neither manual lists them in its
+flags table (F-1) or in B-1.
+
+| Row | SDM | APM 3 | Kraken | What the entries fix, for the admitted forms |
+|---|---|---|---|---|
+| `mulx` | MULX, 2B 4-152 to 4-153 (`VEX.LZ.F2.0F38.W1 F6 /r`, RVM) | MULX pp. 266-267 | 572-578 | `rdx` times the source, unsigned; the high half to the first operand (`ModRM:reg`), the low half to the second (`VEX.vvvv`), in Intel order. Both manuals: if the two are the same register it receives the high half (Kraken writes low, then high); the profile rejects that form. No flags (both: "Flags Affected: None") |
+| `adcx` | ADCX, 2A 3-12 to 3-13 (`66 REX.W 0F 38 F6 /r`, RM) | ADCX pp. 87-88 | 498-503 | `CF:DEST := DEST + SRC + CF`; CF is the unsigned carry out. OF, SF, ZF, AF, PF unmodified (SDM; APM marks only CF modified) |
+| `adox` | ADOX, 2A 3-31 to 3-32 (`F3 REX.W 0F 38 F6 /r`, RM) | ADOX pp. 91-92 | 504-509 | as `adcx` with OF in place of CF: `OF:DEST := DEST + SRC + OF`, OF the unsigned carry out; CF, SF, ZF, AF, PF unmodified |
+
+The operand-encoding tables mark the source `ModRM:r/m (r)`; the destinations are registers
+(`ModRM:reg`, and for `mulx` `VEX.vvvv`), so the only data request is the read of a memory source,
+of 8 bytes. The capability bits: BMI2 is `CPUID.(EAX=07H,ECX=0):EBX[8]` and ADX is
+`CPUID.(EAX=07H,ECX=0):EBX[19]` (SDM Vol. 1 Table 21-19, p. 21-27; APM 3 Table D-1, pp. 622 and
+624, and `CPUID Fn0000_0007_EBX_x0`, p. 637). Faults:
+- `#UD` when the capability is absent: SDM 2A 3-13 (ADCX, protected-mode table) and 3-32 (ADOX),
+  and for MULX Table 2-29 ("Type 13 Class Exception Conditions", 2A 2-35, "If BMI1/BMI2 CPUID
+  feature flag is '0'"); APM 3 pp. 88, 92, 266. Kraken models none of this, which is why the
+  attribute admits no capability until the routine runs only behind a CPUID check. The SDM's
+  real-address, virtual-8086 and 64-bit-mode tables for ADCX (2A 3-13) print `EBX.AVX[19]` for
+  `EBX.ADX[19]`; the protected-mode table and the ADOX entry have `ADX`.
+- `#UD` for `LOCK` (SDM ADCX and ADOX tables; Table 2-29; APM 3 pp. 88, 92), and for MULX also
+  for `VEX.L = 1` and for a `66`, `F2`, `F3` or `REX` prefix before the VEX prefix (Table 2-29;
+  APM 3 p. 266 for `VEX.L`). The emitter prints none of these and the object check compares the
+  disassembly.
+- With a memory source, `#SS(0)`, `#GP(0)`, `#PF` and `#AC(0)` as for the memory sources above
+  (SDM 2A 3-13, 3-32, Table 2-29; APM 3 pp. 87, 91, 267).
 -/
 
 open Kraken (Labels label!)
@@ -574,6 +603,30 @@ theorem stepOK_xchg [Labels] {w} (d : RegOrMem w) (x : Reg w) (hd : rmWr d = tru
   obtain ⟨r, rfl, hr⟩ := of_rmWr hd
   simp [Instr.interp, Operation.interp, RegOrMem.interp, MachineData.set, MachineData.setReg, hn,
     rsp_set r hr, rsp_set x hx]
+
+/-! ### The capability rows
+
+The register forms of `Profile.capOp` (BMI2 and ADX, 64 bits). `mulx` reads its source and `rdx`
+and writes two registers, the low half first; `adcx` and `adox` write a register and one flag. -/
+
+theorem stepOK_mulx [Labels] {w} (hi lo : Reg w) (m : RegOrMem w) (hhi : wr hi = true)
+    (hlo : wr lo = true) (hm : rmRd m = true) : StepOK (.regular .W64 w (.mulx hi lo m)) := by
+  intro s p next jmp P hn _
+  obtain ⟨r', rfl⟩ := of_rmRd hm
+  simp [Instr.interp, Operation.interp, RegOrMem.interp, MachineData.setReg, hn, rsp_set hi hhi,
+    rsp_set lo hlo]
+
+theorem stepOK_adcx [Labels] {w} (d : Reg w) (m : RegOrMem w) (hd : wr d = true)
+    (hm : rmRd m = true) : StepOK (.regular .W64 w (.adcx d m)) := by
+  intro s p next jmp P hn _
+  obtain ⟨r', rfl⟩ := of_rmRd hm
+  simp [Instr.interp, Operation.interp, RegOrMem.interp, Reg.interp, hn, rsp_set d hd]
+
+theorem stepOK_adox [Labels] {w} (d : Reg w) (m : RegOrMem w) (hd : wr d = true)
+    (hm : rmRd m = true) : StepOK (.regular .W64 w (.adox d m)) := by
+  intro s p next jmp P hn _
+  obtain ⟨r', rfl⟩ := of_rmRd hm
+  simp [Instr.interp, Operation.interp, RegOrMem.interp, Reg.interp, hn, rsp_set d hd]
 
 /-! ### Flags and control flow -/
 

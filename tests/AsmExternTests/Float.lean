@@ -51,7 +51,7 @@ fabs:
 
 open AsmExtern.FloatStep
 
-theorem fabs_admits : AsmExtern.Profile.admits prog "fabs" = true := by decide +kernel
+theorem fabs_admits : AsmExtern.Profile.admits prog "fabs" [] = true := by decide +kernel
 
 def fabs.prototype (x : Float32) : Float32 := Float32.abs x
 
@@ -121,7 +121,7 @@ fmin:
 
 def prog : Program := fminCode ++ ([.byteArray ⟨#[0, 0, 0xc0, 0x7f]⟩] : Program)
 
-theorem fmin_admits : AsmExtern.Profile.admits prog "fmin" = true := by decide +kernel
+theorem fmin_admits : AsmExtern.Profile.admits prog "fmin" [] = true := by decide +kernel
 
 open AsmExtern.FloatStep
 
@@ -283,7 +283,7 @@ def prog : Program :=
   fminOneCode ++
     ([.byteArray ⟨#[0, 0, 0x80, 0x3f]⟩, .label ".LCnan", .byteArray ⟨#[0, 0, 0xc0, 0x7f]⟩] : Program)
 
-theorem fminOne_admits : AsmExtern.Profile.admits prog "fminOne" = true := by decide +kernel
+theorem fminOne_admits : AsmExtern.Profile.admits prog "fminOne" [] = true := by decide +kernel
 
 open AsmExtern.FloatStep
 

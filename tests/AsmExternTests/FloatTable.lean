@@ -41,7 +41,7 @@ def table : List UInt32 := [0x3f800000, 0x40000000, 0x3f000000, 0xbf800000]
 
 def pick.prototype (i : UInt32) : Float32 := Float32.ofBits (table[(i &&& 3).toNat]!)
 
-theorem pick_admits : Profile.admits prog "pick" = true := by decide +kernel
+theorem pick_admits : Profile.admits prog "pick" [] = true := by decide +kernel
 
 /-- The number of data bytes, by `decide` after `FloatStep.dataSize_eq_data`. -/
 example : Profile.dataSize prog = 16 := by
@@ -75,7 +75,7 @@ nib:
 
 def nib.prototype (i : UInt32) : UInt32 := [10, 20, 30, 40][(i &&& 3).toNat]!
 
-theorem nib_admits : Profile.admits prog "nib" = true := by decide +kernel
+theorem nib_admits : Profile.admits prog "nib" [] = true := by decide +kernel
 
 theorem nib.spec : Implements prog "nib" nib.prototype := by
   asm_exec
@@ -103,7 +103,7 @@ one:
 
 def one.prototype (_ : Float32) : Float32 := Float32.ofBits 0x3f800000
 
-theorem one_admits : Profile.admits prog "one" = true := by decide +kernel
+theorem one_admits : Profile.admits prog "one" [] = true := by decide +kernel
 
 theorem one.spec : Implements prog "one" one.prototype := by
   asm_exec
@@ -127,7 +127,7 @@ pick:
 .LT:
 ⸩ ++ ([.byteArray ⟨#[0, 0, 0x80, 0x3f, 0, 0, 0, 0x40, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf]⟩] : Program)
 
-theorem admits : Profile.admits prog "pick" = true := by decide +kernel
+theorem admits : Profile.admits prog "pick" [] = true := by decide +kernel
 
 /--
 error: omega could not prove the goal:

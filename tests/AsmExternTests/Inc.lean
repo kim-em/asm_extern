@@ -27,7 +27,7 @@ inc:
 theorem inc.spec : Implements prog "inc" inc.prototype := by asm_exec
 
 /-- The program is admitted by the profile (checked by the kernel). -/
-theorem inc_admits : Profile.admits prog "inc" = true := by decide +kernel
+theorem inc_admits : Profile.admits prog "inc" [] = true := by decide +kernel
 
 @[asm_extern inc.spec] def inc := inc.prototype
 

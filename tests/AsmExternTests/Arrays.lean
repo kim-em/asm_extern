@@ -60,7 +60,7 @@ done:
   ret
 ⸩
 
-theorem sumBoxed_admits : Profile.admits sumBoxedProg "sumBoxed" = true := by decide +kernel
+theorem sumBoxed_admits : Profile.admits sumBoxedProg "sumBoxed" [] = true := by decide +kernel
 
 /-- The sum of `val` over the elements of `a` from `i` on, added to `n`. -/
 def sumFrom {α : Type} (val : α → UInt64) (a : Array α) (i : Nat) (n : UInt64) : UInt64 :=
@@ -163,7 +163,7 @@ done:
   ret
 ⸩
 
-theorem sumU64_admits : Profile.admits sumU64.prog "sumU64" = true := by decide +kernel
+theorem sumU64_admits : Profile.admits sumU64.prog "sumU64" [] = true := by decide +kernel
 
 /-- What an iteration needs at `loop:`: the array at `rdi`, its size in `rcx` and the index `rdx`
 inside it. -/
@@ -295,7 +295,7 @@ theorem xorF.spec : Implements xorF.prog "xorF" xorF.prototype := by
   asm_exec using xorF.loop_blk a
   simp [xorFrom, xorF.prototype]
 
-theorem xorF_admits : Profile.admits xorF.prog "xorF" = true := by decide +kernel
+theorem xorF_admits : Profile.admits xorF.prog "xorF" [] = true := by decide +kernel
 
 @[asm_extern xorF.spec] def xorF := xorF.prototype
 
@@ -428,7 +428,7 @@ readBoxRc:
   ret
 ⸩
 
-theorem readBoxRc_admits : Profile.admits readBoxRc "readBoxRc" = true := by decide +kernel
+theorem readBoxRc_admits : Profile.admits readBoxRc "readBoxRc" [] = true := by decide +kernel
 
 theorem readBoxRc_not (f : Array UInt64 → UInt64) : ¬ Implements readBoxRc "readBoxRc" f := by
   intro h
@@ -489,7 +489,7 @@ readPastA:
   ret
 ⸩
 
-theorem readPastA_admits : Profile.admits readPastA "readPastA" = true := by decide +kernel
+theorem readPastA_admits : Profile.admits readPastA "readPastA" [] = true := by decide +kernel
 
 theorem readPastA_not (f : Array UInt64 → UInt64) :
     ¬ Implements readPastA "readPastA" f := by

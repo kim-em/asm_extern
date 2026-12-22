@@ -49,12 +49,13 @@ def layoutOk (p : Program) : Bool :=
     decide (Kraken.Program.labels p).Nodup
 
 /-- Everything the build relies on, about the literal program `lit`: it implements `f` with stack
-budget `stack` and `stackArgs` stack argument words, it is admitted by the profile, and it has a
-well-formed layout (`mkLayout`), so `implements` is not vacuous. -/
+budget `stack` and `stackArgs` stack argument words, it is admitted by the profile with no
+capability (`[]`: the x86-64-v1 baseline), and it has a well-formed layout (`mkLayout`), so
+`implements` is not vacuous. -/
 structure Certified {α : Sort u} [SysVFn α] (lit : Program) (entry : Kraken.Label) (f : α)
     (stack stackArgs : Nat) : Prop where
   implements : Implements lit entry f stack stackArgs
-  subset : Profile.admits lit entry stack stackArgs = true
+  subset : Profile.admits lit entry [] stack stackArgs = true
   layout : layoutOk lit = true
 
 end AsmExtern

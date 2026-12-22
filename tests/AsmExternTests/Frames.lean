@@ -116,12 +116,12 @@ Each program is rejected by the profile, and the emitter gives the reason. -/
 
 /-- The emitter's reason for rejecting `p` with budget `stack`. -/
 def reason (p : Program) (stack : Nat) (args : Nat := 0) : String :=
-  match Emit.admitProgram p "f" stack args with
+  match Emit.admitProgram p "f" [] stack args with
   | .error m => m
   | .ok _ => "admitted"
 
 def rejected (p : Program) (stack : Nat) (args : Nat := 0) : Bool :=
-  !Profile.admits p "f" stack args
+  !Profile.admits p "f" [] stack args
 
 /-- Two pushes with a budget of 8. -/
 def overBudget : Program := ⸨prog| f: pushq %rbx; pushq %rbp; popq %rbp; popq %rbx; ret⸩
@@ -130,7 +130,7 @@ def overBudget : Program := ⸨prog| f: pushq %rbx; pushq %rbp; popq %rbp; popq 
 #guard_msgs in
 #eval reason overBudget 8
 example : rejected overBudget 8 := by decide
-example : Profile.admits overBudget "f" 16 := by decide
+example : Profile.admits overBudget "f" [] 16 := by decide
 
 /-- `rsp` moves down again after it has moved up. -/
 def downAfterUp : Program := ⸨prog| f: pushq %rbx; popq %rbx; pushq %rbx; popq %rbx; ret⸩

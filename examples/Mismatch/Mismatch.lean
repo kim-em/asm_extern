@@ -385,7 +385,7 @@ theorem mismatch16.spec : Implements prog "mismatch16" mismatch16.prototype := b
     rfl
 
 /-- The program is admitted by the profile (also checked by `@[asm_extern]`). -/
-theorem mismatch16_admits : Profile.admits prog "mismatch16" = true := by decide +kernel
+theorem mismatch16_admits : Profile.admits prog "mismatch16" [] = true := by decide +kernel
 
 end Mismatch
 

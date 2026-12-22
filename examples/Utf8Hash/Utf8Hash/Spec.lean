@@ -27,7 +27,7 @@ theorem utf8hash.spec : Implements utf8hash.prog "utf8hash" utf8hash.prototype :
        lia)
 
 /-- The program is admitted by the profile (also checked by `@[asm_extern]`). -/
-theorem utf8hash_admits : Profile.admits utf8hash.prog "utf8hash" = true := by decide +kernel
+theorem utf8hash_admits : Profile.admits utf8hash.prog "utf8hash" [] = true := by decide +kernel
 
 /-! ## The binding -/
 

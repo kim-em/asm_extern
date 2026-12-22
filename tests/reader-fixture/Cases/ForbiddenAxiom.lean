@@ -36,7 +36,7 @@ elab "hand_written_triple" : command => liftTermElabM do
     type := certType
     value }
   addDecl (.thmDecl cert)
-  let some src := (Emit.emit sym decl.toString "Cases.ForbiddenAxiom" prog "inc").toOption
+  let some src := (Emit.emit sym decl.toString "Cases.ForbiddenAxiom" prog "inc" []).toOption
     | throwError "cannot emit"
   let m : Manifest.Manifest := {
     module := `Cases.ForbiddenAxiom, decl := decl, symbol := sym, stack := 0, entry := "inc",

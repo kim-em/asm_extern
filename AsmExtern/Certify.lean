@@ -33,15 +33,16 @@ spec `Implements prog entry f (stack := n) (stackArgs := k)` and a declaration `
 4. **Kernel equality**: `foo._asm_frozen : prog = lit ∧ entry = elit`, by `Eq.refl`. The kernel
    accepts it only if `prog` unfolds to `lit`, so a wrong value (from an override, or anything else)
    fails here.
-5. **Subset and layout**: `foo._asm_subset : Profile.admits lit elit n k = true` and
-   `foo._asm_layout : layoutOk lit = true`, both by kernel evaluation.
+5. **Subset and layout**: `foo._asm_subset : Profile.admits lit elit [] n k = true` (no
+   capability: the x86-64-v1 baseline) and `foo._asm_layout : layoutOk lit = true`, both by kernel
+   evaluation.
 6. **Certificate**: `foo._asm_verified : Certified lit elit foo n k`, or
    `System.Platform.numBits = 64 → Certified lit elit foo n k` for a signature with `USize` or
    `ISize`, whose encoding is only checked at 64 bits.
 
 For an in-place routine with the fallback symbol `F`, the spec is
 `ImplementsInPlace prog entry F f (stack := n) (stackArgs := k)`, the subset theorem is
-`Profile.admitsInPlace lit elit F .rdi n k = true` (the guard on `rdi`, the fallback exit and the
+`Profile.admitsInPlace lit elit F .rdi [] n k = true` (the guard on `rdi`, the fallback exit and the
 store row), and the certificate is `CertifiedInPlace lit elit F foo n k`.
 
 Every declaration is added with kernel checking forced on and synchronous (`Elab.async := false`,
@@ -294,16 +295,18 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat)
   let lit := fz.lit
   -- Subset: first in compiled code, for a located message, then in the kernel.
   let admitted := match inPlace with
-    | none => Emit.admitProgram fz.value entryStr stack stackArgs
-    | some fb => Emit.admitInPlace fz.value entryStr fb Reg64.rdi stack stackArgs
+    | none => Emit.admitProgram fz.value entryStr [] stack stackArgs
+    | some fb => Emit.admitInPlace fz.value entryStr fb Reg64.rdi [] stack stackArgs
   if let .error msg := admitted then
     throwError "asm_extern: the program is outside the profile: {msg}"
   let rflTrue := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
+  -- No capability: the x86-64-v1 baseline, as `Certified` and `CertifiedInPlace` state it.
+  let noCaps := mkApp (mkConst ``List.nil [0]) (mkConst ``Profile.Cap)
   let admits := match inPlace with
-    | none => mkApp5 (mkConst ``Profile.admits) lit elit (mkRawNatLit stack)
+    | none => mkApp6 (mkConst ``Profile.admits) lit elit noCaps (mkRawNatLit stack)
       (mkRawNatLit stackArgs) (mkConst ``Bool.false)
-    | some fb => mkApp6 (mkConst ``Profile.admitsInPlace) lit elit (mkStrLit fb)
-      (mkConst ``Reg64.rdi) (mkRawNatLit stack) (mkRawNatLit stackArgs)
+    | some fb => mkApp7 (mkConst ``Profile.admitsInPlace) lit elit (mkStrLit fb)
+      (mkConst ``Reg64.rdi) noCaps (mkRawNatLit stack) (mkRawNatLit stackArgs)
   let subsetType := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool) admits (mkConst ``Bool.true)
   let subsetName := decl ++ `_asm_subset
   let subsetDecl : TheoremVal :=

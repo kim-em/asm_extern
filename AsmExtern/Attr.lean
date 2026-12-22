@@ -511,7 +511,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let recorded ← fault (asm_extern.testing.jointFault.get opts)
   let emitted ← if asm_extern.testing.emitterFault.get opts then fault true else pure recorded
   let module := (← getEnv).mainModule
-  let src ← match Emit.emit sym decl.toString module.toString emitted entryStr d k
+  let src ← match Emit.emit sym decl.toString module.toString emitted entryStr [] d k
       (inPlace.map (·, .rdi)) with
     | .ok src => pure src
     | .error e => throwError "asm_extern: the emitter rejects the certified program: {e}"

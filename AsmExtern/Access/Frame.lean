@@ -456,8 +456,9 @@ theorem sub_tree_regular [Labels] {M : Sim} {aw : Width} {w : Width}
   exact .exec _ _ _ fun _ =>
     @sub_op _ ⟨aw⟩ M _ o s p _ _ _ _ (fun s' => .done ⟨s', _⟩) (fun a s' => .done ⟨s', a⟩)
 
-theorem sub_tree [Labels] {M : Sim} {t : Program} {S K : Nat} {W : Bool} {f : Profile.Frame}
-    {i : Instr} (hi : Profile.instr t S K W f i = true) (s : MachineData) (p : Std.Rco Int64) :
+theorem sub_tree [Labels] {M : Sim} {t : Program} {C : Profile.Caps} {S K : Nat} {W : Bool}
+    {f : Profile.Frame} {i : Instr} (hi : Profile.instr t C S K W f i = true) (s : MachineData)
+    (p : Std.Rco Int64) :
     Sub M (Profile.tree i s p) (Profile.tree i (M.app s) p) := by
   unfold Profile.tree Instr.interp
   refine .exec _ _ _ fun _ => ?_
@@ -498,16 +499,17 @@ open Profile in
 /-- **Locality.** A `FirstReturnF` for the admitted program `p` from `st` gives one from `st` with
 the memory `X` added: same read and write spans, the same frames, memory the framed memories, and
 the framed outcomes. -/
-theorem firstReturn_frame {p : Program} [L : WellFormedLayout p] {S K : Nat} (X : Mem 64)
+theorem firstReturn_frame {p : Program} [L : WellFormedLayout p] {C : Caps} {S K : Nat}
+    (X : Mem 64)
     {ok wok : Int64 → Std.Rco Kraken.AddressBound → Prop} {adv : Int64 → Int64 → Prop}
     {M : Mem 64 → Prop} {ra : Int64} {r : BitVec 64}
     {t : MachineData} {h : t.regs.rsp.toBitVec.toNat % 16 = 8} {Q : MachineState → Prop}
     {st : MachineState}
     {Z : MachineState → Prop}
-    (hf : FirstReturnF p.toExecutable ok wok adv M ra t h (AtRet p S K r) (AtStep p S K r) Z Q
+    (hf : FirstReturnF p.toExecutable ok wok adv M ra t h (AtRet p C S K r) (AtStep p C S K r) Z Q
       st) :
     FirstReturnF p.toExecutable ok wok adv (fun m' => ∃ m, M m ∧ m' = X.union m) ra (frame X t) h
-      (AtRet p S K r) (AtStep p S K r)
+      (AtRet p C S K r) (AtStep p C S K r)
       (fun st' => ∃ st, Z st ∧ st' = ⟨frame X st.data, st.pc⟩)
       (fun st' => ∃ st, Q st ∧ st' = ⟨frame X st.data, st.pc⟩) ⟨frame X st.data, st.pc⟩ := by
   induction hf with
@@ -564,8 +566,8 @@ theorem Certified.firstReturn_frame {α : Sort u} [SysVFn α] {lit : Program}
       (Profile.writeSpan lit t.regs.rsp.toBitVec stack) (Profile.Advance lit stack)
       (fun m' => ∃ m, Profile.Keep t.regs.rsp.toBitVec stack t.dmem m ∧ m' = X.union m)
       ra (Frame.frame X t) ht.1
-      (Profile.AtRet lit stack stackArgs t.regs.rsp.toBitVec)
-      (Profile.AtStep lit stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
+      (Profile.AtRet lit [] stack stackArgs t.regs.rsp.toBitVec)
+      (Profile.AtStep lit [] stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
       (fun st' => ∃ st : MachineState, (SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t
           st.data ∧ SysVFn.Spec f (entryArgs t sa) st.data) ∧
         st' = ⟨Frame.frame X st.data, st.pc⟩)

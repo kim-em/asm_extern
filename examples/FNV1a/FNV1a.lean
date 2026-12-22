@@ -130,7 +130,7 @@ theorem fnv1a.spec : Implements prog "fnv1a" fnv1a.prototype := by
   simp [hashFrom, fnv1a.prototype, offsetBasis]
 
 /-- The program is admitted by the profile (also checked by `@[asm_extern]`). -/
-theorem fnv1a_admits : Profile.admits prog "fnv1a" = true := by decide +kernel
+theorem fnv1a_admits : Profile.admits prog "fnv1a" [] = true := by decide +kernel
 
 end FNV1a
 

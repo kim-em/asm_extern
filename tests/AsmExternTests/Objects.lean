@@ -120,7 +120,7 @@ theorem sizeSum_spec_by_hand : Implements sizeSumProg "sizeSum" sizeSum.prototyp
     simp [sizeSum.prototype, BitVec.add_comm]
     rfl
 
-theorem sizeSum_admits : Profile.admits sizeSumProg "sizeSum" = true := by decide +kernel
+theorem sizeSum_admits : Profile.admits sizeSumProg "sizeSum" [] = true := by decide +kernel
 
 /-- The sum of the sizes of two byte arrays, which may be the same array. -/
 @[asm_extern sizeSum.spec] def sizeSum := sizeSum.prototype
@@ -222,9 +222,9 @@ readPast:
   ret
 ⸩
 
-theorem readRc_admits : Profile.admits readRc "readRc" = true := by decide +kernel
-theorem readCross_admits : Profile.admits readCross "readCross" = true := by decide +kernel
-theorem readPast_admits : Profile.admits readPast "readPast" = true := by decide +kernel
+theorem readRc_admits : Profile.admits readRc "readRc" [] = true := by decide +kernel
+theorem readCross_admits : Profile.admits readCross "readCross" [] = true := by decide +kernel
+theorem readPast_admits : Profile.admits readPast "readPast" [] = true := by decide +kernel
 
 theorem readRc_not (f : ByteArray → UInt32) : ¬ Implements readRc "readRc" f := by
   intro h
@@ -300,7 +300,7 @@ readPastF:
   ret
 ⸩
 
-theorem readPastF_admits : Profile.admits readPastF "readPastF" = true := by decide +kernel
+theorem readPastF_admits : Profile.admits readPastF "readPastF" [] = true := by decide +kernel
 
 theorem readPastF_not (f : FloatArray → UInt64) :
     ¬ Implements readPastF "readPastF" f := by
@@ -424,7 +424,7 @@ theorem xorBits.spec : Implements xorBits.prog "xorBits" xorBits.prototype := by
   asm_exec using xorBits.loop_blk a
   simp [xorFrom, xorBits.prototype]
 
-theorem xorBits_admits : Profile.admits xorBits.prog "xorBits" = true := by decide +kernel
+theorem xorBits_admits : Profile.admits xorBits.prog "xorBits" [] = true := by decide +kernel
 
 @[asm_extern xorBits.spec] def xorBits := xorBits.prototype
 
@@ -467,7 +467,7 @@ done:
   ret
 ⸩
 
-theorem leadBytes_admits : Profile.admits leadBytes.prog "leadBytes" = true := by decide +kernel
+theorem leadBytes_admits : Profile.admits leadBytes.prog "leadBytes" [] = true := by decide +kernel
 
 /-- The count of lead bytes of `s` from byte `i` on, added to `n`. -/
 def leadFrom (s : String) (i : Nat) (n : UInt64) : UInt64 :=
@@ -531,7 +531,7 @@ byteSize:
   ret
 ⸩
 
-theorem byteSize_admits : Profile.admits byteSize.prog "byteSize" = true := by decide +kernel
+theorem byteSize_admits : Profile.admits byteSize.prog "byteSize" [] = true := by decide +kernel
 
 theorem byteSize.spec : Implements byteSize.prog "byteSize" byteSize.prototype := by
   asm_exec
@@ -544,7 +544,7 @@ length64:
   ret
 ⸩
 
-theorem length64_admits : Profile.admits length64.prog "length64" = true := by decide +kernel
+theorem length64_admits : Profile.admits length64.prog "length64" [] = true := by decide +kernel
 
 theorem length64.spec : Implements length64.prog "length64" length64.prototype := by
   asm_exec
@@ -557,7 +557,7 @@ readNul:
   ret
 ⸩
 
-theorem readNul_admits : Profile.admits readNul "readNul" = true := by decide +kernel
+theorem readNul_admits : Profile.admits readNul "readNul" [] = true := by decide +kernel
 
 theorem readNul_not (f : String → UInt8) : ¬ Implements readNul "readNul" f := by
   intro h
@@ -603,7 +603,7 @@ done:
   ret
 ⸩
 
-theorem byteAt_admits : Profile.admits byteAt.prog "byteAt" = true := by decide +kernel
+theorem byteAt_admits : Profile.admits byteAt.prog "byteAt" [] = true := by decide +kernel
 
 theorem byteAt.spec : Implements byteAt.prog "byteAt" byteAt.prototype := by
   asm_exec
@@ -625,7 +625,7 @@ sizeXmm:
   ret
 ⸩
 
-theorem sizeXmm_admits : Profile.admits sizeXmm.prog "sizeXmm" = true := by decide +kernel
+theorem sizeXmm_admits : Profile.admits sizeXmm.prog "sizeXmm" [] = true := by decide +kernel
 
 theorem sizeXmm.spec : Implements sizeXmm.prog "sizeXmm" sizeXmm.prototype := by
   asm_exec
@@ -652,7 +652,7 @@ done:
   ret
 ⸩
 
-theorem elemAt_admits : Profile.admits elemAt.prog "elemAt" = true := by decide +kernel
+theorem elemAt_admits : Profile.admits elemAt.prog "elemAt" [] = true := by decide +kernel
 
 /-- The functional goal of `elemAt` and `elemXmm`: the element, or `0` past the end. -/
 theorem elemAt_close {a : Array UInt64} {i : UInt64} (hs : a.size < 2 ^ 64) :
@@ -685,7 +685,7 @@ done:
   ret
 ⸩
 
-theorem elemXmm_admits : Profile.admits elemXmm.prog "elemXmm" = true := by decide +kernel
+theorem elemXmm_admits : Profile.admits elemXmm.prog "elemXmm" [] = true := by decide +kernel
 
 theorem elemXmm.spec : Implements elemXmm.prog "elemXmm" elemAt.prototype := by
   asm_exec
@@ -706,7 +706,7 @@ done:
   ret
 ⸩
 
-theorem floatIn_admits : Profile.admits floatIn.prog "floatIn" = true := by decide +kernel
+theorem floatIn_admits : Profile.admits floatIn.prog "floatIn" [] = true := by decide +kernel
 
 theorem floatIn.spec : Implements floatIn.prog "floatIn" floatIn.prototype := by
   asm_exec

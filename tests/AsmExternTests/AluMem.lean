@@ -170,7 +170,7 @@ f:
   ret
 .LT:⸩ ++ [.byteArray ⟨#[1, 2, 3, 4, 5, 6, 7, 8]⟩]
 
-theorem allForms_admits : Profile.admits allForms "f" 8 2 = true := by decide +kernel
+theorem allForms_admits : Profile.admits allForms "f" [] 8 2 = true := by decide +kernel
 
 /-! ## Rejections -/
 
@@ -199,11 +199,11 @@ def rmw : Program := ⸨prog| f: addq %rax, -8(%rsp); ret⸩
 
 theorem rejected :
     [testSrc, adcRmw, sbbRmw, rspDst, pastArgs, belowRes, pastConst, rmw].all
-      (fun p => !Profile.admits p "f" 8 1) = true := by decide +kernel
+      (fun p => !Profile.admits p "f" [] 8 1) = true := by decide +kernel
 
 /-- The emitter's reasons, which `@[asm_extern]` reports. -/
 def reason (p : Program) (stack args : Nat) : String :=
-  match Emit.admitProgram p "f" stack args with
+  match Emit.admitProgram p "f" [] stack args with
   | .error m => m
   | .ok _ => "admitted"
 
