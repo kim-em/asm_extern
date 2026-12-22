@@ -20,6 +20,7 @@ copies a linked image with one change that the check must reject.
                                        defined at SYM's address
   elfpatch.py dyn-undef IN OUT SYM     the same, left undefined
   elfpatch.py rel32 IN OUT SYM:OFF     add 16 to the 32-bit value at SYM + OFF (a displacement)
+  elfpatch.py byte  IN OUT SYM:OFF:HEX set the byte at SYM + OFF to HEX
 """
 import struct
 import sys
@@ -188,6 +189,9 @@ def main():
             struct.pack_into("<Q", b, o + 8, symbol(b, arg))
         else:
             struct.pack_into("<H", b, o + 6, 0)
+    elif cmd == "byte":
+        name, off, val = arg.split(":")
+        b[file_offset(b, symbol(b, name) + int(off))] = int(val, 16)
     elif cmd == "rel32":
         name, off = arg.split(":")
         o = file_offset(b, symbol(b, name) + int(off))

@@ -68,15 +68,26 @@ theorem rejected :
     [rmw, toConst, pastRes, wideImm, vecStore].all
       (fun p => !Profile.admits p "f" 8 0 true) = true := by decide +kernel
 
-/-- The emitter, as `@[asm_extern]` runs it, refuses a store to an indexed address. -/
-def emitReason : String :=
-  match Emit.admitProgram storeForms "f" 0 0 with
+/-- The emitter refuses a store to an indexed address, as `@[asm_extern]` runs it for a routine
+that is not in place; with the store row (`stores`, which only `Emit.admitInPlace` sets) it admits
+every store form, and still rejects the other programs. -/
+def emitReason (p : Program) (stores : Bool) : String :=
+  match Emit.admitProgram p "f" 8 0 stores with
   | .error m => m
   | .ok _ => "admitted"
 
 /-- info: "directive 1: memory destinations are not allowed" -/
 #guard_msgs in
-#eval emitReason
+#eval emitReason storeForms false
+
+/--
+info: ["admitted", "directive 1: memory destinations are not allowed",
+  "directive 1: a store to a constant (`%rip`-relative) is not allowed: the constants are read-only",
+  "directive 1: the 8-byte stack store at -16(%rsp), with `rsp` at the entry `rsp`, lies at entry offset -16, outside the reservation [-8, 0) (the return address and the caller's frame are never written)",
+  "directive 1: immediate 4294967296 does not fit in 64 bits", "directive 1: stores are not allowed"]
+-/
+#guard_msgs in
+#eval [storeForms, rmw, toConst, pastRes, wideImm, vecStore].map (emitReason · true)
 
 /-! ## The checked step -/
 

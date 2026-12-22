@@ -417,14 +417,15 @@ def parseInsn (sym : String) (text : String) (next : Nat := 0) : Except String N
         | _ => pure ()
         throw badMsg
   let some ops := opStrs.mapM parseOpnd? | throw badMsg
-  -- `pushq %reg`, `popq %reg`, and a `mov` of an immediate into a stack slot.
+  -- `pushq %reg`, `popq %reg`, and a `mov` of an immediate into a stack slot or, for an in-place
+  -- routine, to an indexed address (the literal decides which is admitted).
   if mnem == "pushq" || mnem == "popq" then
     let [.reg r] := ops | throw badMsg
     unless r.width == .W64 do throw badMsg
     return if mnem == "pushq" then .push r else .pop r
   if let some w := movWidth? then
     if let [.imm v, .addr a] := ops then
-      unless a.base == some .rsp && a.index.isNone do throw badMsg
+      unless a.base.isSome do throw badMsg
       return .storeImm w (.mem a) (← immBits w v)
   if mnem.startsWith "set" then
     let some cc := condTable.lookup (mnem.drop 3).toString | throw badMsg

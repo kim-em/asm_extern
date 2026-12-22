@@ -38,7 +38,9 @@ for a `module`). The request carries no digests. The reader:
    reserved prefix `asm_extern_`, `C` with a certificate `X._asm_verified` and `M` with a manifest
    `X._asm_manifest`, and requires `E = C = M`. Every `standard` extern entry must be a canonical
    C identifier (Lean writes it into the C file verbatim), an `inline` entry may not mention the
-   prefix, and neither may an `@[export]` name;
+   prefix, and neither may an `@[export]` name, except the generated fallback wrapper
+   `X._asm_fallback` of an in-place routine `X` of the same module, exported as exactly
+   `Manifest.fallbackSymbolFor X`;
 3. for each routine `X`:
    - parses the manifest (strictly), and checks that its `decl`, `module`, `symbol`
      (`X.mangle "asm_extern_"`) and `certificate` are `X`'s;
@@ -60,6 +62,14 @@ for a `module`). The request carries no digests. The reader:
      `X`'s binders (`@&`);
    - compares the compiler's final signature (`getImpureSignature?`) with the manifest's, and
      derives the C prototype from it and the symbol, which must equal the manifest's;
+   - for an in-place routine (`Signature.isInPlace`), the certificate states
+     `@CertifiedInPlace β inst lit elit F X n k` (`Manifest.certifiedInPlaceTypeOf`) with
+     `F = fallbackSymbolFor X`, the manifest records `F`, the wrapper `X._asm_fallback` and the
+     owned register `rdi`, and the wrapper is a definition of `X`'s type whose value is, up to eta,
+     the prototype, with no compiler override, exported as `F`, whose final signature is the
+     manifest's (the first argument owned, the other object arguments borrowed): so `F` is the
+     compiled prototype, entered with the extern's ABI. Its C prototype is recorded for the image
+     check. Every other routine has no wrapper;
 4. requires symbols to be unique across the library;
 5. writes, per module, the routine records for the facet: the **expected-object record** (the
    symbol, the entry and the **certified literal**, decoded with `unreifyProgram` from the
@@ -260,6 +270,8 @@ structure Routine where
   expected : ObjCheck.Json.Expected
   manifest : Manifest.Manifest
   cPrototype : String
+  /-- For an in-place routine, the generated wrapper and its C prototype. -/
+  wrapper : Option (Name × String) := none
 
 /-- The impure signature of `decl`, as recorded by the compiler. -/
 def impureSignature (env : Environment) (decl : Name) :
@@ -282,9 +294,53 @@ def impureText (s : Compiler.LCNF.Signature .impure) : String :=
     s!"({p.type}, {if p.borrow then "borrowed" else "owned"})"
   s!"{" × ".intercalate ps} → {s.type}"
 
-/-- Check one routine `X` of module `mod`. -/
-def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (x : Name) :
-    ExceptT String IO Routine := do
+/-- The C prototype that Lean's C backend writes for a function with the final signature `fs`
+exported or registered as `sym` (`EmitC`): erased parameters have no C parameter
+(`paramsWithoutErased`). -/
+def cPrototypeOf (x : Name) (sym : String) (fs : Compiler.LCNF.Signature .impure) :
+    ExceptT String IO String := do
+  let some res := impureCType? fs.type | fail s!"`{x}` has an unsupported final result type"
+  let some ps := (fs.params.filter (·.type.consumeMData != mkConst ``lcErased)).mapM
+      (impureCType? ·.type.consumeMData)
+    | fail s!"`{x}` has an unsupported final parameter type"
+  return s!"{res} {sym}({", ".intercalate ps.toList});"
+
+/-- Check that the final signature `fs` of `x` is the manifest's signature `sig`. -/
+def checkFinal (x : Name) (sig : Manifest.Signature) (fs : Compiler.LCNF.Signature .impure) :
+    ExceptT String IO Unit := do
+  let impure (p : Manifest.Param) : Expr := mkConst p.impureName
+  let ok := fs.params.size == sig.params.size &&
+    (fs.params.zip sig.params).all (fun (q, p) =>
+      q.type.consumeMData == impure p && q.borrow == p.borrow) &&
+    fs.type == mkConst sig.resultParam.impureName
+  unless ok do
+    fail s!"the final signature of `{x}` is `{impureText fs}`, but the manifest expects \
+      `{sig.text (impure := true)}`"
+
+/-- Check the fallback wrapper `w` of the in-place routine `x` (type `ty`, prototype `proto`),
+exported as `fb`: a definition of `x`'s type whose value is, up to eta, `proto`, with no compiler
+override, whose final signature is `sig`. Returns its C prototype. -/
+def checkWrapper (env : Environment) (x w : Name) (ty : Expr) (proto : Name) (fb : String)
+    (sig : Manifest.Signature) : ExceptT String IO String := do
+  let some (.defnInfo d) := env.find? w
+    | fail s!"`{x}` is an in-place routine, but its fallback wrapper `{w}` is not a definition"
+  unless d.levelParams.isEmpty && d.type == ty do
+    fail s!"the fallback wrapper `{w}` does not have the type of `{x}`"
+  unless d.value.eta == mkConst proto do
+    fail s!"the fallback wrapper `{w}` is defined as `{d.value}`, not as the prototype `{proto}`"
+  unless getExportNameFor? env w == some (.mkSimple fb) do
+    fail s!"the fallback wrapper `{w}` is not exported as `{fb}`"
+  if isExtern env w || (Compiler.getImplementedBy? env w).isSome then
+    fail s!"the fallback wrapper `{w}` has a compiler override"
+  let some fs ← impureSignature env w
+    | fail s!"the fallback wrapper `{w}` has no final signature (it was not compiled)"
+  checkFinal w sig fs
+  cPrototypeOf w fb fs
+
+/-- Check one routine `X` of module `mod`. `wrapped` says whether `mod` exports a fallback wrapper
+`X._asm_fallback`. -/
+def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (wrapped : Bool)
+    (x : Name) : ExceptT String IO Routine := do
   let mname := x ++ `_asm_manifest
   let cname := x ++ `_asm_verified
   -- The manifest.
@@ -322,14 +378,24 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   let some (.thmInfo cert) := env.find? cname
     | fail s!"the certificate `{cname}` is not a theorem"
   unless cert.levelParams.isEmpty do fail s!"the certificate `{cname}` is universe polymorphic"
-  let expectedType :=
-    Manifest.certifiedTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) x m.stack
-      cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
+  let inPlace := cls.sig.isInPlace
+  let fb := Manifest.fallbackSymbolFor x
+  let expectedType := if inPlace then
+      Manifest.certifiedInPlaceTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) fb x
+        m.stack cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
+    else
+      Manifest.certifiedTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) x m.stack
+        cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
+  let certName := if inPlace then ``CertifiedInPlace else ``Certified
   let body := Manifest.certifiedBody cert.type
   unless cert.type == expectedType do
-    let where_ := match body.getAppFn, body.getAppArgs with
-      | .const n [_], #[_, _, lit, _, _, _, _] =>
-        if n != ``Certified then s!"it states `{n}`, not `AsmExtern.Certified`"
+    let lit? := match body.getAppFn, body.getAppArgs with
+      | .const n [_], #[_, _, lit, _, _, _, _] => some (n, lit)
+      | .const n [_], #[_, _, lit, _, _, _, _, _] => some (n, lit)
+      | _, _ => none
+    let where_ := match lit? with
+      | some (n, lit) =>
+        if n != certName then s!"it states `{n}`, not `{certName}`"
         else match unreifyProgram lit with
         | .ok p =>
           if decide (p = m.program) then
@@ -339,10 +405,11 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
                   `System.Platform.numBits = 64`"
               else "it is under `System.Platform.numBits = 64`, but the signature has no \
                 `USize` or `ISize`"
-            else "its signature, entry, declaration, stack budget or stack argument count"
+            else "its signature, entry, fallback symbol, declaration, stack budget or stack \
+              argument count"
           else s!"directive {firstDifference p m.program}"
         | .error e => s!"the literal is not canonical: {e}"
-      | _, _ => "it does not state `AsmExtern.Certified`"
+      | none => s!"it does not state `{certName}`"
     fail s!"the certificate type of `{x}` does not match its manifest ({where_})"
   -- The literal the object check compares with: the certificate's, decoded.
   let lit := body.getAppArgs[2]!
@@ -395,29 +462,28 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   -- The final signature.
   let some fs ← impureSignature env x
     | fail s!"`{x}` has no final signature (it was not compiled)"
-  let impure (p : Manifest.Param) : Expr := mkConst p.impureName
-  let ok := fs.params.size == m.signature.params.size &&
-    (fs.params.zip m.signature.params).all (fun (q, p) =>
-      q.type.consumeMData == impure p && q.borrow == p.borrow) &&
-    fs.type == mkConst m.signature.result.impureName
-  unless ok do
-    fail s!"the final signature of `{x}` is `{impureText fs}`, but the manifest expects \
-      `{m.signature.text (impure := true)}`"
+  checkFinal x m.signature fs
   -- The C prototype that Lean's C backend writes for this signature (`EmitC`), derived here.
-  -- Erased parameters have no C parameter (`paramsWithoutErased`).
-  let some res := impureCType? fs.type | fail s!"`{x}` has an unsupported final result type"
-  let some ps := (fs.params.filter (·.type.consumeMData != mkConst ``lcErased)).mapM
-      (impureCType? ·.type.consumeMData)
-    | fail s!"`{x}` has an unsupported final parameter type"
-  let cPrototype := s!"{res} {sym}({", ".intercalate ps.toList});"
+  let cPrototype ← cPrototypeOf x sym fs
   unless cPrototype == m.cPrototype do
     fail s!"the manifest of `{x}` records the C prototype `{m.cPrototype}`, but its final \
       signature gives `{cPrototype}`"
+  -- An in-place routine: the fallback symbol, the owned register and the wrapper.
+  let w := Manifest.wrapperFor x
+  let wrapper ← if inPlace then do
+      unless m.inPlace == some { fallback := fb, wrapper := w, owned := .rdi } do
+        fail s!"the manifest of `{x}` does not record the fallback `{fb}`, the wrapper `{w}` and \
+          the owned register `rdi`"
+      unless wrapped do fail s!"`{x}` is an in-place routine, but `{w}` is not exported as `{fb}`"
+      pure (some (w, ← checkWrapper env x w d.type m.prototype fb m.signature))
+    else do
+      if wrapped then fail s!"`{x}` is not an in-place routine, but `{w}` is exported"
+      pure none
   let expected : ObjCheck.Json.Expected :=
     { symbol := sym, entry := m.entry, program := program, stack := m.stack,
-      stackArgs := cls.sig.stackWords }
+      stackArgs := cls.sig.stackWords, inPlace := if inPlace then some (fb, .rdi) else none }
   return { module := mod, decl := x, symbol := sym, certificate := cname,
-           typeHash := cert.type.hash, expected, manifest := m, cPrototype }
+           typeHash := cert.type.hash, expected, manifest := m, cPrototype, wrapper }
 
 /-- The routines of module `mod`, after the set-equality check. -/
 def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :
@@ -428,6 +494,7 @@ def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :
   let mut c : NameSet := {}
   let mut ms : NameSet := {}
   let mut syms : NameMap String := {}
+  let mut wrappers : NameSet := {}
   for n in data.constNames do
     if let some ext := getExternAttrData? env n then
       for entry in ext.entries do
@@ -455,7 +522,15 @@ def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :
       unless simple do
         fail s!"`{n}` has the export name `{ex}`, which is not a single canonical C identifier"
       if containsPrefix ex.toString then
-        fail s!"`{n}` is exported as `{ex}`, which uses the reserved prefix `{prefix_}`"
+        -- Only the generated fallback wrapper of a routine `x` of this module, exported as `x`'s
+        -- fallback symbol; `x` is checked to be an in-place routine below.
+        match n with
+        | .str x "_asm_fallback" =>
+          unless ex.toString == Manifest.fallbackSymbolFor x do
+            fail s!"`{n}` is exported as `{ex}`, but the fallback wrapper of `{x}` must be \
+              exported as `{Manifest.fallbackSymbolFor x}`"
+          wrappers := wrappers.insert x
+        | _ => fail s!"`{n}` is exported as `{ex}`, which uses the reserved prefix `{prefix_}`"
     if let .str p s := n then
       if s == "_asm_verified" then c := c.insert p
       if s == "_asm_manifest" then ms := ms.insert p
@@ -470,14 +545,20 @@ def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :
       fail s!"`{x}` has a certificate but no extern registration with the prefix `{prefix_}`"
   for x in sorted ms do
     unless c.contains x do fail s!"`{x}` has a manifest `{x}._asm_manifest` but no certificate"
-  (sorted c).mapM (checkRoutine env clean mod)
+  for x in sorted wrappers do
+    unless c.contains x do
+      fail s!"`{Manifest.wrapperFor x}` is exported as `{Manifest.fallbackSymbolFor x}`, but `{x}` \
+        has no certificate"
+  (sorted c).mapM fun x => checkRoutine env clean mod (wrappers.contains x) x
 
 def Routine.toJson (r : Routine) : Except String Json := do
-  return .mkObj [("decl", Manifest.encName r.decl), ("symbol", r.symbol),
+  return .mkObj <| [("decl", Manifest.encName r.decl), ("symbol", r.symbol),
     ("certificate", Manifest.encName r.certificate), ("typeHash", toString r.typeHash),
     ("expected", ← r.expected.toJson), ("source", r.manifest.source),
     ("cPrototype", r.cPrototype),
-    ("inputs", .arr (r.manifest.inputs.map Manifest.Input.toJson))]
+    ("inputs", .arr (r.manifest.inputs.map Manifest.Input.toJson))] ++
+    (r.wrapper.map fun (w, p) => [("wrapper", Json.mkObj [("decl", Manifest.encName w),
+      ("cPrototype", p)])]).getD []
 
 def run (reqFile : System.FilePath) (out : System.FilePath) : ExceptT String IO Unit := do
   let req ← match Json.parse (← IO.FS.readFile reqFile) >>= Request.fromJson with

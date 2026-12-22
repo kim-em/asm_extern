@@ -11,8 +11,9 @@ public import AsmExtern
 
 `zeroFirst r` sets byte 0 of `r` to 0 when `r` is not empty. Its routine `zf.prog` has the
 decided form: the guard `cmpl $1, (%rdi)` and `jne .Lfallback` as instructions 0 and 1, and the
-stub `.Lfallback: jmp asm_extern_fallback_zeroFirst`. `zf_implements` proves
-`ImplementsInPlace` for it, with both exits:
+stub `.Lfallback: jmp asm_extern__fallback_AsmExternTests_InPlace_zeroFirst`, the fallback symbol
+of `zeroFirst` (`Manifest.fallbackSymbolFor`). `zf_implements` proves `ImplementsInPlace` for it,
+with both exits:
 
 * the count is not 1: the guard and `jne` reach the stub, and its jump reaches the fallback's
   address with the call intact (`Intact`);
@@ -20,8 +21,12 @@ stub `.Lfallback: jmp asm_extern_fallback_zeroFirst`. `zf_implements` proves
   its own label, `bridge`) by `asm_exec`, writes byte 0 of the data, and the `ret` returns the
   object (`RetInPlace`).
 
-`zf_certified` is the certificate, `zf_firstExit` the first-exit theorem for it, and an
-`example` applies the stack-frame theorem `CertifiedInPlace.firstReturn` to it.
+`@[asm_extern zf_implements] def zeroFirst := zeroFirst.proto` makes it the compiled code of
+`zeroFirst`, with the certificate `zeroFirst._asm_verified : CertifiedInPlace …` and the fallback
+wrapper `zeroFirst._asm_fallback`. `asm_extern_demo` (`Main.lean`) runs it on exclusive and shared
+arrays. `zf_certified` is the same certificate stated by hand, `zf_firstExit` the first-exit
+theorem for it, and an `example` applies the stack-frame theorem `CertifiedInPlace.firstReturn`
+to it.
 
 The negative tests: `bad.prog` passes the profile (`Profile.admitsInPlace`), but each of its
 accesses to the count after the guard, through a copy of the pointer, an index register, or
@@ -35,8 +40,10 @@ public section
 
 namespace AsmExternTests.InPlace
 
-/-- Byte 0 of `r` set to 0, if there is one. -/
-def zeroFirst (r : ByteArray) : ByteArray := r.set! 0 0
+/-- Byte 0 of `r` set to 0, if there is one. The prototype copies the array (`r.data` and
+`ByteArray.mk` each allocate), so the fallback never returns its argument, and a test can tell
+the two paths apart by the result's address. -/
+def zeroFirst.proto (r : ByteArray) : ByteArray := ⟨r.data.set! 0 0⟩
 
 /-- The routine: the guard and its stub, then the store of byte 0 if `m_size` is not 0. -/
 def zf.prog : Program := ⸨prog|
@@ -48,13 +55,14 @@ zeroFirst:
   movb $0, 24(%rdi)
   jmp .Ldone
 .Lfallback:
-  jmp asm_extern_fallback_zeroFirst
+  jmp asm_extern__fallback_AsmExternTests_InPlace_zeroFirst
 .Ldone:
   movq %rdi, %rax
   ret⸩
 
 theorem zf_admits :
-    Profile.admitsInPlace zf.prog "zeroFirst" "asm_extern_fallback_zeroFirst" .rdi = true := by
+    Profile.admitsInPlace zf.prog "zeroFirst"
+      "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst" .rdi = true := by
   decide +kernel
 
 /-- The program of the body: the stub's jump made a jump to its own label `.Lfallback`. -/
@@ -113,21 +121,22 @@ theorem sep_owned {A B C D E X W : Mem 64 → Prop} {m : Mem 64}
     ac_rfl
   exact e ▸ h
 
-theorem zeroFirst_size (r : ByteArray) : (zeroFirst r).size = r.size := by
+theorem zeroFirst_size (r : ByteArray) : (zeroFirst.proto r).size = r.size := by
   obtain ⟨d⟩ := r
   show (d.set! 0 0).size = d.size
   simp
 
 theorem zeroFirst_data (r : ByteArray) :
-    (zeroFirst r).data.toList =
+    (zeroFirst.proto r).data.toList =
       if r.size = 0 then r.data.toList else 0 :: r.data.toList.drop 1 := by
   obtain ⟨⟨l⟩⟩ := r
-  cases l <;> simp [zeroFirst, ByteArray.set!, ByteArray.size]
+  cases l <;> simp [zeroFirst.proto, ByteArray.size]
 
 /-- **`zeroFirst` updates its argument in place**, or leaves for the fallback with the call
 intact. -/
 theorem zf_implements :
-    ImplementsInPlace zf.prog "zeroFirst" "asm_extern_fallback_zeroFirst" zeroFirst := by
+    ImplementsInPlace zf.prog "zeroFirst" "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst"
+      zeroFirst.proto := by
   refine ⟨by decide, by decide, by decide, ?_⟩
   intro inst hal fb hfb R ra sa hsa t g ht
   obtain ⟨v, r⟩ := g
@@ -184,13 +193,15 @@ theorem zf_implements :
       rintro ⟨j, hj, e⟩
       rw [BitVec.add_assoc, show (24 : BitVec 64) = .ofNat 64 24 from rfl, ← BitVec.ofNat_add] at e
       exact off_ne _ (by lia) (by lia) (by lia) e
-    have hj8 : zf.prog[8]? = some (.instr (jmpInstr "asm_extern_fallback_zeroFirst")) := rfl
+    have hj8 : zf.prog[8]? =
+        some (.instr (jmpInstr "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst")) := rfl
     letI : Kraken.WellFormedLayout zf.body := setLayout zf.prog 8 (jmpInstr ".Lfallback") _ hj8
     have hrun := (zf_body (t.regs.rdi.toBitVec + 24)
       (t.regs.rdi.toBitVec + 8) r _).run s
       ⟨by rw [hregs], by rw [hregs], by rw [hregs, hdmem]; exact hBA, by rw [hregs, hdmem]; exact hD⟩
     rw [show (Loc.idx 3).index zf.body = 3 from rfl, setLayout_addrOf] at hrun
-    have hrun' := (bridge [("asm_extern_fallback_zeroFirst", fb)] (m := 7) hj8 (by decide)
+    have hrun' := (bridge [("asm_extern__fallback_AsmExternTests_InPlace_zeroFirst", fb)] (m := 7)
+      hj8 (by decide)
       (addrOf_succ_label (k := 7) rfl).symm (by decide) hrun).checkedSWith_of
       (sp := stepSpans 0 t (1, r))
       (fun _ a h => ⟨hrdS a h, fun ⟨_, hi, _⟩ => absurd hi (Nat.not_lt_zero _)⟩)
@@ -205,10 +216,10 @@ theorem zf_implements :
     dsimp only at hsp hsaved hdf' hout hrax hrdi hst
     rw [hregs] at hsp hrax hrdi hst
     have hnb : (if r.size = 0 then r.data.toList else 0 :: r.data.toList.drop 1) =
-        (zeroFirst r).data.toList := (zeroFirst_data r).symm
+        (zeroFirst.proto r).data.toList := (zeroFirst_data r).symm
     rw [hnb] at hst
     have hret : st.dmem =⋆ RetCell ra st.regs.rsp.toBitVec ⋆
-        (Eq ((zeroFirst r).data.toList.At (t.regs.rdi.toBitVec + 24)) ⋆
+        (Eq ((zeroFirst.proto r).data.toList.At (t.regs.rdi.toBitVec + 24)) ⋆
           (Reserve 0 t.regs.rsp.toBitVec ⋆ (Consts zf.prog ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
             (RcCell t.regs.rdi.toBitVec 1 ⋆ WithPre R fun m => SizeAt t.regs.rdi.toBitVec r m ∧
               SysVFn.Pre ByteArray (restArgs t sa) m))))) := by
@@ -231,7 +242,7 @@ theorem zf_implements :
         exact ⟨h1, h2, h3, h4, h5, h6⟩
       · have hret' := hret
         rw [hsp] at hret'
-        have hl : (zeroFirst r).data.toList.length = r.size := by
+        have hl : (zeroFirst.proto r).data.toList.length = r.size := by
           rw [Array.length_toList, ByteArray.size_data, zeroFirst_size]
         open Std.ExtHashMap in
         exact sep_owned (sep_mono (fun _ h => ⟨_, Int.toBytes_length _ _, h⟩)
@@ -254,8 +265,12 @@ theorem zf_implements :
 
 /-- The certificate. -/
 theorem zf_certified :
-    CertifiedInPlace zf.prog "zeroFirst" "asm_extern_fallback_zeroFirst" zeroFirst 0 0 :=
+    CertifiedInPlace zf.prog "zeroFirst" "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst"
+      zeroFirst.proto 0 0 :=
   ⟨zf_implements, zf_admits, by decide +kernel⟩
+
+/-- `zeroFirst`, implemented by `zf.prog`. -/
+@[asm_extern zf_implements] def zeroFirst := zeroFirst.proto
 
 /-- The first-exit theorem for `zeroFirst`: the guard's step may read the count; every later step
 is checked against `stepSpans`, which exclude it. -/
@@ -263,10 +278,10 @@ theorem zf_firstExit [L : Kraken.WellFormedLayout zf.prog] (hal : ConstsAligned 
     (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr zf.prog fb) (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr zf.prog ra) (t : MachineData) (g : Int32 × ByteArray)
     (ht : PreInPlace 0 zf.prog R ByteArray [] ra t g) :
-    step1CWith [("asm_extern_fallback_zeroFirst", fb)] (guardSpans 0 t g).1 (guardSpans 0 t g).2
+    step1CWith [("asm_extern__fallback_AsmExternTests_InPlace_zeroFirst", fb)] (guardSpans 0 t g).1 (guardSpans 0 t g).2
       zf.prog.toExecutable ⟨t, L.start⟩
-      (FirstExit zf.prog.toExecutable [("asm_extern_fallback_zeroFirst", fb)]
-        (stepSpans 0 t g) ra fb (RetInPlace 0 zf.prog R zeroFirst [] ra t g)
+      (FirstExit zf.prog.toExecutable [("asm_extern__fallback_AsmExternTests_InPlace_zeroFirst", fb)]
+        (stepSpans 0 t g) ra fb (RetInPlace 0 zf.prog R zeroFirst.proto [] ra t g)
         (Intact 0 (InPlaceFrame zf.prog R ByteArray [] t g) ra t)) :=
   zf_certified.firstExit hal fb hfb R ra hra [] rfl t g ht
 
@@ -313,11 +328,13 @@ zeroFirst:
   movq %rdi, %rax
   jmp .Ldone
 .Lfallback:
-  jmp asm_extern_fallback_zeroFirst
+  jmp asm_extern__fallback_AsmExternTests_InPlace_zeroFirst
 .Ldone:
   ret⸩
 
-theorem bad_admits : Profile.admitsInPlace bad.prog "zeroFirst" "asm_extern_fallback_zeroFirst" .rdi = true := by
+theorem bad_admits :
+    Profile.admitsInPlace bad.prog "zeroFirst"
+      "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst" .rdi = true := by
   decide +kernel
 
 set_option hygiene false in

@@ -287,19 +287,20 @@ def alignedConstAddr (t : Program) (n : Nat) (a : AddrExpr) : Except String Unit
   need (Profile.alignedConstOk t n a)
     "internal error: `Profile.alignedConstOk` rejects a constant the emitter admits"
 
-/-- An indexed address `disp(%base,%index,scale)`: `Profile.indexedOk`, with a reason. -/
-def indexedAddr (a : AddrExpr) : Except String Unit := do
+/-- An indexed address `disp(%base,%index,scale)`: `Profile.indexedOk`, with a reason. `what`
+names the access (`load` or `store`) in messages. -/
+def indexedAddr (a : AddrExpr) (what : String := "load") : Except String Unit := do
   match a.base with
-  | some (.reg .rsp) => throw "`rsp` cannot be the base of a load (the stack is not data)"
+  | some (.reg .rsp) => throw s!"`rsp` cannot be the base of a {what} (the stack is not data)"
   | some (.reg _) => pure ()
   | some .rip => throw "a `%rip`-relative operand must be `L(%rip)` (internal error: not reached)"
-  | none => throw "a load needs a base register (absolute addresses are not allowed)"
+  | none => throw s!"a {what} needs a base register (absolute addresses are not allowed)"
   match a.idx with
   | some ⟨.rsp, _⟩ => throw "`rsp` cannot be an index register"
   | _ => pure ()
   match a.disp with
   | .int64 i => unless Profile.immFits .W64 i do throw s!"displacement {i.toInt} does not fit in 32 bits"
-  | _ => throw "the displacement of an indexed load must be an integer (no labels)"
+  | _ => throw s!"the displacement of an indexed {what} must be an integer (no labels)"
   need (Profile.indexedOk a) "internal error: `Profile.indexedOk` rejects an address the emitter admits"
 
 /-- A stack operand `disp(%rsp)` (`Profile.stackDisp?`): its displacement, with a reason. -/
@@ -551,10 +552,12 @@ def aluLoad? (t : Program) (stack args : Nat) (f : Profile.Frame) {w : Width} (o
   | _ => none
 
 /-- An instruction of a program whose tail (constants) is `t`, in frame `f`, with stack budget
-`stack` and `args` stack argument words: `Profile.instr t stack args false f`, with a reason. An
-integer instruction is `aluLoad?`'s or `admitOp`'s, and must not refer to a tail label. -/
-def admitInstr (t : Program) (stack args : Nat) (f : Profile.Frame) (i : Instr) :
-    Except String Unit := do
+`stack` and `args` stack argument words: `Profile.instr t stack args stores f`, with a reason. An
+integer instruction is `aluLoad?`'s or `admitOp`'s, and must not refer to a tail label. With
+`stores`, a `mov` to an indexed address other than the stack is the store row
+(`Profile.heapStore`), which only an in-place routine may use. -/
+def admitInstr (t : Program) (stack args : Nat) (f : Profile.Frame) (i : Instr)
+    (stores : Bool := false) : Except String Unit := do
   match i with
   | .regular .W64 w o =>
     if let some c ← rspMove o then
@@ -571,8 +574,14 @@ def admitInstr (t : Program) (stack args : Nat) (f : Profile.Frame) (i : Instr) 
       memAddr t stack args f w.bytes a
       return
     | .mov (.mem a) s =>
-      unless a.base matches some (.reg .rsp) do admitOp o
-      stackStore stack f w.bytes a
+      if stores && !(a.base matches some (.reg .rsp)) then
+        if a.base matches some .rip then
+          throw "a store to a constant (`%rip`-relative) is not allowed: the constants are \
+            read-only"
+        indexedAddr a "store"
+      else
+        unless a.base matches some (.reg .rsp) do admitOp o
+        stackStore stack f w.bytes a
       match s with
       | .regOrMem (.reg r) => rd r
       | .imm c => let _ ← imm w c
@@ -766,10 +775,10 @@ def sseText (lbl : Label → String) (o : AvxOperation .W128) : Except String St
   | o => throw s!"`{avxName o}` is not emitted"
 
 /-- The text of an instruction of a program whose tail is `t`, in frame `f` (checked with
-`admitInstr t stack args f`). -/
+`admitInstr t stack args f i stores`). -/
 def instrText (t : Program) (stack args : Nat) (f : Profile.Frame) (lbl : Label → String)
-    (i : Instr) : Except String String := do
-  admitInstr t stack args f i
+    (i : Instr) (stores : Bool := false) : Except String String := do
+  admitInstr t stack args f i stores
   match i with
   | .regular _ w (.lea d ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩) =>
       pure s!"lea{suffix w}\t{lbl l}(%rip), {regText d}"
@@ -860,8 +869,8 @@ def frames (p : Program) (stack : Nat) : List Profile.Frame := Id.run do
 clause that fails. The reasons come from `admitInstr` and the checks below; the
 gate is `Profile.admits` itself, so a disagreement between the two is an error, never an
 acceptance. -/
-def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat := 0) :
-    Except String Unit := do
+def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat := 0)
+    (stores : Bool := false) : Except String Unit := do
   for l in Kraken.Program.labels p ++ Program.usedLabels p ++ [entry] do
     unless validLabel l do
       throw s!"label `{commentSafe l}` is not of the form [A-Za-z_][A-Za-z0-9_]* or .L[A-Za-z0-9_]+"
@@ -875,8 +884,8 @@ def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat :=
   for ((d, idx), f) in p.zipIdx.zip fs do
     match d with
     | .instr i =>
-      (admitInstr t stack args f i).mapError (s!"directive {idx}: " ++ ·)
-      unless Profile.instr t stack args false f i do
+      (admitInstr t stack args f i stores).mapError (s!"directive {idx}: " ++ ·)
+      unless Profile.instr t stack args stores f i do
         throw s!"directive {idx}: internal error: `Profile.instr` rejects an instruction the emitter admits"
       let alu := match i with
         | .regular .W64 _ o => Profile.aluLoad t stack args f o
@@ -912,17 +921,17 @@ def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat :=
       throw s!"the program refers to label `{l}`, which it does not define"
   unless ((c.reverse.head?.map Profile.isRet).getD false) do
     throw "the program must end in `ret`"
-  unless Profile.codeOk t stack args false L c (some {}) do
+  unless Profile.codeOk t stack args stores L c (some {}) do
     throw "internal error: `Profile.codeOk` rejects a program the emitter admits"
-  unless Profile.admits p entry stack args do
+  unless Profile.admits p entry stack args stores do
     throw "internal error: `Profile.admits` rejects a program the emitter admits"
 
 /-- Admission of a routine with the fallback exit `fb` (`Profile.admitsFallback p entry fb stack
 args`), with a reason for the first clause that fails: `fb` is a valid label that `p` does not
 define, named by exactly one directive, the direct jump `jmp fb`; and `p` with that jump
 retargeted to the entry label is admitted (`admitProgram`). -/
-def admitFallback (p : Program) (entry fb : Label) (stack : Nat := 0) (args : Nat := 0) :
-    Except String Unit := do
+def admitFallback (p : Program) (entry fb : Label) (stack : Nat := 0) (args : Nat := 0)
+    (stores : Bool := false) : Except String Unit := do
   unless validLabel fb && fb.toList.head? != some '.' do
     throw s!"the fallback symbol `{commentSafe fb}` is not of the form [A-Za-z_][A-Za-z0-9_]*"
   if fb ∈ Kraken.Program.labels p then
@@ -932,18 +941,18 @@ def admitFallback (p : Program) (entry fb : Label) (stack : Nat := 0) (args : Na
   unless (p.filter (Profile.jumpsTo fb)).length == 1 do
     throw s!"the fallback symbol `{fb}` must be the target of a direct `jmp` (not a conditional \
       jump)"
-  (admitProgram (p.map (Profile.retarget fb entry)) entry stack args).mapError
+  (admitProgram (p.map (Profile.retarget fb entry)) entry stack args stores).mapError
     (s!"with the jump to `{fb}` retargeted to the entry label: " ++ ·)
-  unless Profile.admitsFallback p entry fb stack args do
+  unless Profile.admitsFallback p entry fb stack args stores do
     throw "internal error: `Profile.admitsFallback` rejects a program the emitter admits"
 
 /-- Admission of a routine that updates the object at `owned` in place, with the fallback exit
 `fb`, with a reason for the first clause that fails: the guard (`Profile.guardOk`) and
-`admitFallback`. The emitter refuses stores to indexed addresses, as `admitProgram` does, so the
-gate `Profile.admitsInPlace`, which admits them, accepts every program admitted here. -/
+`admitFallback` with stores, so that stores to indexed addresses (`Profile.heapStore`) are
+admitted, as `Profile.admitsInPlace` admits them, and only here. -/
 def admitInPlace (p : Program) (entry fb : Label) (owned : Reg64) (stack : Nat := 0)
     (args : Nat := 0) : Except String Unit := do
-  admitFallback p entry fb stack args
+  admitFallback p entry fb stack args true
   let reg := regText (Reg.low owned .W64)
   let .label _ :: .instr i0 :: d1 :: rest := p
     | throw "the program must start with the entry label and two instructions, the guard"
@@ -1004,7 +1013,7 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
       if let some l := branchLabel? i then
         let _ ← lname l
       let text ← (instrText t stack args (fs.getD idx {}) (fun l => (lname l).toOption.getD "")
-        i).mapError (s!"directive {idx}: " ++ ·)
+        i inPlace.isSome).mapError (s!"directive {idx}: " ++ ·)
       out := out ++ s!"\t{text}\n"
     | .byteArray a => out := out ++ byteLines a.toList
     | .word _ _ =>

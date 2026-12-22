@@ -62,6 +62,23 @@ from the certificate's type, prints it with the emitter (`AsmExtern.Emit.emit`),
 manifest (`AsmExtern.Manifest`) as
 `foo._asm_manifest : String`. Finally it marks `foo` as `@[extern "asm_extern_<foo>"]`.
 
+**In-place routines.** For a signature whose first argument is an owned `ByteArray` and whose
+result is a `ByteArray` (`Manifest.Signature.isInPlace`; every other object argument borrowed),
+the spec must state `ImplementsInPlace prog entry F f`, with `F` the string literal
+`fallbackSymbolFor foo` (`asm_extern__fallback_` and the mangled name of `foo`). The program is
+admitted by `Profile.admitsInPlace` on `rdi`, the certificate is
+`foo._asm_verified : CertifiedInPlace <literal> "<entry>" F foo d k`, and the attribute adds the
+fallback wrapper
+
+```
+set_option compiler.exportBorrowAnnotation true in
+@[export F] def foo._asm_fallback := P
+```
+
+with `foo`'s type, so that its C function has exactly the extern's ABI: the first argument owned,
+the other object arguments borrowed. The routine's one jump out of the program, `jmp F`, reaches
+it. The manifest records `F`, the wrapper and the owned register.
+
 The Lake facet `asm_extern.o` does not read anything out of the `.olean` itself: the reader
 (`asm_extern_read`) imports the module, checks that registrations, certificates and manifests
 correspond, and hands the facet the certified literal, which the object check compares with the
@@ -226,6 +243,39 @@ meta def stackArgCount (spec : Name) (e : Expr) : MetaM Nat := do
 /-- The C symbol for the assembly implementation of `decl`. -/
 meta def symbolFor (decl : Name) : String := decl.mangle "asm_extern_"
 
+/-- The declarations of `env` exported as the C symbol `sym` (`@[export sym]`), in this module and
+in the imported ones. -/
+meta def exportersOf (env : Environment) (sym : String) : Array Name := Id.run do
+  let n := Name.mkSimple sym
+  let mut out := #[]
+  for (d, x) in (exportAttr.ext.getState env).2 do
+    if x == n then out := out.push d
+  for i in [0:env.header.moduleNames.size] do
+    for (d, x) in exportAttr.ext.getModuleEntries env i do
+      if x == n then out := out.push d
+  return out
+
+/-- Add the fallback wrapper of the in-place routine `decl` with prototype `proto`:
+`decl._asm_fallback`, of `decl`'s type, defined as `proto`, exported as `fb`, and compiled with
+`compiler.exportBorrowAnnotation`, so that its C function takes the first argument owned and the
+other object arguments borrowed, as `decl`'s type declares them. -/
+meta def addFallbackWrapper (decl proto : Name) (type : Expr) (fb : String) : MetaM Unit := do
+  let w := Manifest.wrapperFor decl
+  if (← getEnv).contains w then
+    throwError "asm_extern: `{w}`, the name of the fallback wrapper of `{decl}`, is already declared"
+  let others := exportersOf (← getEnv) fb
+  unless others.isEmpty do
+    throwError "asm_extern: the fallback symbol `{fb}` of `{decl}` is already the export name of \
+      `{others[0]!}`"
+  let d : Declaration := .defnDecl {
+    name := w, levelParams := [], type, value := mkConst proto, hints := .abbrev, safety := .safe }
+  addCheckedDecl d m!"the fallback wrapper `{w}`" m!"internal error"
+  match exportAttr.setParam (← getEnv) w (.mkSimple fb) with
+  | .ok env => setEnv env
+  | .error msg => throwError "asm_extern: {msg}"
+  withOptions (fun o => o.setBool `compiler.exportBorrowAnnotation true) do
+    compileDecl d
+
 /-- The prototype of `decl`: its value, which must be a constant after eta-reduction. -/
 meta def prototypeOf (decl : Name) (value : Expr) : MetaM Name := do
   match value.eta with
@@ -335,13 +385,16 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
         pure (true, b.consumeMData)
       else pure (false, stmt)
     | _ => pure (false, stmt)
-  let (α, inst, prog, entry, f, stack, stackArgs) ← match stmt.getAppFn, stmt.getAppArgs with
+  let notSpec {β} : MetaM β := throwError "asm_extern: `{spec}` must state \
+    `AsmExtern.Implements prog entry f (stack := d)`, or `AsmExtern.ImplementsInPlace prog entry \
+    fb f (stack := d)` for an in-place routine, but its type is{indentExpr thm.type}"
+  let (α, inst, prog, entry, fbSpec, f, stack, stackArgs) ← match stmt.getAppFn, stmt.getAppArgs with
     | .const n [_], #[α, inst, prog, entry, f, stack, stackArgs] =>
-      if n == ``Implements then pure (α, inst, prog, entry, f, stack, stackArgs)
-      else throwError "asm_extern: `{spec}` must state \
-        `AsmExtern.Implements prog entry f (stack := d)`, but its type is{indentExpr thm.type}"
-    | _, _ => throwError "asm_extern: `{spec}` must state \
-        `AsmExtern.Implements prog entry f (stack := d)`, but its type is{indentExpr thm.type}"
+      if n == ``Implements then pure (α, inst, prog, entry, none, f, stack, stackArgs) else notSpec
+    | .const n [_], #[β, inst, prog, entry, fb, f, stack, stackArgs] =>
+      if n == ``ImplementsInPlace then pure (β, inst, prog, entry, some fb, f, stack, stackArgs)
+      else notSpec
+    | _, _ => notSpec
   let d ← stackBudget spec stack
   unless d ≤ maxStack do
     throwError "asm_extern: the stack budget in `{spec}` is {d} bytes, but at most {maxStack} \
@@ -377,9 +430,25 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   unless ← isDefEq protoInfo.type info.type do
     throwError "asm_extern: the prototype `{proto}` of `{decl}` has type{indentExpr protoInfo.type}\n\
       but `{decl}` has type{indentExpr info.type}"
+  -- An in-place signature needs an in-place spec, with the fallback symbol of `decl`.
+  let fb := Manifest.fallbackSymbolFor decl
+  let inPlace ← match sig.isInPlace, fbSpec with
+    | false, none => pure none
+    | true, some e =>
+      unless e.consumeMData == mkStrLit fb do
+        throwError "asm_extern: the fallback symbol in `{spec}` must be the string literal \
+          \"{fb}\", the export name of the fallback wrapper of `{decl}`, but it is{indentExpr e}"
+      pure (some fb)
+    | true, none => throwError "asm_extern: `{decl}` takes an owned `ByteArray` and returns a \
+        `ByteArray`, so it is an in-place routine, and `{spec}` must state \
+        `AsmExtern.ImplementsInPlace prog entry \"{fb}\" f`"
+    | false, some _ => throwError "asm_extern: `{spec}` states `AsmExtern.ImplementsInPlace`, but \
+        `{decl}` is not an in-place routine: its first argument must be an owned `ByteArray` and \
+        its result a `ByteArray`"
   let (canonTy, canonical) := cls.fn
-  unless ← isDefEq α info.type do
-    throwError "asm_extern: `{spec}` is about a function of type{indentExpr α}\n\
+  let fnTy ← if inPlace.isSome then mkArrow (mkConst ``ByteArray) α else pure α
+  unless ← isDefEq fnTy info.type do
+    throwError "asm_extern: `{spec}` is about a function of type{indentExpr fnTy}\n\
       but `{decl}` has type{indentExpr info.type}"
   unless ← isDefEq inst canonical do
     throwError "asm_extern: `{spec}` uses a non-standard calling-convention instance{indentExpr inst}"
@@ -400,11 +469,11 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   -- The freeze, the subset, the layout and the certificate, all checked by the kernel.
   let (cert, v) ← certify decl spec canonTy canonical prog entry d k
     (premised := sig.hasPlatformWidth && !dropPremise) (specPremised := specPremised)
-    (level := sig.fnLevel)
+    (level := sig.fnLevel) (inPlace := inPlace)
   -- Emit from the literal in the certificate's type, decoded syntactically; the evaluated value
   -- is only used for a sanity check.
-  let (w, entryStr) ← readCertificate cert
-  unless decide (w = v) do
+  let (w, entryStr, fbCert) ← readCertificate cert
+  unless decide (w = v) && fbCert == inPlace do
     throwError "asm_extern: internal error: the decoded literal differs from the evaluated program"
   let sym := symbolFor decl
   -- Part 1 of the signature checks.
@@ -420,7 +489,8 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let recorded ← fault (asm_extern.testing.jointFault.get opts)
   let emitted ← if asm_extern.testing.emitterFault.get opts then fault true else pure recorded
   let module := (← getEnv).mainModule
-  let src ← match Emit.emit sym decl.toString module.toString emitted entryStr d k with
+  let src ← match Emit.emit sym decl.toString module.toString emitted entryStr d k
+      (inPlace.map (·, .rdi)) with
     | .ok src => pure src
     | .error e => throwError "asm_extern: the emitter rejects the certified program: {e}"
   let sigRecorded := if asm_extern.testing.perturbSignature.get opts then
@@ -437,6 +507,9 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let inputs ← match inputsIn (← getEnv) #[← instantiateMVars thm.type] with
     | .ok i => pure i
     | .error e => throwError "asm_extern: {e}"
+  -- The fallback wrapper, which the routine's jump to `fb` reaches.
+  if let some fb := inPlace then
+    addFallbackWrapper decl proto info.type fb
   let mfault := asm_extern.testing.manifestFault.get opts
   let manifest : Manifest.Manifest := {
     module := if mfault == "module" then `Other.Module else module,
@@ -446,7 +519,9 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     signature := sigRecorded, cPrototype := cProto, prototype := protoRecorded, spec,
     certificate := if mfault == "certificate" then decl ++ `_asm_other else cert,
     inputs := if mfault == "inputs" then #[] else inputs, source := src,
-    sourceSha256 := Sha256.ofString src }
+    sourceSha256 := Sha256.ofString src,
+    inPlace := inPlace.map fun fb =>
+      { fallback := fb, wrapper := Manifest.wrapperFor decl, owned := .rdi } }
   let text ← match manifest.render with
     | .ok t => pure t
     | .error e => throwError "asm_extern: cannot encode the manifest: {e}"

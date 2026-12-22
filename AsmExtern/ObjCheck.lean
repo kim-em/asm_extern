@@ -45,10 +45,11 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
   displacement). Programs with SSE rows, constants, or integer instructions with a memory operand
   are read with the listing grammar for SSE rows.
 
-**The fallback exit.** If the record names a fallback symbol `F` (`Expected.fallback`, with the
-prefix `asm_extern_fallback_`), the literal must be admitted with `F` as its exit
-(`Profile.admitsFallback`: one direct `jmp F`, `F` not a label of the program), and the
-conditions above change only as follows:
+**The fallback exit.** If the record names a fallback symbol `F` and the owned register `r` of an
+in-place routine (`Expected.inPlace`, with `F` of the prefix `asm_extern__fallback_`), the
+literal must be admitted as an in-place routine on `r` with `F` as its exit
+(`Profile.admitsInPlace`: the guard on `r` and its stub, one direct `jmp F`, `F` not a label of
+the program, and stores to indexed addresses), and the conditions above change only as follows:
 - the ELF conditions admit exactly one relocation (`checkElf`, 2'–4'): `R_X86_64_PLT32` against
   the undefined global symbol `F`, addend −4;
 - its offset is the last 4 bytes of the decoded jump to `F`, which is `e9 rel32` with no prefix,
@@ -89,8 +90,7 @@ def wellFormed (p : Program) (L : Layout p) : Bool :=
 a routine at the start of its 16-byte aligned section: up to the next multiple of `align`. -/
 def padSize (align off : Nat) : Nat := (align - off % align) % align
 
-/-- The prefix of fallback symbols, inside the reserved prefix `asm_extern_` of the image check. -/
-def fallbackPrefix : String := "asm_extern_fallback_"
+export AsmExtern.ObjCheck.Json (fallbackPrefix)
 
 /-- What a successful check reports. -/
 structure Summary where
@@ -108,15 +108,15 @@ def fail {α} (sym msg : String) : Except String α :=
 def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String) : Except String Summary := do
   let sym := e.symbol
   -- The literal must be an admitted program (with its fallback exit, if it has one).
-  match e.fallback with
+  match e.inPlace with
   | none =>
     if let .error m := Emit.admitProgram e.program e.entry e.stack e.stackArgs then
       fail sym s!"the literal is not an admitted program: {m}"
-  | some fb =>
+  | some (fb, owned) =>
     unless fb.startsWith fallbackPrefix && fb != sym do
       fail sym s!"the fallback symbol `{fb}` does not start with `{fallbackPrefix}`, or is the \
         routine's own"
-    if let .error m := Emit.admitFallback e.program e.entry fb e.stack e.stackArgs then
+    if let .error m := Emit.admitInPlace e.program e.entry fb owned e.stack e.stackArgs then
       fail sym s!"the literal is not an admitted program: {m}"
   let (data, relOff) ← (checkElf sym file readobj e.fallback).mapError
     (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
@@ -226,7 +226,7 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     let d := decoded[k]!
     let some (.instr j) := p[i]? | fail sym "internal error: not an instruction"
     let jText := display ((Emit.instrText (Profile.tail p) e.stack e.stackArgs
-      ((Emit.frames p e.stack).getD i {}) id j).toOption.getD (reprStr j))
+      ((Emit.frames p e.stack).getD i {}) id j e.inPlace.isSome).toOption.getD (reprStr j))
     let expected ← match canonInstr addr j with
       | .ok n => pure n
       | .error m => fail sym s!"instruction {k + 1} of the literal (`{jText}`) is not supported: {m}"

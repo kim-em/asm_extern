@@ -27,7 +27,9 @@ it adds
   canonical instance.
 
 The routines are described by their declaration's type, as the attribute classifies it; the
-manifest gives the symbol and the prototype. A routine whose hypotheses have no `Decidable`
+manifest gives the symbol and the prototype. In-place routines (`Manifest.Manifest.inPlace`) are
+not tested here: the trampoline passes every object borrowed, and an in-place routine consumes its
+first argument. `asm_extern_demo` runs them on exclusive and shared arguments. A routine whose hypotheses have no `Decidable`
 instance, or whose prototype has no compiled code, is an error.
 -/
 
@@ -203,6 +205,7 @@ syntax (name := difftestMain) "asm_extern_difftest_main" : command
     let m ← match AsmExtern.Manifest.Manifest.parse text with
       | .ok m => pure m
       | .error e => throwError "asm_extern_difftest: the manifest of `{decl}`: {e}"
+    if m.inPlace.isSome then continue
     let addr := gen ++ .mkSimple s!"addr_{k}"
     let ref := gen ++ .mkSimple s!"ref_{k}"
     elabCommand (← `(command|

@@ -17,7 +17,8 @@ public meta import Lean.Util.Path
 Prints the manifest that `@[asm_extern]` recorded for `foo` (`AsmExtern.Manifest`): the
 module, the symbol, the ISA baseline, the expected signature and C prototype, the
 stack budget and stack argument words, the entry label, the prototype, the spec and the
-certificate, the `include_asm` inputs, and the emitted assembly with its SHA-256. It then reports
+certificate, for an in-place routine the owned register, the fallback symbol and its wrapper,
+the `include_asm` inputs, and the emitted assembly with its SHA-256. It then reports
 the build level that the build directories show for the routine:
 
 * *object-checked*: the facet's evidence for the symbol exists in the defining module's build
@@ -168,6 +169,10 @@ meta def describe (m : Manifest.Manifest) : Array String := Id.run do
     s!"  prototype:   {m.prototype}",
     s!"  spec:        {m.spec}",
     s!"  certificate: {m.certificate}"]
+  if let some i := m.inPlace then
+    let reg := ((ObjCheck.Json.reg64Names.find? (·.2 == i.owned)).map (·.1)).getD "?"
+    out := out.push s!"  in place:    updates the owned `ByteArray` in `{reg}` when its count is 1"
+    out := out.push s!"  fallback:    {i.fallback}, exported by {i.wrapper}"
   if m.inputs.isEmpty then out := out.push "  inputs:      none"
   for i in m.inputs do
     out := out.push s!"  input:       {i.path} (read by {i.module}), SHA-256 {i.sha256}"

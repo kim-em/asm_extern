@@ -49,7 +49,12 @@ definition, by that object, and references only from it and from the module's ag
 `--defsym` or linker-script assignment); the map places that object's `.text.F` (Lean's C is
 compiled with `-ffunction-sections`) once, at `F`'s address, and places no `.text.F` from any
 other input; no other input defines `F` in its symbol tables (`checkInputs`, in
-`asm_extern_imagecheck`); and only that module's C file may name `F`.
+`asm_extern_imagecheck`); and only that module's C file may name `F`. That C file declares `F`
+exactly once, as `LEAN_EXPORT` with the C prototype that the reader derived from the final
+signature of the generated wrapper `X._asm_fallback` (the reader's record `wrapper`): the reader
+has checked that this wrapper is the only declaration exported as `F`, that its value is the
+prototype, and that its signature is the extern's, so the definition of `F` in that object is the
+compiled wrapper.
 
 **For the image as a whole:** every `asm_extern_*` symbol of `.symtab` and `.dynsym` is a retained
 checked routine or the fallback symbol of a routine of the image (each routine's own), and none
@@ -75,6 +80,9 @@ structure Routine where
   cPrototype : String
   /-- The fallback symbol of the routine's expected-object record, if it has one. -/
   fallback : Option String := none
+  /-- For a routine with a fallback symbol, the generated wrapper that the reader found exported
+  as it, and the wrapper's C prototype, from the reader's record. -/
+  wrapper : Option (String × String) := none
 
 /-- A routine of an aggregate, from its member record and its evidence. -/
 structure Member where
@@ -517,11 +525,24 @@ def check (inp : Input) : Except String Report := do
   for c in inp.callers do
     let lines := c.cText.splitOn "\n"
     for sym in cSymbols c.cText do
-      -- The declaring module's C file defines the fallback symbols of its routines.
+      -- The declaring module's C file defines the fallback symbols of its routines, each as the
+      -- exported function of its generated wrapper.
       if let some r := inp.routines.find? (·.fallback == some sym) then
-        if r.module == c.module then continue
-        fail s!"the C file `{c.cFile}` of `{c.module}` names `{sym}`, the fallback symbol of \
-          `{r.symbol}` of `{r.module}`"
+        unless r.module == c.module do
+          fail s!"the C file `{c.cFile}` of `{c.module}` names `{sym}`, the fallback symbol of \
+            `{r.symbol}` of `{r.module}`"
+        let some (w, proto) := r.wrapper
+          | fail s!"the reader's record of `{r.symbol}` has the fallback symbol `{sym}` but no \
+              wrapper"
+        match lines.filter (declaresSym sym) with
+        | [line] =>
+          unless line.trimAscii.toString == "LEAN_EXPORT " ++ proto do
+            fail s!"the C file `{c.cFile}` of `{c.module}` declares `{line.trimAscii}`, but the \
+              final signature of the fallback wrapper `{w}` gives `LEAN_EXPORT {proto}`"
+        | [] => fail s!"the C file `{c.cFile}` of `{c.module}` does not declare the fallback \
+            symbol `{sym}`"
+        | _ => fail s!"the C file `{c.cFile}` of `{c.module}` declares `{sym}` more than once"
+        continue
       let some r := inp.routines.find? (·.symbol == sym)
         | fail s!"the C file `{c.cFile}` of `{c.module}` uses `{sym}`, which is not a routine of \
             any module linked into `{name}`"

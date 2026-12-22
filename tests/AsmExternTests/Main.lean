@@ -37,6 +37,7 @@ import AsmExternTests.IsElf64
 import AsmExternTests.Objects
 import AsmExternTests.Arrays
 import AsmExternTests.Command
+import AsmExternTests.InPlace
 import Lean.Environment
 
 /-! # Runs the linked assembly and checks its results
@@ -125,6 +126,58 @@ def stringOk (s : String) : Bool :=
     Objects.length64 s == s.toList.length.toUInt64 &&
     Objects.leadBytes s == s.toList.length.toUInt64
 
+/-- A fresh `ByteArray` of `n` bytes 7, allocated when the action runs (not a closed term, which
+would be made persistent). -/
+@[noinline] def freshBytes (n : Nat) : IO ByteArray := pure ⟨Array.replicate n 7⟩
+
+/-- `n`, read in `IO`, so that what is built from it is not a closed term. -/
+@[noinline] def freshSize (n : Nat) : IO Nat := pure n
+
+/-- The address of `a`, read in `IO`, so that the read stays before the call that consumes `a`. -/
+@[noinline] unsafe def addrOf (a : @& ByteArray) : IO USize := pure (ptrAddrUnsafe a)
+
+/-- A persistent `ByteArray` (count 0): a closed term, which the compiler emits as static data in
+a read-only segment. -/
+def persistentBytes : ByteArray := ⟨#[7, 7, 7]⟩
+
+/-- The in-place routine `zeroFirst` (`AsmExternTests.InPlace`) on an exclusive array, which it
+must update in place, and on shared, persistent and multi-threaded arrays, for which it must leave
+through the fallback to the compiled prototype, which copies. Each case names the routine's
+mutant it kills. -/
+unsafe def inPlaceChecks (check : String → Bool → IO Unit) : IO Unit := do
+  -- Exclusive (count 1): the same object, updated. Kills: the fallback always taken (the
+  -- prototype copies, so the address differs).
+  let a ← freshBytes 4
+  let pa ← addrOf a
+  let b := InPlace.zeroFirst a
+  check "zeroFirst exclusive: in place" ((← addrOf b) == pa)
+  check "zeroFirst exclusive: value" (b.toList == [0, 7, 7, 7])
+  -- Exclusive and empty: returned as it is.
+  let e ← freshBytes 0
+  let pe ← addrOf e
+  let e' := InPlace.zeroFirst e
+  check "zeroFirst exclusive empty: in place" ((← addrOf e') == pe && e'.size == 0)
+  -- Shared (count 2, the caller uses `s` after the call). Kills: the fast path at any positive
+  -- count (`jl` in place of `jne`), which would change `s` under the caller.
+  let s ← freshBytes 4
+  let s' := InPlace.zeroFirst s
+  check "zeroFirst shared: value" (s'.toList == [0, 7, 7, 7])
+  check "zeroFirst shared: original unchanged" (s.toList == [7, 7, 7, 7])
+  check "zeroFirst shared: copied" ((← addrOf s') != (← addrOf s))
+  -- Persistent (count 0). Kills: the fast path at a count of at most 1 (`jg` in place of `jne`),
+  -- whose store to the read-only array faults.
+  let p' := InPlace.zeroFirst persistentBytes
+  check "zeroFirst persistent: value" (p'.toList == [0, 7, 7])
+  check "zeroFirst persistent: original unchanged" (persistentBytes.toList == [7, 7, 7])
+  -- Multi-threaded (a negative count: the result of a task, which other threads may share).
+  -- Kills the guard that updates negative counts in place.
+  let n ← freshSize 4
+  let m := (Task.spawn fun _ => ByteArray.mk (Array.replicate n 7)).get
+  let m' := InPlace.zeroFirst m
+  check "zeroFirst multi-threaded: value" (m'.toList == [0, 7, 7, 7])
+  check "zeroFirst multi-threaded: original unchanged" (m.toList == [7, 7, 7, 7])
+  check "zeroFirst multi-threaded: copied" ((← addrOf m') != (← addrOf m))
+
 unsafe def main : IO UInt32 := do
   let failures ← IO.mkRef 0
   let check {α} [BEq α] [ToString α] := @check α _ _ failures
@@ -183,6 +236,7 @@ unsafe def main : IO UInt32 := do
   check "ident 0x8000000000000001" (Command.ident 0x8000000000000001) 0x8000000000000001
   check "first 7" (Command.first 7 (ByteArray.mk #[1, 2])) 7
   check "stackMix" (Signatures.stackMix 1 2 3 4 5 6 0 0 0 0 0 0 0 0 1.5 (2^64 - 1) 255) 254
+  inPlaceChecks fun name ok => check name ok true
   let objFailures ← AsmExternTests.ObjCheck.run
   failures.modify (· + objFailures)
   check "ident 0x8000000000000001" (Subset.ident 0x8000000000000001) 0x8000000000000001

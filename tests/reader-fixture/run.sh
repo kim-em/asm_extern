@@ -123,7 +123,12 @@ collect() {
 # --- Accepted ------------------------------------------------------------------------------------
 # `-R`: start from the default configuration (no `-K` option left by an earlier run). `USize`: the
 # final signature of `Cases.USizeOk.f` has `USize`, and the C prototype `size_t`.
-expect_ok "Ok, AllowedFlags, USizeOk" -R "$(facet Ok)" "$(facet AllowedFlags)" "$(facet USizeOk)"
+expect_ok "Ok, AllowedFlags, USizeOk, InPlaceOk" -R "$(facet Ok)" "$(facet AllowedFlags)" \
+  "$(facet USizeOk)" "$(facet InPlaceOk)"
+# The record of the in-place routine names its fallback wrapper and the wrapper's C prototype.
+check "InPlaceOk: the record names the wrapper" grep -qF \
+  '"wrapper":{"cPrototype":"lean_object* asm_extern__fallback_Cases_InPlaceOk_f(lean_object*);","decl":["Cases","InPlaceOk","f","_asm_fallback"]}' \
+  .lake/build/asm_extern/lib/InPlaceOk/modules/Cases.InPlaceOk.json
 
 # --- Correspondence ------------------------------------------------------------------------------
 batch_fail JointFault \
@@ -144,6 +149,23 @@ batch_fail NonCanonical \
 batch_fail ExportPrefix \
   'asm_extern: `Cases.ExportPrefix.y` is exported as `asm_extern_y`, which uses the reserved prefix `asm_extern_`' \
   "$(facet ExportPrefix)"
+# The reserved prefix in an export name is admitted only for the generated fallback wrapper
+# `x._asm_fallback` of a certified in-place routine `x`, exported as the fallback symbol of `x`.
+batch_fail FallbackOrphan \
+  'asm_extern: `Cases.FallbackOrphan.x._asm_fallback` is exported as `asm_extern__fallback_Cases_FallbackOrphan_x`, but `Cases.FallbackOrphan.x` has no certificate' \
+  "$(facet FallbackOrphan)"
+batch_fail FallbackMisnamed \
+  'asm_extern: `Cases.FallbackMisnamed.x._asm_fallback` is exported as `asm_extern__fallback_Cases_FallbackMisnamed_y`, but the fallback wrapper of `Cases.FallbackMisnamed.x` must be exported as `asm_extern__fallback_Cases_FallbackMisnamed_x`' \
+  "$(facet FallbackMisnamed)"
+batch_fail InPlaceUnexported \
+  'asm_extern: `Cases.InPlaceUnexported.f` is an in-place routine, but `Cases.InPlaceUnexported.f._asm_fallback` is not exported as `asm_extern__fallback_Cases_InPlaceUnexported_f`' \
+  "$(facet InPlaceUnexported)"
+batch_fail FallbackCollision \
+  'asm_extern: the fallback symbol `asm_extern__fallback_Cases_FallbackCollision_f` of `Cases.FallbackCollision.f` is already the export name of `Cases.FallbackCollision.g`' \
+  "$(facet FallbackCollision)"
+batch_fail InPlaceSquat \
+  'asm_extern: `Cases.InPlaceSquat.g` is exported as `asm_extern__fallback_Cases_InPlaceSquat_f`, which uses the reserved prefix `asm_extern_`' \
+  "$(facet InPlaceSquat)"
 # An export entry added by hand, whose stored name is not an identifier.
 batch_fail ExportRaw \
   'asm_extern: `Cases.ExportRaw.z` has the export name `«lean_z /*»`, which is not a single canonical C identifier' \
