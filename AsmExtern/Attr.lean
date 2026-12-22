@@ -22,6 +22,8 @@ public meta import Lean.Elab.InfoTree.Main
 public meta import Lean.Elab.Term
 public meta import AsmExtern.Spec
 public meta import AsmExtern.Emit
+public meta import AsmExtern.Fallback
+public meta import Lean.Compiler.Options
 
 /-!
 # The `@[asm_extern spec]` attribute
@@ -72,11 +74,13 @@ fallback wrapper
 
 ```
 set_option compiler.exportBorrowAnnotation true in
-@[export F] def foo._asm_fallback := P
+@[export F] def foo._asm_fallback (x₁ … xₙ) := P x₁ … xₙ
 ```
 
-with `foo`'s type, so that its C function has exactly the extern's ABI: the first argument owned,
-the other object arguments borrowed. The routine's one jump out of the program, `jmp F`, reaches
+with `foo`'s type and binders, so that its C function has exactly the extern's ABI: the first
+argument owned, the other object arguments borrowed, as `foo`'s type marks them (checked against
+the final signature). The wrapper is compiled with the routine (`compiler.postponeCompile` is
+refused), and its compiled code must not call `foo` or another routine. The routine's one jump out of the program, `jmp F`, reaches
 it. The manifest records `F`, the wrapper and the owned register.
 
 The Lake facet `asm_extern.o` does not read anything out of the `.olean` itself: the reader
@@ -255,26 +259,52 @@ meta def exportersOf (env : Environment) (sym : String) : Array Name := Id.run d
       if x == n then out := out.push d
   return out
 
-/-- Add the fallback wrapper of the in-place routine `decl` with prototype `proto`:
-`decl._asm_fallback`, of `decl`'s type, defined as `proto`, exported as `fb`, and compiled with
-`compiler.exportBorrowAnnotation`, so that its C function takes the first argument owned and the
-other object arguments borrowed, as `decl`'s type declares them. -/
-meta def addFallbackWrapper (decl proto : Name) (type : Expr) (fb : String) : MetaM Unit := do
+/-- The conditions for adding the fallback wrapper of the in-place routine `decl`, checked before
+the certificate: the wrapper is compiled now (`compiler.postponeCompile` is not set), its name
+`decl._asm_fallback` is free, and no declaration is exported as the fallback symbol `fb`. -/
+meta def checkFallbackFree (decl : Name) (fb : String) : MetaM Unit := do
   let w := Manifest.wrapperFor decl
+  if Compiler.compiler.postponeCompile.get (← getOptions) then
+    throwError "asm_extern: `{decl}` is an in-place routine, and its fallback wrapper must be \
+      compiled with the routine, but `compiler.postponeCompile` is set"
   if (← getEnv).contains w then
     throwError "asm_extern: `{w}`, the name of the fallback wrapper of `{decl}`, is already declared"
   let others := exportersOf (← getEnv) fb
   unless others.isEmpty do
     throwError "asm_extern: the fallback symbol `{fb}` of `{decl}` is already the export name of \
       `{others[0]!}`"
+
+/-- Add the fallback wrapper of the in-place routine `decl` with prototype `proto` and signature
+`sig`: `decl._asm_fallback`, of `decl`'s type, defined as `fun xs => proto xs` over `decl`'s own
+binders, exported as `fb`, and compiled with `compiler.exportBorrowAnnotation`, so that its C
+function takes the first argument owned and the other object arguments borrowed, as `decl`'s type
+declares them. The wrapper is compiled now, not later (`compiler.postponeCompile` is refused),
+so that an attribute added later to the prototype or to what it calls cannot change it; its final
+signature must then be `sig`, and its compiled code must not reach `decl` or any other routine
+(`Fallback.reachesRoutine`). -/
+meta def addFallbackWrapper (decl proto : Name) (type : Expr) (fb : String)
+    (sig : Manifest.Signature) : MetaM Unit := do
+  let w := Manifest.wrapperFor decl
+  let value ← forallTelescope type fun xs _ => mkLambdaFVars xs (mkAppN (mkConst proto) xs)
   let d : Declaration := .defnDecl {
-    name := w, levelParams := [], type, value := mkConst proto, hints := .abbrev, safety := .safe }
+    name := w, levelParams := [], type, value, hints := .abbrev, safety := .safe }
   addCheckedDecl d m!"the fallback wrapper `{w}`" m!"internal error"
   match exportAttr.setParam (← getEnv) w (.mkSimple fb) with
   | .ok env => setEnv env
   | .error msg => throwError "asm_extern: {msg}"
   withOptions (fun o => o.setBool `compiler.exportBorrowAnnotation true) do
     compileDecl d
+  unless ← Fallback.hasCode w do
+    throwError "asm_extern: the fallback wrapper `{w}` of `{decl}` was not compiled"
+  let some fs ← Compiler.LCNF.getImpureSignature? w
+    | throwError "asm_extern: the fallback wrapper `{w}` of `{decl}` has no final signature"
+  unless Fallback.finalMatches sig fs do
+    throwError "asm_extern: the compiler passes the arguments of the fallback wrapper `{w}` of \
+      `{decl}` differently from `{decl}`'s type: `{sig.text (impure := true)}` was expected"
+  if let some path ← Fallback.reachesRoutine decl w then
+    throwError "asm_extern: the compiled fallback wrapper `{w}` of `{decl}` calls the routine \
+      `{path.back!}` ({" → ".intercalate (path.toList.map toString)}), which would jump back to \
+      the fallback on every shared argument"
 
 /-- The prototype of `decl`: its value, which must be a constant after eta-reduction. -/
 meta def prototypeOf (decl : Name) (value : Expr) : MetaM Name := do
@@ -465,6 +495,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let dropPremise := asm_extern.testing.dropPremise.get opts
   if dropPremise && specPremised then
     throwError "asm_extern: (testing) `dropPremise` needs a spec without the premise"
+  if let some fb := inPlace then checkFallbackFree decl fb
   let envBefore ← getEnv
   -- The freeze, the subset, the layout and the certificate, all checked by the kernel.
   let (cert, v) ← certify decl spec canonTy canonical prog entry d k
@@ -509,7 +540,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     | .error e => throwError "asm_extern: {e}"
   -- The fallback wrapper, which the routine's jump to `fb` reaches.
   if let some fb := inPlace then
-    addFallbackWrapper decl proto info.type fb
+    addFallbackWrapper decl proto info.type fb sig
   let mfault := asm_extern.testing.manifestFault.get opts
   let manifest : Manifest.Manifest := {
     module := if mfault == "module" then `Other.Module else module,

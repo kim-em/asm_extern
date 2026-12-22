@@ -68,6 +68,14 @@ error: asm_extern: the result has the object type `String`. Returning an object 
 #guard_msgs in
 @[asm_extern zf_implements] def str := str.proto
 
+def dep.proto (r : ByteArray) (_h : r.size > 0) : ByteArray := InPlace.zeroFirst.proto r
+
+/--
+error: asm_extern: the type of an in-place routine depends on its first argument `r`; the rest of the type must not mention it
+-/
+#guard_msgs in
+@[asm_extern zf_implements] def dep := dep.proto
+
 /-! ### Specs -/
 
 /--
@@ -176,6 +184,56 @@ theorem tk_implements :
     ImplementsInPlace tk.prog "taken" "asm_extern__fallback_AsmExternTests_InPlaceErrors_taken"
       InPlace.zeroFirst.proto := by
   always_fallback tk.prog
+
+/-! ### The fallback wrapper cannot be added
+
+The routine is compiled later (`compiler.postponeCompile`), when an attribute added in between
+could change what the wrapper runs; or the wrapper's name is taken. Both are refused before the
+certificate. -/
+
+/-- A program of the form of `tk.prog`, for `postponed`. -/
+def pp.prog : Program := ⸨prog|
+postponed:
+  cmpl $1, (%rdi)
+  jne .Lfallback
+.Lfallback:
+  jmp asm_extern__fallback_AsmExternTests_InPlaceErrors_postponed
+  ret⸩
+
+theorem pp_implements :
+    ImplementsInPlace pp.prog "postponed"
+      "asm_extern__fallback_AsmExternTests_InPlaceErrors_postponed" InPlace.zeroFirst.proto := by
+  always_fallback pp.prog
+
+/--
+error: asm_extern: `AsmExternTests.InPlaceErrors.postponed` is an in-place routine, and its fallback wrapper must be compiled with the routine, but `compiler.postponeCompile` is set
+-/
+#guard_msgs in
+set_option compiler.postponeCompile true in
+@[asm_extern pp_implements] def postponed := InPlace.zeroFirst.proto
+
+/-- A program of the form of `tk.prog`, for `declared`. -/
+def dc.prog : Program := ⸨prog|
+declared:
+  cmpl $1, (%rdi)
+  jne .Lfallback
+.Lfallback:
+  jmp asm_extern__fallback_AsmExternTests_InPlaceErrors_declared
+  ret⸩
+
+theorem dc_implements :
+    ImplementsInPlace dc.prog "declared"
+      "asm_extern__fallback_AsmExternTests_InPlaceErrors_declared" InPlace.zeroFirst.proto := by
+  always_fallback dc.prog
+
+/-- A declaration with the name of the fallback wrapper of `declared`. -/
+def declared._asm_fallback : Nat := 0
+
+/--
+error: asm_extern: `AsmExternTests.InPlaceErrors.declared._asm_fallback`, the name of the fallback wrapper of `AsmExternTests.InPlaceErrors.declared`, is already declared
+-/
+#guard_msgs in
+@[asm_extern dc_implements] def declared := InPlace.zeroFirst.proto
 
 /-! ### Fallback symbols and routine symbols
 

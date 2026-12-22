@@ -121,7 +121,7 @@ info: asm_extern: AsmExternTests.InPlace.zeroFirst
   prototype:   AsmExternTests.InPlace.zeroFirst.proto
   spec:        AsmExternTests.InPlace.zf_implements
   certificate: AsmExternTests.InPlace.zeroFirst._asm_verified
-  in place:    updates the owned `ByteArray` in `rdi` when its count is 1
+  in place:    may update the owned `ByteArray` in `rdi` in place, only when its count is 1
   fallback:    asm_extern__fallback_AsmExternTests_InPlace_zeroFirst, exported by AsmExternTests.InPlace.zeroFirst._asm_fallback
   inputs:      none
   source:      SHA-256 13f3a4d130299607fc52d2a2122cd77d649effc73de7129412c660697ad2f6cd

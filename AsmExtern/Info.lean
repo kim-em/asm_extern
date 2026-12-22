@@ -171,7 +171,8 @@ meta def describe (m : Manifest.Manifest) : Array String := Id.run do
     s!"  certificate: {m.certificate}"]
   if let some i := m.inPlace then
     let reg := ((ObjCheck.Json.reg64Names.find? (·.2 == i.owned)).map (·.1)).getD "?"
-    out := out.push s!"  in place:    updates the owned `ByteArray` in `{reg}` when its count is 1"
+    out := out.push
+      s!"  in place:    may update the owned `ByteArray` in `{reg}` in place, only when its count is 1"
     out := out.push s!"  fallback:    {i.fallback}, exported by {i.wrapper}"
   if m.inputs.isEmpty then out := out.push "  inputs:      none"
   for i in m.inputs do

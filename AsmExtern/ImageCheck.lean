@@ -52,9 +52,10 @@ other input; no other input defines `F` in its symbol tables (`checkInputs`, in
 `asm_extern_imagecheck`); and only that module's C file may name `F`. That C file declares `F`
 exactly once, as `LEAN_EXPORT` with the C prototype that the reader derived from the final
 signature of the generated wrapper `X._asm_fallback` (the reader's record `wrapper`): the reader
-has checked that this wrapper is the only declaration exported as `F`, that its value is the
-prototype, and that its signature is the extern's, so the definition of `F` in that object is the
-compiled wrapper.
+has checked that this wrapper is the only declaration of the module exported as `F` (among its
+constants and the export attribute's entries), that its value is the prototype, which has no
+compiler override, that its signature is the extern's, and that its compiled code calls no
+routine, so the definition of `F` in that object is the compiled wrapper.
 
 **For the image as a whole:** every `asm_extern_*` symbol of `.symtab` and `.dynsym` is a retained
 checked routine or the fallback symbol of a routine of the image (each routine's own), and none

@@ -14,6 +14,9 @@ import AsmExtern.Include
 import Lean.Compiler.NameMangling
 import Lean.Compiler.LCNF.PhaseExt
 import Lean.Util.Path
+import AsmExtern.Fallback
+import Lean.Compiler.CSimpAttr
+import Lean.Compiler.ImplementedByAttr
 
 /-!
 # `asm_extern_read`: the certificate reader
@@ -280,6 +283,11 @@ def impureSignature (env : Environment) (decl : Name) :
     { fileName := "<asm_extern_read>", fileMap := default } { env }
   return s
 
+/-- Run `k` in `env`. -/
+def runCore {α} (env : Environment) (k : CoreM α) : IO α := do
+  let (a, _) ← k.toIO { fileName := "<asm_extern_read>", fileMap := default } { env }
+  return a
+
 /-- Classify `ty` in `env` (`AsmExtern.Classify.classify`). -/
 def classifyIn (env : Environment) (ty : Expr) : IO (Except String Classify.Classified) := do
   try
@@ -308,18 +316,25 @@ def cPrototypeOf (x : Name) (sym : String) (fs : Compiler.LCNF.Signature .impure
 /-- Check that the final signature `fs` of `x` is the manifest's signature `sig`. -/
 def checkFinal (x : Name) (sig : Manifest.Signature) (fs : Compiler.LCNF.Signature .impure) :
     ExceptT String IO Unit := do
-  let impure (p : Manifest.Param) : Expr := mkConst p.impureName
-  let ok := fs.params.size == sig.params.size &&
-    (fs.params.zip sig.params).all (fun (q, p) =>
-      q.type.consumeMData == impure p && q.borrow == p.borrow) &&
-    fs.type == mkConst sig.resultParam.impureName
-  unless ok do
+  unless Fallback.finalMatches sig fs do
     fail s!"the final signature of `{x}` is `{impureText fs}`, but the manifest expects \
       `{sig.text (impure := true)}`"
 
+/-- A compiler override of `n` in `env`: `@[implemented_by]`, a `@[csimp]` lemma about `n`,
+`@[extern]` or `@[export]`, named. -/
+def overrideOf? (env : Environment) (n : Name) : Option String :=
+  if let some q := Compiler.getImplementedBy? env n then some s!"`@[implemented_by {q}]`"
+  else if let some e := (Compiler.CSimp.ext.getState env).map.find? n then
+    some s!"the `@[csimp]` lemma `{e.thmName}`"
+  else if isExtern env n then some "`@[extern]`"
+  else if let some ex := getExportNameFor? env n then some s!"`@[export {ex}]`"
+  else none
+
 /-- Check the fallback wrapper `w` of the in-place routine `x` (type `ty`, prototype `proto`),
-exported as `fb`: a definition of `x`'s type whose value is, up to eta, `proto`, with no compiler
-override, whose final signature is `sig`. Returns its C prototype. -/
+exported as `fb`: a definition of `x`'s type whose value is, up to eta, `proto`; with no compiler
+override on it or, in this final environment, on `proto`; whose final signature is `sig`; and
+whose compiled code does not reach `x` or another routine (`Fallback.reachesRoutine`). Returns its
+C prototype. -/
 def checkWrapper (env : Environment) (x w : Name) (ty : Expr) (proto : Name) (fb : String)
     (sig : Manifest.Signature) : ExceptT String IO String := do
   let some (.defnInfo d) := env.find? w
@@ -330,11 +345,22 @@ def checkWrapper (env : Environment) (x w : Name) (ty : Expr) (proto : Name) (fb
     fail s!"the fallback wrapper `{w}` is defined as `{d.value}`, not as the prototype `{proto}`"
   unless getExportNameFor? env w == some (.mkSimple fb) do
     fail s!"the fallback wrapper `{w}` is not exported as `{fb}`"
-  if isExtern env w || (Compiler.getImplementedBy? env w).isSome then
+  if isExtern env w || (Compiler.getImplementedBy? env w).isSome ||
+      ((Compiler.CSimp.ext.getState env).map.find? w).isSome then
     fail s!"the fallback wrapper `{w}` has a compiler override"
+  if let some o := overrideOf? env proto then
+    fail s!"the prototype `{proto}` of the in-place routine `{x}` has a compiler override, {o}, \
+      which changes what its fallback wrapper `{w}` runs"
   let some fs ← impureSignature env w
     | fail s!"the fallback wrapper `{w}` has no final signature (it was not compiled)"
   checkFinal w sig fs
+  let hasCode : Bool ← (runCore env (Fallback.hasCode w) : IO Bool)
+  unless hasCode do
+    fail s!"the fallback wrapper `{w}` has no compiled code"
+  let reach : Option (Array Name) ← (runCore env (Fallback.reachesRoutine x w) : IO _)
+  if let some path := reach then
+    fail s!"the compiled fallback wrapper `{w}` calls the routine `{path.back!}` \
+      ({" → ".intercalate (path.toList.map toString)})"
   cPrototypeOf w fb fs
 
 /-- Check one routine `X` of module `mod`. `wrapped` says whether `mod` exports a fallback wrapper
@@ -513,27 +539,38 @@ def checkModule (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) :
               in an inline pattern outside the toolchain (forbidden: `#` other than `#N`, \
               {", ".intercalate (inlineForbidden.toList.map (·.2))}, unbalanced parentheses)"
         | .adhoc _ | .opaque => pure ()
-    if let some ex := getExportNameFor? env n then
-      -- The C emitter writes a stored export name into the C file verbatim, and an entry added
-      -- by hand (not through `@[export]`, whose parser checks it) need not be an identifier.
-      let simple := match ex with
-        | .str .anonymous s => isCIdent s
-        | _ => false
-      unless simple do
-        fail s!"`{n}` has the export name `{ex}`, which is not a single canonical C identifier"
-      if containsPrefix ex.toString then
-        -- Only the generated fallback wrapper of a routine `x` of this module, exported as `x`'s
-        -- fallback symbol; `x` is checked to be an in-place routine below.
-        match n with
-        | .str x "_asm_fallback" =>
-          unless ex.toString == Manifest.fallbackSymbolFor x do
-            fail s!"`{n}` is exported as `{ex}`, but the fallback wrapper of `{x}` must be \
-              exported as `{Manifest.fallbackSymbolFor x}`"
-          wrappers := wrappers.insert x
-        | _ => fail s!"`{n}` is exported as `{ex}`, which uses the reserved prefix `{prefix_}`"
     if let .str p s := n then
       if s == "_asm_verified" then c := c.insert p
       if s == "_asm_manifest" then ms := ms.insert p
+  -- The export names: of the module's constants, and every entry of the export attribute's
+  -- state that the module wrote (also on declarations that are not among its constants, such as
+  -- the compiler's auxiliary declarations).
+  let mut exports : NameMap Name := {}
+  for n in data.constNames do
+    if let some ex := getExportNameFor? env n then exports := exports.insert n ex
+  for (n, ex) in exportAttr.ext.getModuleEntries env idx.toNat do
+    match exports.find? n with
+    | some ex' =>
+      unless ex' == ex do fail s!"`{n}` has two export names, `{ex'}` and `{ex}`"
+    | none => exports := exports.insert n ex
+  for (n, ex) in exports do
+    -- The C emitter writes a stored export name into the C file verbatim, and an entry added
+    -- by hand (not through `@[export]`, whose parser checks it) need not be an identifier.
+    let simple := match ex with
+      | .str .anonymous s => isCIdent s
+      | _ => false
+    unless simple do
+      fail s!"`{n}` has the export name `{ex}`, which is not a single canonical C identifier"
+    if containsPrefix ex.toString then
+      -- Only the generated fallback wrapper of a routine `x` of this module, exported as `x`'s
+      -- fallback symbol; `x` is checked to be an in-place routine below.
+      match n with
+      | .str x "_asm_fallback" =>
+        unless ex.toString == Manifest.fallbackSymbolFor x do
+          fail s!"`{n}` is exported as `{ex}`, but the fallback wrapper of `{x}` must be \
+            exported as `{Manifest.fallbackSymbolFor x}`"
+        wrappers := wrappers.insert x
+      | _ => fail s!"`{n}` is exported as `{ex}`, which uses the reserved prefix `{prefix_}`"
   let sorted (s : NameSet) := s.toArray.qsort (·.toString < ·.toString)
   for x in sorted e do
     unless c.contains x do
