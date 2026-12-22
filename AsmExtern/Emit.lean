@@ -919,8 +919,8 @@ def admitProgram (p : Program) (entry : Label) (stack : Nat := 0) (args : Nat :=
 
 /-- Admission of a routine with the fallback exit `fb` (`Profile.admitsFallback p entry fb stack
 args`), with a reason for the first clause that fails: `fb` is a valid label that `p` does not
-define, named by exactly one directive, a direct `jmp` or `jcc`; and `p` with that jump retargeted
-to the entry label is admitted (`admitProgram`). -/
+define, named by exactly one directive, the direct jump `jmp fb`; and `p` with that jump
+retargeted to the entry label is admitted (`admitProgram`). -/
 def admitFallback (p : Program) (entry fb : Label) (stack : Nat := 0) (args : Nat := 0) :
     Except String Unit := do
   unless validLabel fb && fb.toList.head? != some '.' do
@@ -930,23 +930,60 @@ def admitFallback (p : Program) (entry fb : Label) (stack : Nat := 0) (args : Na
   unless (p.filter fun d => d.usedLabels.contains fb).length == 1 do
     throw s!"the fallback symbol `{fb}` must be named by exactly one directive"
   unless (p.filter (Profile.jumpsTo fb)).length == 1 do
-    throw s!"the fallback symbol `{fb}` must be the target of a direct `jmp` or `jcc`"
+    throw s!"the fallback symbol `{fb}` must be the target of a direct `jmp` (not a conditional \
+      jump)"
   (admitProgram (p.map (Profile.retarget fb entry)) entry stack args).mapError
     (s!"with the jump to `{fb}` retargeted to the entry label: " ++ ·)
   unless Profile.admitsFallback p entry fb stack args do
     throw "internal error: `Profile.admitsFallback` rejects a program the emitter admits"
 
+/-- Admission of a routine that updates the object at `owned` in place, with the fallback exit
+`fb`, with a reason for the first clause that fails: the guard (`Profile.guardOk`) and
+`admitFallback`. The emitter refuses stores to indexed addresses, as `admitProgram` does, so the
+gate `Profile.admitsInPlace`, which admits them, accepts every program admitted here. -/
+def admitInPlace (p : Program) (entry fb : Label) (owned : Reg64) (stack : Nat := 0)
+    (args : Nat := 0) : Except String Unit := do
+  admitFallback p entry fb stack args
+  let reg := regText (Reg.low owned .W64)
+  let .label _ :: .instr i0 :: d1 :: rest := p
+    | throw "the program must start with the entry label and two instructions, the guard"
+  unless Profile.isGuard owned i0 do
+    throw s!"instruction 0 must be the guard `cmpl $1, ({reg})`"
+  let .instr (.regular .W64 .W64 (.jcc .nz l)) := d1
+    | throw s!"instruction 1 must be `jne` to a label whose only instruction is `jmp {fb}`"
+  unless Profile.stubAt l fb rest do
+    throw s!"the code at the target of instruction 1 must be `jmp {fb}` alone"
+  if (Program.usedLabels p).contains entry then
+    throw s!"the program jumps to the entry label `{entry}`, into the guard"
+  for (d, idx) in rest.zipIdx do
+    if let .instr i := d then
+      if (Profile.instrAddrs i).any (Profile.nearHeader owned) then
+        throw s!"directive {idx + 3}: a memory operand based on {reg} with a displacement \
+          below 8 (only the guard may read the reference count)"
+  unless Profile.admitsInPlace p entry fb owned stack args do
+    throw "internal error: `Profile.admitsInPlace` rejects a program the emitter admits"
+
 /-- Emit the source for `p` as the routine `sym`. `p` must be admitted (`admitProgram`, which is
-`Profile.admits p entry stack args`). `decl` and `module` only appear in the header comment. -/
+`Profile.admits p entry stack args`). `decl` and `module` only appear in the header comment.
+
+With `inPlace := some (fb, owned)`, `p` must instead be admitted as a routine that updates the
+object at `owned` in place (`admitInPlace`, which is `Profile.admitsInPlace p entry fb owned stack
+args`). The fallback symbol `fb` is then printed verbatim, as the global symbol `jmp fb` refers
+to; every label of `p`, the stub's among them, is printed as a local label `.LS_k`. -/
 def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
-    (stack : Nat := 0) (args : Nat := 0) : Except String String := do
+    (stack : Nat := 0) (args : Nat := 0) (inPlace : Option (Label × Reg64) := none) :
+    Except String String := do
   unless validSymbol sym do throw s!"`{sym}` is not a valid symbol name"
-  admitProgram p entry stack args
+  match inPlace with
+  | none => admitProgram p entry stack args
+  | some (fb, owned) => admitInPlace p entry fb owned stack args
   let nums ← labelNumbers p
   let lname (l : Label) : Except String String :=
-    match nums.lookup l with
-    | some k => pure s!".L{sym}_{k}"
-    | none => throw s!"the program refers to label `{l}`, which it does not define"
+    match nums.lookup l, inPlace with
+    | some k, _ => pure s!".L{sym}_{k}"
+    | none, some (fb, _) => if l == fb then pure fb else
+      throw s!"the program refers to label `{l}`, which it does not define"
+    | none, none => throw s!"the program refers to label `{l}`, which it does not define"
   let mut out := s!"# asm_extern emitter {emitterVersion}: `{commentSafe decl}` in module \
     `{commentSafe module}`. Generated; do not edit.\n"
   out := out ++ s!"\t.section\t.text.{sym},\"ax\",@progbits\n\t.p2align\t4\n\t.globl\t{sym}\n\

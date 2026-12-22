@@ -47,12 +47,12 @@ the LLVM MC disassembler, independent of GNU `as`), and requires:
 
 **The fallback exit.** If the record names a fallback symbol `F` (`Expected.fallback`, with the
 prefix `asm_extern_fallback_`), the literal must be admitted with `F` as its exit
-(`Profile.admitsFallback`: one direct `jmp F` or `jcc F`, `F` not a label of the program), and the
+(`Profile.admitsFallback`: one direct `jmp F`, `F` not a label of the program), and the
 conditions above change only as follows:
 - the ELF conditions admit exactly one relocation (`checkElf`, 2'–4'): `R_X86_64_PLT32` against
   the undefined global symbol `F`, addend −4;
-- its offset is the last 4 bytes of the decoded jump to `F`, which is `e9 rel32` or `0f 8x rel32`
-  with no prefix, and those 4 bytes are zero; the listing shows the relocation, once, right after
+- its offset is the last 4 bytes of the decoded jump to `F`, which is `e9 rel32` with no prefix,
+  and those 4 bytes are zero; the listing shows the relocation, once, right after
   that instruction (`parseListing`);
 - in the comparison, `F` resolves to the end of that jump (its target in the object, where the
   displacement is zero), and the jump is exempt from the instruction-boundary check.
@@ -188,8 +188,8 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
       let k := instrIdx.idxOf i
       unless a.addr.toBitVec.toNat == decoded[k]!.offset do
         fail sym s!"instruction {k + 1} is at offset {decoded[k]!.offset}, but at {a.addr.toBitVec.toNat} in the layout"
-  -- The jump to the fallback symbol: instruction `kf`, a `jmp` (`e9`) or `jcc` (`0f 8x`) with a
-  -- 4-byte displacement, the last 4 bytes of the instruction, which are zero in the object and are
+  -- The jump to the fallback symbol: instruction `kf`, a `jmp` (`e9`) with a 4-byte
+  -- displacement, the last 4 bytes of the instruction, which are zero in the object and are
   -- where the one relocation applies. Its target in the object is therefore its own end, which is
   -- where the comparison below resolves the fallback symbol.
   let fbJump : Option (String × Nat × Nat) ← match e.fallback, relOff with
@@ -198,11 +198,9 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
         | fail sym s!"the literal has no jump to `{fb}`"
       let d := decoded[kf]!
       let bs := d.bytes
-      let form := (bs.length == 5 && bs[0]? == some 0xe9) ||
-        (bs.length == 6 && bs[0]? == some 0x0f && (bs[1]?.map (· &&& 0xf0)) == some 0x80)
-      unless form do
+      unless bs.length == 5 && bs[0]? == some 0xe9 do
         fail sym s!"instruction {kf + 1} (`{display d.text}`), the jump to `{fb}`, is not a `jmp` \
-          or `jcc` with a 4-byte displacement and no prefix"
+          with a 4-byte displacement and no prefix (`e9 rel32`)"
       let disp := d.offset + bs.length - 4
       unless o == disp do
         fail sym s!"the relocation against `{fb}` is at offset {o}, not at {disp}, the \

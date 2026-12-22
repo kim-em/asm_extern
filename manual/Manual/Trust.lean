@@ -51,7 +51,7 @@ It does the following:
    `as`, decodes the object file with LLVM's disassembler, and compares it, instruction by
    instruction, with the literal. A misprinted or misassembled routine fails the build.
    The object may contain no relocation, with one exception: if the routine's record names a
-   fallback symbol `asm_extern_fallback_<decl>`, the literal's one direct `jmp` or `jcc` to that
+   fallback symbol `asm_extern_fallback_<decl>`, the literal's one direct `jmp` to that
    symbol leaves the program, and the object has exactly one relocation, `R_X86_64_PLT32` against
    the undefined fallback symbol at that jump's 4-byte displacement, with addend −4.
 

@@ -105,9 +105,29 @@ f:
 
 theorem stores_rejected : admits stores "f" = false := by decide +kernel
 
-/-! The fallback exit: one direct jump to a symbol outside the program, at the entry frame. -/
+/-! The fallback exit: one direct `jmp` to a symbol outside the program, at the entry frame. -/
 
-/-- `jne` to the fallback symbol is admitted with that symbol as the exit, and not without. -/
+/-- `jne` to a stub whose only instruction is `jmp` to the fallback symbol is admitted with that
+symbol as the exit, and not without. -/
+def fbStub : Program := ⸨prog|
+f:
+  cmpq $1, %rdi
+  jne .Lfb
+  movq %rdi, %rax
+  jmp .Ldone
+.Lfb:
+  jmp asm_extern_fallback_f
+.Ldone:
+  ret⸩
+
+theorem fbStub_admits : admitsFallback fbStub "f" "asm_extern_fallback_f" = true := by
+  decide +kernel
+theorem fbStub_closed : admits fbStub "f" = false := by decide +kernel
+theorem fbStub_other : admitsFallback fbStub "f" "asm_extern_fallback_g" = false := by
+  decide +kernel
+
+/-- `jne` straight to the fallback symbol is rejected (mutant: `jumpsTo` also accepts a `jcc`,
+whose `0f 85 rel32` the object check no longer admits). -/
 def fbJne : Program := ⸨prog|
 f:
   cmpq $1, %rdi
@@ -115,16 +135,16 @@ f:
   movq %rdi, %rax
   ret⸩
 
-theorem fbJne_admits : admitsFallback fbJne "f" "asm_extern_fallback_f" = true := by decide +kernel
-theorem fbJne_closed : admits fbJne "f" = false := by decide +kernel
-theorem fbJne_other : admitsFallback fbJne "f" "asm_extern_fallback_g" = false := by
+theorem fbJne_rejected : admitsFallback fbJne "f" "asm_extern_fallback_f" = false := by
   decide +kernel
 
 /-- Two jumps to the fallback symbol are rejected (the object would need two relocations). -/
 def fbTwice : Program := ⸨prog|
 f:
   cmpq $1, %rdi
-  jne asm_extern_fallback_f
+  jne .Lfb
+  jmp asm_extern_fallback_f
+.Lfb:
   jmp asm_extern_fallback_f
   ret⸩
 
@@ -136,8 +156,11 @@ def fbPushed : Program := ⸨prog|
 f:
   pushq %rbx
   cmpq $1, %rdi
-  jne asm_extern_fallback_f
+  jne .Lfb
   popq %rbx
+  ret
+.Lfb:
+  jmp asm_extern_fallback_f
   ret⸩
 
 theorem fbPushed_rejected : admitsFallback fbPushed "f" "asm_extern_fallback_f" 8 = false := by
@@ -147,8 +170,10 @@ theorem fbPushed_rejected : admitsFallback fbPushed "f" "asm_extern_fallback_f" 
 def fbLabel : Program := ⸨prog|
 f:
   cmpq $1, %rdi
-  jne asm_extern_fallback_f
+  jne .Lfb
   ret
+.Lfb:
+  jmp asm_extern_fallback_f
 asm_extern_fallback_f:
   ret⸩
 
