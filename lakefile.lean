@@ -10,14 +10,13 @@ package asm_extern where
   testDriver := "asm_extern_demo"
   leanOptions := #[⟨`warningAsError, true⟩]
 
--- The pin is `kim-em/kraken` `asm-external/combined` plus its Lean v4.38.0-rc1 commits
--- (`prep/v4.38.0-rc1-asm-external-combined`): #363 (SSE scalar) with #380 (`kstep` on spec
--- lemmas that leave premises open), #360 (immediate shift counts) and fork-only commits of ours
--- (see DEPENDENCIES.md); switch to AeneasVerif main once all are merged.
+-- The pin is `kim-em/kraken` `asm-external/combined`, on Lean v4.38.0-rc1: #363 (SSE scalar)
+-- with #380 (`kstep` on spec lemmas that leave premises open), #360 (immediate shift counts) and
+-- fork-only commits of ours (see DEPENDENCIES.md); switch to AeneasVerif main once all are merged.
 -- TRACKING: AeneasVerif/kraken#360
 -- TRACKING: AeneasVerif/kraken#363
 -- TRACKING: AeneasVerif/kraken#380
-require Kraken from git "https://github.com/kim-em/kraken" @ "26985920eca49ea6a6be8d0422a4f4f97f2f2907"
+require Kraken from git "https://github.com/kim-em/kraken" @ "c14249854a62efbb8bd149cf5e38c17c8aeee07d"
 
 
 -- The shared model of Lean objects (`ValueAt`, `EncodesView`, `IsByteArray`, …) that the specs of
