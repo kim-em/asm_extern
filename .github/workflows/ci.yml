@@ -312,8 +312,9 @@ jobs:
       # the earlier steps compiled from `.lake/build/ir/<Mod>.c` are now in the cache, and their C
       # files are the cache's `<hash>.c`. Then the Lean checks of the audit, which import every
       # module from the build results (`AsmExtern.Spec` from the cache's files), here and in
-      # tests/downstream. Last in the job, since the build results are then the cache's.
-      - name: Replay, image check and audit with Lake's artifact cache
+      # tests/downstream, and the shadow test, whose copies of the pinned modules are made from the
+      # build results too. Last in the job, since the build results are then the cache's.
+      - name: Replay, image check, audit and shadow test with Lake's artifact cache
         env:
           LAKE_ARTIFACT_CACHE: "true"
           LAKE_CACHE_DIR: ${{ runner.temp }}/lake-cache
@@ -330,6 +331,7 @@ jobs:
           grep -F '"status": "replay-checked"' .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/replay.json
           .lake/build/asm_extern/image/exe/asm_extern/asm_extern_demo/elf/asm_extern_demo
           scripts/audit.sh --only lean
+          tests/shadow/run.sh
 
   # ---- The manual (manual/, a Verso document): its own job, so it does not touch the build job. ----
   # Every Lean example in it is elaborated against the library, `@[asm_extern]` included, and a
