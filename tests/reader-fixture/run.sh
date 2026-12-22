@@ -170,6 +170,12 @@ batch_fail FallbackNotInPlace \
 batch_fail InPlaceLoop \
   'asm_extern: the compiled fallback wrapper `Cases.InPlaceLoop.f._asm_fallback` of `Cases.InPlaceLoop.f` calls the routine `Cases.InPlaceLoop.f` (Cases.InPlaceLoop.f._asm_fallback → Cases.InPlaceLoop.f)' \
   "$(facet InPlaceLoop)"
+batch_fail InPlaceExternLoop \
+  'asm_extern: the compiled fallback wrapper `Cases.InPlaceExternLoop.f._asm_fallback` calls the routine `Cases.InPlaceExternLoop.f` (Cases.InPlaceExternLoop.f._asm_fallback → Cases.InPlaceExternLoop.helper → Cases.InPlaceExternLoop.g → Cases.InPlaceExternLoop.f)' \
+  "$(facet InPlaceExternLoop)"
+batch_fail InPlaceOpaqueExtern \
+  'asm_extern: the compiled fallback wrapper `Cases.InPlaceOpaqueExtern.f._asm_fallback` calls the routine `Cases.InPlaceOpaqueExtern.f` (Cases.InPlaceOpaqueExtern.f._asm_fallback → Cases.InPlaceOpaqueExtern.helper → Cases.InPlaceOpaqueExtern.g → Cases.InPlaceOpaqueExtern.f)' \
+  "$(facet InPlaceOpaqueExtern)"
 batch_fail InPlaceProtoOverride \
   'asm_extern: the prototype `Cases.InPlaceProtoOverride.proto` of the in-place routine `Cases.InPlaceProtoOverride.f` has a compiler override, `@[implemented_by Cases.InPlaceProtoOverride.evil]`' \
   "$(facet InPlaceProtoOverride)"

@@ -7,6 +7,9 @@ module
 
 public import Lean.Compiler.LCNF.PhaseExt
 public import Lean.Compiler.ExternAttr
+public import Lean.Compiler.ExportAttr
+public import Lean.Compiler.ModPkgExt
+public import Lean.Compiler.NameMangling
 public import Lean.Compiler.LCNF.Basic
 public import AsmExtern.Manifest
 
@@ -42,6 +45,67 @@ def isRoutine (env : Environment) (n : Name) : Bool :=
     | _ => false
   | none => false
 
+/-- The declarations of `env` exported as the C symbol `sym` (`@[export sym]`), in this module and
+in the imported ones. -/
+def exportersOf (env : Environment) (sym : String) : Array Name := Id.run do
+  let n := Name.mkSimple sym
+  let mut out := #[]
+  for (d, x) in (exportAttr.ext.getState env).2 do
+    if x == n then out := out.push d
+  for i in [0:env.header.moduleNames.size] do
+    for (d, x) in exportAttr.ext.getModuleEntries env i do
+      if x == n then out := out.push d
+  return out
+
+/-- The Lean declarations whose compiled C function is the symbol `sym`: those exported as `sym`,
+and the declaration whose symbol stem (`l_` or `lp_<package>_` and its mangled name,
+`getSymbolStem`) is `sym`, or whose boxed variant `n._boxed` is. A symbol that no Lean
+declaration defines is foreign C. -/
+def symbolDecls (env : Environment) (sym : String) : Array Name := Id.run do
+  let mut out := exportersOf env sym
+  -- The mangled name follows `l_`, or `lp_`, the mangled package name and `_`.
+  let mut rests : Array String := #[]
+  if sym.startsWith "l_" then rests := rests.push (sym.drop 2).toString
+  if sym.startsWith "lp_" then
+    let cs := sym.toList.toArray
+    for h : k in [3:cs.size] do
+      if cs[k] == '_' then rests := rests.push (String.ofList (cs.extract (k + 1) cs.size).toList)
+  for r in rests do
+    let some n := Name.demangle? r | continue
+    let (n, stem) := match n with
+      | .str p "_boxed" => (p, fun s => mkMangledBoxedName s)
+      | n => (n, id)
+    if env.contains n && stem (getSymbolStem env n) == sym && !out.contains n then
+      out := out.push n
+  return out
+
+/-- The C identifiers in the inline pattern `p` of an `@[extern]` entry. -/
+def patternIdents (p : String) : Array String := Id.run do
+  let mut out := #[]
+  let mut cur := ""
+  for c in p.toList ++ [' '] do
+    if c.isAlphanum || c == '_' then cur := cur.push c
+    else
+      if !cur.isEmpty && !(cur.front.isDigit) then out := out.push cur
+      cur := ""
+  return out
+
+/-- The Lean declarations that the C code of the `@[extern]` declaration `n` calls by name: each
+symbol of its standard entries, and each identifier of its inline patterns, that a Lean
+declaration defines (`symbolDecls`). Without an extern entry, none. -/
+def externDecls (env : Environment) (n : Name) : Array Name := Id.run do
+  let some d := getExternAttrData? env n | return #[]
+  let mut out := #[]
+  for e in d.entries do
+    let syms := match e with
+      | .standard _ s => #[s]
+      | .inline _ p => patternIdents p
+      | _ => #[]
+    for s in syms do
+      for m in symbolDecls env s do
+        unless m == n || out.contains m do out := out.push m
+  return out
+
 /-- The declarations that the compiled code of `c` calls (`const`, `fap` and `pap` values). -/
 def callees (c : Compiler.LCNF.Code pu) : Array Name :=
   let visit : Compiler.LCNF.Code pu → StateM (Array Name) Unit
@@ -52,9 +116,13 @@ def callees (c : Compiler.LCNF.Code pu) : Array Name :=
   ((c.forM visit).run #[]).2
 
 /-- The declarations that the compiled code of `n` calls: from its final (impure) code if it was
-compiled in this module, otherwise from its `mono` code, which imported modules keep. A
-declaration without code (an `@[extern]` one, or one the compiler never saw) calls nothing. -/
+compiled in this module, otherwise from its `mono` code, which imported modules keep. For an
+`@[extern]` declaration, the Lean declarations that define the C symbols it names (`externDecls`):
+an external symbol can be a Lean function's C name. A declaration without code and without such
+symbols (foreign C, or one the compiler never saw) calls nothing. -/
 def calleesOf (n : Name) : CoreM (Array Name) := do
+  let ext := externDecls (← getEnv) n
+  unless ext.isEmpty do return ext
   if let some d ← Compiler.LCNF.getLocalImpureDecl? n then
     if let .code c := d.value then return callees c
     return #[]

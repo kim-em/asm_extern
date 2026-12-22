@@ -422,3 +422,13 @@ lean_lib FallbackNotInPlace where
   roots := #[`Cases.FallbackNotInPlace]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InPlaceExternLoop where
+  roots := #[`Cases.InPlaceExternLoop]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib InPlaceOpaqueExtern where
+  roots := #[`Cases.InPlaceOpaqueExtern]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]

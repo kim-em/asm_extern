@@ -247,18 +247,6 @@ meta def stackArgCount (spec : Name) (e : Expr) : MetaM Nat := do
 /-- The C symbol for the assembly implementation of `decl`. -/
 meta def symbolFor (decl : Name) : String := decl.mangle "asm_extern_"
 
-/-- The declarations of `env` exported as the C symbol `sym` (`@[export sym]`), in this module and
-in the imported ones. -/
-meta def exportersOf (env : Environment) (sym : String) : Array Name := Id.run do
-  let n := Name.mkSimple sym
-  let mut out := #[]
-  for (d, x) in (exportAttr.ext.getState env).2 do
-    if x == n then out := out.push d
-  for i in [0:env.header.moduleNames.size] do
-    for (d, x) in exportAttr.ext.getModuleEntries env i do
-      if x == n then out := out.push d
-  return out
-
 /-- The conditions for adding the fallback wrapper of the in-place routine `decl`, checked before
 the certificate: the wrapper is compiled now (`compiler.postponeCompile` is not set), its name
 `decl._asm_fallback` is free, and no declaration is exported as the fallback symbol `fb`. -/
@@ -269,7 +257,7 @@ meta def checkFallbackFree (decl : Name) (fb : String) : MetaM Unit := do
       compiled with the routine, but `compiler.postponeCompile` is set"
   if (← getEnv).contains w then
     throwError "asm_extern: `{w}`, the name of the fallback wrapper of `{decl}`, is already declared"
-  let others := exportersOf (← getEnv) fb
+  let others := Fallback.exportersOf (← getEnv) fb
   unless others.isEmpty do
     throwError "asm_extern: the fallback symbol `{fb}` of `{decl}` is already the export name of \
       `{others[0]!}`"
@@ -278,10 +266,13 @@ meta def checkFallbackFree (decl : Name) (fb : String) : MetaM Unit := do
 `sig`: `decl._asm_fallback`, of `decl`'s type, defined as `fun xs => proto xs` over `decl`'s own
 binders, exported as `fb`, and compiled with `compiler.exportBorrowAnnotation`, so that its C
 function takes the first argument owned and the other object arguments borrowed, as `decl`'s type
-declares them. The wrapper is compiled now, not later (`compiler.postponeCompile` is refused),
-so that an attribute added later to the prototype or to what it calls cannot change it; its final
-signature must then be `sig`, and its compiled code must not reach `decl` or any other routine
-(`Fallback.reachesRoutine`). -/
+declares them. The wrapper is compiled now, not later (`compiler.postponeCompile` is refused), and
+the reader refuses a compiler override of the prototype in the module's final environment. Its
+final signature must then be `sig`, and its compiled code must not reach `decl` or any other
+routine (`Fallback.reachesRoutine`, which the reader runs again on the final environment). The
+`@[extern]` and `@[implemented_by]` attributes of the declarations that the prototype calls are
+trusted, as for any compiled Lean code: an `@[extern "c_sym"]` added to one of them later changes
+what the wrapper's C code calls. -/
 meta def addFallbackWrapper (decl proto : Name) (type : Expr) (fb : String)
     (sig : Manifest.Signature) : MetaM Unit := do
   let w := Manifest.wrapperFor decl
