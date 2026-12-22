@@ -168,8 +168,9 @@ theorem subLimb_toBitVec (a b : UInt64) (c : Bool) :
   congr 1
   cases c <;> rfl
 
-/-- The carry flag after `sbbq`, as the routine stores it with `adcq $0`. -/
-theorem borrow_flag (d : Bool) :
+/-- A carry flag as the routine stores it in `r9` with `adcq $0`: the carry out of `adcq`, or the
+borrow out of `sbbq`. -/
+theorem stored_flag (d : Bool) :
     (({ toBitVec := 0#64 + BitVec.ofNat 64 d.toNat } : UInt64) != 0) = d := by
   cases d <;> rfl
 
@@ -266,28 +267,6 @@ theorem foot_mem {p : BitVec 64} {b : ByteArray} {m : Mem 64} (h : ByteArray.At 
 theorem bne_toBitVec (a : UInt64) : (a.toBitVec != 0#64) = (a != 0) := by
   rw [Bool.eq_iff_iff]
   simp [← UInt64.toBitVec_inj]
-
-/-- The carry flag after `adcq`, as the routine stores it with `adcq $0`: the sum does not fit in
-64 bits. -/
-theorem carry_flag (A B : BitVec 64) (c : Bool) :
-    (({ toBitVec := 0#64 + BitVec.ofNat 64 (((B + A + BitVec.ofNat 64 c.toNat).toNat : Int) !=
-        (B.toNat : Int) + A.toNat + c.toNat).toNat } : UInt64) != 0) =
-      decide (2 ^ 64 ≤ A.toNat + B.toNat + c.toNat) := by
-  have hcl : c.toNat ≤ 1 := by cases c <;> decide
-  have hA := A.isLt
-  have hB := B.isLt
-  have hs : ((B + A + BitVec.ofNat 64 c.toNat).toNat : Int) =
-      ((B.toNat : Int) + A.toNat + c.toNat) % 18446744073709551616 := by
-    simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
-    lia
-  rw [hs, Bool.eq_iff_iff]
-  by_cases h : 2 ^ 64 ≤ A.toNat + B.toNat + c.toNat
-  · have : ((B.toNat : Int) + A.toNat + c.toNat) % 18446744073709551616 ≠
-        (B.toNat : Int) + A.toNat + c.toNat := by lia
-    rw [bne_iff_ne.mpr this]; simp [h]; decide
-  · have : ((B.toNat : Int) + A.toNat + c.toNat) % 18446744073709551616 =
-        (B.toNat : Int) + A.toNat + c.toNat := by lia
-    simp [h, this]
 
 /-- The span condition of the eight-byte load at byte offset `i` of the data at `b + 24`. -/
 theorem span_limb {b a i : BitVec 64} {len : Nat} (h : a = b) (hi : i.toNat + 8 ≤ len) :

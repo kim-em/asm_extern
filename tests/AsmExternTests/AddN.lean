@@ -134,10 +134,9 @@ theorem an_iter [Kraken.WellFormedLayout an.body] (p px py d : BitVec 64) (x y :
       rw [bne_toBitVec, h_pre₉]
     try rw [h1]
   · simp only [List.length_append, length_upTo, List.length_drop, hrb]; lia
-  · rw [limb_toBitVec' x hk, limb_toBitVec' y hk, hc, carry_flag, hk1]
-    simp only [upTo]
-    rw [addLimb_carry]
-    rfl
+  · rw [limb_toBitVec' x hk, limb_toBitVec' y hk, hc, stored_flag, hk1]
+    simp only [upTo, UInt64.toNat_toBitVec]
+    rw [addLimb_carry, Nat.add_comm (limb x _).toNat]
   · exact h_pre₁₀.outside h_out (h_pre₂ ▸ hdx)
   · exact h_pre₁₁.outside h_out (h_pre₃ ▸ hdy)
   · simp only [UInt64.toNat_toBitVec] at h_pre₁₂
