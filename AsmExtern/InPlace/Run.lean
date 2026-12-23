@@ -16,10 +16,14 @@ import all Kraken.Mem
 
 The lemmas that prove `ImplementsInPlace` for a routine of the decided form (design note §5.4,
 item 114 b): instruction 0 is the guard `cmpl $1, 0(%rdi)`, instruction 1 is `jne .Lfallback`,
-and the label `.Lfallback` is directly followed by `jmp fbSym`, the one use of the external label.
+and the label `.Lfallback` is directly followed by `jmp fbSym`, the one jump to the external label.
+A routine with a nonempty capability set has the gate as instructions 2 and 3,
+`cmpb $0, flag(%rip)` and `je .Lfallback`, the one read of the flag, also an external label.
 
 * `guard_step`: the guard, checked against spans that allow its four bytes, sets `ZF` exactly
   when the count is 1 and changes nothing else;
+* `gate_step`: the gate's read of the flag, checked against spans that allow its byte, sets `ZF`
+  exactly when the byte is 0 and changes nothing else;
 * `jcc_step`, `jmpExt_step`, `retWith_step`: a conditional jump to a label of the program, the
   jump to the external label, which reaches its bound address, and the final `ret`, as checked
   steps with external labels;
@@ -29,6 +33,9 @@ and the label `.Lfallback` is directly followed by `jmp fbSym`, the one use of t
   the fallback is a self-loop, so a run of it that steps there stays there, and every other step is
   the step of `p` with the external label bound (`setLayout` gives it the layout of `p`). A run of
   it is a run of `p`.
+* `bridgeGate`: `bridge` for a gated routine. The body is proved as a block of the program with,
+  in addition, the gate made `jmp .` (`selfJmp`), a self-loop the block never reaches, so the
+  program names no external label; a run of it is a run of `p` with the flag bound as well.
 * `Outside.mono`, `SizeAt.byteArray_at`, `sep_disj`, `Part.mem`, `ByteArray.At.mem_size`,
   `ByteArray.At.mem_data`, `ByteArray.At.outside`: the frame and object facts that the exits
   need, and the facts that place the bytes of one part of the entry memory outside another.
@@ -54,19 +61,22 @@ def jmpInstr (l : Kraken.Label) : Instr :=
 section
 variable {p : Program} [l : WellFormedLayout p]
 
-/-- The step at an instruction, with external labels, is the instruction's closed tree. -/
-theorem stepWith_eq_tree (ext : List (Kraken.Label × Int64)) {k : Nat} {i : Instr}
-    (hd : p[k]? = some (.instr i)) (s : MachineData) :
-    Executable.stepWith ext p.toExecutable ⟨s, p.toExecutable.addrOf k⟩ .done =
-      @Profile.tree (p.toExecutable.labelsWith ext) i s
-        ⟨p.toExecutable.addrOf k, p.toExecutable.addrOf (k + 1)⟩ := by
-  have hsucc := p.toExecutable.addrOf_succ (Profile.program_getElem? k hd)
-  letI : Labels := p.toExecutable.labelsWith ext
-  unfold Executable.stepWith
-  dsimp only
-  rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix
-    (Kraken.Program.directivesAtAddress_addrOf p hd (Profile.size_instr_pos hd))]
-  simp [Directives.interp, Profile.tree, Directive.interp, hsucc]
+/-- A jump to the instruction itself, `jmp .`: a proof device that `bridgeGate` puts in place of
+the gate, which the blocks of the body do not run. -/
+def selfJmp : Instr :=
+  .regular .W64 .W64 (.jmp (.rel (.sub .before_current_instruction .after_current_instruction)))
+
+/-- The tree of `jmp .`: to its own address. -/
+theorem tree_selfJmp [Labels] (s : MachineData) (r : Std.Rco Int64) :
+    Profile.tree selfJmp s r = .require_exec_access r (fun _ => .done ⟨s, r.lower⟩) := by
+  simp only [Profile.tree, selfJmp, Instr.interp, Operation.interp, RelRegOrMem.interp,
+    ConstExpr.interp!]
+  congr
+  funext
+  congr
+  apply Int64.toBitVec_inj.mp
+  simp only [Int64.toBitVec_add, Int64.toBitVec_sub]
+  rw [BitVec.add_comm, BitVec.sub_add_cancel]
 
 /-- The tree of `jmp l`: to the address of `l`. -/
 theorem tree_jmp [Labels] (lb : Kraken.Label) (s : MachineData) (r : Std.Rco Int64) :
@@ -132,18 +142,58 @@ theorem jcc_step {ext : List (Kraken.Label × Int64)} {k j : Nat} {cc : CondCode
   · exact h2 hc
   · exact h1 hc
 
-/-- The jump to the external label `F`, which the program does not define: no data request, to
-its bound address `fb`. -/
-theorem jmpExt_step {F : Kraken.Label} {fb : Int64} {k : Nat}
+/-- The jump to the external label `F`, which the program does not define, bound first in the
+external labels: no data request, to its bound address `fb`. -/
+theorem jmpExt_step {F : Kraken.Label} {fb : Int64} {ext : List (Kraken.Label × Int64)} {k : Nat}
     (hd : p[k]? = some (.instr (jmpInstr F))) (hF : p.findIdx? (·.isLabel F) = none)
     {rd wr : BitVec 64 → Prop} {s : MachineData} {Q : MachineState → Prop} (h : Q ⟨s, fb⟩) :
-    step1CWith [(F, fb)] rd wr p.toExecutable ⟨s, p.toExecutable.addrOf k⟩ Q := by
+    step1CWith ((F, fb) :: ext) rd wr p.toExecutable ⟨s, p.toExecutable.addrOf k⟩ Q := by
   unfold step1CWith
   rw [stepWith_eq_tree _ hd]
-  letI : Labels := p.toExecutable.labelsWith [(F, fb)]
+  letI : Labels := p.toExecutable.labelsWith ((F, fb) :: ext)
   rw [tree_jmp, checked_exec, checked_done,
     Kraken.label!_labelsWith_of_lookup (a := fb) hF (by simp [List.lookup])]
   exact h
+
+/-- **The gate.** `cmpb $0, flag(%rip)`, with `flag` bound outside the program at `fa`, a byte of
+data memory in the read spans: to the next instruction, in a state that is the state before but
+for the flags, with `ZF` set exactly when the byte is 0. -/
+theorem gate_step {ext : List (Kraken.Label × Int64)} {k : Nat} {flag : Kraken.Label}
+    (hd : p[k]? = some (.instr (Profile.gateInstr flag)))
+    (hF : p.findIdx? (·.isLabel flag) = none) {fa : Int64} (hext : ext.lookup flag = some fa)
+    {rd wr : BitVec 64 → Prop} {s : MachineData} {b : UInt8}
+    (hb : s.dmem[fa.toBitVec]? = some b) (hrd : rd fa.toBitVec ∨ wr fa.toBitVec)
+    {Q : MachineState → Prop}
+    (h : ∀ s' : MachineData, s'.regs = s.regs → s'.zmms = s.zmms → s'.df = s.df →
+      s'.dmem = s.dmem → (s'.status.zf = true ↔ b = 0) →
+      Q ⟨s', p.toExecutable.addrOf (k + 1)⟩) :
+    step1CWith ext rd wr p.toExecutable ⟨s, p.toExecutable.addrOf k⟩ Q := by
+  unfold step1CWith
+  rw [stepWith_eq_tree ext hd]
+  simp only [Profile.tree, Profile.gateInstr, Instr.interp, Operation.interp, Operand.interp,
+    RegOrMem.interp, checked_exec]
+  letI : Labels := p.toExecutable.labelsWith ext
+  have hl : Kraken.Labels.label! flag = fa := Kraken.label!_labelsWith_of_lookup hF hext
+  have ha : effAddr ⟨some .rip, none, .sub (.label flag) .after_current_instruction⟩ s
+      ⟨p.toExecutable.addrOf k, p.toExecutable.addrOf (k + 1)⟩ = fa.toBitVec := by
+    simp only [effAddr, AddrExpr.interp, ConstExpr.interp!, hl, Width.bits, BitVec.setWidth_eq]
+    rw [BitVec.ofInt_add, BitVec.ofInt_add, ← Int64.toInt_toBitVec, BitVec.ofInt_toInt,
+      ← Int64.toInt_toBitVec, BitVec.ofInt_toInt, Int64.toBitVec_sub]
+    simp only [BitVec.ofInt_ofNat, BitVec.add_zero]
+    rw [BitVec.add_comm, BitVec.sub_add_cancel]
+  have hlo : Mem.loadInt s.dmem fa.toBitVec 1 = some (Int.ofBytes [b]) := by
+    simp [Mem.loadInt, Mem.loadBytes, Std.ExtHashMap.get?_eq_getElem?, hb]
+  change Checked rd wr Q (s.load (effAddr _ s _) .W8 _)
+  rw [ha, checked_load hlo]
+  refine ⟨fun i hi => ?_, h _ rfl rfl rfl rfl ?_⟩
+  · obtain rfl : i = 0 := by simpa [Width.bytes] using hi
+    simpa using hrd
+  · simp only [StatusFlags.from_result, ConstExpr.interp!, beq_iff_eq]
+    have e : BitVec.ofInt Width.W8.bits (Int.ofBytes [b]) = b.toBitVec := by
+      apply BitVec.eq_of_toNat_eq
+      simp [Int.ofBytes, Width.bits]
+    rw [e, show BitVec.truncate Width.W8.bits (Int64.toBitVec 0) = 0#8 from rfl, BitVec.sub_zero]
+    exact ⟨fun h => UInt8.toBitVec_inj.mp h, fun h => h ▸ rfl⟩
 
 /-- The `ret` at index `k`, from a state whose memory holds the return cell at `rsp`, with the
 eight bytes of the slot in the read spans: to `ra`, with `rsp + 8`. -/
@@ -244,6 +294,39 @@ theorem filterMap_set_of_none {α β : Type _} (f : α → Option β) :
   | x :: w, j + 1, y, hy, h => by
     simp only [List.set_cons_succ, List.filterMap_cons]
     rw [filterMap_set_of_none f w j y hy (by simpa using h)]
+
+/-- A list with the entry at `j` replaced by one with the same image has the same image. -/
+theorem map_set_of_eq {α β : Type _} (g : α → β) :
+    ∀ (w : List α) (j : Nat) (y : α), (∀ x ∈ w[j]?, g y = g x) → (w.set j y).map g = w.map g
+  | [], _, _, _ => rfl
+  | x :: w, 0, y, h => by simp [h x rfl]
+  | x :: w, j + 1, y, h => by
+    simp only [List.set_cons_succ, List.map_cons]
+    rw [map_set_of_eq g w j y (by simpa using h)]
+
+theorem labels_set_instr {p : Program} {j : Nat} {i i' : Instr} (hj : p[j]? = some (.instr i)) :
+    Kraken.Program.labels (p.set j (.instr i')) = Kraken.Program.labels p := by
+  simp only [Kraken.Program.labels]
+  refine filterMap_set_of_none _ _ _ _ rfl ?_
+  intro x hx
+  rw [hj] at hx
+  obtain rfl := Option.some.inj hx.symm
+  rfl
+
+/-- `findIdx?` of a list with the entry at `j` replaced by one with the same image. -/
+theorem findIdx?_set_of_eq {α : Type _} (f : α → Bool) :
+    ∀ (w : List α) (j : Nat) (y : α), (∀ x ∈ w[j]?, f y = f x) →
+      (w.set j y).findIdx? f = w.findIdx? f
+  | [], _, _, _ => rfl
+  | x :: w, 0, y, h => by simp [List.findIdx?_cons, h x rfl]
+  | x :: w, j + 1, y, h => by
+    simp only [List.set_cons_succ, List.findIdx?_cons]
+    rw [findIdx?_set_of_eq f w j y (by simpa using h)]
+
+theorem findIdx?_set_instr {p : Program} {j : Nat} {i i' : Instr} (hj : p[j]? = some (.instr i))
+    {lb : Kraken.Label} :
+    (p.set j (.instr i')).findIdx? (·.isLabel lb) = p.findIdx? (·.isLabel lb) :=
+  findIdx?_set_of_eq _ p j _ fun x hx => by rw [hj] at hx; cases hx; rfl
 
 variable {Instr Const : Type}
 
@@ -413,6 +496,23 @@ theorem step_setLayout (i' : Instr) (hj : p[j]? = some (.instr i))
         | some a => a | none => Kraken.unresolvedLabel lb)
     rw [ha, Option.some_or]
 
+/-- The step of the replaced program, away from the replaced instruction, with the external
+labels `ext` bound, is the step of `p` with them bound. -/
+theorem stepWith_setLayout (i' : Instr) (hj : p[j]? = some (.instr i))
+    (ext : List (Kraken.Label × Int64)) {s : MachineState}
+    (hs : s.pc ≠ p.toExecutable.addrOf j) :
+    Executable.stepWith ext
+        (Kraken.Layout.apply (p.set j (.instr i')) (setLayout p j i' i hj).toLayout) s .done =
+      Executable.stepWith ext p.toExecutable s .done := by
+  have hc : p.toExecutable.program[j]? = some ⟨.instr i, l.size j⟩ := by
+    rw [Kraken.Layout.apply_getElem?, hj]; rfl
+  have hsz : (⟨.instr i', l.size j⟩ : Kraken.Sized Directive).size =
+      (⟨.instr i, l.size j⟩ : Kraken.Sized Directive).size := rfl
+  have hds := Executable.directivesAtAddress_set p.toExecutable hc hsz hs
+  have hlab := Executable.labels_set p.toExecutable hc hsz (fun _ => rfl)
+  unfold Executable.stepWith Kraken.Executable.labelsWith
+  rw [setLayout_apply i' hj, hds, hlab]
+
 /-- In the replaced program, `jmp L` at `j`, with `L` at the address of `j`, is a self-loop. -/
 theorem step1C_setLayout_loop {lb : Kraken.Label} {m : Nat}
     (hj : p[j]? = some (.instr i)) (hm : p.findIdx? (·.isLabel lb) = some m)
@@ -470,7 +570,137 @@ theorem bridge {lb : Kraken.Label} {m : Nat} (ext : List (Kraken.Label × Int64)
       rw [← step_setLayout _ hj hcl ext hpc]
       exact hstep
 
+/-- In the replaced program, `jmp .` at `j` is a self-loop. -/
+theorem step1C_setLayout_self (hj : p[j]? = some (.instr i)) {rd wr : BitVec 64 → Prop}
+    {d : MachineData} {M : MachineState → Prop}
+    (h : step1C rd wr (Kraken.Layout.apply (p.set j (.instr selfJmp))
+      (setLayout p j selfJmp i hj).toLayout) ⟨d, p.toExecutable.addrOf j⟩ M) :
+    M ⟨d, p.toExecutable.addrOf j⟩ := by
+  have hc : p.toExecutable.program[j]? = some ⟨.instr i, l.size j⟩ := by
+    rw [Kraken.Layout.apply_getElem?, hj]; rfl
+  have hsz : (⟨.instr selfJmp, l.size j⟩ : Kraken.Sized Directive).size =
+      (⟨.instr i, l.size j⟩ : Kraken.Sized Directive).size := rfl
+  have haddr : (Kraken.Layout.apply (p.set j (.instr selfJmp))
+      (setLayout p j selfJmp i hj).toLayout).addrOf j = p.toExecutable.addrOf j := by
+    rw [setLayout_apply selfJmp hj]; exact Executable.addrOf_set _ hc hsz j
+  have hd : (p.set j (.instr selfJmp))[j]? = some (.instr selfJmp) :=
+    List.getElem?_set_self (List.getElem?_eq_some_iff.mp hj).1
+  unfold step1C at h
+  unfold Executable.step at h
+  rw [← Kraken.Executable.labelsWith_nil] at h
+  change Checked rd wr M (Executable.stepWith [] _ ⟨d, p.toExecutable.addrOf j⟩ .done) at h
+  rw [← haddr, @stepWith_eq_tree _ (setLayout p j selfJmp i hj) [] _ _ hd] at h
+  letI : Labels := (Kraken.Layout.apply (p.set j (.instr selfJmp))
+    (setLayout p j selfJmp i hj).toLayout).labelsWith []
+  rw [tree_selfJmp, checked_exec, checked_done] at h
+  simpa only [haddr] using h
+
+/-- `step1C_setLayout_loop`, with the external labels `ext` bound in both programs. -/
+theorem step1CWith_setLayout_loop {lb : Kraken.Label} {m : Nat} (ext : List (Kraken.Label × Int64))
+    (hj : p[j]? = some (.instr i)) (hm : p.findIdx? (·.isLabel lb) = some m)
+    (hmj : p.toExecutable.addrOf m = p.toExecutable.addrOf j) {rd wr : BitVec 64 → Prop}
+    {d : MachineData} {M : MachineState → Prop}
+    (h : step1CWith ext rd wr (Kraken.Layout.apply (p.set j (.instr (jmpInstr lb)))
+      (setLayout p j (jmpInstr lb) i hj).toLayout) ⟨d, p.toExecutable.addrOf j⟩ M) :
+    M ⟨d, p.toExecutable.addrOf j⟩ := by
+  have hc : p.toExecutable.program[j]? = some ⟨.instr i, l.size j⟩ := by
+    rw [Kraken.Layout.apply_getElem?, hj]; rfl
+  have hsz : (⟨.instr (jmpInstr lb), l.size j⟩ : Kraken.Sized Directive).size =
+      (⟨.instr i, l.size j⟩ : Kraken.Sized Directive).size := rfl
+  have hA := setLayout_apply (jmpInstr lb) hj
+  have haddr : (Kraken.Layout.apply (p.set j (.instr (jmpInstr lb)))
+      (setLayout p j (jmpInstr lb) i hj).toLayout).addrOf j = p.toExecutable.addrOf j := by
+    rw [hA]; exact Executable.addrOf_set _ hc hsz j
+  have hd : (p.set j (.instr (jmpInstr lb)))[j]? = some (.instr (jmpInstr lb)) :=
+    List.getElem?_set_self (List.getElem?_eq_some_iff.mp hj).1
+  have hm' : (p.set j (.instr (jmpInstr lb))).findIdx? (·.isLabel lb) = some m := by
+    rw [← hm]
+    exact findIdx?_set_instr hj
+  have hlab : @Kraken.Labels.label! ((Kraken.Layout.apply (p.set j (.instr (jmpInstr lb)))
+      (setLayout p j (jmpInstr lb) i hj).toLayout).labelsWith ext) lb =
+      p.toExecutable.addrOf j := by
+    rw [Kraken.Labels.label!_of_label?
+      (@Kraken.label?_labelsWith_eq_some_addrOf _ _ _ (setLayout p j (jmpInstr lb) i hj).toLayout
+        _ _ hm' ext), ← hmj]
+    change (Kraken.Layout.apply _ (setLayout p j (jmpInstr lb) i hj).toLayout).addrOf m = _
+    rw [hA]
+    exact Executable.addrOf_set _ hc hsz m
+  unfold step1CWith at h
+  rw [← haddr, @stepWith_eq_tree _ (setLayout p j (jmpInstr lb) i hj) ext _ _ hd] at h
+  letI : Labels := (Kraken.Layout.apply (p.set j (.instr (jmpInstr lb)))
+    (setLayout p j (jmpInstr lb) i hj).toLayout).labelsWith ext
+  rw [tree_jmp, checked_exec, checked_done, hlab] at h
+  exact h
+
+/-- **The bridge with external labels.** `bridge` for a run of the replaced program with the
+external labels `ext` bound: it needs no closure, since both programs resolve labels alike. -/
+theorem bridgeWith {lb : Kraken.Label} {m : Nat} (ext : List (Kraken.Label × Int64))
+    (hj : p[j]? = some (.instr i)) (hm : p.findIdx? (·.isLabel lb) = some m)
+    (hmj : p.toExecutable.addrOf m = p.toExecutable.addrOf j)
+    {rd wr : BitVec 64 → Prop} {Q : MachineState → Prop} {st : MachineState}
+    (h : Eventually (step1CWith ext rd wr (Kraken.Layout.apply (p.set j (.instr (jmpInstr lb)))
+      (setLayout p j (jmpInstr lb) i hj).toLayout)) Q st) :
+    Eventually (step1CWith ext rd wr p.toExecutable) Q st := by
+  induction h with
+  | done s hq => exact .done s hq
+  | step s mid hstep _ ih =>
+    by_cases hpc : s.pc = p.toExecutable.addrOf j
+    · obtain ⟨d, pc⟩ := s
+      dsimp only at hpc
+      subst hpc
+      exact ih _ (step1CWith_setLayout_loop ext hj hm hmj hstep)
+    · refine .step s mid ?_ ih
+      unfold step1CWith
+      rw [← stepWith_setLayout _ hj ext hpc]
+      exact hstep
+
+/-- A checked run of `p` with `jmp .` at `g` is a checked run of `p` with any external labels
+`ext`, if the replaced program names only labels of `p`: away from `g` the steps agree
+(`step_setLayout`), and at `g` the replaced program loops. -/
+theorem bridgeSelf (ext : List (Kraken.Label × Int64)) (hj : p[j]? = some (.instr i))
+    (hcl : Program.usedLabels (p.set j (.instr selfJmp)) ⊆ Kraken.Program.labels p)
+    {rd wr : BitVec 64 → Prop} {Q : MachineState → Prop} {st : MachineState}
+    (h : Eventually (step1C rd wr (Kraken.Layout.apply (p.set j (.instr selfJmp))
+      (setLayout p j selfJmp i hj).toLayout)) Q st) :
+    Eventually (step1CWith ext rd wr p.toExecutable) Q st := by
+  induction h with
+  | done s hq => exact .done s hq
+  | step s mid hstep _ ih =>
+    by_cases hpc : s.pc = p.toExecutable.addrOf j
+    · obtain ⟨d, pc⟩ := s
+      dsimp only at hpc
+      subst hpc
+      exact ih _ (step1C_setLayout_self hj hstep)
+    · refine .step s mid ?_ ih
+      unfold step1CWith
+      rw [← step_setLayout _ hj hcl ext hpc]
+      exact hstep
+
 end setLayout
+
+/-- **The bridge for a gated routine.** A checked run of `p` with the stub's jump at `j` made
+`jmp lb`, `lb` at the address of `j`, and the gate at `g` made `jmp .`, is a checked run of `p`
+with the external labels `ext`, which bind the gate's flag, if the twice replaced program names
+only labels of `p`. The gate is the one directive that names the flag, so the blocks of the body
+run in the closed program, and `jmp .` stands in for a gate that they never reach. -/
+theorem bridgeGate {p : Program} [l : WellFormedLayout p] {j g : Nat} {i i₃ : Instr}
+    {lb : Kraken.Label} {m : Nat} (ext : List (Kraken.Label × Int64))
+    (hj : p[j]? = some (.instr i)) (hm : p.findIdx? (·.isLabel lb) = some m)
+    (hmj : p.toExecutable.addrOf m = p.toExecutable.addrOf j)
+    (hg : (p.set j (.instr (jmpInstr lb)))[g]? = some (.instr i₃))
+    (hcl : Program.usedLabels ((p.set j (.instr (jmpInstr lb))).set g (.instr selfJmp)) ⊆
+      Kraken.Program.labels p)
+    {rd wr : BitVec 64 → Prop} {Q : MachineState → Prop} {st : MachineState}
+    (h : letI := setLayout p j (jmpInstr lb) i hj
+      Eventually (step1C rd wr (Kraken.Layout.apply
+        ((p.set j (.instr (jmpInstr lb))).set g (.instr selfJmp))
+        (setLayout (p.set j (.instr (jmpInstr lb))) g selfJmp i₃ hg).toLayout)) Q st) :
+    Eventually (step1CWith ext rd wr p.toExecutable) Q st := by
+  letI := setLayout p j (jmpInstr lb) i hj
+  have hcl' : Program.usedLabels ((p.set j (.instr (jmpInstr lb))).set g (.instr selfJmp)) ⊆
+      Kraken.Program.labels (p.set j (.instr (jmpInstr lb))) := by
+    rw [labels_set_instr hj]; exact hcl
+  exact bridgeWith ext hj hm hmj (bridgeSelf ext hg hcl' h)
 
 theorem setLayout_addrOf {p : Program} [l : WellFormedLayout p] {j : Nat} {i i' : Instr}
     (hj : p[j]? = some (.instr i)) (n : Nat) :

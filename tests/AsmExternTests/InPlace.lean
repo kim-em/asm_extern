@@ -138,7 +138,7 @@ theorem zf_implements :
     ImplementsInPlace zf.prog "zeroFirst" "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst"
       zeroFirst.proto := by
   refine ⟨by decide, by decide, by decide, ?_⟩
-  intro inst hal fb hfb R ra sa hsa t g ht
+  rintro inst hal fb hfb fa R ra sa hsa t g ⟨ht, -⟩
   obtain ⟨v, r⟩ := g
   have h1 : zf.prog.toExecutable.addrOf 1 = inst.start := by
     rw [addrOf_succ_label (k := 0) rfl, Kraken.Executable.addrOf_zero]; rfl
@@ -283,14 +283,14 @@ theorem zf_firstExit [L : Kraken.WellFormedLayout zf.prog] (hal : ConstsAligned 
       (FirstExit zf.prog.toExecutable [("asm_extern__fallback_AsmExternTests_InPlace_zeroFirst", fb)]
         (stepSpans 0 t g) ra fb (RetInPlace 0 zf.prog R zeroFirst.proto [] ra t g)
         (Intact 0 (InPlaceFrame zf.prog R ByteArray [] t g) ra t)) :=
-  zf_certified.firstExit hal fb hfb R ra hra [] rfl t g ht
+  zf_certified.firstExit hal fb hfb 0 R ra hra [] rfl t g ht trivial
 
 /-- The stack-frame theorem for `zeroFirst`, with the stub at index 8. -/
 example [L : Kraken.WellFormedLayout zf.prog] (hal : ConstsAligned zf.prog)
     (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr zf.prog fb) (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr zf.prog ra) (t : MachineData) (g : Int32 × ByteArray)
     (ht : PreInPlace 0 zf.prog R ByteArray [] ra t g) :=
-  zf_certified.firstReturn hal fb hfb R ra hra [] rfl t g ht (js := 8) rfl
+  zf_certified.firstReturn hal fb hfb 0 R ra hra [] rfl t g ht trivial (js := 8) rfl
 
 /-! The theorems use only the standard axioms. -/
 

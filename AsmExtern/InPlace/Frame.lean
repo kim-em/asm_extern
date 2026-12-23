@@ -357,17 +357,18 @@ of `RetInPlace` or `Intact` except at foreign bytes. The spans are stated over t
 needs `t.dmem` to be the footprint, which is the instance `R := Eq O` (`PreInPlace.mem`). -/
 theorem ImplementsInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Program}
     {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
-    {C : Profile.Caps} (hi : ImplementsInPlace lit entry fbSym f stack stackArgs)
+    {C : Profile.Caps} (hi : ImplementsInPlace lit entry fbSym f stack stackArgs C)
     (hadm : Profile.admitsInPlace lit entry fbSym .rdi C stack stackArgs = true)
     [L : WellFormedLayout lit]
     (hal : ConstsAligned lit) (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr lit fb)
-    (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra)
+    (fa : Int64) (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra)
     (sa : List UInt64) (hsa : sa.length = stackArgs) (t : MachineData) (g : Int32 × ByteArray)
-    (ht : PreInPlace stack lit R β sa ra t g) (X : Mem 64) :
-    step1CWith [(fbSym, fb)] (guardSpans stack t g).1 (guardSpans stack t g).2 lit.toExecutable
-      ⟨Frame.frame X t, L.start⟩
+    (ht : PreInPlace stack lit R β sa ra t g) (hfa : GateByte C stack fa t) (X : Mem 64) :
+    step1CWith (inPlaceExt fbSym fb C fa) (guardSpans stack t g).1 (guardSpans stack t g).2
+      lit.toExecutable ⟨Frame.frame X t, L.start⟩
       (fun st' => ∀ B : Mem 64, (∀ a ∈ B, Foreign stack t g a) →
-        FirstExitR lit.toExecutable [(fbSym, fb)] (Foreign stack t g) (stepSpans stack t g) ra fb
+        FirstExitR lit.toExecutable (inPlaceExt fbSym fb C fa) (Foreign stack t g)
+          (stepSpans stack t g) ra fb
           (fun s' => ∃ s B, (∀ a ∈ B, Foreign stack t g a) ∧
             RetInPlace stack lit R f sa ra t g s ∧ s' = (Frame.over B).app (Frame.frame X s))
           (fun s' => ∃ s B, (∀ a ∈ B, Foreign stack t g a) ∧
@@ -375,8 +376,8 @@ theorem ImplementsInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Progr
             s' = (Frame.over B).app (Frame.frame X s))
           ⟨(Frame.over B).app st'.data, st'.pc⟩) := by
   have hp := subOK_of_admitsInPlace hadm
-  have h := hi.firstExit hadm hal fb hfb R ra hra sa hsa t g ht
-  have h' := (sub_stepWith (M := under X) hp [(fbSym, fb)] ⟨t, L.start⟩).checked
+  have h := hi.firstExit hadm hal fb hfb fa R ra hra sa hsa t g ht hfa
+  have h' := (sub_stepWith (M := under X) hp (inPlaceExt fbSym fb C fa) ⟨t, L.start⟩).checked
     (fun _ _ => trivial) h
   refine Checked.mono (fun _ h => h) (fun _ h => h) ?_ h'
   rintro _ ⟨m, hm, rfl⟩ B hB
@@ -394,19 +395,20 @@ theorem CertifiedInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Progra
     {caps : Profile.Caps}
     (c : CertifiedInPlace lit entry fbSym f stack stackArgs caps) [L : WellFormedLayout lit]
     (hal : ConstsAligned lit) (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr lit fb)
-    (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra)
+    (fa : Int64) (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra)
     (sa : List UInt64) (hsa : sa.length = stackArgs) (t : MachineData) (g : Int32 × ByteArray)
-    (ht : PreInPlace stack lit R β sa ra t g) (X : Mem 64) :
-    step1CWith [(fbSym, fb)] (guardSpans stack t g).1 (guardSpans stack t g).2 lit.toExecutable
-      ⟨Frame.frame X t, L.start⟩
+    (ht : PreInPlace stack lit R β sa ra t g) (hfa : GateByte caps stack fa t) (X : Mem 64) :
+    step1CWith (inPlaceExt fbSym fb caps fa) (guardSpans stack t g).1 (guardSpans stack t g).2
+      lit.toExecutable ⟨Frame.frame X t, L.start⟩
       (fun st' => ∀ B : Mem 64, (∀ a ∈ B, Foreign stack t g a) →
-        FirstExitR lit.toExecutable [(fbSym, fb)] (Foreign stack t g) (stepSpans stack t g) ra fb
+        FirstExitR lit.toExecutable (inPlaceExt fbSym fb caps fa) (Foreign stack t g)
+          (stepSpans stack t g) ra fb
           (fun s' => ∃ s B, (∀ a ∈ B, Foreign stack t g a) ∧
             RetInPlace stack lit R f sa ra t g s ∧ s' = (Frame.over B).app (Frame.frame X s))
           (fun s' => ∃ s B, (∀ a ∈ B, Foreign stack t g a) ∧
             Intact stack (InPlaceFrame lit R β sa t g) ra t s ∧
             s' = (Frame.over B).app (Frame.frame X s))
           ⟨(Frame.over B).app st'.data, st'.pc⟩) :=
-  c.implements.firstExit_frame c.subset hal fb hfb R ra hra sa hsa t g ht X
+  c.implements.firstExit_frame c.subset hal fb hfb fa R ra hra sa hsa t g ht hfa X
 
 end AsmExtern

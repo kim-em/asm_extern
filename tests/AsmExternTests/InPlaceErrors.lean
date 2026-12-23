@@ -115,7 +115,7 @@ theorem ng_implements :
     ImplementsInPlace ng.prog "noGuard" "asm_extern__fallback_AsmExternTests_InPlaceErrors_noGuard"
       InPlace.zeroFirst.proto := by
   refine ⟨by decide, by decide, by decide, ?_⟩
-  intro inst hal fb hfb R ra sa hsa t g ht
+  rintro inst hal fb hfb fa R ra sa hsa t g ⟨ht, -⟩
   rw [Profile.entry_pc rfl (by decide)]
   have h1 : ng.prog.toExecutable.addrOf 1 = inst.start := by
     rw [addrOf_succ_label (k := 0) rfl, Kraken.Executable.addrOf_zero]; rfl
@@ -152,7 +152,7 @@ set_option hygiene false in
 guard, `jne .Lfallback`, then `.Lfallback: jmp fb` and an unreached `ret`. -/
 macro "always_fallback " p:term:max : tactic => `(tactic| (
   refine ⟨by decide, by decide, by decide, ?_⟩
-  intro inst hal fb hfb R ra sa hsa t g ht
+  rintro inst hal fb hfb fa R ra sa hsa t g ⟨ht, -⟩
   obtain ⟨v, r⟩ := g
   have h1 : ($p).toExecutable.addrOf 1 = inst.start := by
     rw [addrOf_succ_label (k := 0) rfl, Kraken.Executable.addrOf_zero]; rfl

@@ -346,7 +346,7 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat)
       mkLambdaFVars #[x, y] <| match inPlace with
         | none => mkAppN (mkConst ``Implements [level]) #[α, inst, x, y, f, stackE, stackArgsE]
         | some fb => mkAppN (mkConst ``ImplementsInPlace [level])
-          #[α, inst, x, y, mkStrLit fb, f, stackE, stackArgsE]
+          #[α, inst, x, y, mkStrLit fb, f, stackE, stackArgsE, capsE]
   let heq ← mkCongr (← mkCongrArg motive h1) h2
   let certType := match inPlace with
     | none => Manifest.certifiedTypeOf α inst lit elit decl caps stack stackArgs premised level

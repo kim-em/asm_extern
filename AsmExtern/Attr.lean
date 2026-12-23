@@ -412,8 +412,13 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let (α, inst, prog, entry, fbSpec, f, stack, stackArgs) ← match stmt.getAppFn, stmt.getAppArgs with
     | .const n [_], #[α, inst, prog, entry, f, stack, stackArgs] =>
       if n == ``Implements then pure (α, inst, prog, entry, none, f, stack, stackArgs) else notSpec
-    | .const n [_], #[β, inst, prog, entry, fb, f, stack, stackArgs] =>
-      if n == ``ImplementsInPlace then pure (β, inst, prog, entry, some fb, f, stack, stackArgs)
+    | .const n [_], #[β, inst, prog, entry, fb, f, stack, stackArgs, caps] =>
+      if n == ``ImplementsInPlace then
+        unless ← isDefEq caps (Manifest.capsExpr []) do
+          throwError "asm_extern: `{spec}` states `ImplementsInPlace` with the capability set\
+            {indentExpr caps}\nbut the build does not yet check the gate's flag object, so only \
+            the empty set is supported"
+        pure (β, inst, prog, entry, some fb, f, stack, stackArgs)
       else notSpec
     | _, _ => notSpec
   let d ← stackBudget spec stack

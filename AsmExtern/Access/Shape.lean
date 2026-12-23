@@ -139,15 +139,17 @@ structure Shape (p : Program) (entry : Kraken.Label) (C : Caps) (S K : Nat := 0)
   head : p[0]? = some (.label entry)
   code_ok : codeOk (tail p) C S K W (labelFrames p S) (code p) (some {}) = true
   last : ∃ c', code p = c' ++ [retD]
-  closed : ∀ l ∈ p.usedLabels, l ∈ Kraken.Program.labels p
+  closed : ∀ l ∈ namedLabels p, l ∈ Kraken.Program.labels p
   nodup : (Kraken.Program.labels p).Nodup
+  noGate : ∀ l ∈ Kraken.Program.labels p, isGateFlag l = false
 
 theorem shape_of_admits {p : Program} {entry : Kraken.Label} {C : Caps} {S K : Nat} {W : Bool}
     (h : admits p entry C S K W = true) : Shape p entry C S K W := by
   simp only [admits, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨hhead, hlast⟩, hdirs⟩, hclosed⟩, hnodup, -⟩ := h
+  obtain ⟨⟨⟨⟨hhead, hlast⟩, hdirs⟩, hclosed⟩, ⟨hnodup, -⟩, hng⟩ := h
   refine ⟨?_, hdirs, ?_, fun l hl => by
-    simpa using List.all_eq_true.mp hclosed l hl, by simpa using hnodup⟩
+    simpa using List.all_eq_true.mp hclosed l hl, by simpa using hnodup, fun l hl => by
+    simpa using List.any_eq_false.mp (by simpa using hng) l hl⟩
   · cases p with
     | nil => simp at hhead
     | cons d _ =>
@@ -280,8 +282,9 @@ theorem labels_disjoint {l : Kraken.Label} (hn : (Kraken.Program.labels p).Nodup
 
 /-- **The tail labels are at the constants' base plus their offset.** -/
 theorem labelsOK {entry : Kraken.Label} {C : Caps} {S K : Nat} {W : Bool}
-    (hs : Shape p entry C S K W) :
-    @LabelsOK p.toExecutable.labels (tail p) (p.toExecutable.addrOf (dataIdx p)).toBitVec := by
+    (hs : Shape p entry C S K W) (ext : List (Kraken.Label × Int64)) :
+    @LabelsOK (p.toExecutable.labelsWith ext) (tail p)
+      (p.toExecutable.addrOf (dataIdx p)).toBitVec := by
   intro l o ho
   obtain ⟨j, hj, hfirst, hsum⟩ := labelOffset_some ho fun _ => isTail_of_mem_tail
   have hjl : j < (tail p).length := (List.getElem?_eq_some_iff.mp hj).1
@@ -303,21 +306,45 @@ theorem labelsOK {entry : Kraken.Label} {C : Caps} {S K : Nat} {W : Bool}
         exact labels_disjoint hs.nodup (List.mem_of_getElem? hj'') (List.mem_of_getElem? hj)
       · rw [show j' = (code p).length + (j' - (code p).length) by lia, getElem?_tail] at hj''
         exact hfirst _ (by lia) hj''
-  rw [Labels.label!_of_label? (Kraken.label?_eq_some_addrOf hk), addrOf_tail j (by lia),
+  rw [Labels.label!_of_label? (Kraken.label?_labelsWith_eq_some_addrOf hk ext),
+    addrOf_tail j (by lia),
     addrOf_dataIdx hs, hsum, Int64.toBitVec_add, Int64.toBitVec_ofNat']
 
 /-- The constant-load facts, in every well-formed layout. -/
 theorem constsOK {entry : Kraken.Label} {C : Caps} {S K : Nat} {W : Bool}
-    (hs : Shape p entry C S K W) :
-    @ConstsOK p.toExecutable.labels (tail p) (p.toExecutable.addrOf (dataIdx p)).toBitVec :=
-  ⟨labelsOK hs, Nat.le_of_lt dataSize_tail_lt⟩
+    (hs : Shape p entry C S K W) (ext : List (Kraken.Label × Int64)) :
+    @ConstsOK (p.toExecutable.labelsWith ext) (tail p)
+      (p.toExecutable.addrOf (dataIdx p)).toBitVec :=
+  ⟨labelsOK hs ext, Nat.le_of_lt dataSize_tail_lt⟩
+
+/-- Every label that a gate read names is a gate flag. -/
+theorem isGateFlag_of_isGateD {d : Directive} (h : isGateD d = true) :
+    ∀ l ∈ d.usedLabels, isGateFlag l = true := by
+  unfold isGateD at h
+  split at h
+  · intro l hl
+    simp [Directive.usedLabels, Instr.usedLabels, Operation.usedLabels, RegOrMem.usedLabels,
+      AddrExpr.usedLabels, ConstExpr.usedLabels, Operand.usedLabels] at hl
+    subst hl
+    exact h
+  · cases h
+
+omit L in
+/-- A label that is not a gate flag, named by a directive of `p`, is one of `namedLabels p`. -/
+theorem mem_namedLabels {d : Directive} (hd : d ∈ p) {l : Kraken.Label} (hl : l ∈ d.usedLabels)
+    (hg : isGateFlag l = false) : l ∈ namedLabels p := by
+  have hnd : isGateD d = false := by
+    cases h : isGateD d
+    · rfl
+    · exact absurd (isGateFlag_of_isGateD h l hl) (by simp [hg])
+  exact List.mem_flatMap.mpr ⟨d, List.mem_filter.mpr ⟨hd, by simp [hnd]⟩, hl⟩
 
 omit L in
 /-- A label that an integer instruction names (so not a tail label) is defined in the code. -/
 theorem code_label {entry : Kraken.Label} {C : Caps} {S K : Nat} {W : Bool}
     (hs : Shape p entry C S K W)
     {l : Kraken.Label}
-    (hl : l ∈ p.usedLabels) (hn : labelOffset (tail p) l = none) :
+    (hl : l ∈ namedLabels p) (hn : labelOffset (tail p) l = none) :
     ∃ k, p.findIdx? (·.isLabel l) = some k ∧ k < (code p).length := by
   have hlab := hs.closed l hl
   obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp (show (p.findIdx? (·.isLabel l)).isSome by

@@ -334,7 +334,7 @@ f:
   ret⸩
 
 theorem jccExternal_rejected :
-    fb jccExternal = false ∧ guardOk jccExternal "f" "asm_extern__fallback_f" .rdi = false := by
+    fb jccExternal = false ∧ guardOk jccExternal "f" "asm_extern__fallback_f" .rdi [] = false := by
   decide +kernel
 
 /-! ## The emitter -/

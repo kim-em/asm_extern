@@ -56,6 +56,13 @@ count, so they include the count cell at its entry value. In the process memory 
 is that, except at the count cell and every other byte the body may not access, which hold what
 other threads left there (`CertifiedInPlace.firstExit_frame`).
 
+**The gate.** A routine with a nonempty capability set `caps` reads, right after the guard, the
+gate's flag (`Profile.gateFlag caps`), a byte outside the program, and leaves for the fallback if
+it is 0 (`Profile.gateOk`). The statement binds the flag as a second external label, at any
+address `fa` whose byte the body may read (`GateByte`), and holds for every value of the byte: the
+proof covers both branches. That a nonzero byte means the CPU has the features is outside the
+model, which has no `cpuid`.
+
 The certificate `CertifiedInPlace` bundles the statement with the profile check of the literal
 (`Profile.admitsInPlace`: the guard row and the fallback exit, with stores) and the layout
 check, as `Certified` does.
@@ -116,18 +123,19 @@ def step1CSWith (ext : List (Kraken.Label × Int64)) (sp : MachineData → Spans
 
 /-- A two-exit call over the checked step, with a ghost `g` fixed by the entry state: from every
 entry state `t` with `Pre t g`, the first step, checked against `guard t g`, leads to runs whose
-steps are checked against `body t g s`, for the state `s` at the start of each step, and that
-reach either the return address `ra` with `Post` or the external label `ext`, bound at `fb`, with
-`Exit`. It refines Kraken's `CallSpec2` (`CallSpec2C.callSpec2`). -/
+steps are checked against `body t g s`, for the state `s` at the start of each step, with the
+external labels `ext` bound, and that reach either the return address `ra` with `Post` or the
+address `fb` with `Exit`. With `ext = [(F, fb)]` it refines Kraken's `CallSpec2`
+(`CallSpec2C.callSpec2`). -/
 def CallSpec2C {G : Sort u} (p : Program) [WellFormedLayout p] (entry : Kraken.Label) (ra : Int64)
-    (ext : Kraken.Label) (fb : Int64) (Pre : MachineData → G → Prop)
+    (ext : List (Kraken.Label × Int64)) (fb : Int64) (Pre : MachineData → G → Prop)
     (guard : MachineData → G → Spans) (body : MachineData → G → MachineData → Spans)
     (Post Exit : MachineData → G → MachineData → Prop)
     (h : entry ∈ Kraken.Program.labels p := by decide) : Prop :=
   ∀ t g, Pre t g →
-    step1CWith [(ext, fb)] (guard t g).1 (guard t g).2 p.toExecutable
+    step1CWith ext (guard t g).1 (guard t g).2 p.toExecutable
       ⟨t, (p.toExecutable.labels.label? entry).get (Kraken.label?_isSome_of_mem h)⟩
-      (Eventually (step1CSWith [(ext, fb)] (body t g) p.toExecutable)
+      (Eventually (step1CSWith ext (body t g) p.toExecutable)
         (fun st => (st.pc = ra ∧ Post t g st.data) ∨ (st.pc = fb ∧ Exit t g st.data)))
 
 theorem step1CWith.all {ext : List (Kraken.Label × Int64)} {rd wr : BitVec 64 → Prop}
@@ -153,7 +161,7 @@ theorem CallSpec2C.callSpec2 {G : Sort u} {p : Program} [WellFormedLayout p] {en
     {ra : Int64} {ext : Kraken.Label} {fb : Int64} {Pre : MachineData → G → Prop}
     {guard : MachineData → G → Spans} {body : MachineData → G → MachineData → Spans}
     {Post Exit : MachineData → G → MachineData → Prop} {h : entry ∈ Kraken.Program.labels p}
-    (hc : CallSpec2C p entry ra ext fb Pre guard body Post Exit h) :
+    (hc : CallSpec2C p entry ra [(ext, fb)] fb Pre guard body Post Exit h) :
     CallSpec2 p entry ra (fun t => ∃ g, Pre t g) (fun t s => ∃ g, Pre t g ∧ Post t g s) ext fb
       (fun t s => ∃ g, Pre t g ∧ Exit t g s) h := by
   rintro t ⟨g, hg⟩
@@ -261,36 +269,75 @@ def Intact (d : Nat) (F : Mem 64 → Prop) (ra : Int64) (t s : MachineData) : Pr
   SysV.Call d F ra s ∧ s.regs.rsp = t.regs.rsp ∧ SysV.SavedRegs t s ∧ argRegs s = argRegs t ∧
     xmmArgs s = xmmArgs t ∧ Outside (ResSpan d t) t.dmem s.dmem
 
+/-! ### The CPU feature gate -/
+
+/-- The gate's external label, for the capability set `caps`: none for the empty set; for a
+nonempty one, its flag (`Profile.gateFlag`) bound at `fa`. -/
+def gateExt : Profile.Caps → Int64 → List (Kraken.Label × Int64)
+  | [], _ => []
+  | caps@(_ :: _), fa => [(Profile.gateFlag caps, fa)]
+
+/-- The external labels of an in-place routine with the capability set `caps`: the fallback
+symbol `fbSym` bound at `fb`, and the gate's flag at `fa` (`gateExt`). -/
+def inPlaceExt (fbSym : Kraken.Label) (fb : Int64) (caps : Profile.Caps) (fa : Int64) :
+    List (Kraken.Label × Int64) :=
+  (fbSym, fb) :: gateExt caps fa
+
+/-- The gate's flag is bound at `fa` in the external labels of an in-place routine with a nonempty
+capability set, if it is not the fallback symbol. -/
+theorem lookup_inPlaceExt {fbSym : Kraken.Label} {fb : Int64} {caps : Profile.Caps} {fa : Int64}
+    (hc : caps ≠ []) (h : Profile.gateFlag caps ≠ fbSym) :
+    (inPlaceExt fbSym fb caps fa).lookup (Profile.gateFlag caps) = some fa := by
+  cases caps with
+  | nil => exact absurd rfl hc
+  | cons c cs =>
+    have h' : (Profile.gateFlag (c :: cs) == fbSym) = false := by simpa using h
+    simp [inPlaceExt, gateExt, List.lookup, h']
+
+/-- The gate's flag byte at `fa`, for a nonempty capability set: a byte of the entry memory, with
+any value, outside the count cell and the reservation of a call with budget `d`, so that every
+step after the guard may read it (`bodySpans`, `AboveRed`). Nothing for the empty set. -/
+def GateByte : Profile.Caps → Nat → Int64 → MachineData → Prop
+  | [], _, _, _ => True
+  | _ :: _, d, fa, t => fa.toBitVec ∈ t.dmem ∧ ¬ RcSpan t.regs.rdi.toBitVec fa.toBitVec ∧
+      ¬ ResSpan d t fa.toBitVec
+
+/-! ### The statement, with the gate -/
+
 /-- The procedure at `entry` of `prog`, called under System V with exactly `d` bytes of
 reservation and `k` stack argument words, with an owned `ByteArray` in `rdi`, updates it in place
 to `f` applied to the arguments, or jumps to the external label `fbSym` with the call intact, in
-every layout in which the constants are aligned and for every address `fb` of `fbSym` outside the
-program. The steps are checked (`CallSpec2C`): the first against `guardSpans`, every later one
-against `stepSpans` of the state it starts from. -/
+every layout in which the constants are aligned, for every address `fb` of `fbSym` outside the
+program and, for a nonempty capability set `caps`, every address `fa` of the gate's flag whose
+byte is readable (`GateByte`), whatever it holds. The steps are checked (`CallSpec2C`), with
+`fbSym` and the flag bound (`inPlaceExt`): the first against `guardSpans`, every later one against
+`stepSpans` of the state it starts from. -/
 def ImplementsInPlaceWith {β : Sort u} [SysVFn β] (d k : Nat) (prog : Program)
-    (entry fbSym : Kraken.Label) (f : ByteArray → β) : Prop :=
+    (entry fbSym : Kraken.Label) (f : ByteArray → β) (caps : Profile.Caps) : Prop :=
   ∃ h : entry ∈ Kraken.Program.labels prog,
     ∀ [WellFormedLayout prog], ConstsAligned prog →
-    ∀ (fb : Int64), ¬ Kraken.Program.ContainsAddr prog fb →
+    ∀ (fb : Int64), ¬ Kraken.Program.ContainsAddr prog fb → ∀ (fa : Int64),
     ∀ (R : Mem 64 → Prop) (ra : Int64) (sa : List UInt64), sa.length = k →
-      CallSpec2C prog entry ra fbSym fb (PreInPlace d prog R β sa ra) (guardSpans d)
+      CallSpec2C prog entry ra (inPlaceExt fbSym fb caps fa) fb
+        (fun t g => PreInPlace d prog R β sa ra t g ∧ GateByte caps d fa t) (guardSpans d)
         (stepSpans d) (RetInPlace d prog R f sa ra)
         (fun t g s => Intact d (InPlaceFrame prog R β sa t g) ra t s) h
 
 /-- `ImplementsInPlaceWith`, with the budget at most `maxStack` and at most `maxStackArgs` stack
-argument words, as `Implements`. -/
+argument words, as `Implements`, and the capability set `caps` (`[]` by default: no gate). -/
 def ImplementsInPlace {β : Sort u} [SysVFn β] (prog : Program) (entry fbSym : Kraken.Label)
-    (f : ByteArray → β) (stack : Nat := 0) (stackArgs : Nat := 0) : Prop :=
+    (f : ByteArray → β) (stack : Nat := 0) (stackArgs : Nat := 0) (caps : Profile.Caps := []) :
+    Prop :=
   stack ≤ maxStack ∧ stackArgs ≤ maxStackArgs ∧
-    ImplementsInPlaceWith stack stackArgs prog entry fbSym f
+    ImplementsInPlaceWith stack stackArgs prog entry fbSym f caps
 
 /-- Everything the build relies on, about the literal `lit` of an in-place routine: it implements
-`f` in place with the fallback `fbSym`, it is admitted by the profile as an in-place routine on
-`rdi` with the capability set `caps` (`Profile.admitsInPlace`: the guard and its stub, the one
-external jump, and stores), and it has a well-formed layout. -/
+`f` in place with the fallback `fbSym` and the gate of the capability set `caps`, it is admitted
+by the profile as an in-place routine on `rdi` with `caps` (`Profile.admitsInPlace`: the guard
+and its stub, the gate, the one external jump, and stores), and it has a well-formed layout. -/
 structure CertifiedInPlace {β : Sort u} [SysVFn β] (lit : Program) (entry fbSym : Kraken.Label)
     (f : ByteArray → β) (stack stackArgs : Nat) (caps : Profile.Caps) : Prop where
-  implements : ImplementsInPlace lit entry fbSym f stack stackArgs
+  implements : ImplementsInPlace lit entry fbSym f stack stackArgs caps
   subset : Profile.admitsInPlace lit entry fbSym .rdi caps stack stackArgs = true
   layout : layoutOk lit = true
 

@@ -54,9 +54,10 @@ An admitted program is `code ++ tail`:
 
 Every check takes the routine's capability set `caps` (`Caps`): the CPU features beyond
 x86-64-v1 that its rows may need. With `caps = []`, the profile is the x86-64-v1 baseline. The
-rows of `capOp` need a capability: `mulx` needs BMI2, and `adcx` and `adox` need ADX. Nothing
-here checks that the CPU has the features in `caps`, so `@[asm_extern]` passes `[]` until a
-routine can be kept off CPUs without them.
+rows of `capOp` need a capability: `mulx` needs BMI2, and `adcx` and `adox` need ADX. `admits`
+does not check that the CPU has the features in `caps`: an in-place routine is kept off CPUs
+without them by its gate (`admitsInPlace`, below), and `@[asm_extern]` passes `[]` until the
+build checks the gate's flag.
 
 `Profile.admitsFallback p entry fb caps` admits a program whose one other exit is the direct jump
 `jmp fb` to a symbol `fb` outside it: the same conditions, checked on the program with that jump
@@ -66,6 +67,13 @@ retargeted to the entry label.
 `owned` in place: `admitsFallback` with stores, and the guard (`guardOk`). Instruction 0 is
 `cmpl $1, 0(%owned)`, instruction 1 is `jne l` with `l: jmp fb`, no jump goes to either, and no
 other memory operand based on `owned` has a displacement below 8.
+
+**The gate.** For a nonempty `caps`, instructions 2 and 3 of an in-place routine are
+`cmpb $0, flag(%rip)` and `je l`, with `flag = gateFlag caps` and `l: jmp fb` (`gateOk`). The
+flag is a byte outside the program that is nonzero only if the CPU has every feature of `caps`, so
+a run that reaches instruction 4 runs on such a CPU. The gate read is the one admitted reference to
+a label outside the program other than `fb` (`gateOp`, `namedLabels`), and no label of an admitted
+program is a gate flag.
 -/
 
 open Kraken.X64
@@ -291,6 +299,56 @@ def sseOp (t : Program) (stack args : Nat) (f : Frame) : AvxOperation .W128 → 
   | .cvtts2si fw n d s => w32or64 n && Profile.wr d && xsrc t stack args f fw.toWidth.bytes s
   | _ => false
 
+/-! ### The CPU feature gate -/
+
+/-- The gate's flag for the capability set `caps`: the one-byte symbol `asm_extern__cpu_` followed
+by the names of the set, in the order of `Cap.all`, joined by `_` (`asm_extern__cpu_bmi2`,
+`asm_extern__cpu_adx`, `asm_extern__cpu_bmi2_adx`). The byte is nonzero only if the CPU has every
+feature of the set. No routine symbol has this form: a mangled name never starts with `_c`. Any
+other list, such as the empty set or one out of order, has the empty label, which is not a flag
+(`gateFlags`), so no gate admits it. The names are literals so that `decide` evaluates them. -/
+def gateFlag : Caps → Kraken.Label
+  | [.bmi2] => "asm_extern__cpu_bmi2"
+  | [.adx] => "asm_extern__cpu_adx"
+  | [.bmi2, .adx] => "asm_extern__cpu_bmi2_adx"
+  | _ => ""
+
+/-- The flags of the nonempty capability sets. -/
+def gateFlags : List Kraken.Label :=
+  ["asm_extern__cpu_bmi2", "asm_extern__cpu_adx", "asm_extern__cpu_bmi2_adx"]
+
+def isGateFlag (l : Kraken.Label) : Bool := gateFlags.contains l
+
+/-- The gate read `cmpb $0, flag(%rip)`, which sets `ZF` exactly when the flag byte is 0. -/
+def gateInstr (flag : Kraken.Label) : Instr :=
+  .regular .W64 .W8
+    (.cmp (.mem ⟨some .rip, none, .sub (.label flag) .after_current_instruction⟩) (.imm (.int64 0)))
+
+/-- A memory operand `flag(%rip)` naming a gate flag. -/
+def gateMem {w} : RegOrMem w → Bool
+  | .mem ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩ => isGateFlag l
+  | _ => false
+
+/-- The gate row of the capability set `caps`: `cmpb $0, (gateFlag caps)(%rip)`, for a nonempty
+set in the order of `Cap.all` (so that `gateFlag caps` is a gate flag). It reads the flag byte,
+an address outside the program, so it counts as a read of the entry memory (`instrIndexed`).
+`admits` takes the row anywhere; only `gateOk` gives it a meaning, as instruction 2 of an in-place
+routine and the one directive there that names the flag. -/
+def gateOp (caps : Caps) {w : Width} : Operation w → Bool
+  | .cmp (.mem ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩) (.imm (.int64 c)) =>
+    w == .W8 && isGateFlag l && l == gateFlag caps && c == 0
+  | _ => false
+
+/-- Whether `d` is a gate read of some flag (`gateInstr`). -/
+def isGateD : Directive → Bool
+  | .instr (.regular .W64 .W8 (.cmp (.mem ⟨some .rip, none, .sub (.label l)
+      .after_current_instruction⟩) (.imm (.int64 0)))) => isGateFlag l
+  | _ => false
+
+/-- The labels that the directives of `p` name, except the flag of a gate read: those must be
+labels of `p` (`admits`). -/
+def namedLabels (p : Program) : List Kraken.Label := Program.usedLabels (p.filter (!isGateD ·))
+
 /-- A memory source that is neither a constant `L(%rip)` nor a stack load `disp(%rsp)`: an
 indexed load. -/
 def idxM (a : AddrExpr) : Bool := !(a.base matches some .rip) && !(a.base matches some (.reg .rsp))
@@ -307,13 +365,15 @@ def oIdx {n} : Operand n → Bool
   | .regOrMem s => gIdx s
   | .imm _ => false
 
-/-- The instruction reads through an indexed address. -/
+/-- The instruction reads through an indexed address, or reads a gate flag (`gateMem`): either way
+an address of the entry memory that the profile does not bound. -/
 def instrIndexed : Instr → Bool
   | .regular .W64 _ (.mov _ (.regOrMem s)) => gIdx s
   | .regular .W64 _ (.add _ s) | .regular .W64 _ (.adc _ s) | .regular .W64 _ (.sub _ s)
   | .regular .W64 _ (.sbb _ s) | .regular .W64 _ (.and _ s)
   | .regular .W64 _ (.or _ s) | .regular .W64 _ (.xor _ s) => oIdx s
-  | .regular .W64 _ (.cmp a b) | .regular .W64 _ (.test a b) | .regular .W64 _ (.imul _ a b) =>
+  | .regular .W64 _ (.cmp a b) => gIdx a || oIdx b || gateMem a
+  | .regular .W64 _ (.test a b) | .regular .W64 _ (.imul _ a b) =>
     gIdx a || oIdx b
   | .regular .W64 _ (.mulx _ _ s) | .regular .W64 _ (.adcx _ s) | .regular .W64 _ (.adox _ s) =>
     gIdx s
@@ -396,21 +456,23 @@ def capOp (t : Program) (caps : Caps) (stack args : Nat) (f : Frame) {w : Width}
     | .adcx d s | .adox d s => caps.contains .adx && Profile.wr d && gsrcC t stack args f s
     | _ => false
 
-/-- An integer row that names no tail label (so no jump goes past the last instruction). -/
+/-- An integer row that names no tail label (so no jump goes past the last instruction) and no gate
+flag (so no jump goes to the flag). -/
 def intRow (t : Program) {w : Width} (o : Operation w) : Bool :=
   Profile.intInstr (.regular .W64 w o) &&
-    (Operation.usedLabels o).all fun l => (labelOffset t l).isNone
+    (Operation.usedLabels o).all fun l => (labelOffset t l).isNone && !isGateFlag l
 
 /-- An admitted general-purpose instruction that does not write `rsp`: `lea` of a tail label, a
 load into a register, a store to the stack (or, with `stores`, to an indexed address), an integer
-row with a memory source, a row of the capability set `caps`, or an integer row. -/
+row with a memory source, a row of the capability set `caps`, the gate row of `caps`, or an
+integer row. -/
 def regularOp (t : Program) (caps : Caps) (stack args : Nat) (stores : Bool) (f : Frame)
     {w : Width} (o : Operation w) : Bool :=
   match o with
   | .lea d a => if dataLabel t a then w == .W64 && Profile.wr d else intRow t (.lea d a)
   | .mov d (.regOrMem (.mem a)) => movLoad t stack args f w d a
   | .mov (.mem a) s => movStore stack f w a s || (stores && heapStore w a s)
-  | o => aluLoad t stack args f o || capOp t caps stack args f o || intRow t o
+  | o => aluLoad t stack args f o || capOp t caps stack args f o || gateOp caps o || intRow t o
 
 /-! ### Moving `rsp` -/
 
@@ -520,9 +582,10 @@ def admits (p : Program) (entry : Kraken.Label) (caps : Caps) (stack : Nat := 0)
   p.head? == some (.label entry) &&                              -- entry is the first directive
   ((c.reverse.head?.map isRet).getD false) &&                    -- the last instruction is `ret`
   codeOk t caps stack args stores (labelFrames p stack) c (some {}) && -- the frame check
-  p.usedLabels.all (· ∈ Kraken.Program.labels p) &&               -- closed
+  (namedLabels p).all (· ∈ Kraken.Program.labels p) &&           -- closed, but for gate flags
   ((Kraken.Program.labels p).Nodup &&
-    (Kraken.Program.labels p).all labelOk)                        -- printable as identifiers
+    (Kraken.Program.labels p).all labelOk &&                      -- printable as identifiers
+    !(Kraken.Program.labels p).any isGateFlag)                    -- no label is a gate flag
 
 /-! ### The fallback exit -/
 
@@ -640,11 +703,26 @@ the header word `[r, r + 8)`, which holds the reference count at `[r, r + 4)`. -
 def nearHeader (r : Reg64) (a : AddrExpr) : Bool :=
   a.base == some (.reg r) && (match a.disp with | .int64 d => decide (d.toInt < 8) | _ => true)
 
+/-- The CPU feature gate of a routine with the capability set `caps` and the fallback exit `fb`,
+on the directives after the guard's `jne`: nothing for the empty set; for a nonempty set,
+instruction 2 is `cmpb $0, flag(%rip)` with `flag = gateFlag caps` (`gateInstr`) and instruction
+3 is `je l` with `l: jmp fb` (`stubAt`), with no label between them, and no other directive names
+`flag`. With `guardOk`'s other clauses no jump goes to instructions 2 and 3, so every run that
+gets past the guard reads the flag and leaves for the fallback if it is 0. -/
+def gateOk (caps : Caps) (fb : Kraken.Label) (rest : Program) : Bool :=
+  match caps, rest with
+  | [], _ => true
+  | _ :: _, .instr i2 :: .instr (.regular .W64 .W64 (.jcc .z l)) :: body =>
+    i2 == gateInstr (gateFlag caps) && gateFlag caps != fb && stubAt l fb body &&
+      !(Program.usedLabels body).contains (gateFlag caps)
+  | _ :: _, _ => false
+
 /-- The guard of a routine that updates the object at `owned` in place, with the fallback exit
-`fb`:
+`fb` and the capability set `caps`:
 - the program starts with the entry label, then instruction 0, `cmpl $1, 0(%owned)` (`isGuard`),
   then instruction 1, `jne l`, with no label between them;
 - the code at `l` is `jmp fb` (`stubAt`);
+- for a nonempty `caps`, the gate follows (`gateOk`);
 - no directive names the entry label, so no jump goes to instruction 0 (the only label at its
   address) and none to instruction 1 (no label is at its address);
 - no instruction after instruction 0 has a memory operand based on `owned` with a displacement
@@ -654,21 +732,21 @@ This is a syntactic filter. The last clause does not see an access through an in
 through a copy of the pointer or through `owned` after it has changed; that no step other than
 instruction 0 reads the count cell, and no step writes it, is the per-step access rule of the
 routine's theorem. -/
-def guardOk (p : Program) (entry fb : Kraken.Label) (owned : Reg64) : Bool :=
+def guardOk (p : Program) (entry fb : Kraken.Label) (owned : Reg64) (caps : Caps) : Bool :=
   match p with
   | .label e :: .instr i0 :: .instr (.regular .W64 .W64 (.jcc .nz l)) :: rest =>
-    e == entry && isGuard owned i0 && stubAt l fb rest &&
+    e == entry && isGuard owned i0 && stubAt l fb rest && gateOk caps fb rest &&
       !(Program.usedLabels p).contains entry &&
       rest.all fun
         | .instr i => (instrAddrs i).all (!nearHeader owned ·)
         | _ => true
   | _ => false
 
-/-- The subset check for a routine that updates the object at `owned` in place: the guard
-(`guardOk`), and the fallback exit `fb` with stores to indexed addresses (`admitsFallback … true`),
-since the routine writes the object's data. -/
+/-- The subset check for a routine that updates the object at `owned` in place: the guard and, for
+a nonempty capability set, the gate (`guardOk`), and the fallback exit `fb` with stores to indexed
+addresses (`admitsFallback … true`), since the routine writes the object's data. -/
 def admitsInPlace (p : Program) (entry fb : Kraken.Label) (owned : Reg64) (caps : Caps)
     (stack : Nat := 0) (args : Nat := 0) : Bool :=
-  guardOk p entry fb owned && admitsFallback p entry fb caps stack args true
+  guardOk p entry fb owned caps && admitsFallback p entry fb caps stack args true
 
 end AsmExtern.Profile

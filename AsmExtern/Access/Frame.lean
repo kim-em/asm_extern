@@ -505,35 +505,36 @@ theorem firstReturn_frame {p : Program} [L : WellFormedLayout p] {C : Caps} {S K
     {M : Mem 64 → Prop} {ra : Int64} {r : BitVec 64}
     {t : MachineData} {h : t.regs.rsp.toBitVec.toNat % 16 = 8} {Q : MachineState → Prop}
     {st : MachineState}
-    {Z : MachineState → Prop}
-    (hf : FirstReturnF p.toExecutable ok wok adv M ra t h (AtRet p C S K r) (AtStep p C S K r) Z Q
-      st) :
-    FirstReturnF p.toExecutable ok wok adv (fun m' => ∃ m, M m ∧ m' = X.union m) ra (frame X t) h
+    {Z : MachineState → Prop} {ext : List (Kraken.Label × Int64)}
+    (hf : FirstReturnF ext p.toExecutable ok wok adv M ra t h (AtRet p C S K r) (AtStep p C S K r)
+      Z Q st) :
+    FirstReturnF ext p.toExecutable ok wok adv (fun m' => ∃ m, M m ∧ m' = X.union m) ra
+      (frame X t) h
       (AtRet p C S K r) (AtStep p C S K r)
       (fun st' => ∃ st, Z st ∧ st' = ⟨frame X st.data, st.pc⟩)
       (fun st' => ∃ st, Q st ∧ st' = ⟨frame X st.data, st.pc⟩) ⟨frame X st.data, st.pc⟩ := by
   induction hf with
   | ret st span hat hne hrsp hM hstep hQ =>
-    have hsub : Sub (under X) (Executable.step p.toExecutable st .done)
-        (Executable.step p.toExecutable ⟨frame X st.data, st.pc⟩ .done) := by
+    have hsub : Sub (under X) (Executable.stepWith ext p.toExecutable st .done)
+        (Executable.stepWith ext p.toExecutable ⟨frame X st.data, st.pc⟩ .done) := by
       obtain ⟨j, i, hj, ⟨-, rfl⟩, hpc, -⟩ := hat
       obtain ⟨s, pc⟩ := st
       dsimp only at hpc ⊢
       subst hpc
-      rw [step_eq_tree hj, step_eq_tree hj]
-      letI : Labels := p.toExecutable.labels
+      rw [stepWith_eq_tree ext hj, stepWith_eq_tree ext hj]
+      letI : Labels := p.toExecutable.labelsWith ext
       exact sub_tree_regular _ _ _
     rw [hstep] at hsub
     exact .ret _ span hat hne hrsp ⟨_, hM, rfl⟩ (hsub.ret_inv fun _ => trivial) ⟨_, hQ, rfl⟩
   | step st mid hat hne hM hsafe hstep hadv _ ih =>
-    have hsub : Sub (under X) (Executable.step p.toExecutable st .done)
-        (Executable.step p.toExecutable ⟨frame X st.data, st.pc⟩ .done) := by
+    have hsub : Sub (under X) (Executable.stepWith ext p.toExecutable st .done)
+        (Executable.stepWith ext p.toExecutable ⟨frame X st.data, st.pc⟩ .done) := by
       obtain ⟨j, i, hj, ⟨hadm, -⟩, hpc, -⟩ := hat
       obtain ⟨s, pc⟩ := st
       dsimp only at hpc ⊢
       subst hpc
-      rw [step_eq_tree hj, step_eq_tree hj]
-      letI : Labels := p.toExecutable.labels
+      rw [stepWith_eq_tree ext hj, stepWith_eq_tree ext hj]
+      letI : Labels := p.toExecutable.labelsWith ext
       exact sub_tree (instr_of_instrOk hadm) _ _
     refine .step _ (fun m' => ∃ m, mid m ∧ m' = ⟨frame X m.data, m.pc⟩) hat hne ⟨_, hM, rfl⟩
       (hsub.safeA (fun _ => trivial) hstep hsafe)
@@ -561,7 +562,7 @@ theorem Certified.firstReturn_frame {α : Sort u} [SysVFn α] {lit : Program}
     (t : MachineData)
     (ht : SysV.Call stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
       WithPre R (SysVFn.Pre α (entryArgs t sa)))) ra t) (X : Mem 64) :
-    Profile.FirstReturnF lit.toExecutable
+    Profile.FirstReturnF [] lit.toExecutable
       (Profile.readSpan lit t.dmem t.regs.rsp.toBitVec stack stackArgs)
       (Profile.writeSpan lit t.regs.rsp.toBitVec stack) (Profile.Advance lit stack)
       (fun m' => ∃ m, Profile.Keep t.regs.rsp.toBitVec stack t.dmem m ∧ m' = X.union m)
