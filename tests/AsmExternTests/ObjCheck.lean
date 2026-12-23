@@ -259,6 +259,27 @@ def aluMemForms : Program :=
 def addA : Program := ⸨prog| f: addl A(%rip), %eax; ret⸩ ++ twoConsts
 def addB : Program := ⸨prog| f: addl B(%rip), %eax; ret⸩ ++ twoConsts
 
+/-- Every form of the capability rows (`Profile.capOp`): register sources, an indexed load, a
+constant and a stack load (as in `tests/AsmExternTests/Caps.lean`). -/
+def capForms : Program := ⸨prog|
+f:
+  mulxq %rsi, %rax, %r8
+  mulxq 24(%rsi,%r10), %rax, %r8
+  mulxq .LT(%rip), %rcx, %r9
+  mulxq -8(%rsp), %rcx, %r9
+  adcxq %r9, %rax
+  adcxq 24(%rsi,%r10,8), %rax
+  adcxq .LT(%rip), %rax
+  adoxq %r12, %r11
+  adoxq 24(%rdi,%r10), %rax
+  adoxq 8(%rsp), %rax
+  ret
+.LT:⸩ ++ [.byteArray ⟨#[1, 2, 3, 4, 5, 6, 7, 8]⟩]
+
+def mulxProg : Program := ⸨prog| f: mulxq %rdi, %rax, %rcx; ret⸩
+def adcxProg : Program := ⸨prog| f: adcxq %rdi, %rax; ret⸩
+def adoxProg : Program := ⸨prog| f: adoxq %rdi, %rax; ret⸩
+
 /-! ## The harness -/
 
 /-- The expected verdict: accept, or reject with a message containing the given text. -/
@@ -286,13 +307,15 @@ def verdictOk (v : Verdict) (r : Except String Summary) : Bool × String :=
 
 /-- Assemble `src` as routine `sym` and check it against `p`. -/
 def checkSource (c : Ctx) (sym : String) (src : String) (p : Program) (entry : String)
-    (flags : Array String := asFlags) (stack args : Nat := 0) : IO (Except String Summary) := do
+    (flags : Option (Array String) := none) (stack args : Nat := 0) (caps : Profile.Caps := [])
+    (recorded : Profile.Caps := caps) : IO (Except String Summary) := do
   let s := c.dir / s!"{sym}.s"
   let o := c.dir / s!"{sym}.o"
   IO.FS.writeFile s src
-  if let .error m ← runTool "as" (flags ++ #["-o", o.toString, s.toString]) then
+  let asArgs := flags.getD (asFlagsFor caps) ++ #["-o", o.toString, s.toString]
+  if let .error m ← runTool "as" asArgs then
     return .error s!"assembly failed: {m}"
-  checkObject { symbol := sym, entry, program := p, stack, stackArgs := args } o
+  checkObject { symbol := sym, entry, program := p, stack, stackArgs := args, caps := recorded } o
 
 /-- The first label of `p`. -/
 def entryOf (p : Program) : String :=
@@ -300,13 +323,14 @@ def entryOf (p : Program) : String :=
 
 /-- Emit `p` (then `edit` the source), assemble, and check against `lit` (default `p`). -/
 def caseEmit (c : Ctx) (name : String) (p : Program) (v : Verdict)
-    (edit : String → String := id) (lit : Program := p) (flags : Array String := asFlags)
-    (stack args : Nat := 0) : IO Unit := do
+    (edit : String → String := id) (lit : Program := p) (flags : Option (Array String) := none)
+    (stack args : Nat := 0) (caps : Profile.Caps := []) (recorded : Profile.Caps := caps) :
+    IO Unit := do
   let sym := s!"asm_extern_{name}"
-  match emit sym name "AsmExternTests.ObjCheck" p (entryOf p) [] stack args with
+  match emit sym name "AsmExternTests.ObjCheck" p (entryOf p) caps stack args with
   | .error m => report c name false s!"emit failed: {m}"
   | .ok src =>
-    let r ← checkSource c sym (edit src) lit (entryOf lit) flags stack args
+    let r ← checkSource c sym (edit src) lit (entryOf lit) flags stack args caps recorded
     let (ok, d) := verdictOk v r
     report c name ok d
 
@@ -318,16 +342,17 @@ def wrap (sym body : String) : String :=
     \t.section\t.note.GNU-stack,\"\",@progbits\n" ++ Emit.shstkNote
 
 def caseSource (c : Ctx) (name : String) (body : String) (lit : Program) (v : Verdict)
-    (stack args : Nat := 0) : IO Unit := do
+    (stack args : Nat := 0) (caps : Profile.Caps := []) : IO Unit := do
   let sym := s!"asm_extern_{name}"
   let r ← checkSource c sym (wrap sym body) lit (entryOf lit) (stack := stack) (args := args)
+    (caps := caps)
   let (ok, d) := verdictOk v r
   report c name ok d
 
 /-- The emitter must reject `p` with a message containing `msg`. -/
 def caseEmitRejects (c : Ctx) (name : String) (p : Program) (msg : String)
-    (stack args : Nat := 0) : IO Unit := do
-  match emit s!"asm_extern_{name}" name "AsmExternTests.ObjCheck" p (entryOf p) [] stack args with
+    (stack args : Nat := 0) (caps : Profile.Caps := []) : IO Unit := do
+  match emit s!"asm_extern_{name}" name "AsmExternTests.ObjCheck" p (entryOf p) caps stack args with
   | .ok _ => report c name false "the emitter accepted it"
   | .error m => report c name ((m.splitOn msg).length > 1) s!"expected `{msg}`, got: {m}"
 
@@ -339,7 +364,7 @@ def decode (c : Ctx) (name body : String) : IO (Except String (List (String × S
   let s := c.dir / s!"{sym}.s"
   let o := c.dir / s!"{sym}.o"
   IO.FS.writeFile s (wrap sym body)
-  if let .error m ← assemble s o then return .error m
+  if let .error m ← assemble s o [] then return .error m
   match ← runTool "llvm-objdump" (objdumpArgs sym o) with
   | .error m => return .error m
   | .ok out => return (parseListing sym o.toString out).map fun ds => ds.toList.map fun d =>
@@ -357,7 +382,7 @@ def pin (c : Ctx) (name body : String) (expected : List (String × String)) : IO
 def pinAs (c : Ctx) (line : String) (accepts : Bool) : IO Unit := do
   let s := c.dir / "q13.s"
   IO.FS.writeFile s s!"\t{line}\n"
-  let r ← assemble s (c.dir / "q13.o")
+  let r ← assemble s (c.dir / "q13.o") []
   report c s!"Q13 `{line}` {if accepts then "accepted" else "refused"} by as"
     (r.isOk == accepts) (match r with | .ok _ => "accepted" | .error m => m)
 
@@ -530,7 +555,7 @@ def runCases (c : Ctx) : IO Unit := do
   -- `ISA_1_USED` property under `-mx86-used-note=yes`; an IBT bit, or no note at all, is rejected.
   caseEmit c "property_note" nopRet
     (.reject "section `.note.gnu.property` is not exactly the SHSTK property note")
-    (flags := #["--64", "-mx86-used-note=yes", "--fatal-warnings"])
+    (flags := some #["--64", "-mx86-used-note=yes", "--fatal-warnings"])
   caseEmit c "property_note_ibt" nopRet
     (.reject "section `.note.gnu.property` is not exactly the SHSTK property note")
     (edit := replace "\t.long\t0xc0000002\n\t.long\t4\n\t.long\t2\n"
@@ -1069,16 +1094,133 @@ def admissionCases (c : Ctx) : IO Unit := do
   for (name, p) in [("all_forms", allForms), ("branches", branches)] ++ boundaryPrograms do
     report c s!"admits {name}" (Profile.admits p (entryOf p) []) "Profile.admits rejects it"
 
+/-- The capability rows: the record's capability set, the assembler's `-march`, and the encodings
+the object check accepts. -/
+def capCases (c : Ctx) : IO Unit := do
+  let both : Profile.Caps := [.bmi2, .adx]
+  -- Accepted: every form, with exactly the capabilities the program needs.
+  caseEmit c "cap_forms" capForms .accept (stack := 8) (args := 1) (caps := both)
+  caseEmit c "cap_mulx" mulxProg .accept (caps := [.bmi2])
+  caseEmit c "cap_adcx" adcxProg .accept (caps := [.adx])
+  caseEmit c "cap_adox" adoxProg .accept (caps := [.adx])
+  -- The record's set must be exactly the program's: a capability row without its capability, and
+  -- a capability the program does not use, are both rejected.
+  caseEmit c "cap_record_empty" mulxProg
+    (.reject "the record's capability set [] is not [bmi2]") (caps := [.bmi2]) (recorded := [])
+  caseEmit c "cap_record_other" mulxProg
+    (.reject "the record's capability set [adx] is not [bmi2]") (caps := [.bmi2])
+    (recorded := [.adx])
+  caseEmit c "cap_record_extra" mulxProg
+    (.reject "the record's capability set [bmi2, adx] is not [bmi2]") (caps := [.bmi2])
+    (recorded := both)
+  caseEmit c "cap_record_v1" double
+    (.reject "the record's capability set [bmi2] is not []") (recorded := [.bmi2])
+  -- `as` checks the set too: `-march=generic64` refuses the rows.
+  caseEmit c "cap_as_generic64" mulxProg (.reject "`mulx' is not supported on `generic64'")
+    (caps := [.bmi2]) (flags := some (asFlagsFor []))
+  caseEmit c "cap_as_adx_only" mulxProg
+    (.reject "`mulx' is not supported on `generic64.adx'") (caps := [.bmi2])
+    (flags := some (asFlagsFor [.adx]))
+  caseEmit c "cap_as_bmi2_only" adcxProg
+    (.reject "`adcx' is not supported on `generic64.bmi2'") (caps := [.adx])
+    (flags := some (asFlagsFor [.bmi2]))
+  -- Outside the profile even with the capability: the 32-bit forms and `mulx` with the same
+  -- register for both halves.
+  caseEmitRejects c "cap_mulx32" (⸨prog| f: mulxl %edi, %eax, %ecx; ret⸩)
+    "`mulx` is admitted at 64 bits only" (caps := [.bmi2])
+  caseEmitRejects c "cap_adcx32" (⸨prog| f: adcxl %edi, %eax; ret⸩)
+    "`adcx` is admitted at 64 bits only" (caps := [.adx])
+  caseEmitRejects c "cap_adox32" (⸨prog| f: adoxl %edi, %eax; ret⸩)
+    "`adox` is admitted at 64 bits only" (caps := [.adx])
+  caseEmitRejects c "cap_mulx_same" (⸨prog| f: mulxq %rdi, %rax, %rax; ret⸩)
+    "`mulx` with the same register for both halves is not admitted" (caps := [.bmi2])
+  -- Objects that differ from the literal. The 32-bit forms and `hi = lo` decode, and differ.
+  caseEmit c "cap_mulx_hi_lo" mulxProg (.reject "decodes as `mulxq %rdi, %rax, %rax`")
+    (caps := [.bmi2]) (edit := replace "mulxq\t%rdi, %rax, %rcx" "mulxq\t%rdi, %rax, %rax")
+  caseEmit c "cap_mulx_swapped" mulxProg (.reject "decodes as `mulxq %rdi, %rcx, %rax`")
+    (caps := [.bmi2]) (edit := replace "mulxq\t%rdi, %rax, %rcx" "mulxq\t%rdi, %rcx, %rax")
+  -- VEX.W = 0: the 32-bit `mulxl`.
+  caseSource c "cap_mulx_vex_w0" "\t.byte\t0xc4, 0xe2, 0x7b, 0xf6, 0xcf\n\tret\n" mulxProg
+    (.reject "decodes as `mulxl %edi, %eax, %ecx`") (caps := [.bmi2])
+  -- VEX.L = 1 (`#UD`), another map and another `pp`: LLVM decodes none of them (`<unknown>`), and
+  -- the rest of the bytes as a second instruction.
+  caseSource c "cap_mulx_vex_l1" "\t.byte\t0xc4, 0xe2, 0xff, 0xf6, 0xcf\n\tret\n" mulxProg
+    (.reject "the object has 3 instructions, but the literal has 2") (caps := [.bmi2])
+  caseSource c "cap_mulx_map" "\t.byte\t0xc4, 0xe3, 0xfb, 0xf6, 0xcf\n\tret\n" mulxProg
+    (.reject "the object has 3 instructions, but the literal has 2") (caps := [.bmi2])
+  caseSource c "cap_mulx_pp" "\t.byte\t0xc4, 0xe2, 0xfa, 0xf6, 0xcf\n\tret\n" mulxProg
+    (.reject "the object has 3 instructions, but the literal has 2") (caps := [.bmi2])
+  -- A prefix before the VEX prefix (`#UD`), which LLVM decodes as `mulxq` all the same.
+  caseSource c "cap_mulx_66_vex" "\t.byte\t0x66, 0xc4, 0xe2, 0xfb, 0xf6, 0xcf\n\tret\n"
+    mulxProg (.reject "`mulx` must start with the three-byte VEX prefix `c4`") (caps := [.bmi2])
+  -- No REX.W: the 32-bit `adcxl` and `adoxl`.
+  caseSource c "cap_adcx_no_rexw" "\t.byte\t0x66, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n" adcxProg
+    (.reject "decodes as `adcxl %edi, %eax`") (caps := [.adx])
+  caseSource c "cap_adox_no_rexw" "\t.byte\t0xf3, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n" adoxProg
+    (.reject "decodes as `adoxl %edi, %eax`") (caps := [.adx])
+  -- Extra legacy prefixes, which LLVM decodes as `adcxq` and `adoxq`.
+  caseSource c "cap_adcx_66_66" "\t.byte\t0x66, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n"
+    adcxProg (.reject "unexpected legacy prefixes [66, 66] for `adcx`") (caps := [.adx])
+  caseSource c "cap_adcx_cs" "\t.byte\t0x2e, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n"
+    adcxProg (.reject "unexpected legacy prefixes [2e, 66] for `adcx`") (caps := [.adx])
+  caseSource c "cap_adox_66_f3" "\t.byte\t0x66, 0xf3, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n"
+    adoxProg (.reject "unexpected legacy prefixes [66, f3] for `adox`") (caps := [.adx])
+  -- `lock`, which LLVM prints as an instruction of its own.
+  caseSource c "cap_adcx_lock" "\t.byte\t0xf0, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n"
+    adcxProg (.reject "the object has 3 instructions, but the literal has 2") (caps := [.adx])
+  -- The encoding check on its own, for bytes LLVM would not decode as these rows: each field of
+  -- the VEX prefix, and the REX prefix of `adcx`.
+  let r64 (r : Reg64) : NReg := ⟨r, .W64⟩
+  let mx : NInstr := .mulx (r64 .rcx) (r64 .rax) (.gpr (r64 .rdi))
+  let ax : NInstr := .adx false (r64 .rax) (.gpr (r64 .rdi))
+  for (n, i, bs, msg) in [
+      ("ok", mx, [0xc4, 0xe2, 0xfb, 0xf6, 0xcf], ""),
+      ("L1", mx, [0xc4, 0xe2, 0xff, 0xf6, 0xcf], "`mulx` must have VEX.L = 0"),
+      ("W0", mx, [0xc4, 0xe2, 0x7b, 0xf6, 0xcf], "the VEX.W bit of `mulx`"),
+      ("map", mx, [0xc4, 0xe3, 0xfb, 0xf6, 0xcf], "the VEX opcode map `0f 38`"),
+      ("pp", mx, [0xc4, 0xe2, 0xfa, 0xf6, 0xcf], "`pp = f2`"),
+      ("opcode", mx, [0xc4, 0xe2, 0xfb, 0xf7, 0xcf], "the opcode `f6`"),
+      ("c5", mx, [0xc5, 0xfb, 0xf6, 0xcf], "must start with the three-byte VEX prefix `c4`"),
+      ("rex", mx, [0x48, 0xc4, 0xe2, 0xfb, 0xf6, 0xcf],
+        "must start with the three-byte VEX prefix `c4`"),
+      ("adcx ok", ax, [0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc7], ""),
+      ("adcx no rex", ax, [0x66, 0x0f, 0x38, 0xf6, 0xc7], "a 64-bit operation without REX.W"),
+      ("adcx rex w0", ax, [0x66, 0x40, 0x0f, 0x38, 0xf6, 0xc7], "the REX.W bit"),
+      ("adcx two rex", ax, [0x66, 0x40, 0x48, 0x0f, 0x38, 0xf6, 0xc7], "the opcode `0f 38 f6`"),
+      ("adcx rex first", ax, [0x48, 0x66, 0x0f, 0x38, 0xf6, 0xc7], "unexpected legacy prefixes"),
+      ("adox prefix", .adx true (r64 .rax) (.gpr (r64 .rdi)), [0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc7],
+        "it needs exactly [f3]")] do
+    let r := checkEncoding i (bs.map (·.toUInt8))
+    let ok := match r with
+      | .ok _ => msg.isEmpty
+      | .error m => !msg.isEmpty && (m.splitOn msg).length > 1
+    report c s!"cap encoding {n}" ok (match r with | .ok _ => "accepted" | .error m => m)
+  -- `adcx` and `adox` swapped: the mandatory prefix decides which.
+  caseSource c "cap_adcx_as_adox" "\t.byte\t0xf3, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n"
+    adcxProg (.reject "decodes as `adoxq %rdi, %rax`") (caps := [.adx])
+
 /-- The expected-object record round-trips through JSON. -/
 def jsonCases (c : Ctx) : IO Unit := do
   for (n, p) in [("all_forms", allForms), ("branches", branches), ("xchg", xchgId.prog),
-      ("align", alignId.prog), ("mem", memLoad)] ++ boundaryPrograms do
-    let e : Expected := { symbol := "asm_extern_x", entry := entryOf p, program := p }
+      ("align", alignId.prog), ("mem", memLoad), ("caps", capForms)] ++ boundaryPrograms do
+    let e : Expected := { symbol := "asm_extern_x", entry := entryOf p, program := p,
+                          caps := Profile.capsOf p }
     let r := do
       let j ← e.toJson
       let e' ← Json.Expected.fromJson (← Lean.Json.parse j.compress)
-      pure (e'.symbol == e.symbol && e'.entry == e.entry && decide (e'.program = e.program))
+      pure (e'.symbol == e.symbol && e'.entry == e.entry && decide (e'.program = e.program) &&
+        e'.caps == e.caps)
     report c s!"json round trip {n}" (r.toOption == some true) (match r with | .error m => m | _ => "differs")
+  -- A capability set must list known capabilities, once each, in the order of `Cap.all`.
+  for (caps, msg) in [("[\"adx\", \"bmi2\"]", "are not distinct names in the order"),
+      ("[\"bmi2\", \"bmi2\"]", "are not distinct names in the order"),
+      ("[\"avx2\"]", "unknown capability `avx2`"), ("\"bmi2\"", "must be an array")] do
+    let j := s!"\{\"schema\": \"asm_extern.expected-object\", \"version\": 1, \"symbol\": \"s\", \
+      \"entry\": \"f\", \"capabilities\": {caps}, \"program\": []}"
+    let r := Lean.Json.parse j >>= Json.Expected.fromJson
+    report c s!"json capabilities {caps}"
+      (match r with | .error m => (m.splitOn msg).length > 1 | .ok _ => false)
+      (match r with | .error m => m | .ok _ => "accepted")
 
 public def run : IO Nat := do
   let dir ← IO.FS.createTempDir
@@ -1091,6 +1233,7 @@ public def run : IO Nat := do
   listingCases c
   floatCases c
   admissionCases c
+  capCases c
   jsonCases c
   IO.FS.removeDirAll dir
   IO.println s!"objcheck tests: {← c.count.get} cases"

@@ -570,7 +570,7 @@ theorem an_layout : layoutOk an.prog = true := by decide +kernel
 
 /-- The certificate. -/
 theorem an_certified :
-    CertifiedInPlace an.prog "addN" "asm_extern__fallback_AsmExternTests_AddN_addN" addN.proto 8 0 :=
+    CertifiedInPlace an.prog "addN" "asm_extern__fallback_AsmExternTests_AddN_addN" addN.proto 8 0 [] :=
   ⟨an_implements, an_admits, an_layout⟩
 
 /-- `addN`, implemented by `an.prog`. -/

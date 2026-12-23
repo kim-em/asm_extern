@@ -112,11 +112,11 @@ def reason (p : Program) (caps : Caps) (stack args : Nat) : String :=
 #guard_msgs in
 #eval reason allForms [.bmi2, .adx] 8 1
 
-/-- info: "directive 1: `mulx` needs BMI2, which is not in the routine's capability set (`@[asm_extern]` admits no capability yet: nothing keeps the routine off CPUs without it)" -/
+/-- info: "directive 1: `mulx` needs BMI2, which is not in the routine's capability set" -/
 #guard_msgs in
 #eval reason allForms [.adx] 8 1
 
-/-- info: "directive 5: `adcx` needs ADX, which is not in the routine's capability set (`@[asm_extern]` admits no capability yet: nothing keeps the routine off CPUs without it)" -/
+/-- info: "directive 5: `adcx` needs ADX, which is not in the routine's capability set" -/
 #guard_msgs in
 #eval reason allForms [.bmi2] 8 1
 

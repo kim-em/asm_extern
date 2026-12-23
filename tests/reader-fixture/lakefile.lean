@@ -83,6 +83,11 @@ lean_lib ForbiddenAxiom where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
+lean_lib CapabilityTriple where
+  roots := #[`Cases.CapabilityTriple]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
 /-- The imported `module` of `ImportedAxiom`. A library of its own, with no facets, so that the
 reader meets it as an import. -/
 lean_lib ImportedAxiomLemma where
@@ -110,6 +115,11 @@ lean_lib ManifestCertificate where
 
 lean_lib ManifestSymbol where
   roots := #[`Cases.ManifestSymbol]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+lean_lib ManifestCapabilities where
+  roots := #[`Cases.ManifestCapabilities]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 

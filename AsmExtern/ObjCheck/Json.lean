@@ -6,6 +6,7 @@ Authors: Kim Morrison
 module
 
 public import Kraken.X64.Syntax
+public import AsmExtern.Profile
 public import Lean.Data.Json
 
 /-!
@@ -28,7 +29,8 @@ This version covers the constructors that can occur in an admitted routine, plus
 `["AvxReg.xmm", ["RegMm.mm<n>"]]` and `["AvxRegOrMem.avx" | "AvxRegOrMem.mem", …]` operands and a
 scalar operation's precision as `["FloatWidth.W32"]` or `["FloatWidth.W64"]`, and
 data as `["Kraken.Directive.byteArray", [{"u8": "n"}, …]]`. Every other constructor is a decoding
-error. Unknown fields are errors.
+error. Unknown fields are errors. The optional field `capabilities` is the routine's capability
+set (`Expected.caps`), for example `["bmi2", "adx"]`.
 -/
 
 open Lean
@@ -169,6 +171,9 @@ def encOp {w} (o : Operation w) : Except String Json := do
   | .push s => op "push" [encOperand s]
   | .pop d => op "pop" [encRM d]
   | .bsf d s => op "bsf" [encReg d, encRM s]
+  | .mulx hi lo s => op "mulx" [encReg hi, encReg lo, encRM s]
+  | .adcx d s => op "adcx" [encReg d, encRM s]
+  | .adox d s => op "adox" [encReg d, encRM s]
   | .bsr d s => op "bsr" [encReg d, encRM s]
   | .xchg d s => op "xchg" [encRM d, encReg s]
   | .cld => op "cld" []
@@ -393,6 +398,9 @@ def decOp (w : Width) (j : Json) : Except String (Operation w) := do
   | "push", [s] => return .push (← decOperand w s)
   | "pop", [d] => return .pop (← decRM w d)
   | "bsf", [d, s] => return .bsf (← decReg w d) (← decRM w s)
+  | "mulx", [hi, lo, s] => return .mulx (← decReg w hi) (← decReg w lo) (← decRM w s)
+  | "adcx", [d, s] => return .adcx (← decReg w d) (← decRM w s)
+  | "adox", [d, s] => return .adox (← decReg w d) (← decRM w s)
   | "bsr", [d, s] => return .bsr (← decReg w d) (← decRM w s)
   | "xchg", [d, s] => return .xchg (← decRM w d) (← decReg w s)
   | "cld", [] => return .cld
@@ -523,23 +531,41 @@ structure Expected where
   and its object has exactly one relocation, at the jump to the fallback symbol (`checkCore`).
   The record has both fields `fallback` and `owned`, or neither. -/
   inPlace : Option (String × Reg64) := none
+  /-- The capability set (`Profile.Caps`): the literal is admitted with it, and it must be
+  exactly the capabilities the literal's instructions need (`Profile.capsOf`). The record lists
+  their names (`Profile.Cap.name`) in the order of `Profile.Cap.all`; `[]` when absent. -/
+  caps : Profile.Caps := []
 
 /-- The fallback symbol, if the routine has one. -/
 def Expected.fallback (e : Expected) : Option String := e.inPlace.map (·.1)
 
 def schema : String := "asm_extern.expected-object"
 
+/-- A capability set from its record: an array of distinct capability names
+(`Profile.Cap.name`), in the order of `Profile.Cap.all`. -/
+def decCaps (j : Json) : Except String Profile.Caps := do
+  let .arr cs := j | throw "the capabilities must be an array of names"
+  let caps ← cs.toList.mapM fun c => do
+    let some n := c.getStr?.toOption | throw s!"bad capability {c.compress}"
+    let some cap := Profile.Cap.ofName? n | throw s!"unknown capability `{n}`"
+    pure cap
+  unless caps == Profile.Cap.all.filter caps.contains do
+    throw s!"the capabilities {j.compress} are not distinct names in the order \
+      {(Profile.Cap.all.map (·.name))}"
+  return caps
+
 def Expected.toJson (e : Expected) : Except String Json := do
   return .mkObj <| ([("schema", schema), ("version", (1 : Nat)), ("symbol", e.symbol),
     ("entry", e.entry), ("stack", e.stack), ("stackArgs", e.stackArgs),
+    ("capabilities", .arr (e.caps.toArray.map (Json.str ·.name))),
     ("program", ← encProgram e.program)] : List (String × Json)) ++
     (e.inPlace.map fun (f, r) => [("fallback", Json.str f), ("owned", encR64 r)]).getD []
 
 def Expected.fromJson (j : Json) : Except String Expected := do
   let obj ← (j.getObj?).mapError fun _ => "the expected-object record must be a JSON object"
   for (k, _) in obj.toList do
-    unless ["schema", "version", "symbol", "entry", "stack", "stackArgs", "program",
-        "fallback", "owned"].contains k do
+    unless ["schema", "version", "symbol", "entry", "stack", "stackArgs", "capabilities",
+        "program", "fallback", "owned"].contains k do
       throw s!"unknown field `{k}` in the expected-object record"
   let get (k : String) : Except String Json :=
     (j.getObjVal? k).mapError fun _ => s!"the expected-object record has no field `{k}`"
@@ -558,7 +584,11 @@ def Expected.fromJson (j : Json) : Except String Expected := do
       pure (some (f, ← decR64 r))
     | _, _ => throw "the expected-object record has one of the fields `fallback` and `owned` \
       without the other"
+  let caps ← match j.getObjVal? "capabilities" with
+    | .error _ => pure []
+    | .ok v => decCaps v
   return { symbol := ← str "symbol", entry := ← str "entry", stack := ← nat "stack",
-           stackArgs := ← nat "stackArgs", program := ← decProgram (← get "program"), inPlace }
+           stackArgs := ← nat "stackArgs", program := ← decProgram (← get "program"), inPlace,
+           caps }
 
 end AsmExtern.ObjCheck.Json

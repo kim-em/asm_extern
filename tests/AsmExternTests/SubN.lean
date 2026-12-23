@@ -571,7 +571,7 @@ theorem sn_layout : layoutOk sn.prog = true := by decide +kernel
 
 /-- The certificate. -/
 theorem sn_certified :
-    CertifiedInPlace sn.prog "subN" "asm_extern__fallback_AsmExternTests_SubN_subN" subN.proto 8 0 :=
+    CertifiedInPlace sn.prog "subN" "asm_extern__fallback_AsmExternTests_SubN_subN" subN.proto 8 0 [] :=
   ⟨sn_implements, sn_admits, sn_layout⟩
 
 /-- `subN`, implemented by `sn.prog`. -/

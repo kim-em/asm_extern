@@ -286,12 +286,12 @@ def ImplementsInPlace {β : Sort u} [SysVFn β] (prog : Program) (entry fbSym : 
 
 /-- Everything the build relies on, about the literal `lit` of an in-place routine: it implements
 `f` in place with the fallback `fbSym`, it is admitted by the profile as an in-place routine on
-`rdi` with no capability (`Profile.admitsInPlace … []`: the guard and its stub, the one external
-jump, and stores), and it has a well-formed layout. -/
+`rdi` with the capability set `caps` (`Profile.admitsInPlace`: the guard and its stub, the one
+external jump, and stores), and it has a well-formed layout. -/
 structure CertifiedInPlace {β : Sort u} [SysVFn β] (lit : Program) (entry fbSym : Kraken.Label)
-    (f : ByteArray → β) (stack stackArgs : Nat) : Prop where
+    (f : ByteArray → β) (stack stackArgs : Nat) (caps : Profile.Caps) : Prop where
   implements : ImplementsInPlace lit entry fbSym f stack stackArgs
-  subset : Profile.admitsInPlace lit entry fbSym .rdi [] stack stackArgs = true
+  subset : Profile.admitsInPlace lit entry fbSym .rdi caps stack stackArgs = true
   layout : layoutOk lit = true
 
 namespace InPlace
