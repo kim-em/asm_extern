@@ -555,7 +555,7 @@ the same registers with any memory `X` added. Before its first `ret` the routine
 the same frames, and its outcomes are the outcomes of the run from `t` with `X` added. -/
 theorem Certified.firstReturn_frame {α : Sort u} [SysVFn α] {lit : Program}
     {entry : Kraken.Label} {f : α} {stack stackArgs : Nat}
-    (c : Certified lit entry f stack stackArgs)
+    {caps : Profile.Caps} (c : Certified lit entry f stack stackArgs caps)
     [L : WellFormedLayout lit] (hal : ConstsAligned lit) (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr lit ra) (sa : List UInt64) (hsa : sa.length = stackArgs)
     (t : MachineData)
@@ -566,8 +566,8 @@ theorem Certified.firstReturn_frame {α : Sort u} [SysVFn α] {lit : Program}
       (Profile.writeSpan lit t.regs.rsp.toBitVec stack) (Profile.Advance lit stack)
       (fun m' => ∃ m, Profile.Keep t.regs.rsp.toBitVec stack t.dmem m ∧ m' = X.union m)
       ra (Frame.frame X t) ht.1
-      (Profile.AtRet lit [] stack stackArgs t.regs.rsp.toBitVec)
-      (Profile.AtStep lit [] stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
+      (Profile.AtRet lit caps stack stackArgs t.regs.rsp.toBitVec)
+      (Profile.AtStep lit caps stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
       (fun st' => ∃ st : MachineState, (SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t
           st.data ∧ SysVFn.Spec f (entryArgs t sa) st.data) ∧
         st' = ⟨Frame.frame X st.data, st.pc⟩)

@@ -785,7 +785,8 @@ theorem ImplementsInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
 /-- The stack frame of an in-place routine, for a certified one. -/
 theorem CertifiedInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
     {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
-    (c : CertifiedInPlace lit entry fbSym f stack stackArgs) [L : WellFormedLayout lit]
+    {caps : Profile.Caps}
+    (c : CertifiedInPlace lit entry fbSym f stack stackArgs caps) [L : WellFormedLayout lit]
     (hal : ConstsAligned lit) (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr lit fb)
     (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra)
     (sa : List UInt64) (hsa : sa.length = stackArgs) (t : MachineData) (g : Int32 × ByteArray)
@@ -799,8 +800,8 @@ theorem CertifiedInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
         (runSpans stack t g L.start))
       (Advance (lit.set js (.instr (jmpInstr entry))) stack) (KeepU (Writable stack t g) t.dmem)
       ra t ht.1
-      (AtRet (lit.set js (.instr (jmpInstr entry))) [] stack stackArgs t.regs.rsp.toBitVec true)
-      (AtStep (lit.set js (.instr (jmpInstr entry))) [] stack stackArgs t.regs.rsp.toBitVec true)
+      (AtRet (lit.set js (.instr (jmpInstr entry))) caps stack stackArgs t.regs.rsp.toBitVec true)
+      (AtStep (lit.set js (.instr (jmpInstr entry))) caps stack stackArgs t.regs.rsp.toBitVec true)
       (fun st => (st.pc = lit.toExecutable.addrOf js ∧
           ((fb = ra ∧ RetInPlace stack lit R f sa ra t g st.data) ∨
             Intact stack (InPlaceFrame lit R β sa t g) ra t st.data)) ∧

@@ -51,6 +51,9 @@ profile, and differs from it exactly here:
   register with memory, `NInstr.binMem op w a s` for `cmp` and `test` of memory with a register or an immediate
   (by its effective bits), and `NInstr.imul2Load` and `NInstr.imul3Load` for `imul`; the memory
   operand is an `NX` as for a load.
+- **Capability rows** (`Profile.capOp`): `NInstr.mulx hi lo s` and `NInstr.adx overflow d s`
+  (`adcx`, `adox`), with the registers at their width (so a 32-bit form differs from the 64-bit
+  one) and the source an `NX`: a register (`NX.gpr`), a constant or an indexed or stack address.
 - **`leaq L(%rip), %reg`** with `L` a data label is `NInstr.leaRip d target`, with the target the
   offset of `L` in the physical layout (in the object, `next + disp`), as for a RIP-relative load.
 
@@ -154,6 +157,12 @@ inductive NInstr
   | imul2Load (w : Width) (d : NReg) (s : NX)
   /-- Three-operand `imul` of memory by an immediate (its effective bits) into a register. -/
   | imul3Load (w : Width) (d : NReg) (s : NX) (imm : Nat)
+  /-- `mulx` (a capability row, `Profile.capOp`): the high and the low destination, then the
+  source, a register (`NX.gpr`) or a memory operand as for a load. -/
+  | mulx (hi lo : NReg) (s : NX)
+  /-- `adcx` (`overflow` false) or `adox` (`overflow` true), capability rows: the destination,
+  then the source, as for `mulx`. -/
+  | adx (overflow : Bool) (d : NReg) (s : NX)
   deriving DecidableEq, Repr
 
 /-- The effective bits of an integer at width `w`. -/
@@ -345,6 +354,9 @@ def canonInstr (addr : Label → Except String Nat) : Instr → Except String NI
     return .bin .sub .W64 ⟨.rsp, .W64⟩ (.imm (i.toBitVec.truncate 64).toNat)
   | .regular .W64 .W64 (.add (.reg (.low .rsp .W64)) (.imm (.int64 i))) =>
     return .bin .add .W64 ⟨.rsp, .W64⟩ (.imm (i.toBitVec.truncate 64).toNat)
+  | .regular .W64 _ (.mulx hi lo s) => return .mulx (← nreg hi) (← nreg lo) (← ngm addr s)
+  | .regular .W64 _ (.adcx d s) => return .adx false (← nreg d) (← ngm addr s)
+  | .regular .W64 _ (.adox d s) => return .adx true (← nreg d) (← ngm addr s)
   | .regular .W64 _ o => if memOperand o then canonAluLoad addr o else canonOp addr o
   | .avx .W64 .W128 o => canonSse addr o
   | .regular .. => throw "only 64-bit addressing is supported"

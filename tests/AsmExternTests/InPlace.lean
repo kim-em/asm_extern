@@ -266,7 +266,7 @@ theorem zf_implements :
 /-- The certificate. -/
 theorem zf_certified :
     CertifiedInPlace zf.prog "zeroFirst" "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst"
-      zeroFirst.proto 0 0 :=
+      zeroFirst.proto 0 0 [] :=
   ⟨zf_implements, zf_admits, by decide +kernel⟩
 
 /-- `zeroFirst`, implemented by `zf.prog`. -/

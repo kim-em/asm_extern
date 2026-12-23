@@ -15,9 +15,9 @@ public meta import Lean.Util.Path
 # `#asm_extern_info foo`
 
 Prints the manifest that `@[asm_extern]` recorded for `foo` (`AsmExtern.Manifest`): the
-module, the symbol, the ISA baseline, the expected signature and C prototype, the
-stack budget and stack argument words, the entry label, the prototype, the spec and the
-certificate, for an in-place routine the owned register, the fallback symbol and its wrapper,
+module, the symbol, the ISA baseline and the capabilities beyond it, the expected signature and
+C prototype, the stack budget and stack argument words, the entry label, the prototype, the spec
+and the certificate, for an in-place routine the owned register, the fallback symbol and its wrapper,
 the `include_asm` inputs, and the emitted assembly with its SHA-256. It then reports
 the build level that the build directories show for the routine:
 
@@ -151,6 +151,10 @@ meta def buildLevel (m : Manifest.Manifest) : IO (Array String) := do
   for i in replays do out := out.push s!"    replay-checked: {i}"
   return out
 
+/-- A capability set as the report shows it: `none`, or the names (`bmi2, adx`). -/
+meta def capsText (caps : Profile.Caps) : String :=
+  if caps.isEmpty then "none" else ", ".intercalate (caps.map (·.name))
+
 /-- The report, without the build level. -/
 meta def describe (m : Manifest.Manifest) : Array String := Id.run do
   let sig := m.signature
@@ -161,7 +165,7 @@ meta def describe (m : Manifest.Manifest) : Array String := Id.run do
     s!"asm_extern: {m.decl}",
     s!"  module:      {m.module}",
     s!"  symbol:      {m.symbol}",
-    s!"  ISA:         {Manifest.isa}",
+    s!"  ISA:         {Manifest.isa}, capabilities: {capsText m.caps}",
     s!"  signature:   {sigText}",
     s!"  C prototype: {m.cPrototype}",
     s!"  stack:       {m.stack} bytes, {stackArgs} stack argument words",

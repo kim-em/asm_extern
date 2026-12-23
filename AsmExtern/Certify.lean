@@ -36,14 +36,15 @@ spec `Implements prog entry f (stack := n) (stackArgs := k)` and a declaration `
 5. **Subset and layout**: `foo._asm_subset : Profile.admits lit elit [] n k = true` (no
    capability: the x86-64-v1 baseline) and `foo._asm_layout : layoutOk lit = true`, both by kernel
    evaluation.
-6. **Certificate**: `foo._asm_verified : Certified lit elit foo n k`, or
-   `System.Platform.numBits = 64 → Certified lit elit foo n k` for a signature with `USize` or
-   `ISize`, whose encoding is only checked at 64 bits.
+6. **Certificate**: `foo._asm_verified : Certified lit elit foo n k []`, or
+   `System.Platform.numBits = 64 → Certified lit elit foo n k []` for a signature with `USize` or
+   `ISize`, whose encoding is only checked at 64 bits. The last argument is the capability set,
+   empty until a gate keeps capability routines off CPUs without the feature.
 
 For an in-place routine with the fallback symbol `F`, the spec is
 `ImplementsInPlace prog entry F f (stack := n) (stackArgs := k)`, the subset theorem is
 `Profile.admitsInPlace lit elit F .rdi [] n k = true` (the guard on `rdi`, the fallback exit and the
-store row), and the certificate is `CertifiedInPlace lit elit F foo n k`.
+store row), and the certificate is `CertifiedInPlace lit elit F foo n k []`.
 
 Every declaration is added with kernel checking forced on and synchronous (`Elab.async := false`,
 `debug.skipKernelTC := false`), and the attribute refuses to run when `debug.skipKernelTC` is set.
@@ -278,8 +279,8 @@ meta def underPremise (premised specPremised : Bool) (spec : Name)
     mkLambdaFVars #[h] (← mk s)
 
 /-- Steps 4–6: freeze `prog` and `entry`, check the subset and the layout in the kernel, and add
-the certificate `decl._asm_verified : Certified lit elit decl stack stackArgs`, or, with
-`inPlace := some F`, `decl._asm_verified : CertifiedInPlace lit elit F decl stack stackArgs` from
+the certificate `decl._asm_verified : Certified lit elit decl stack stackArgs []`, or, with
+`inPlace := some F`, `decl._asm_verified : CertifiedInPlace lit elit F decl stack stackArgs []` from
 a spec `ImplementsInPlace prog entry F decl stack stackArgs`. The canonical type
 `α` and instance `inst` must be definitionally equal to the ones in `spec`'s type, `f` to `decl`,
 and the spec's budget and stack argument count to `stack` and `stackArgs`; the kernel checks all
@@ -293,20 +294,28 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat)
   let fz ← freeze frozen m!"the program in `{spec}`" prog (some entry)
   let some (entryStr, elit) := fz.entry | throwError "asm_extern: internal error: no entry"
   let lit := fz.lit
+  -- No capability row: nothing keeps the routine off CPUs without the feature yet, so the
+  -- attribute admits the x86-64-v1 baseline only, and its certificate states the empty set.
+  let caps : Profile.Caps := []
+  for (d, idx) in fz.value.zipIdx do
+    if let .instr i@(.regular _ _ o) := d then
+      if let some c := Profile.Instr.cap? i then
+        throwError "asm_extern: the program is outside the profile: directive {idx}: \
+          `{Emit.opName o}` needs {Emit.capName c}, and `@[asm_extern]` admits no capability \
+          yet: nothing keeps the routine off CPUs without it"
   -- Subset: first in compiled code, for a located message, then in the kernel.
   let admitted := match inPlace with
-    | none => Emit.admitProgram fz.value entryStr [] stack stackArgs
-    | some fb => Emit.admitInPlace fz.value entryStr fb Reg64.rdi [] stack stackArgs
+    | none => Emit.admitProgram fz.value entryStr caps stack stackArgs
+    | some fb => Emit.admitInPlace fz.value entryStr fb Reg64.rdi caps stack stackArgs
   if let .error msg := admitted then
     throwError "asm_extern: the program is outside the profile: {msg}"
   let rflTrue := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
-  -- No capability: the x86-64-v1 baseline, as `Certified` and `CertifiedInPlace` state it.
-  let noCaps := mkApp (mkConst ``List.nil [0]) (mkConst ``Profile.Cap)
+  let capsE := Manifest.capsExpr caps
   let admits := match inPlace with
-    | none => mkApp6 (mkConst ``Profile.admits) lit elit noCaps (mkRawNatLit stack)
+    | none => mkApp6 (mkConst ``Profile.admits) lit elit capsE (mkRawNatLit stack)
       (mkRawNatLit stackArgs) (mkConst ``Bool.false)
     | some fb => mkApp7 (mkConst ``Profile.admitsInPlace) lit elit (mkStrLit fb)
-      (mkConst ``Reg64.rdi) noCaps (mkRawNatLit stack) (mkRawNatLit stackArgs)
+      (mkConst ``Reg64.rdi) capsE (mkRawNatLit stack) (mkRawNatLit stackArgs)
   let subsetType := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool) admits (mkConst ``Bool.true)
   let subsetName := decl ++ `_asm_subset
   let subsetDecl : TheoremVal :=
@@ -340,17 +349,18 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat)
           #[α, inst, x, y, mkStrLit fb, f, stackE, stackArgsE]
   let heq ← mkCongr (← mkCongrArg motive h1) h2
   let certType := match inPlace with
-    | none => Manifest.certifiedTypeOf α inst lit elit decl stack stackArgs premised level
+    | none => Manifest.certifiedTypeOf α inst lit elit decl caps stack stackArgs premised level
     | some fb =>
-      Manifest.certifiedInPlaceTypeOf α inst lit elit fb decl stack stackArgs premised level
+      Manifest.certifiedInPlaceTypeOf α inst lit elit fb decl caps stack stackArgs premised level
   let certValue ← underPremise premised specPremised spec fun s => do
     let impl ← mkEqMP heq s
     return match inPlace with
       | none => mkAppN (mkConst ``Certified.mk [level])
-        #[α, inst, lit, elit, f, stackE, stackArgsE, impl, mkConst subsetName, mkConst layoutName]
-      | some fb => mkAppN (mkConst ``CertifiedInPlace.mk [level])
-        #[α, inst, lit, elit, mkStrLit fb, f, stackE, stackArgsE, impl, mkConst subsetName,
+        #[α, inst, lit, elit, f, stackE, stackArgsE, capsE, impl, mkConst subsetName,
           mkConst layoutName]
+      | some fb => mkAppN (mkConst ``CertifiedInPlace.mk [level])
+        #[α, inst, lit, elit, mkStrLit fb, f, stackE, stackArgsE, capsE, impl,
+          mkConst subsetName, mkConst layoutName]
   let certDecl : TheoremVal :=
     { name := certName, levelParams := [], type := certType, value := certValue }
   addCheckedDecl (.thmDecl certDecl)
@@ -368,9 +378,9 @@ meta def readCertificate (certName : Name) : MetaM (Program × String × Option 
     throwError "asm_extern: the type of `{certName}` is not a `Certified` or `CertifiedInPlace` \
       statement"
   let (lit, elit, fb) ← match ty.getAppFn, ty.getAppArgs with
-    | .const n [_], #[_, _, lit, elit, _, _, _] =>
+    | .const n [_], #[_, _, lit, elit, _, _, _, _] =>
       if n == ``Certified then pure (lit, elit, none) else notCert
-    | .const n [_], #[_, _, lit, elit, .lit (.strVal fb), _, _, _] =>
+    | .const n [_], #[_, _, lit, elit, .lit (.strVal fb), _, _, _, _] =>
       if n == ``CertifiedInPlace then pure (lit, elit, some fb) else notCert
     | _, _ => notCert
   let w ← match unreifyProgram lit with

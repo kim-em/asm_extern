@@ -16,11 +16,13 @@ public import AsmExtern.ObjCheck.Objdump
 # The object check
 
 `checkObject e obj` decides whether the relocatable object `obj` is exactly the routine `e.symbol`
-whose code is the literal program `e.program`. The literal must be an admitted program
-(`Profile.admits`: entry label first, final `ret`, no reference to a trailing label, closed,
-unique labels, every instruction an integer row or an SSE row, constants only after the code);
-this is checked first. It runs `llvm-readobj` and `llvm-objdump` (LLVM 15,
-the LLVM MC disassembler, independent of GNU `as`), and requires:
+whose code is the literal program `e.program`. The record's capability set `e.caps` must be
+exactly the capabilities the literal's instructions need (`Profile.capsOf`), and the literal must
+be an admitted program with it (`Profile.admits`: entry label first, final `ret`, no reference to
+a trailing label, closed, unique labels, every instruction an integer row, an SSE row or a row of
+the capability set, constants only after the code); this is checked first. It runs
+`llvm-readobj` and `llvm-objdump` (LLVM 15, the LLVM MC disassembler, independent of GNU `as`),
+and requires:
 
 1–4. the ELF conditions of `checkElf` (one section `.text.S`, one hidden function symbol `S`
   covering it, no relocations);
@@ -107,16 +109,23 @@ def fail {α} (sym msg : String) : Except String α :=
 `objdump` with the literal. -/
 def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String) : Except String Summary := do
   let sym := e.symbol
+  -- The record's capability set is exactly what the literal needs: no capability row without
+  -- its capability, and no capability the routine does not use.
+  let need := Profile.capsOf e.program
+  unless e.caps == need do
+    let names (cs : Profile.Caps) := cs.map (·.name)
+    fail sym s!"the record's capability set {names e.caps} is not {names need}, the capabilities \
+      the literal's instructions need"
   -- The literal must be an admitted program (with its fallback exit, if it has one).
   match e.inPlace with
   | none =>
-    if let .error m := Emit.admitProgram e.program e.entry [] e.stack e.stackArgs then
+    if let .error m := Emit.admitProgram e.program e.entry e.caps e.stack e.stackArgs then
       fail sym s!"the literal is not an admitted program: {m}"
   | some (fb, owned) =>
     unless fb.startsWith fallbackPrefix && fb != sym do
       fail sym s!"the fallback symbol `{fb}` does not start with `{fallbackPrefix}`, or is the \
         routine's own"
-    if let .error m := Emit.admitInPlace e.program e.entry fb owned [] e.stack e.stackArgs then
+    if let .error m := Emit.admitInPlace e.program e.entry fb owned e.caps e.stack e.stackArgs then
       fail sym s!"the literal is not an admitted program: {m}"
   let (data, relOff) ← (checkElf sym file readobj e.fallback).mapError
     (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
@@ -133,6 +142,8 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     | .instr (.regular _ _ (.lea _ ⟨some .rip, _, _⟩)) => true
     | .instr (.regular _ _ (.mov _ (.regOrMem (.mem _)))) => true
     | .instr (.regular _ _ (.mov (.mem _) _)) => true
+    | .instr (.regular _ _ (.mulx _ _ (.mem _))) | .instr (.regular _ _ (.adcx _ (.mem _)))
+    | .instr (.regular _ _ (.adox _ (.mem _))) => true
     | .instr (.regular _ _ o) => memOperand o
     | _ => false
   let limit := if consts.isEmpty && !hasSse then none else some instrIdx.length
@@ -225,7 +236,7 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
   for (i, k) in instrIdx.zipIdx do
     let d := decoded[k]!
     let some (.instr j) := p[i]? | fail sym "internal error: not an instruction"
-    let jText := display ((Emit.instrText (Profile.tail p) [] e.stack e.stackArgs
+    let jText := display ((Emit.instrText (Profile.tail p) e.caps e.stack e.stackArgs
       ((Emit.frames p e.stack).getD i {}) id j e.inPlace.isSome).toOption.getD (reprStr j))
     let expected ← match canonInstr addr j with
       | .ok n => pure n
@@ -244,7 +255,7 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     let ripTarget : Option Nat := match actual with
       | .sse _ (.rip t) _ | .sse _ _ (.rip t) | .load _ _ (.rip t) | .leaRip _ t
       | .binLoad _ _ _ (.rip t) | .binMem _ _ (.rip t) _ | .imul2Load _ _ (.rip t)
-      | .imul3Load _ _ (.rip t) _ => some t
+      | .imul3Load _ _ (.rip t) _ | .mulx _ _ (.rip t) | .adx _ _ (.rip t) => some t
       | _ => none
     match d.target, ripTarget with
     | some a, some t =>
@@ -342,8 +353,10 @@ def checkAggregateBytes (members : Array Checked) (raw : ByteArray) :
     return (checkAggregate obj.toString readobj members).mapError
       (s!"asm_extern: aggregate check failed: " ++ ·)
 
-/-- Assemble `src` into `obj` with GNU `as` and the emitter's flags. -/
-def assemble (src obj : System.FilePath) : IO (Except String Unit) := do
-  return (← runTool "as" (Emit.asFlags ++ #["-o", obj.toString, src.toString])).map fun _ => ()
+/-- Assemble `src` into `obj` with GNU `as` and the emitter's flags for the capability set
+`caps` (`Emit.asFlagsFor`). -/
+def assemble (src obj : System.FilePath) (caps : Profile.Caps) : IO (Except String Unit) := do
+  return (← runTool "as" (Emit.asFlagsFor caps ++ #["-o", obj.toString, src.toString])).map
+    fun _ => ()
 
 end AsmExtern.ObjCheck

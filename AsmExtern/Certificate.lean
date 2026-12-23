@@ -14,12 +14,13 @@ For `@[asm_extern spec] def foo := P` with `spec : Implements prog entry foo (st
 (stackArgs := k)`, the attribute adds one theorem
 
 ```
-theorem foo._asm_verified : AsmExtern.Certified lit elit foo n k
+theorem foo._asm_verified : AsmExtern.Certified lit elit foo n k caps
 ```
 
 where `lit` is the frozen literal of the program (`AsmExtern.reifyProgram`), `elit` the entry
 label as a string literal, `n` the stack budget and `k` the number of stack argument words of
-`foo`'s signature, as raw numerals. Its type mentions nothing else: the program is a literal, not
+`foo`'s signature, as raw numerals, and `caps` the routine's capability set (`Profile.Caps`, a
+list literal; the manifest records the same set, and the attribute admits only `[]`). Its type mentions nothing else: the program is a literal, not
 a constant whose meaning depends on other declarations. It is everything the build relies on,
 about the literal.
 
@@ -49,13 +50,13 @@ def layoutOk (p : Program) : Bool :=
     decide (Kraken.Program.labels p).Nodup
 
 /-- Everything the build relies on, about the literal program `lit`: it implements `f` with stack
-budget `stack` and `stackArgs` stack argument words, it is admitted by the profile with no
-capability (`[]`: the x86-64-v1 baseline), and it has a well-formed layout (`mkLayout`), so
-`implements` is not vacuous. -/
+budget `stack` and `stackArgs` stack argument words, it is admitted by the profile with the
+capability set `caps` (`[]` is the x86-64-v1 baseline), and it has a well-formed layout
+(`mkLayout`), so `implements` is not vacuous. -/
 structure Certified {α : Sort u} [SysVFn α] (lit : Program) (entry : Kraken.Label) (f : α)
-    (stack stackArgs : Nat) : Prop where
+    (stack stackArgs : Nat) (caps : Profile.Caps) : Prop where
   implements : Implements lit entry f stack stackArgs
-  subset : Profile.admits lit entry [] stack stackArgs = true
+  subset : Profile.admits lit entry caps stack stackArgs = true
   layout : layoutOk lit = true
 
 end AsmExtern

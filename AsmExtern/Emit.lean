@@ -70,8 +70,18 @@ note (an unmarked input would clear the SHSTK property of a default link). The
 def emptySource : String :=
   "\t.section\t.note.GNU-stack,\"\",@progbits\n" ++ shstkNote
 
-/-- The flags the object is assembled with. -/
+/-- The flags every object is assembled with. -/
 def asFlags : Array String := #["--64", "-mx86-used-note=no", "--fatal-warnings"]
+
+/-- The assembler's `-march` for a routine with the capability set `caps`: `generic64`, the
+x86-64 baseline, extended with each capability (`generic64+bmi2+adx`). GNU `as` then rejects an
+instruction that needs a feature outside `caps` (`mulx` is "not supported on `generic64`"), a
+check independent of the profile's. -/
+def march (caps : Profile.Caps) : String :=
+  "generic64" ++ String.join (caps.map fun c => "+" ++ c.name)
+
+/-- The flags a routine with the capability set `caps` is assembled with. -/
+def asFlagsFor (caps : Profile.Caps) : Array String := asFlags.push s!"-march={march caps}"
 
 /-! ## Names -/
 
@@ -563,8 +573,7 @@ def capOp? (t : Program) (caps : Profile.Caps) (stack args : Nat) (f : Profile.F
     (o : Operation w) : Option (Except String Unit) :=
   let cap (c : Profile.Cap) : Except String Unit :=
     need (caps.contains c) s!"`{opName o}` needs {capName c}, which is not in the routine's \
-      capability set (`@[asm_extern]` admits no capability yet: nothing keeps the routine off \
-      CPUs without it)"
+      capability set"
   let w64 : Except String Unit := need (w == .W64) s!"`{opName o}` is admitted at 64 bits only"
   match o with
   | .mulx hi lo s => some do

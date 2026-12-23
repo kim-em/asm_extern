@@ -372,6 +372,9 @@ structure RoutineRecord where
   certificate : Lean.Name
   expected : Lean.Json
   source : String
+  /-- The assembler's flags for this routine (`AsmExtern.Emit.asFlagsFor` of its capability
+  set). -/
+  asFlags : Array String
   cPrototype : String
   inputs : Array (Lean.Name × String × String)
 
@@ -401,7 +404,7 @@ def checkRecords (mod : Module) (inv : Lean.Json) (bytes : ByteArray) :
       throw s!"their SHA-256 is {digest}, but the inventory lists {← entry.getObjValAs? String "sha256"}"
     let j ← Lean.Json.parse text
     unless (← j.getObjValAs? String "schema") == "asm_extern.module-records" &&
-        (← j.getObjValAs? Nat "version") == 1 do throw "they are not module records, version 1"
+        (← j.getObjValAs? Nat "version") == 2 do throw "they are not module records, version 2"
     unless (← decodeName (← j.getObjVal? "module")) == mod.name do throw "they are another module's"
     let flags ← j.getObjValAs? (Array String) "asFlags"
     let rs ← (← j.getObjVal? "routines").getArr?
@@ -419,6 +422,7 @@ def checkRecords (mod : Module) (inv : Lean.Json) (bytes : ByteArray) :
         throw s!"the expected object of `{decl}` is for another symbol"
       return ({ decl, symbol, certificate, expected, inputs,
                 source := ← r.getObjValAs? String "source",
+                asFlags := ← r.getObjValAs? (Array String) "asFlags",
                 cPrototype := ← r.getObjValAs? String "cPrototype" } : RoutineRecord)
     -- Exactly the inventory's routines for this module.
     let invRs ← (← (← inv.getObjVal? "routines").getArr?).filterM fun e =>
@@ -490,7 +494,7 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
     if ← dir.pathExists then IO.FS.removeDirAll dir
     IO.FS.createDirAll dir
     -- Assembled by `as` itself, from `.s` files: no C preprocessor runs on the source.
-    let assemble (o s : FilePath) :=
+    let assemble (flags : Array String) (o s : FilePath) :=
       proc { cmd := "as", args := flags ++ #["-o", o.toString, s.toString] }
     let aggregate (evidence : Array (String × String)) := do
       proc { cmd := checker.toString,
@@ -519,7 +523,7 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
       -- `AsmExtern.Emit.emptySource`: the stack note and the SHSTK note, so that the
       -- empty object does not clear the SHSTK property of a link. The aggregate check requires it.
       IO.FS.writeFile sFile emptySource
-      assemble oFile sFile
+      assemble flags oFile sFile
       return ← aggregate #[]
     let mut objs := #[]
     let mut evidence := #[]
@@ -531,7 +535,7 @@ module_facet asm_extern.o (mod : Module) : FilePath := do
       let ev := dir / s!"{sym}.evidence.json"
       IO.FS.writeFile sFile r.source
       IO.FS.writeFile expected (r.expected.pretty ++ "\n")
-      assemble o sFile
+      assemble r.asFlags o sFile
       -- The object check against the certified literal; it writes the evidence.
       proc { cmd := checker.toString,
              args := #["--evidence", ev.toString, expected.toString, o.toString] }

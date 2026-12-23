@@ -105,7 +105,7 @@ info: AsmExternTests.Subset.computedIdent._asm_verified :
       nop
       nop
       ret⸩)
-    "f" computedIdent 0 0
+    "f" computedIdent 0 0 []
 -/
 #guard_msgs in
 #check computedIdent._asm_verified
@@ -574,7 +574,7 @@ f:
 theorem adcxId.spec : Implements adcxId.prog "f" id.prototype := by id_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `adcx` needs ADX, which is not in the routine's capability set (`@[asm_extern]` admits no capability yet: nothing keeps the routine off CPUs without it)
+error: asm_extern: the program is outside the profile: directive 3: `adcx` needs ADX, and `@[asm_extern]` admits no capability yet: nothing keeps the routine off CPUs without it
 -/
 #guard_msgs in
 @[asm_extern adcxId.spec] def adcxId := id.prototype
@@ -589,7 +589,7 @@ f:
 theorem mulxId.spec : Implements mulxId.prog "f" id.prototype := by id_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `mulx` needs BMI2, which is not in the routine's capability set (`@[asm_extern]` admits no capability yet: nothing keeps the routine off CPUs without it)
+error: asm_extern: the program is outside the profile: directive 3: `mulx` needs BMI2, and `@[asm_extern]` admits no capability yet: nothing keeps the routine off CPUs without it
 -/
 #guard_msgs in
 @[asm_extern mulxId.spec] def mulxId := id.prototype

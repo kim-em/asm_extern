@@ -886,7 +886,7 @@ namespace AsmExtern
 
 /-- The first-return theorem, for a certified routine. -/
 theorem Certified.firstReturn {α : Sort u} [SysVFn α] {lit : Program} {entry : Kraken.Label}
-    {f : α} {stack stackArgs : Nat} (c : Certified lit entry f stack stackArgs)
+    {f : α} {stack stackArgs : Nat} {caps : Profile.Caps} (c : Certified lit entry f stack stackArgs caps)
     [L : WellFormedLayout lit] (hal : ConstsAligned lit) (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr lit ra) (sa : List UInt64) (hsa : sa.length = stackArgs)
     (t : MachineData)
@@ -896,8 +896,8 @@ theorem Certified.firstReturn {α : Sort u} [SysVFn α] {lit : Program} {entry :
       (Profile.readSpan lit t.dmem t.regs.rsp.toBitVec stack stackArgs)
       (Profile.writeSpan lit t.regs.rsp.toBitVec stack) (Profile.Advance lit stack)
       (Profile.Keep t.regs.rsp.toBitVec stack t.dmem) ra t ht.1
-      (Profile.AtRet lit [] stack stackArgs t.regs.rsp.toBitVec)
-      (Profile.AtStep lit [] stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
+      (Profile.AtRet lit caps stack stackArgs t.regs.rsp.toBitVec)
+      (Profile.AtStep lit caps stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
       (fun st => SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t st.data ∧
         SysVFn.Spec f (entryArgs t sa) st.data)
       ⟨t, L.start⟩ :=
@@ -908,7 +908,7 @@ theorem Certified.firstReturn {α : Sort u} [SysVFn α] {lit : Program} {entry :
 arguments, the constants or `O` (`Profile.firstReturn_footprint`). -/
 theorem Certified.firstReturn_footprint {α : Sort u} [SysVFn α] {lit : Program}
     {entry : Kraken.Label} {f : α} {stack stackArgs : Nat}
-    (c : Certified lit entry f stack stackArgs) [L : WellFormedLayout lit]
+    {caps : Profile.Caps} (c : Certified lit entry f stack stackArgs caps) [L : WellFormedLayout lit]
     (hal : ConstsAligned lit) (O : Mem 64)
     (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra) (sa : List UInt64)
     (hsa : sa.length = stackArgs) (t : MachineData)
@@ -918,8 +918,8 @@ theorem Certified.firstReturn_footprint {α : Sort u} [SysVFn α] {lit : Program
       (fun _ => Profile.CallSpan lit O t.regs.rsp.toBitVec stack stackArgs)
       (Profile.writeSpan lit t.regs.rsp.toBitVec stack) (Profile.Advance lit stack)
       (Profile.Keep t.regs.rsp.toBitVec stack t.dmem) ra t ht.1
-      (Profile.AtRet lit [] stack stackArgs t.regs.rsp.toBitVec)
-      (Profile.AtStep lit [] stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
+      (Profile.AtRet lit caps stack stackArgs t.regs.rsp.toBitVec)
+      (Profile.AtStep lit caps stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
       (fun st => SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ Eq O)) ra t
           st.data ∧ SysVFn.Spec f (entryArgs t sa) st.data)
       ⟨t, L.start⟩ :=

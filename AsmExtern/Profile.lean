@@ -86,6 +86,29 @@ inductive Cap where
 the x86-64-v1 baseline. -/
 abbrev Caps := List Cap
 
+/-- Every capability, in the order in which records list them. -/
+def Cap.all : List Cap := [.bmi2, .adx]
+
+/-- The name of a capability in records and in the assembler's `-march` extensions. -/
+def Cap.name : Cap → String
+  | .bmi2 => "bmi2"
+  | .adx => "adx"
+
+def Cap.ofName? (s : String) : Option Cap := Cap.all.find? (·.name == s)
+
+/-- The capability an instruction needs, if any: BMI2 for `mulx`, ADX for `adcx` and `adox`, at
+any width (the profile admits them at 64 bits only). -/
+def Instr.cap? : Instr → Option Cap
+  | .regular _ _ (.mulx ..) => some .bmi2
+  | .regular _ _ (.adcx ..) | .regular _ _ (.adox ..) => some .adx
+  | _ => none
+
+/-- The capabilities that the instructions of `p` need, in the order of `Cap.all`. A record's
+capability set must be exactly this (the object check and the reader): it lists no feature the
+routine does not use. -/
+def capsOf (p : Program) : Caps :=
+  Cap.all.filter fun c => p.any fun | .instr i => Instr.cap? i == some c | _ => false
+
 /-- A directive of the tail: a label or a data directive. -/
 def isTail : Directive → Bool
   | .label _ | .byteArray _ => true

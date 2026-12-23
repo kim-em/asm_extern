@@ -56,7 +56,7 @@ It checks that:
 
 It then freezes the program to a literal and adds, with forced kernel checking
 (`AsmExtern.Certify`), `foo._asm_frozen`, `foo._asm_subset`, `foo._asm_layout` and the
-certificate `foo._asm_verified : Certified <literal> "<entry>" foo d k`, whose axioms are
+certificate `foo._asm_verified : Certified <literal> "<entry>" foo d k []`, whose axioms are
 audited. For a signature with `USize` or `ISize` the certificate is
 `System.Platform.numBits = 64 → Certified …`, whether or not the spec has the premise. It
 checks the compiler's lowering of `foo` against the expected signature, decodes the literal back
@@ -69,7 +69,7 @@ result is a `ByteArray` (`Manifest.Signature.isInPlace`; every other object argu
 the spec must state `ImplementsInPlace prog entry F f`, with `F` the string literal
 `fallbackSymbolFor foo` (`asm_extern__fallback_` and the mangled name of `foo`). The program is
 admitted by `Profile.admitsInPlace` on `rdi`, the certificate is
-`foo._asm_verified : CertifiedInPlace <literal> "<entry>" F foo d k`, and the attribute adds the
+`foo._asm_verified : CertifiedInPlace <literal> "<entry>" F foo d k []`, and the attribute adds the
 fallback wrapper
 
 ```
@@ -171,8 +171,8 @@ meta register_option asm_extern.testing.skipLoweringCheck : Bool := {
 meta register_option asm_extern.testing.manifestFault : String := {
   defValue := ""
   descr := "(testing) record one wrong field, or add an incomplete or wrongly shaped triple: \
-    `decl`, `module`, `certificate`, `symbol`, `inputs`, `dropManifest`, `dropExtern`, \
-    `manifestOnly`, `externBackend`"
+    `decl`, `module`, `certificate`, `symbol`, `inputs`, `capabilities`, `dropManifest`, \
+    `dropExtern`, `manifestOnly`, `externBackend`"
 }
 
 meta register_option asm_extern.testing.skipPrototypeOverrideCheck : Bool := {
@@ -537,6 +537,8 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     module := if mfault == "module" then `Other.Module else module,
     decl := if mfault == "decl" then decl ++ `other else decl,
     symbol := if mfault == "symbol" then sym ++ "_other" else sym,
+    -- No capability: the attribute admits the program with none (`Certify.certify`).
+    caps := if mfault == "capabilities" then [.bmi2] else [],
     stack := d, entry := entryStr, program := recorded,
     signature := sigRecorded, cPrototype := cProto, prototype := protoRecorded, spec,
     certificate := if mfault == "certificate" then decl ++ `_asm_other else cert,

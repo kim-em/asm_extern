@@ -24,7 +24,7 @@ set_option asm_extern.info.buildLevel false
 info: asm_extern: AsmExternTests.Max.umax
   module:      AsmExternTests.Max
   symbol:      asm_extern_AsmExternTests_Max_umax
-  ISA:         x86-64-v1
+  ISA:         x86-64-v1, capabilities: none
   signature:   UInt64 → UInt64 → UInt64
   C prototype: uint64_t asm_extern_AsmExternTests_Max_umax(uint64_t, uint64_t);
   stack:       0 bytes, 0 stack argument words
@@ -68,7 +68,7 @@ asm_extern_AsmExternTests_Max_umax:
 info: asm_extern: AsmExternTests.Objects.sizeSum
   module:      AsmExternTests.Objects
   symbol:      asm_extern_AsmExternTests_Objects_sizeSum
-  ISA:         x86-64-v1
+  ISA:         x86-64-v1, capabilities: none
   signature:   @& ByteArray → @& ByteArray → UInt64
   C prototype: uint64_t asm_extern_AsmExternTests_Objects_sizeSum(lean_object*, lean_object*);
   stack:       0 bytes, 0 stack argument words
@@ -113,7 +113,7 @@ asm_extern_AsmExternTests_Objects_sizeSum:
 info: asm_extern: AsmExternTests.InPlace.zeroFirst
   module:      AsmExternTests.InPlace
   symbol:      asm_extern_AsmExternTests_InPlace_zeroFirst
-  ISA:         x86-64-v1
+  ISA:         x86-64-v1, capabilities: none
   signature:   ByteArray → ByteArray
   C prototype: lean_object* asm_extern_AsmExternTests_InPlace_zeroFirst(lean_object*);
   stack:       0 bytes, 0 stack argument words

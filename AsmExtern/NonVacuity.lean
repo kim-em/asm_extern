@@ -155,7 +155,7 @@ theorem Implements.exists_run {α : Sort u} [SysVFn α] {prog : Program} {entry 
 
 /-- Non-vacuity of the certificate. -/
 theorem Certified.exists_run {α : Sort u} [SysVFn α] {lit : Program} {entry : Kraken.Label}
-    {f : α} {stack stackArgs : Nat} (c : Certified lit entry f stack stackArgs) (ra : Int64)
+    {f : α} {stack stackArgs : Nat} {caps : Profile.Caps} (c : Certified lit entry f stack stackArgs caps) (ra : Int64)
     (hpre : ∀ t sa, SysVFn.Pre α (entryArgs t sa) ∅ := by intros; trivial) :
     ∃ (_ : WellFormedLayout lit) (hm : entry ∈ Kraken.Program.labels lit) (t : MachineData)
       (sa : List UInt64), sa.length = stackArgs ∧

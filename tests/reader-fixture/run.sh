@@ -256,6 +256,9 @@ batch_fail ManifestCertificate \
 batch_fail ManifestSymbol \
   'asm_extern: the manifest of `Cases.ManifestSymbol.f` records the symbol `asm_extern_Cases_ManifestSymbol_f_other`, but `Cases.ManifestSymbol.f` maps to `asm_extern_Cases_ManifestSymbol_f`' \
   "$(facet ManifestSymbol)"
+batch_fail ManifestCapabilities \
+  'asm_extern: the manifest of `Cases.ManifestCapabilities.f` records the capabilities [bmi2], but its literal needs []' \
+  "$(facet ManifestCapabilities)"
 batch_fail ExternBackend \
   'asm_extern: `Cases.ExternBackend.f` must have exactly one extern entry, `standard all asm_extern_Cases_ExternBackend_f`' \
   "$(facet ExternBackend)"
@@ -268,6 +271,9 @@ batch_fail USizeNoPremise \
 batch_fail ForbiddenAxiom \
   'asm_extern: the certificate `Cases.ForbiddenAxiom.f._asm_verified` depends on the axiom `Cases.ForbiddenAxiom.cheat`' \
   "$(facet ForbiddenAxiom)"
+batch_fail CapabilityTriple \
+  'asm_extern: the manifest of `Cases.CapabilityTriple.f` records the capabilities [bmi2], and no routine with a capability is admitted yet: nothing keeps it off CPUs without them' \
+  "$(facet CapabilityTriple)"
 # The attribute accepts it (its axiom check cannot see into a proof imported from a `module`), so
 # the module elaborates; the reader then rejects the build.
 expect_ok "ImportedAxiom elaborates" Cases.ImportedAxiom

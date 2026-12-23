@@ -50,8 +50,8 @@ def rebuilt (m : Manifest.Manifest) : MetaM Expr := do
   let some (.defnInfo d) := (← getEnv).find? m.decl | throwError "no declaration"
   let cls ← classify d.type
   let (α, inst) := cls.fn
-  return certifiedTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) m.decl m.stack
-    cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
+  return certifiedTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) m.decl m.caps
+    m.stack cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
 
 run_meta do
   let m ← umaxManifest
@@ -132,8 +132,19 @@ def edited (f : Json → Json) : MetaM (Except String Manifest.Manifest) := do
 run_meta do
   let r ← edited (·.setObjVal! "extra" (0 : Nat))
   unless r matches .error "unknown field `extra` in the manifest" do throwError "extra field"
-  let r ← edited (·.setObjVal! "version" (2 : Nat))
+  let r ← edited (·.setObjVal! "version" (1 : Nat))
   unless r matches .error _ do throwError "a different version was accepted"
+  -- The capability set: known names, once each, in the order of `Profile.Cap.all`. The decoder
+  -- accepts any such set; the reader then requires it to be the literal's (`Profile.capsOf`).
+  let r ← edited fun | .obj kvs => .obj (kvs.erase "capabilities") | j => j
+  unless r matches .error "the manifest has no field `capabilities`" do throwError "no capabilities"
+  let r ← edited (·.setObjVal! "capabilities" (Json.arr #["adx", "bmi2"]))
+  unless r matches .error _ do throwError "capabilities out of order"
+  let r ← edited (·.setObjVal! "capabilities" (Json.arr #["avx2"]))
+  unless r matches .error "unknown capability `avx2`" do throwError "unknown capability"
+  let r ← edited (·.setObjVal! "capabilities" (Json.arr #["bmi2", "adx"]))
+  unless (r.toOption.map (·.caps)) == some [.bmi2, .adx] do throwError "both capabilities"
+  unless (← umaxManifest).caps == [] do throwError "umax records a capability"
   let r ← edited (·.setObjVal! "constants" (Json.arr #[]))
   unless r matches .error "unknown field `constants` in the manifest" do throwError "constants"
   let r ← edited (·.setObjVal! "profile" "int-v1")

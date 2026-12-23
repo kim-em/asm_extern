@@ -365,6 +365,24 @@ def parseInsn (sym : String) (text : String) (next : Nat := 0) : Except String N
   if isSseText mnem opText then
     let some n := parseSse? next mnem opStrs | throw badMsg
     return n
+  -- The capability rows, `mulx src, lo, hi`, `adcx src, d` and `adox src, d`, at the width of
+  -- the suffix (the comparison with the literal rejects every width but 64).
+  if let some w := mnem.back?.bind suffixWidth? then
+    let base := (mnem.dropEnd 1).toString
+    if base == "mulx" || base == "adcx" || base == "adox" then
+      let reg (o : String) : Except String NReg := do
+        let some r := parseReg? o | throw badMsg
+        unless r.width == w do throw badMsg
+        pure r
+      let src (o : String) : Except String NX := do
+        if o.startsWith "%" then return .gpr (← reg o)
+        let some m := parseMemNX? next o | throw badMsg
+        pure m
+      match base, opStrs with
+      | "mulx", [s, lo, hi] => return .mulx (← reg hi) (← reg lo) (← src s)
+      | "adcx", [s, d] => return .adx false (← reg d) (← src s)
+      | "adox", [s, d] => return .adx true (← reg d) (← src s)
+      | _, _ => throw badMsg
   -- Loads into a general-purpose register, stores from one, and `leaq L(%rip)` (the profile).
   let movWidth? : Option Width := match mnem with
     | "movb" => some .W8 | "movw" => some .W16 | "movl" => some .W32 | "movq" => some .W64
@@ -500,7 +518,14 @@ exactly for a 64-bit operation. Every other legacy prefix (`67` address size, `f
 segment overrides) is rejected, so every `lea` has 64-bit address size. Branches, `cld`, `nop` and
 `ret` take no prefix, and `nop`, `ret` and `cld` must be the single bytes `90`, `c3` and `fc`.
 `pushq` and `popq` are 64-bit without `REX.W`: they take no legacy prefix, and a REX prefix (for
-`r8`–`r15`) only with `W` clear. -/
+`r8`–`r15`) only with `W` clear.
+
+The capability rows have fixed encodings. `adcx` and `adox` are `66` or `f3`, then a REX prefix
+with `W` set, then `0f 38 f6` (SDM 2A 3-12, 3-31): any other legacy prefix, a repeated one, or a
+missing `REX.W` (the 32-bit form, `adcxl`) is rejected. `mulx` is the three-byte VEX prefix `c4`
+with map `0f 38`, `W = 1`, `L = 0` and `pp = f2`, then `f6` (`VEX.LZ.F2.0F38.W1 F6 /r`, SDM 2B
+4-152), with no prefix before `c4`. The decoded text does not show `L`, and `L = 1` is `#UD`, so
+the bytes are read. -/
 
 /-- The operation width of a normalised instruction; `none` for the widthless forms. For
 `movsx`/`movzx` it is the destination width. -/
@@ -509,6 +534,8 @@ def NInstr.width? : NInstr → Option Width
   | .imul2 w .. | .imul3 w .. | .sh _ w .. | .dsh _ w .. | .bswap w .. | .bitScan _ w .. | .load w ..
   | .store w .. | .storeImm w .. | .binLoad _ w .. | .binMem _ w .. | .imul2Load w ..
   | .imul3Load w .. => some w
+  | .mulx hi .. => some hi.width
+  | .adx _ d _ => some d.width
   | .leaRip .. => some .W64
   | .setcc .. => some .W8
   | .cld | .nop | .ret | .jcc .. | .jrcxz .. | .jmp .. | .sse .. | .push .. | .pop .. => none
@@ -572,6 +599,46 @@ def checkEncoding (n : NInstr) (bytes : List UInt8) : Except String Unit := do
         throw "the REX.W bit does not match the width of the general-purpose operand"
     | none => if sseWide d s then throw "a 64-bit general-purpose operand without REX.W"
     return
+  -- The capability rows: a fixed encoding each, checked byte by byte.
+  match n with
+  | .mulx hi .. =>
+    -- The three-byte VEX prefix `c4`, first: no legacy or REX prefix before it (`#UD`).
+    -- Byte 1 is `R̄X̄B̄ mmmmm` with map `00010` (`0f 38`); byte 2 is `W v̄v̄v̄v̄ L pp` with `W`
+    -- the operand width (1 for 64 bits), `L = 0` (`L = 1` is `#UD`) and `pp = 11` (`f2`); then
+    -- the opcode `f6`.
+    let c4 :: b1 :: b2 :: op :: _ := bytes
+      | throw "`mulx` must be encoded with the three-byte VEX prefix `c4`"
+    unless c4 == 0xc4 do
+      throw "`mulx` must start with the three-byte VEX prefix `c4`, with no prefix before it"
+    unless b1 &&& 0x1f == 0x02 do throw "`mulx` must use the VEX opcode map `0f 38`"
+    unless ((b2 &&& 0x80) != 0) == (hi.width == .W64) do
+      throw "the VEX.W bit of `mulx` does not match the operation width"
+    unless b2 &&& 0x04 == 0 do throw "`mulx` must have VEX.L = 0"
+    unless b2 &&& 0x03 == 0x03 do throw "`mulx` must have the VEX prefix field `pp = f2`"
+    unless op == 0xf6 do throw "`mulx` must have the opcode `f6`"
+    return
+  | .adx overflow d _ =>
+    -- The mandatory prefix `66` (`adcx`) or `f3` (`adox`), and nothing else before it; then a REX
+    -- prefix whose `W` bit is the operand width, directly before the opcode `0f 38 f6`.
+    let want : UInt8 := if overflow then 0xf3 else 0x66
+    let m := if overflow then "adox" else "adcx"
+    let pfx := bytes.takeWhile isLegacyPrefix
+    unless pfx == [want] do
+      throw s!"unexpected legacy prefixes {pfx.map (hexText ·.toNat)} for `{m}` (it needs exactly \
+        [{hexText want.toNat}])"
+    let rest := bytes.dropWhile isLegacyPrefix
+    let (rex, rest) := match rest with
+      | b :: r => if isRex b then (some b, r) else (none, rest)
+      | [] => (none, [])
+    unless rest.take 3 == [0x0f, 0x38, 0xf6] do
+      throw s!"`{m}` must have the opcode `0f 38 f6` directly after its prefixes"
+    match rex with
+    | some r =>
+      unless ((r &&& 8) != 0) == (d.width == .W64) do
+        throw "the REX.W bit does not match the operation width"
+    | none => if d.width == .W64 then throw "a 64-bit operation without REX.W"
+    return
+  | _ => pure ()
   match n with
   | .nop => single 0x90 "nop"
   | .ret => single 0xc3 "ret"

@@ -19,8 +19,9 @@ public import Lean.Compiler.NameMangling
 /-!
 # The manifest
 
-For every accepted `@[asm_extern spec] def foo`, the attribute stores one JSON document, version 1,
-as the declaration `foo._asm_manifest : String`. It records the symbol, the literal program (as the
+For every accepted `@[asm_extern spec] def foo`, the attribute stores one JSON document, version 2,
+as the declaration `foo._asm_manifest : String`. It records the symbol, the ISA baseline and the
+capability set beyond it (`capabilities`, the names of `Profile.Cap`), the literal program (as the
 constructor tree of `AsmExtern.ObjCheck.Json`), the expected signature and C prototype, the
 prototype, spec and certificate names, the `include_asm` inputs, and the emitted source.
 
@@ -346,26 +347,37 @@ def certifiedBody (ty : Expr) : Expr :=
   | .forallE _ a b _ => if a == platformPremise && !b.hasLooseBVars then b else ty
   | _ => ty
 
+/-- A capability set as a list literal of `Profile.Cap` constructors, as certificates state it. -/
+def capsExpr (caps : Profile.Caps) : Expr :=
+  caps.foldr (init := mkApp (mkConst ``List.nil [0]) (mkConst ``Profile.Cap)) fun c t =>
+    mkApp3 (mkConst ``List.cons [0]) (mkConst ``Profile.Cap) (mkConst (capConst c)) t
+where
+  capConst : Profile.Cap → Name
+    | .bmi2 => ``Profile.Cap.bmi2
+    | .adx => ``Profile.Cap.adx
+
 /-- The type of the certificate `decl._asm_verified`:
-`@Certified α inst lit elit decl stack stackArgs`, with the canonical `α` and `inst`
-(`canonFn`). The number of stack argument words `stackArgs` is the signature's
+`@Certified α inst lit elit decl stack stackArgs caps`, with the canonical `α` and `inst`
+(`canonFn`) and the capability set as a list literal (`capsExpr`). The number of stack argument words `stackArgs` is the signature's
 (`Signature.stackWords`), and `level` the universe of `α` (`Signature.fnLevel`). When `premised`
 (the signature has `USize` or `ISize`, `Signature.hasPlatformWidth`), the statement is under the
 premise `System.Platform.numBits = 64` (`platformPremise`). The attribute, the reader and the
 replay all build it here. -/
-def certifiedTypeOf (α inst : Expr) (lit : Expr) (elit : Expr) (decl : Name) (stack : Nat)
-    (stackArgs : Nat := 0) (premised : Bool := false) (level : Level := 1) : Expr :=
+def certifiedTypeOf (α inst : Expr) (lit : Expr) (elit : Expr) (decl : Name) (caps : Profile.Caps)
+    (stack : Nat) (stackArgs : Nat := 0) (premised : Bool := false) (level : Level := 1) : Expr :=
   withPlatformPremise premised <| mkAppN (mkConst ``Certified [level])
-    #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
+    #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs, capsExpr caps]
 
 /-- The type of the certificate `decl._asm_verified` of an in-place routine:
-`@CertifiedInPlace β inst lit elit fb decl stack stackArgs`, where `β` and `inst` are the canonical
+`@CertifiedInPlace β inst lit elit fb decl stack stackArgs caps`, where `β` and `inst` are the canonical
 type and instance of the parameters after the owned `ByteArray` and of the result (`canonFn`),
 `fb` is the fallback symbol as a string literal, and the rest is as in `certifiedTypeOf`. -/
 def certifiedInPlaceTypeOf (β inst : Expr) (lit : Expr) (elit : Expr) (fb : String) (decl : Name)
-    (stack : Nat) (stackArgs : Nat := 0) (premised : Bool := false) (level : Level := 1) : Expr :=
+    (caps : Profile.Caps) (stack : Nat) (stackArgs : Nat := 0) (premised : Bool := false)
+    (level : Level := 1) : Expr :=
   withPlatformPremise premised <| mkAppN (mkConst ``CertifiedInPlace [level])
-    #[β, inst, lit, elit, mkStrLit fb, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
+    #[β, inst, lit, elit, mkStrLit fb, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs,
+      capsExpr caps]
 
 /-- The fallback symbol of the in-place routine `decl`: `asm_extern__fallback_` and the mangled
 name. It is never a routine symbol `asm_extern_<mangled name>` (`ObjCheck.Json.fallbackPrefix`),
@@ -393,11 +405,15 @@ structure Input where
   sha256 : String
   deriving DecidableEq, Repr, Inhabited
 
-/-- One manifest, version 1. -/
+/-- One manifest, version 2. -/
 structure Manifest where
   module : Name
   decl : Name
   symbol : String
+  /-- The capability set (`Profile.Caps`) beyond the ISA baseline `isa`: exactly the capabilities
+  the program's instructions need (`Profile.capsOf`). The attribute admits none yet, so it records
+  `[]`. -/
+  caps : Profile.Caps
   stack : Nat
   entry : String
   program : Program
@@ -414,7 +430,7 @@ structure Manifest where
   inPlace : Option InPlaceInfo := none
 
 def schema : String := "asm_extern.manifest"
-def version : Nat := 1
+def version : Nat := 2
 def isa : String := "x86-64-v1"
 
 /-! ## Encoding -/
@@ -454,6 +470,7 @@ def Manifest.toJson (m : Manifest) : Except String Json := do
   return .mkObj [
     ("schema", schema), ("version", version), ("module", encName m.module),
     ("decl", encName m.decl), ("symbol", m.symbol), ("isa", isa),
+    ("capabilities", .arr (m.caps.toArray.map (Json.str ·.name))),
     ("emitter", Emit.emitterVersion), ("stack", m.stack), ("entry", m.entry),
     ("program", ← ObjCheck.Json.encProgram m.program),
     ("signature", .mkObj [
@@ -528,7 +545,7 @@ def Input.fromJson (j : Json) : Except String Input := do
 
 def Manifest.fromJson (j : Json) : Except String Manifest := do
   let f ← fields "the manifest" j ["schema", "version", "module", "decl", "symbol", "isa",
-    "emitter", "stack", "entry", "program", "signature", "prototype", "spec",
+    "capabilities", "emitter", "stack", "entry", "program", "signature", "prototype", "spec",
     "certificate", "inputs", "source", "sourceSha256", "inPlace"]
   unless (← str "schema" (f "schema")) == schema do throw s!"the schema is not `{schema}`"
   unless (← natField "version" (f "version")) == version do
@@ -537,6 +554,7 @@ def Manifest.fromJson (j : Json) : Except String Manifest := do
   unless (← natField "emitter" (f "emitter")) == Emit.emitterVersion do
     throw s!"the emitter version is not {Emit.emitterVersion}"
   let program ← ObjCheck.Json.decProgram (f "program")
+  let caps ← ObjCheck.Json.decCaps (f "capabilities")
   let s ← fields "the signature" (f "signature") ["params", "result", "cPrototype"]
   let params ← (← arrField "params" (s "params")).mapM fun p => do
     let pf ← fields "a parameter" p ["kind", "type", "lean", "c", "borrow"]
@@ -559,7 +577,7 @@ def Manifest.fromJson (j : Json) : Except String Manifest := do
   let inputs ← (← arrField "inputs" (f "inputs")).mapM Input.fromJson
   return {
     module := ← decName (f "module"), decl := ← decName (f "decl"),
-    symbol := ← str "symbol" (f "symbol"), stack := ← natField "stack" (f "stack"),
+    symbol := ← str "symbol" (f "symbol"), caps, stack := ← natField "stack" (f "stack"),
     entry := ← str "entry" (f "entry"), program,
     signature := sig, cPrototype := ← str "cPrototype" (s "cPrototype"),
     prototype := ← decName (f "prototype"), spec := ← decName (f "spec"),

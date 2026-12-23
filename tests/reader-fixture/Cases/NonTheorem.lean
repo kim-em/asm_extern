@@ -23,7 +23,7 @@ elab "hand_written_triple" : command => liftTermElabM do
     { params := #[{ ty := .uint64, borrow := false }], result := .uint64 }
   let sym := decl.mangle "asm_extern_"
   let (α, inst) := (← Classify.classify (← getConstInfo decl).type).fn
-  let certType := Manifest.certifiedTypeOf α inst (reifyProgram prog) (mkStrLit "inc") decl 0
+  let certType := Manifest.certifiedTypeOf α inst (reifyProgram prog) (mkStrLit "inc") decl [] 0
   let value := mkApp2 (mkConst ``False.elim [.zero]) certType (mkConst ``cheat)
   let cert : DefinitionVal := {
     name := Name.str decl "_asm_verified"
@@ -36,8 +36,8 @@ elab "hand_written_triple" : command => liftTermElabM do
   let some src := (Emit.emit sym decl.toString "Cases.NonTheorem" prog "inc" []).toOption
     | throwError "cannot emit"
   let m : Manifest.Manifest := {
-    module := `Cases.NonTheorem, decl := decl, symbol := sym, stack := 0, entry := "inc",
-    program := prog, signature := sig, cPrototype := sig.cPrototype sym,
+    module := `Cases.NonTheorem, decl := decl, symbol := sym, caps := [], stack := 0,
+    entry := "inc", program := prog, signature := sig, cPrototype := sig.cPrototype sym,
     prototype := ``AsmExternTests.Inc.inc.prototype, spec := ``cheat,
     certificate := Name.str decl "_asm_verified", inputs := #[], source := src,
     sourceSha256 := Sha256.ofString src }

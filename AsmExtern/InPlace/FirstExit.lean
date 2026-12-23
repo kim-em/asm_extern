@@ -150,7 +150,8 @@ theorem ImplementsInPlace.firstExit {β : Sort u} [SysVFn β] {lit : Program}
 /-- The first-exit theorem, for a certified in-place routine. -/
 theorem CertifiedInPlace.firstExit {β : Sort u} [SysVFn β] {lit : Program}
     {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
-    (c : CertifiedInPlace lit entry fbSym f stack stackArgs) [L : WellFormedLayout lit]
+    {caps : Profile.Caps}
+    (c : CertifiedInPlace lit entry fbSym f stack stackArgs caps) [L : WellFormedLayout lit]
     (hal : ConstsAligned lit) (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr lit fb)
     (R : Mem 64 → Prop) (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra)
     (sa : List UInt64) (hsa : sa.length = stackArgs) (t : MachineData) (g : Int32 × ByteArray)

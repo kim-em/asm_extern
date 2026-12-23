@@ -49,8 +49,11 @@ for a `module`). The request carries no digests. The reader:
      (`X.mangle "asm_extern_"`) and `certificate` are `X`'s;
    - classifies `X`'s type (`AsmExtern.Classify`, the attribute's code) and requires the
      manifest's signature to be the result;
+   - requires the manifest's capability set `c` to be exactly the capabilities that its
+     program's instructions need (`Profile.capsOf`), and, until a gate keeps capability routines
+     off CPUs without the feature, to be empty;
    - requires `X._asm_verified` to be a theorem whose type is equal (`Expr.eqv`) to the type
-     rebuilt from the manifest and the classification, `@Certified α inst lit elit X n k`, with
+     rebuilt from the manifest and the classification, `@Certified α inst lit elit X n k c`, with
      `k` the signature's stack argument words (`Signature.stackWords`), with the canonical `α` and
      `inst` (`Manifest.certifiedTypeOf`) and `lit = reifyProgram` of the manifest's program,
      under the premise `System.Platform.numBits = 64` exactly when the signature has `USize` or
@@ -66,7 +69,7 @@ for a `module`). The request carries no digests. The reader:
    - compares the compiler's final signature (`getImpureSignature?`) with the manifest's, and
      derives the C prototype from it and the symbol, which must equal the manifest's;
    - for an in-place routine (`Signature.isInPlace`), the certificate states
-     `@CertifiedInPlace β inst lit elit F X n k` (`Manifest.certifiedInPlaceTypeOf`) with
+     `@CertifiedInPlace β inst lit elit F X n k c` (`Manifest.certifiedInPlaceTypeOf`) with
      `F = fallbackSymbolFor X`, the manifest records `F`, the wrapper `X._asm_fallback` and the
      owned register `rdi`, and the wrapper is a definition of `X`'s type whose value is, up to eta,
      the prototype, with no compiler override, exported as `F`, whose final signature is the
@@ -75,10 +78,11 @@ for a `module`). The request carries no digests. The reader:
      check. Every other routine has no wrapper;
 4. requires symbols to be unique across the library;
 5. writes, per module, the routine records for the facet: the **expected-object record** (the
-   symbol, the entry and the **certified literal**, decoded with `unreifyProgram` from the
-   certificate's type), the source to assemble, the derived C prototype and the `include_asm`
-   inputs; and the library's **inventory**: the configuration it was given, the SHA-256 of each
-   module's records, and per routine the symbol, owning module, certificate name and type hash.
+   symbol, the entry, the capability set and the **certified literal**, decoded with
+   `unreifyProgram` from the certificate's type), the source to assemble and the assembler's
+   flags for its capability set (`Emit.asFlagsFor`), the derived C prototype and the
+   `include_asm` inputs; and the library's **inventory**: the configuration it was given, the
+   SHA-256 of each module's records, and per routine the symbol, owning module, certificate name and type hash.
    These are derived from certificates only. Nothing is written for a library that fails a check.
 -/
 
@@ -404,20 +408,29 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   let some (.thmInfo cert) := env.find? cname
     | fail s!"the certificate `{cname}` is not a theorem"
   unless cert.levelParams.isEmpty do fail s!"the certificate `{cname}` is universe polymorphic"
+  -- The capability set: exactly the capabilities that the manifest's program needs, so that the
+  -- set is a function of the program. Nothing keeps a capability routine off CPUs without the
+  -- feature yet, so a nonempty set is refused even under a certificate that states it.
+  unless m.caps == Profile.capsOf m.program do
+    fail s!"the manifest of `{x}` records the capabilities {m.caps.map (·.name)}, but its literal \
+      needs {(Profile.capsOf m.program).map (·.name)}"
+  unless m.caps.isEmpty do
+    fail s!"the manifest of `{x}` records the capabilities {m.caps.map (·.name)}, and no routine \
+      with a capability is admitted yet: nothing keeps it off CPUs without them"
   let inPlace := cls.sig.isInPlace
   let fb := Manifest.fallbackSymbolFor x
   let expectedType := if inPlace then
       Manifest.certifiedInPlaceTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) fb x
-        m.stack cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
+        m.caps m.stack cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
     else
-      Manifest.certifiedTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) x m.stack
-        cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
+      Manifest.certifiedTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) x m.caps
+        m.stack cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
   let certName := if inPlace then ``CertifiedInPlace else ``Certified
   let body := Manifest.certifiedBody cert.type
   unless cert.type == expectedType do
     let lit? := match body.getAppFn, body.getAppArgs with
-      | .const n [_], #[_, _, lit, _, _, _, _] => some (n, lit)
       | .const n [_], #[_, _, lit, _, _, _, _, _] => some (n, lit)
+      | .const n [_], #[_, _, lit, _, _, _, _, _, _] => some (n, lit)
       | _, _ => none
     let where_ := match lit? with
       | some (n, lit) =>
@@ -431,8 +444,8 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
                   `System.Platform.numBits = 64`"
               else "it is under `System.Platform.numBits = 64`, but the signature has no \
                 `USize` or `ISize`"
-            else "its signature, entry, fallback symbol, declaration, stack budget or stack \
-              argument count"
+            else "its signature, entry, fallback symbol, declaration, stack budget, stack \
+              argument count or capability set"
           else s!"directive {firstDifference p m.program}"
         | .error e => s!"the literal is not canonical: {e}"
       | none => s!"it does not state `{certName}`"
@@ -507,7 +520,8 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
       pure none
   let expected : ObjCheck.Json.Expected :=
     { symbol := sym, entry := m.entry, program := program, stack := m.stack,
-      stackArgs := cls.sig.stackWords, inPlace := if inPlace then some (fb, .rdi) else none }
+      stackArgs := cls.sig.stackWords, inPlace := if inPlace then some (fb, .rdi) else none,
+      caps := m.caps }
   return { module := mod, decl := x, symbol := sym, certificate := cname,
            typeHash := cert.type.hash, expected, manifest := m, cPrototype, wrapper }
 
@@ -592,6 +606,7 @@ def Routine.toJson (r : Routine) : Except String Json := do
   return .mkObj <| [("decl", Manifest.encName r.decl), ("symbol", r.symbol),
     ("certificate", Manifest.encName r.certificate), ("typeHash", toString r.typeHash),
     ("expected", ← r.expected.toJson), ("source", r.manifest.source),
+    ("asFlags", Lean.toJson (Emit.asFlagsFor r.expected.caps)),
     ("cPrototype", r.cPrototype),
     ("inputs", .arr (r.manifest.inputs.map Manifest.Input.toJson))] ++
     (r.wrapper.map fun (w, p) => [("wrapper", Json.mkObj [("decl", Manifest.encName w),
@@ -647,8 +662,8 @@ def run (reqFile : System.FilePath) (out : System.FilePath) : ExceptT String IO 
     let routines ← match rs.mapM Routine.toJson with
       | .ok j => pure j
       | .error e => fail s!"cannot encode the records of `{mod}`: {e}"
-    let record := Json.mkObj [("schema", "asm_extern.module-records"), ("version", (1 : Nat)),
-      ("module", Manifest.encName mod), ("asFlags", toJson Emit.asFlags),
+    let record := Json.mkObj [("schema", "asm_extern.module-records"), ("version", (2 : Nat)),
+      ("module", Manifest.encName mod), ("asFlags", Lean.toJson (Emit.asFlagsFor [])),
       ("routines", .arr routines)]
     let text := record.compress ++ "\n"
     IO.FS.writeFile (out / "modules" / s!"{mod}.json") text
