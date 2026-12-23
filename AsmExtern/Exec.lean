@@ -910,7 +910,24 @@ meta def normWidths (g : MVarId) : MetaM MVarId := g.withContext do
   if ty == ty' then return g
   g.replaceTargetDefEq ty'
 
-/-- A `BitVec` literal of at least `2^16`, the size from which unfolding it in unary is slow. -/
+/-- A negative integer literal `-n`, or `Int64.toInt` (or `Int32`, `Int16`, `Int8`) of a negative
+literal `-n`, as `n`. -/
+meta def negIntLit? (i : Expr) : Option Nat :=
+  let negLit (x : Expr) : Option Nat :=
+    if x.isAppOfArity ``Neg.neg 3 then
+      let y := x.getArg! 2
+      if y.isAppOfArity ``OfNat.ofNat 3 then
+        ((y.getArg! 1).rawNatLit? <|> (y.getArg! 1).nat?).filter (· > 0)
+      else none
+    else none
+  if i.isAppOfArity ``Int64.toInt 1 || i.isAppOfArity ``Int32.toInt 1 ||
+      i.isAppOfArity ``Int16.toInt 1 || i.isAppOfArity ``Int8.toInt 1 then
+    negLit i.appArg!
+  else negLit i
+
+/-- A `BitVec` literal of at least `2^16`, the size from which unfolding it in unary is slow: a
+literal `n`, or `BitVec.ofInt w i` of a negative literal `i`, which is `2 ^ w - n` (a negative
+displacement, as Kraken's `ofInt` of an address leaves it). -/
 meta def isLargeBitVecLit (e : Expr) : Bool :=
   let n? : Option Nat :=
     if e.isAppOfArity ``OfNat.ofNat 3 then (e.getArg! 1).rawNatLit? <|> (e.getArg! 1).nat?
@@ -918,7 +935,7 @@ meta def isLargeBitVecLit (e : Expr) : Bool :=
     else none
   match n? with
   | some n => n ≥ 2 ^ 16
-  | none => false
+  | none => e.isAppOfArity ``BitVec.ofInt 2 && (negIntLit? (e.getArg! 1)).isSome
 
 /-- The sums `a + c` of the expression with `c` a large `BitVec` literal and `a` not one. -/
 meta def litRightAdds (e : Expr) : Array Expr :=
@@ -938,6 +955,24 @@ where
     | .mdata _ b | .proj _ _ b => go b acc
     | _ => acc
 
+/-- `e` with each `have` (or `let`) unfolded whose body has a sum `a + c` with `c` a large literal
+that depends on it: the sums as `litRightAdds` finds them. Unchanged if there is none. -/
+meta partial def zetaLitAdds (e : Expr) : Expr :=
+  match e with
+  | .letE n t v b nd =>
+    let v' := zetaLitAdds v
+    let b' := zetaLitAdds b
+    let hidden := hasLitRightAdd b' && b'.hasLooseBVars
+    if hidden then zetaLitAdds (b'.instantiate1 v') else .letE n t v' b' nd
+  | .app f a => .app (zetaLitAdds f) (zetaLitAdds a)
+  | .mdata d b => .mdata d (zetaLitAdds b)
+  | e => e
+where
+  /-- A sum `a + c` with `c` a large literal, `a` possibly under binders. -/
+  hasLitRightAdd (e : Expr) : Bool :=
+    (e.find? fun x => x.isAppOfArity ``HAdd.hAdd 6 && (x.getArg! 0).isAppOf ``BitVec &&
+      isLargeBitVecLit (x.getArg! 5) && !isLargeBitVecLit (x.getArg! 4)).isSome
+
 /-- Write each named value `a + c` with `c` a large literal as `c + a` (by `BitVec.add_comm`, a
 rewrite).
 
@@ -946,6 +981,11 @@ literal and `n` not one, the kernel unfolds `Nat.add` on `c` in unary. For examp
 `example (x : BitVec 64) : (x + 1000000#64).toNat = (x.toNat + 1000000) % 2^64 := rfl` takes
 about 30 s. `kstep`'s definitional casts, unfolding a later instruction, can put a named value in
 weak head normal form, and `a + c` reaches that `Nat.add`. `c + a` gets stuck on `a` at once.
+A negative displacement is such a literal: `leaq -24(%r11), %rax` leaves
+`rax = r11 + BitVec.ofInt 64 (Int64.toInt (-24))`, which is `2 ^ 64 - 24`, in the state of the
+target, under the `have`s of Kraken's address arithmetic. Checking a fact about another register
+of that state (`SavedRegs`) can make the kernel compare the register records field by field and
+reduce that sum (asm_extern#165); `commuteStateLitAdds` rewrites those.
 `run` calls this after each `kstep`, at one place. Remove both once the kernel reduces such
 sums without unfolding the literal (`tests/memory/Literals.lean` checks it). -/
 meta def commuteLitAdds (g : MVarId) : MetaM MVarId := g.withContext do
@@ -2476,6 +2516,29 @@ meta def evState? (ty : Expr) : Option Expr := do
   guard (st.isAppOfArity ``Kraken.MachineState.mk 3)
   return st.getArg! 1
 
+/-- `commuteLitAdds` for the registers of the state of the target (`Eventually r P ⟨s, pc⟩`) other
+than `rsp`, whose sums the stack accesses read as they are: each register whose value hides a sum
+`a + c` with `c` a large literal under `have`s gets them unfolded (`zetaLitAdds`), and the sum is
+rewritten as `c + a`. `run` calls this after `commuteLitAdds`. -/
+meta def commuteStateLitAdds (g : MVarId) : MetaM MVarId := g.withContext do
+  let ty ← instantiateMVars (← g.getType)
+  let some st := evState? ty | return g
+  let some md ← ctorArgs? st ``MachineData.mk 5 | return g
+  let some rs ← ctorArgs? md[0]! ``Reg64s.mk 16 | return g
+  let rs' := rs.mapIdx fun i v => if i == 6 then v else zetaLitAdds v
+  if rs'.all (litRightAdds · |>.isEmpty) then return g
+  let regs := mkAppN (mkConst ``Reg64s.mk) rs'
+  let ms := ty.getArg! 3
+  let st' := mkAppN (mkConst ``MachineData.mk) (md.set! 0 regs)
+  let args := ty.getAppArgs.set! 3 (mkApp3 ms.getAppFn (ms.getArg! 0) st' (ms.getArg! 2))
+  let mut g ← g.replaceTargetDefEq (mkAppN ty.getAppFn args)
+  for v in rs' do
+    for e in litRightAdds v do
+      let pf ← mkAppM ``BitVec.add_comm #[e.getArg! 4, e.getArg! 5]
+      let r ← g.rewrite (← instantiateMVars (← g.getType)) pf
+      g ← g.replaceTargetEq r.eNew r.eqProof
+  return g
+
 /-- The side of `v`, an `if` on a closed condition, that the condition selects, if it reduces
 to `true` or `false`. -/
 meta def decideIte? (v : Expr) : MetaM (Option Expr) := do
@@ -3287,7 +3350,7 @@ meta partial def run (c : RunCtx) (g : MVarId) (stk : Option StackState) (stops 
   -- A kernel workaround, see `commuteLitAdds`.
   let gs ← gs.mapM fun g => do
     if ← g.isAssigned then return g
-    commuteLitAdds g
+    commuteStateLitAdds (← commuteLitAdds g)
   let gs ← if stk.isSome then gs.mapM (fun g => (zetaRsp g : MetaM _)) else pure gs
   if let some st := stk then
     match ← stackAccess gs st with

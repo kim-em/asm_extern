@@ -24,7 +24,7 @@ write no flag, so both chains stay live from one iteration to the next. The borr
 
 The loop needs a register for the limb of `r`, and the other caller-saved registers are all in use
 (`rax`, `rcx`, `rdx`, `rsi`, `r8` to `r11`), so it takes `rdi`; the routine returns `r` as `r11 - 24`
-(`movq`, `subq`).
+(`leaq -24(%r11), %rax`).
 
 The gate after the guard reads the flag `asm_extern__cpu_bmi2_adx`. The profile admits the
 routine with `[.bmi2, .adx]` and not with `[.bmi2]`, `[.adx]` or `[]`. As for `mul1`, the module
@@ -99,8 +99,7 @@ submul1:
   adcxq %rax, %r9
   adoxq %rax, %r9
   movq %r9, (%r11,%r10)
-  movq %r11, %rax
-  subq $24, %rax
+  leaq -24(%r11), %rax
   ret⸩
 
 theorem sm_admits :
@@ -243,22 +242,16 @@ theorem sm_iter [Kraken.WellFormedLayout sm.body] (p d px : BitVec 64) (r x : By
     exact span_of (fun _ h => .inl (.inr (.inr h))) (span_limb h_pre₂ (by lia))
   all_goals
     have h8 : Int64.toInt 8 = 8 := rfl
-    have hm8 : (-8 : Int64).toInt = -8 := rfl
     have h1 : ({ toBitVec := s.regs.r10.toBitVec + BitVec.ofInt 64 (Int64.toInt 8) } :
         UInt64).toNat = s.regs.r10.toNat + 8 := by
       rw [h8]; change (s.regs.r10.toBitVec + BitVec.ofInt 64 8).toNat = _; asm_lia
-    have h2 : ({ toBitVec := s.regs.rcx.toBitVec + BitVec.ofInt 64 (-8 : Int64).toInt } :
-        UInt64).toNat = s.regs.rcx.toNat - 8 := by
-      rw [hm8]; change (s.regs.rcx.toBitVec + BitVec.ofInt 64 (-8)).toNat = _; asm_lia
     have hk : s.regs.r10.toNat = 8 * (s.regs.r10.toNat / 8) := by lia
     have hk1 : (s.regs.r10.toNat + 8) / 8 = s.regs.r10.toNat / 8 + 1 := by lia
     have hU : (upTo (subMulOp r x v) (s.regs.r10.toNat / 8)).1.length = s.regs.r10.toNat := by
       rw [length_upTo]; lia
     try rw [h1]
-    try rw [h2]
   case bound => rw [hU, hr]; lia
   case bound => rw [hU, hr]; lia
-  · lia
   · simp only [List.length_append, length_upTo, List.length_drop, hrb]; lia
   · rw [List.drop_left' hU, limb_toBitVec' r hk, limb_toBitVec' x hk, h_pre₃, hk1]
     simp only [upTo, subMulOp, UInt64.toNat_ofBitVec, UInt64.toNat_toBitVec]
@@ -270,7 +263,6 @@ theorem sm_iter [Kraken.WellFormedLayout sm.body] (p d px : BitVec 64) (r x : By
     rw [hk1, ← List.drop_drop]
     simp only [upTo, subMulOp]
     exact h_pre₁₀
-  · lia
 
 /-- The setup, from after the size checks to the loop head: `rcx = 8 n` bytes left, `r11` the
 data pointer `p + 24`, `r10 = 0`, and the borrow `r9 + CF + OF = 0`. -/
@@ -296,7 +288,7 @@ theorem sm_setup [Kraken.WellFormedLayout sm.body] (p px : BitVec 64) (r x : Byt
 of the last limb as limb `n`, and `rax = r11 - 24`, the object `r`. -/
 theorem sm_tail [Kraken.WellFormedLayout sm.body] (p d px : BitVec 64) (r x : ByteArray)
     (v : UInt64) (n : Nat) (F : Mem 64 → Prop) (hd : d = p + 24) :
-    BlockC (rdS p px x) (Region d (8 * (n + 1))) sm.body ".Ldone" [.idx 38]
+    BlockC (rdS p px x) (Region d (8 * (n + 1))) sm.body ".Ldone" [.idx 37]
       (fun s => s.regs.r11.toBitVec = d ∧ s.regs.r10.toNat = 8 * n ∧
         s.regs.r11.toBitVec.toNat + 8 * (n + 1) ≤ 2 ^ 47 ∧
         ((upTo (subMulOp r x v) n).1 ++ r.data.toList.drop (8 * n)).length = 8 * (n + 1) ∧
@@ -524,7 +516,7 @@ theorem sm_implements :
       have hwρ : w.regs.rsp.toBitVec = t.regs.rsp.toBitVec := by rw [hwsp, hρ]
       have hmf := hF ▸ hmw
       have hmz := ret_frame hmf (fun _ h => h) (fun _ h => h) (fun _ h => h) (fun _ h => h)
-      refine .step _ _ (retWith_step (k := 38) rfl (by rw [hwρ]; exact hmz) ?_
+      refine .step _ _ (retWith_step (k := 37) rfl (by rw [hwρ]; exact hmz) ?_
         (Q := fun u => u = _) rfl) ?_
       · intro i hi
         rw [hwρ]
