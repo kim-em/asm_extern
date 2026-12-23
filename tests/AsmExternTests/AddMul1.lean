@@ -232,22 +232,16 @@ theorem am_iter [Kraken.WellFormedLayout am.body] (p d px : BitVec 64) (r x : By
     exact span_of (fun _ h => .inl (.inr (.inr h))) (span_limb h_pre₃ (by lia))
   all_goals
     have h8 : Int64.toInt 8 = 8 := rfl
-    have hm8 : (-8 : Int64).toInt = -8 := rfl
     have h1 : ({ toBitVec := s.regs.r10.toBitVec + BitVec.ofInt 64 (Int64.toInt 8) } :
         UInt64).toNat = s.regs.r10.toNat + 8 := by
       rw [h8]; change (s.regs.r10.toBitVec + BitVec.ofInt 64 8).toNat = _; asm_lia
-    have h2 : ({ toBitVec := s.regs.rcx.toBitVec + BitVec.ofInt 64 (-8 : Int64).toInt } :
-        UInt64).toNat = s.regs.rcx.toNat - 8 := by
-      rw [hm8]; change (s.regs.rcx.toBitVec + BitVec.ofInt 64 (-8)).toNat = _; asm_lia
     have hk : s.regs.r10.toNat = 8 * (s.regs.r10.toNat / 8) := by lia
     have hk1 : (s.regs.r10.toNat + 8) / 8 = s.regs.r10.toNat / 8 + 1 := by lia
     have hU : (upTo (addMulOp r x v) (s.regs.r10.toNat / 8)).1.length = s.regs.r10.toNat := by
       rw [length_upTo]; lia
     try rw [h1]
-    try rw [h2]
   case bound => rw [hU, hr]; lia
   case bound => rw [hU, hr]; lia
-  · lia
   · simp only [List.length_append, length_upTo, List.length_drop, hrb]; lia
   · rw [List.drop_left' hU, limb_toBitVec' r hk, limb_toBitVec' x hk, h_pre₄, hk1]
     simp only [upTo, addMulOp, UInt64.toNat_ofBitVec, UInt64.toNat_toBitVec]
@@ -259,7 +253,6 @@ theorem am_iter [Kraken.WellFormedLayout am.body] (p d px : BitVec 64) (r x : By
     rw [hk1, ← List.drop_drop]
     simp only [upTo, addMulOp]
     exact h_pre₁₁
-  · lia
 
 /-- The setup, from after the size checks to the loop head: `rcx = 8 n` bytes left, `r11` the
 data pointer `p + 24`, `r10 = 0`, and the carry `r9 + CF + OF = 0`. -/
