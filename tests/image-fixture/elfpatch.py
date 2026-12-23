@@ -10,6 +10,7 @@ copies a linked image with one change that the check must reject.
   elfpatch.py writable IN OUT SYM      make the PT_LOAD segment holding SYM writable
   elfpatch.py sym-size IN OUT SYM      add 1 to SYM's st_size in `.symtab`
   elfpatch.py sym-addr IN OUT SYM      add 1 to SYM's st_value in `.symtab`
+  elfpatch.py sym-to IN OUT SYM:TGT    move SYM in `.symtab` to TGT (its st_value and st_shndx)
   elfpatch.py sym-type IN OUT SYM      make SYM STT_OBJECT in `.symtab`
   elfpatch.py sym-bind IN OUT SYM      make SYM STB_GLOBAL with default visibility in `.symtab`
   elfpatch.py dyn-tag  IN OUT TAG      change the DT_DEBUG entry of `.dynamic` to TAG
@@ -146,6 +147,11 @@ def main():
     elif cmd == "sym-addr":
         o = symbol_entry(b, arg)
         struct.pack_into("<Q", b, o + 8, u64(b, o + 8) + 1)
+    elif cmd == "sym-to":
+        name, tgt = arg.split(":")
+        o, t = symbol_entry(b, name), symbol_entry(b, tgt)
+        struct.pack_into("<H", b, o + 6, u16(b, t + 6))
+        struct.pack_into("<Q", b, o + 8, u64(b, t + 8))
     elif cmd == "sym-type":
         o = symbol_entry(b, arg)
         b[o + 4] = (b[o + 4] & 0xF0) | 1

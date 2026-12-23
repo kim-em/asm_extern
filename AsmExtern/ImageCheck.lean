@@ -491,8 +491,12 @@ def check (inp : Input) : Except String Report := do
     -- No other symbol names a flag byte: a symbol at one of them, or whose bytes overlap one, is
     -- an alias that the linker's symbol trace (`-y`) does not show
     -- (`--defsym=a=asm_extern__cpu_bmi2` defines `a` with size 0 at the flag's address). Section
-    -- and file symbols are not names.
-    for x in syms ++ dsyms do
+    -- and file symbols are not names. Every symbol, not only those with the reserved prefix.
+    let every ← e (symbolsWithPrefix b secs symtab "")
+    let dEvery ← match dynsym? with
+      | some d => e (symbolsWithPrefix b secs d "")
+      | none => pure #[]
+    for x in every ++ dEvery do
       if x.shndx == SHN_UNDEF || x.type == 3 || x.type == 4 then continue
       if flagAddrs.contains (x.name, x.value) && x.size == 1 then continue
       for (f, fa) in flagAddrs do

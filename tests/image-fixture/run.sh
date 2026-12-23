@@ -157,6 +157,9 @@ reject sym-size "the size of \`$sym\` in \`sym-size\` is"
 python3 -I elfpatch.py sym-addr "$app/elf/app" "$work/sym-addr" "$sym"
 request sym-addr "$work/sym-addr"
 reject sym-addr "but the map placed its section at"
+python3 -I elfpatch.py sym-to "$app/elf/app" "$work/flag-symtab" main:asm_extern__cpu_bmi2
+request flag-symtab "$work/flag-symtab"
+reject flag-symtab "has the symbol \`main\` at"
 # The same image with a map that agrees with it: the routine is not 16-byte aligned.
 python3 -I - "$app/link.map" "$work/sym-addr-map" "$sym" <<'EOF'
 import sys
@@ -336,9 +339,10 @@ relink relr "" -Wl,-z,pack-relative-relocs
 reject relr "DT_RELR"
 relink stripped "" -Wl,-s
 reject stripped "has no symbol table and cannot be image-checked"
-# An alias of a flag, which the linker's symbol trace does not show.
+# An alias of a flag from `--defsym`, which the symbol trace shows as a reference from
+# `<internal>` (`flag-symtab` above has one in `.symtab` alone, which the trace does not show).
 relink flag-alias "" -Wl,--defsym=flag_alias=asm_extern__cpu_bmi2
-reject flag-alias "has the symbol \`flag_alias\` at"
+reject flag-alias "\`<internal>\` references the flag \`asm_extern__cpu_bmi2\`"
 relink nopie "" -no-pie
 accept nopie "ET_EXEC"
 "$work/nopie/app" > /dev/null
