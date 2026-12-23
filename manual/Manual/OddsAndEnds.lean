@@ -43,10 +43,16 @@ instructions `andps`, `andnps`, `orps`, `xorps` and their `pd` forms between tho
   * Excluded
   * Why
 *
-  * `tzcnt`, `lzcnt`, `popcnt`, the BMI1 and BMI2 instructions (`mulx`, `rorx`, `shlx`, …), ADX
-    (`adcx`, `adox`)
+  * `tzcnt`, `lzcnt`, `popcnt`, the BMI1 instructions, and the BMI2 instructions other than `mulx`
+    (`rorx`, `shlx`, …)
   * They are outside x86-64-v1. On older CPUs the encoding of `tzcnt` runs as `bsf`, and that of
     `lzcnt` as `bsr`, with different results.
+*
+  * `mulx` (BMI2), `adcx` and `adox` (ADX), outside a gated in-place routine
+  * They are outside x86-64-v1 too, and are admitted only in an {ref "in-place"}[in-place
+    routine] that first reads the flag of its capability set and leaves through the fallback when
+    the flag is 0. The flag is set from `cpuid` before `main`
+    ({ref "what-you-trust"}[What you trust]).
 *
   * `btc`
   * The SDM says ZF is unaffected and the AMD APM says it is undefined. Kraken follows the SDM, so

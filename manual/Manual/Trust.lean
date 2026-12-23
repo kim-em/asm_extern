@@ -188,6 +188,9 @@ The defence against tampered build state is a clean build from source in a fresh
 followed by the image check and `lake run asm_extern_replay --image`.
 
 # What you trust
+%%%
+tag := "what-you-trust"
+%%%
 
 The guarantee rests on the following trusted components and assumptions:
 
