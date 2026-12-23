@@ -30,9 +30,72 @@ require lean_object_model from git "https://github.com/kim-em/lean-object-model"
 module_data asm_extern.facetcheck : FilePath
 module_data asm_extern.facetcheck.export : FilePath
 
+/-- The flag object (`AsmExtern.CpuFlags`), in hexadecimal: a copy of
+`AsmExtern.CpuFlags.objectHex`, which the image check compares the linked object with (this
+lakefile cannot import the library, and the object checker, which links it, cannot write it). -/
+def cpuFlagsHex : String :=
+  "7f454c4602010100000000000000000001003e0001000000000000000000000000000000000000008802000000000000" ++
+  "0000000040000000000040000e000d005331c00fa283f807722db80700000031c90fa289d8c1e80883e00189dac1ea13" ++
+  "83e20188050000000088150000000021d08805000000005bc30000000000000000000000000000000400000010000000" ++
+  "05000000474e5500020000c0040000000200000000000000000000000000000000000000000000000000000000000000" ++
+  "000000000300040000000000000000000000000000000000010000000200040000000000000000003900000000000000" ++
+  "1600000011020800000000000000000001000000000000002b0000001102080001000000000000000100000000000000" ++
+  "3f00000011020800020000000000000001000000000000000061736d5f65787465726e5f5f6370755f696e6974006173" ++
+  "6d5f65787465726e5f5f6370755f626d69320061736d5f65787465726e5f5f6370755f6164780061736d5f6578746572" ++
+  "6e5f5f6370755f626d69325f6164780025000000000000000200000003000000fcffffffffffffff2b00000000000000" ++
+  "0200000004000000fcffffffffffffff33000000000000000200000005000000fcffffffffffffff0000000000000000" ++
+  "01000000010000000000000000000000002e73796d746162002e737472746162002e7368737472746162002e74657874" ++
+  "002e64617461002e627373002e72656c612e746578742e61736d5f65787465726e5f5f6370755f696e6974002e72656c" ++
+  "612e696e69745f6172726179002e6273732e61736d5f65787465726e5f5f637075002e6e6f74652e474e552d73746163" ++
+  "6b002e6e6f74652e676e752e70726f706572747900000000000000000000000000000000000000000000000000000000" ++
+  "000000000000000000000000000000000000000000000000000000000000000000000000000000001b00000001000000" ++
+  "060000000000000000000000000000004000000000000000000000000000000000000000000000000100000000000000" ++
+  "000000000000000021000000010000000300000000000000000000000000000040000000000000000000000000000000" ++
+  "000000000000000001000000000000000000000000000000270000000800000003000000000000000000000000000000" ++
+  "400000000000000000000000000000000000000000000000010000000000000000000000000000003100000001000000" ++
+  "060000000000000000000000000000004000000000000000390000000000000000000000000000001000000000000000" ++
+  "00000000000000002c000000040000004000000000000000000000000000000090010000000000004800000000000000" ++
+  "0b0000000400000008000000000000001800000000000000510000000e00000003000000000000000000000000000000" ++
+  "800000000000000008000000000000000000000000000000080000000000000008000000000000004c00000004000000" ++
+  "40000000000000000000000000000000d80100000000000018000000000000000b000000060000000800000000000000" ++
+  "18000000000000005d000000080000000300000000000000000000000000000088000000000000000300000000000000" ++
+  "000000000000000001000000000000000000000000000000720000000100000000000000000000000000000000000000" ++
+  "880000000000000000000000000000000000000000000000010000000000000000000000000000008200000007000000" ++
+  "020000000000000000000000000000008800000000000000200000000000000000000000000000000800000000000000" ++
+  "0000000000000000010000000200000000000000000000000000000000000000a8000000000000009000000000000000" ++
+  "0c0000000300000008000000000000001800000000000000090000000300000000000000000000000000000000000000" ++
+  "380100000000000058000000000000000000000000000000010000000000000000000000000000001100000003000000" ++
+  "00000000000000000000000000000000f001000000000000950000000000000000000000000000000100000000000000" ++
+  "0000000000000000"
+
+/-- The flags of the flag object, traced in the checked link (`-y`). -/
+def cpuFlagSymbols : Array String :=
+  #["asm_extern__cpu_bmi2", "asm_extern__cpu_adx", "asm_extern__cpu_bmi2_adx"]
+
+def cpuFlagsBytes : ByteArray := Id.run do
+  let digit (c : Char) : UInt8 :=
+    if '0' ≤ c && c ≤ '9' then (c.toNat - '0'.toNat).toUInt8 else (c.toNat - 'a'.toNat + 10).toUInt8
+  let cs := cpuFlagsHex.toList.toArray
+  let mut out := ByteArray.empty
+  for i in [0:cs.size / 2] do
+    out := out.push (16 * digit cs[2 * i]! + digit cs[2 * i + 1]!)
+  return out
+
+/-- The flag object, which defines the gates' flags and sets them from `cpuid` when the image is
+initialized (`AsmExtern.CpuFlags`). It is a `moreLinkObjs` of `AsmExtern`, so every image that links a module
+of the library links it once; the image check accepts it as a link input only with exactly the
+bytes `AsmExtern.CpuFlags.object`. -/
+target asm_extern_cpuflags pkg : FilePath := Job.async do
+  let o := pkg.buildDir / "asm_extern" / "cpu_flags.o"
+  IO.FS.createDirAll (pkg.buildDir / "asm_extern")
+  IO.FS.writeBinFile o cpuFlagsBytes
+  setTrace (.ofHash (Hash.ofString cpuFlagsHex) "asm_extern flag object")
+  return o
+
 @[default_target] lean_lib AsmExtern where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then `module.asm_extern.facetcheck.export else `module.asm_extern.facetcheck]
+  moreLinkObjs := #[asm_extern_cpuflags]
 
 /-- The object check: `asm_extern_objcheck <expected.json> <S.o>`. -/
 @[default_target] lean_exe asm_extern_objcheck where
@@ -708,7 +771,9 @@ executable `exe` or the shared library of a library, `lib:shared`:
    image, which covers each such library's package (every package, library and executable of it)
    and the root package;
 3. classifies Lake's link inputs: the facet aggregate of a linked module (whose SHA-256 must be the
-   one its member record holds), the C object of a linked module, or another input;
+   one its member record holds), the C object of a linked module, the flag object
+   (`AsmExtern.CpuFlags`, from `AsmExtern`'s `moreLinkObjs`, whose bytes must be the fixed
+   object), or another input;
 4. compiles each linked module's C file again, with the toolchain's C compiler and the checked
    arguments (Lake's own for the module, with `weakLeancArgs` empty), as many at a time as there
    are processors, and requires the result to be byte-identical to the object that is linked: an
@@ -926,9 +991,10 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
         libsDone := libsDone.push key
         discard <| checkConfig m.lib
     -- 3. The link inputs. Each object must be the result of a native facet of a linked module in
-    -- this build: its C object (recompiled below) or its `asm_extern.o` aggregate. Anything else
-    -- (`moreLinkObjs`, an object or archive of another facet or target, an extern library) could
-    -- contribute code that neither check covers, and is not supported.
+    -- this build: its C object (recompiled below) or its `asm_extern.o` aggregate; or the flag
+    -- object, whose bytes the image check fixes. Anything else (another `moreLinkObjs`, an object
+    -- or archive of another facet or target, an extern library) could contribute code that
+    -- neither check covers, and is not supported.
     -- (`asm_extern.facetcheck` and `.export`, the native facets of `AsmExtern`, return the objects
     -- of `Module.oFacet` and `Module.oExportFacet`.)
     let cExport : Array Lean.Name := #[Module.oFacet, Module.oExportFacet, Module.coFacet,
@@ -936,11 +1002,21 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
     let cNoExport : Array Lean.Name := #[Module.oNoExportFacet, Module.coNoExportFacet]
     let mut callers : Array (Module × FilePath × Bool) := #[]
     let mut aggregates : Array (Module × FilePath) := #[]
+    -- The flag object (`AsmExtern.CpuFlags`), which `AsmExtern`'s `moreLinkObjs` adds once to
+    -- every image that links a module of the library: accepted by its path, and the image check
+    -- requires its bytes to be the fixed object.
+    let flagsPath := (← asmPackage).buildDir / "asm_extern" / "cpu_flags.o"
+    let mut flags : Option FilePath := none
     for o in objs do
+      if o == flagsPath then
+        if flags.isSome then error s!"imagecheck: the flag object `{o}` is linked twice"
+        flags := some o
+        continue
       let some (m, facet, _) := natives.find? (·.2.2 == o)
         | error s!"imagecheck: the link input `{o}` is not a native object of a module linked into \
-            `{t.name}` (its C object or its `asm_extern.o` aggregate, from this build): link \
-            inputs from `moreLinkObjs`, other targets or other paths are not supported"
+            `{t.name}` (its C object or its `asm_extern.o` aggregate, from this build) or the flag \
+            object: link inputs from other `moreLinkObjs`, other targets or other paths are not \
+            supported"
       if facet == `module.asm_extern.o then
         aggregates := aggregates.push (m, o)
       else if cExport.contains facet then
@@ -1082,7 +1158,7 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
     lakeArgs := lakeArgs ++ exeArgs ++ args ++ #["-L", lean.leanLibDir.toString] ++
       lean.ccLinkFlags sharedLean
     let diag := #[s!"-Wl,-Map={dir / "link.map"}", "-Wl,--trace", "-Wl,--print-gc-sections"] ++
-      (symbols ++ fallbacks).map (s!"-Wl,-y,{·}")
+      (symbols ++ fallbacks ++ cpuFlagSymbols).map (s!"-Wl,-y,{·}")
     let rsp := dir / "link.rsp"
     IO.FS.writeFile rsp <| "".intercalate <| (lakeArgs ++ diag).toList.map fun a =>
       "\"" ++ (a.foldl (fun s c => if c == '\\' || c == '"' then s.push '\\' |>.push c else s.push c) "") ++ "\"\n"
@@ -1118,6 +1194,7 @@ def imageCheckJob (t : ImageTarget) : FetchM (Job FilePath) :=
       ("map", (dir / "link.map").toString), ("linkerOutput", (dir / "link.out").toString),
       ("scan", scan.toString), ("libraryInventories", Lean.toJson libInvs),
       ("aggregates", Lean.Json.arr aggJson),
+      ("flags", match flags with | some f => Lean.Json.str f.toString | none => .null),
       ("callers", Lean.Json.arr <| cFiles.map fun (m, o, cFile, _) =>
         Lean.Json.mkObj [("module", encodeName m.name), ("object", o.toString),
           ("c", cFile.toString)]),

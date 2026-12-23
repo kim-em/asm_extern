@@ -11,8 +11,9 @@ public import AsmExtern
 
 `mulx` (BMI2) and `adcx` and `adox` (ADX) are admitted at 64 bits, with a register or a memory
 source, only with a capability set that includes their feature (`Profile.capOp`). `@[asm_extern]`
-checks every routine with the empty set, so it refuses them (`tests/AsmExternTests/Subset.lean`).
-An in-place routine with a nonempty set needs the gate (`Profile.gateOk`).
+checks a routine that is not in place with the empty set, so it refuses them there
+(`tests/AsmExternTests/Subset.lean`). An in-place routine with a nonempty set needs the gate
+(`Profile.gateOk`, `tests/AsmExternTests/Mul1.lean`).
 `allForms` has every admitted form; the rejections below give the emitter's reasons. -/
 
 open Kraken.X64 AsmExtern Profile

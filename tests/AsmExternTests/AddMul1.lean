@@ -24,10 +24,8 @@ added into `r9` with `adcx` and `adox` of 0, which carry nothing out because the
 word.
 
 The gate after the guard reads the flag `asm_extern__cpu_bmi2_adx`. The profile admits the
-routine with `[.bmi2, .adx]` and not with `[.bmi2]` or `[]`. As for `mul1`, the module does not
-use `@[asm_extern]`, which refuses nonempty capability sets until the build checks the flag
-object: it proves `ImplementsInPlace … [.bmi2, .adx] …` and the profile check directly,
-and applies `ImplementsInPlace.firstReturn`. The runtime tests come with the flag object. -/
+routine with `[.bmi2, .adx]` and not with `[.bmi2]` or `[]`. As for `mul1`,
+`@[asm_extern]` certifies it, with `[.bmi2, .adx]`, and the runtime tests run it on both paths. -/
 
 public section
 
@@ -560,6 +558,22 @@ theorem am_implements :
           rw [hT24, ← hres] at this; exact this
 
 theorem am_layout : layoutOk am.prog = true := by decide +kernel
+
+/-- The certificate. -/
+theorem am_certified :
+    CertifiedInPlace am.prog "addmul1" "asm_extern__fallback_AsmExternTests_AddMul1_addmul1" addmul1.proto 0 0
+      [.bmi2, .adx] :=
+  ⟨am_implements, am_admits, am_layout⟩
+
+/-- `addmul1`, implemented by `am.prog` behind the CPU feature gate. -/
+@[asm_extern am_implements] def addmul1 := addmul1.proto
+
+/-- The closed gate for the certified `addmul1` (`CertifiedInPlace.gate_closed`): with the flag byte
+0, the run is at the fallback within 5 steps, with the entry state, and runs no capability row. -/
+example [L : Kraken.WellFormedLayout am.prog] (fb fa : Int64) (t : MachineData) {v : Int32}
+    {F : Mem 64 → Prop} (hm : t.dmem =⋆ RcCell t.regs.rdi.toBitVec v ⋆ F)
+    (hb : t.dmem[fa.toBitVec]? = some 0) :=
+  am_certified.gate_closed (by decide) fb fa t hm hb
 
 /-- The stack-frame theorem for `addmul1`, with the stub at index 27, from the statement and the
 profile check with `[.bmi2, .adx]`: every step before the first return or the stub is at an

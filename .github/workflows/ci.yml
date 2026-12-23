@@ -135,6 +135,12 @@ jobs:
       - name: In-place guard mutants
         run: tests/inplace/mutants.sh
 
+      # The CPU feature gate of `mul1`, `addmul1` and `submul1`: the flag object against its source,
+      # image-check rejections of patched flags and gates, a copy with every flag 0 (the fallback
+      # path), and mutants of the gate, each killed by its runtime checks.
+      - name: CPU feature gate
+        run: tests/inplace/gate.sh
+
       # The build level that `#asm_extern_info` reports, on the checked test executable.
       - name: Build level reported by #asm_extern_info
         run: tests/info/run.sh

@@ -157,6 +157,9 @@ reject sym-size "the size of \`$sym\` in \`sym-size\` is"
 python3 -I elfpatch.py sym-addr "$app/elf/app" "$work/sym-addr" "$sym"
 request sym-addr "$work/sym-addr"
 reject sym-addr "but the map placed its section at"
+python3 -I elfpatch.py sym-to "$app/elf/app" "$work/flag-symtab" main:asm_extern__cpu_bmi2
+request flag-symtab "$work/flag-symtab"
+reject flag-symtab "has the symbol \`main\` at"
 # The same image with a map that agrees with it: the routine is not 16-byte aligned.
 python3 -I - "$app/link.map" "$work/sym-addr-map" "$sym" <<'EOF'
 import sys
@@ -336,6 +339,10 @@ relink relr "" -Wl,-z,pack-relative-relocs
 reject relr "DT_RELR"
 relink stripped "" -Wl,-s
 reject stripped "has no symbol table and cannot be image-checked"
+# An alias of a flag from `--defsym` (size 0). The symbol trace also shows it, as a reference
+# from `<internal>`; `flag-symtab` above has one in `.symtab` alone, which the trace does not show.
+relink flag-alias "" -Wl,--defsym=flag_alias=asm_extern__cpu_bmi2
+reject flag-alias "has the symbol \`flag_alias\` at"
 relink nopie "" -no-pie
 accept nopie "ET_EXEC"
 "$work/nopie/app" > /dev/null
@@ -413,7 +420,7 @@ cc $cflags -o "$work/consumer" consumers/consumer.c -L "$so/elf" -lasm__extern__
 echo "ok: consumer (the library's call runs the checked routine)"
 # The consumer, and components that reach the library's routine by name, are not image-checked:
 # the routine is not in them, and calls across shared libraries are not covered.
-empty='aggregates=[] callers=[] libraryInventories=[] scan=null map=null linkerOutput=null'
+empty='aggregates=[] callers=[] libraryInventories=[] scan=null map=null linkerOutput=null flags=null'
 request consumer "$work/consumer" $empty
 reject consumer "has the symbol \`$sym\`, which is not a checked routine of the image"
 for c in plt got; do

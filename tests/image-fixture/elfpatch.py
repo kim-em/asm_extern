@@ -10,6 +10,7 @@ copies a linked image with one change that the check must reject.
   elfpatch.py writable IN OUT SYM      make the PT_LOAD segment holding SYM writable
   elfpatch.py sym-size IN OUT SYM      add 1 to SYM's st_size in `.symtab`
   elfpatch.py sym-addr IN OUT SYM      add 1 to SYM's st_value in `.symtab`
+  elfpatch.py sym-to IN OUT SYM:TGT    move SYM in `.symtab` to TGT (its st_value and st_shndx)
   elfpatch.py sym-type IN OUT SYM      make SYM STT_OBJECT in `.symtab`
   elfpatch.py sym-bind IN OUT SYM      make SYM STB_GLOBAL with default visibility in `.symtab`
   elfpatch.py dyn-tag  IN OUT TAG      change the DT_DEBUG entry of `.dynamic` to TAG
@@ -19,8 +20,11 @@ copies a linked image with one change that the check must reject.
   elfpatch.py dyn-def  IN OUT SYM      rename a `.dynsym` entry that no relocation names to SYM,
                                        defined at SYM's address
   elfpatch.py dyn-undef IN OUT SYM     the same, left undefined
-  elfpatch.py rel32 IN OUT SYM:OFF     add 16 to the 32-bit value at SYM + OFF (a displacement)
+  elfpatch.py rel32 IN OUT SYM:OFF[:N] add N (16 by default) to the 32-bit value at SYM + OFF (a
+                                       displacement)
   elfpatch.py byte  IN OUT SYM:OFF:HEX set the byte at SYM + OFF to HEX
+  elfpatch.py init-array IN OUT SYM    add 1 to the addend of the R_X86_64_RELATIVE entry whose
+                                       addend is SYM's address
   elfpatch.py jmp-to IN OUT SYM:OFF:TGT point the rel32 of the `jmp` at SYM + OFF (its `e9`) at TGT
 """
 import struct
@@ -143,6 +147,11 @@ def main():
     elif cmd == "sym-addr":
         o = symbol_entry(b, arg)
         struct.pack_into("<Q", b, o + 8, u64(b, o + 8) + 1)
+    elif cmd == "sym-to":
+        name, tgt = arg.split(":")
+        o, t = symbol_entry(b, name), symbol_entry(b, tgt)
+        struct.pack_into("<H", b, o + 6, u16(b, t + 6))
+        struct.pack_into("<Q", b, o + 8, u64(b, t + 8))
     elif cmd == "sym-type":
         o = symbol_entry(b, arg)
         b[o + 4] = (b[o + 4] & 0xF0) | 1
@@ -193,10 +202,22 @@ def main():
     elif cmd == "byte":
         name, off, val = arg.split(":")
         b[file_offset(b, symbol(b, name) + int(off))] = int(val, 16)
+    elif cmd == "init-array":
+        # The R_X86_64_RELATIVE entry of `.rela.dyn` whose addend is SYM's address (an
+        # `.init_array` slot), pointed one byte further.
+        rela = next(x for x in sections(b) if x["name"] == ".rela.dyn")
+        at = symbol(b, arg)
+        for i in range(rela["size"] // 24):
+            o = rela["offset"] + 24 * i
+            if u64(b, o + 8) & 0xFFFFFFFF == 8 and u64(b, o + 16) == at:
+                struct.pack_into("<Q", b, o + 16, at + 1)
+                break
+        else:
+            sys.exit(f"elfpatch: no R_X86_64_RELATIVE entry with the addend {at:#x}")
     elif cmd == "rel32":
-        name, off = arg.split(":")
+        name, off, *n = arg.split(":")
         o = file_offset(b, symbol(b, name) + int(off))
-        struct.pack_into("<I", b, o, (u32(b, o) + 16) % 2**32)
+        struct.pack_into("<I", b, o, (u32(b, o) + (int(n[0]) if n else 16)) % 2**32)
     elif cmd == "jmp-to":
         name, off, tgt = arg.split(":")
         at = symbol(b, name) + int(off)

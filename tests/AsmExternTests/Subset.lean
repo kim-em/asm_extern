@@ -563,7 +563,7 @@ error: asm_extern: the program is outside the profile: directive 3: `shlx` is no
 @[asm_extern shlxId.spec] def shlxId := id.prototype
 
 -- The capability rows (`mulx`, `adcx`, `adox`) are admitted only with a capability set that
--- includes their feature, and the attribute checks with none (`tests/AsmExternTests/Caps.lean`).
+-- includes their feature, and only in a gated in-place routine (`tests/AsmExternTests/Caps.lean`).
 def adcxId.prog : Program := ⸨prog|
 f:
   movq %rdi, %rax
@@ -574,7 +574,7 @@ f:
 theorem adcxId.spec : Implements adcxId.prog "f" id.prototype := by id_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `adcx` needs ADX, and `@[asm_extern]` admits no capability yet: nothing keeps the routine off CPUs without it
+error: asm_extern: the program is outside the profile: directive 3: `adcx` needs ADX, which is admitted only in an in-place routine, behind the CPU feature gate
 -/
 #guard_msgs in
 @[asm_extern adcxId.spec] def adcxId := id.prototype
@@ -589,7 +589,7 @@ f:
 theorem mulxId.spec : Implements mulxId.prog "f" id.prototype := by id_proof
 
 /--
-error: asm_extern: the program is outside the profile: directive 3: `mulx` needs BMI2, and `@[asm_extern]` admits no capability yet: nothing keeps the routine off CPUs without it
+error: asm_extern: the program is outside the profile: directive 3: `mulx` needs BMI2, which is admitted only in an in-place routine, behind the CPU feature gate
 -/
 #guard_msgs in
 @[asm_extern mulxId.spec] def mulxId := id.prototype

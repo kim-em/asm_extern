@@ -188,6 +188,9 @@ The defence against tampered build state is a clean build from source in a fresh
 followed by the image check and `lake run asm_extern_replay --image`.
 
 # What you trust
+%%%
+tag := "what-you-trust"
+%%%
 
 The guarantee rests on the following trusted components and assumptions:
 
@@ -296,6 +299,21 @@ The guarantee rests on the following trusted components and assumptions:
   * The image check shows what the file maps, not what the process does later: any FFI or C linked
     into the image could patch the routine. Lean source adds C only through inline extern
     patterns, which are filtered ({ref "extern-names"}[Extern and export names]).
+*
+  * If a gate's flag byte is nonzero, the CPU has the features of the routine's capability set,
+    and they stay present for the life of the process
+  * A routine with `mulx`, `adcx` or `adox` rows is an in-place routine that reads its flag before
+    any of them, and leaves through the fallback, running none of them, when the flag is 0 at
+    entry ({name}`AsmExtern.CertifiedInPlace.gate_closed`); `@[asm_extern]` and the reader admit
+    these rows only in in-place routines. The flag object `AsmExtern.CpuFlags`, which every image
+    linking `AsmExtern` links once, defines the flags in zero-filled memory. They are set from
+    `cpuid` leaf 7 when the image is initialized; until then they are 0. The image check requires
+    the flag object's bytes, its initializer, the initializer's place in `.init_array`, and each
+    gate's reference to its flag. It trusts `cpuid` to report the features, and that no other code
+    in the process writes the flags, as for the routine's bytes above. A process moved to a CPU
+    without the features after the flags are set (by a virtual machine's live migration, or a
+    checkpoint restored elsewhere) faults with `SIGILL` at the first such row, since these
+    encodings raise `#UD` there, rather than computing a wrong result.
 *
   * A real call meets Kraken's {name}`SysV.Call`
   * The call precondition assumes it, including that the `d` bytes below `rsp` (the stack

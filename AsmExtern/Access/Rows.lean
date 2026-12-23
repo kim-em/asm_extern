@@ -222,7 +222,8 @@ of 8 bytes. The capability bits: BMI2 is `CPUID.(EAX=07H,ECX=0):EBX[8]` and ADX 
 - `#UD` when the capability is absent: SDM 2A 3-13 (ADCX, protected-mode table) and 3-32 (ADOX),
   and for MULX Table 2-29 ("Type 13 Class Exception Conditions", 2A 2-35, "If BMI1/BMI2 CPUID
   feature flag is '0'"); APM 3 pp. 88, 92, 266. Kraken models none of this, which is why the
-  attribute admits no capability until the routine runs only behind a CPUID check. The SDM's
+  profile admits a capability row only in a gated in-place routine (`Profile.capsSited`), which
+  runs it only when the flag that `AsmExtern.CpuFlags` sets from these bits is nonzero. The SDM's
   real-address, virtual-8086 and 64-bit-mode tables for ADCX (2A 3-13) print `EBX.AVX[19]` for
   `EBX.ADX[19]`; the protected-mode table and the ADOX entry have `ADX`.
 - `#UD` for `LOCK` (SDM ADCX and ADOX tables; Table 2-29; APM 3 pp. 88, 92), and for MULX also

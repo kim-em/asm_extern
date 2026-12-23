@@ -5,6 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
+import AsmExtern.CpuFlags
 import AsmExtern.ObjCheck
 import AsmExtern.Sha256
 
@@ -13,6 +14,8 @@ import AsmExtern.Sha256
 ```
 asm_extern_objcheck [--evidence FILE] <expected.json> <S.o>
 asm_extern_objcheck --aggregate FILE <asm_extern.o> [<S.evidence.json>…]
+asm_extern_objcheck --write-flags FILE
+asm_extern_objcheck --write-flags-source FILE
 ```
 
 The first form checks that the object `S.o` is exactly the routine described by the
@@ -29,7 +32,10 @@ The second form checks the `ld -r` aggregate of a module's routine objects again
 each member object still has the digest its evidence records, and the aggregate contains exactly
 the checked sections and symbols (`checkAggregate`). Only then does it write FILE, the member
 record: the aggregate's SHA-256 and, per routine, the section and the member object that carries
-it, with the member's digest. -/
+it, with the member's digest.
+
+The third form writes the flag object, the fixed bytes `AsmExtern.CpuFlags.object`, to FILE, and the
+fourth its assembly source `AsmExtern.CpuFlags.source` (`tests/inplace/gate.sh` compares the two). -/
 
 open Lean AsmExtern.ObjCheck
 
@@ -113,12 +119,20 @@ def aggregate (record agg : String) (evidence : List String) : IO UInt32 := do
 public def main (args : List String) : IO UInt32 := do
   if let "--aggregate" :: record :: agg :: evidence := args then
     return ← aggregate record agg evidence
+  if let ["--write-flags", f] := args then
+    IO.FS.writeBinFile f AsmExtern.CpuFlags.object
+    return 0
+  if let ["--write-flags-source", f] := args then
+    IO.FS.writeFile f AsmExtern.CpuFlags.source
+    return 0
   let (evidence, args) := match args with
     | "--evidence" :: f :: rest => (some f, rest)
     | _ => (none, args)
   let [expected, obj] := args | do
     IO.eprintln "usage: asm_extern_objcheck [--evidence FILE] <expected.json> <S.o>\n       \
-      asm_extern_objcheck --aggregate FILE <asm_extern.o> [<S.evidence.json>…]"
+      asm_extern_objcheck --aggregate FILE <asm_extern.o> [<S.evidence.json>…]\n       \
+      asm_extern_objcheck --write-flags FILE\n       \
+      asm_extern_objcheck --write-flags-source FILE"
     return 2
   let text ← IO.FS.readFile expected
   let e ← match Json.parse text >>= Json.Expected.fromJson with

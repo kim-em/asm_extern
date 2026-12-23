@@ -27,10 +27,8 @@ The loop needs a register for the limb of `r`, and the other caller-saved regist
 (`leaq -24(%r11), %rax`).
 
 The gate after the guard reads the flag `asm_extern__cpu_bmi2_adx`. The profile admits the
-routine with `[.bmi2, .adx]` and not with `[.bmi2]`, `[.adx]` or `[]`. As for `mul1`, the module
-does not use `@[asm_extern]`, which refuses nonempty capability sets until the build checks the
-flag object: it proves `ImplementsInPlace … [.bmi2, .adx] …` and the profile check directly,
-and applies `ImplementsInPlace.firstReturn`. The runtime tests come with the flag object. -/
+routine with `[.bmi2, .adx]` and not with `[.bmi2]`, `[.adx]` or `[]`. As for `mul1`,
+`@[asm_extern]` certifies it, with `[.bmi2, .adx]`, and the runtime tests run it on both paths. -/
 
 public section
 
@@ -570,6 +568,22 @@ theorem sm_implements :
           rw [hT24, ← hres] at this; exact this
 
 theorem sm_layout : layoutOk sm.prog = true := by decide +kernel
+
+/-- The certificate. -/
+theorem sm_certified :
+    CertifiedInPlace sm.prog "submul1" "asm_extern__fallback_AsmExternTests_SubMul1_submul1" submul1.proto 0 0
+      [.bmi2, .adx] :=
+  ⟨sm_implements, sm_admits, sm_layout⟩
+
+/-- `submul1`, implemented by `sm.prog` behind the CPU feature gate. -/
+@[asm_extern sm_implements] def submul1 := submul1.proto
+
+/-- The closed gate for the certified `submul1` (`CertifiedInPlace.gate_closed`): with the flag byte
+0, the run is at the fallback within 5 steps, with the entry state, and runs no capability row. -/
+example [L : Kraken.WellFormedLayout sm.prog] (fb fa : Int64) (t : MachineData) {v : Int32}
+    {F : Mem 64 → Prop} (hm : t.dmem =⋆ RcCell t.regs.rdi.toBitVec v ⋆ F)
+    (hb : t.dmem[fa.toBitVec]? = some 0) :=
+  sm_certified.gate_closed (by decide) fb fa t hm hb
 
 /-- The stack-frame theorem for `submul1`, with the stub at index 30, from the statement and the
 profile check with `[.bmi2, .adx]`: every step before the first return or the stub is at an

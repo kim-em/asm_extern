@@ -5,6 +5,7 @@ Authors: Kim Morrison
 -/
 module
 
+public import AsmExtern.CpuFlags
 public import AsmExtern.ImageCheck.Elf
 public import Init.Data.String.Basic
 
@@ -57,9 +58,31 @@ constants and the export attribute's entries), that its value is the prototype, 
 compiler override, that its signature is the extern's, and that its compiled code calls no
 routine, so the definition of `F` in that object is the compiled wrapper.
 
+**For a retained routine `S` with a gate on the flag `G`** (`Profile.gateFlag` of its capability
+set, from its evidence, which must agree with the record): the 4 bytes of the gate's displacement
+are not compared, and its target, the end of the displacement plus one (the `imm8` follows it)
+plus its value, sign-extended, must be the address of `G`.
+
+**The flag object** (`AsmExtern.CpuFlags`), if the image links it (the request's `flags`, whose
+bytes `asm_extern_imagecheck` requires to be `CpuFlags.object`): each of the three flags has one
+definition in `.symtab`, an `STT_OBJECT` of size 1, bound locally and absent from `.dynsym`, in a
+`SHT_NOBITS` section that is writable and not executable, in one writable and not executable
+`PT_LOAD` beyond its file-backed part, and in no loader write; the initializer
+`asm_extern__cpu_init` has one definition, a local `STT_FUNC` of `CpuFlags.initSize` bytes in the
+file-backed part of an executable, not writable `PT_LOAD`; its bytes are `CpuFlags.initBytes`
+except its three store displacements, each of which resolves to its flag; no loader write
+overlaps it; `DT_INIT_ARRAY` has a slot that holds its address (a `R_X86_64_RELATIVE` addend, or
+the file's word); and the map places the flag object's `.text.asm_extern__cpu_init` once, at that
+address. The `.init_array` check is for liveness only: if the initializer does not run, the flags
+stay 0 and every gated call takes the fallback, so nothing relies on it for soundness. No other
+symbol of `.symtab` or `.dynsym` is at a flag's byte or overlaps one (an alias, which the symbol
+trace does not show). The symbol trace shows one definition of each flag, by the flag object, and references
+only from it and from aggregates with a member gated on that flag. A gated routine in an image
+without the flag object is rejected.
+
 **For the image as a whole:** every `asm_extern_*` symbol of `.symtab` and `.dynsym` is a retained
-checked routine or the fallback symbol of a routine of the image (each routine's own), and none
-is undefined (a reference from another component); the linker's symbol trace shows exactly one definition of each routine, from its aggregate, and references only
+checked routine, the fallback symbol of a routine of the image (each routine's own), or, with
+the flag object, a flag or its initializer, and none is undefined (a reference from another component); the linker's symbol trace shows exactly one definition of each routine, from its aggregate, and references only
 from the checked caller objects; every caller C file declares each `asm_extern_*` symbol it uses
 exactly once, with the prototype the reader derived from the routine's final signature; and the
 image is not IBT-marked. Whether it is SHSTK-marked is reported.
@@ -84,6 +107,9 @@ structure Routine where
   /-- For a routine with a fallback symbol, the generated wrapper that the reader found exported
   as it, and the wrapper's C prototype, from the reader's record. -/
   wrapper : Option (String × String) := none
+  /-- For a gated routine (an in-place routine with a nonempty capability set in its
+  expected-object record), the flag of its gate (`Profile.gateFlag`). -/
+  gate : Option String := none
 
 /-- A routine of an aggregate, from its member record and its evidence. -/
 structure Member where
@@ -93,6 +119,9 @@ structure Member where
   /-- The fallback symbol, and the offset in the routine of the 4-byte displacement that the
   object's one relocation applies to (from the evidence). -/
   fallback : Option (String × Nat) := none
+  /-- For a gated routine, the gate's flag and the offset of the displacement of the gate's
+  `cmpb $0, flag(%rip)` (from the evidence). -/
+  gate : Option (String × Nat) := none
 
 /-- A facet aggregate that was linked. -/
 structure Aggregate where
@@ -120,6 +149,9 @@ structure Input where
   fallback symbol). -/
   linkerOutput : String := ""
   routines : Array Routine
+  /-- The flag object, if it is linked: its path (the caller of `check` has compared its bytes
+  with `AsmExtern.CpuFlags.object`). -/
+  flags : Option String := none
   /-- The digest of the reader's records of each module, from the reader run on the image. -/
   recordDigests : Array (String × String) := #[]
   aggregates : Array Aggregate
@@ -346,8 +378,15 @@ def check (inp : Input) : Except String Report := do
   -- The sections `.text.F` of fallback symbols `F` (Lean's C is compiled with
   -- `-ffunction-sections`), each from the C object of the module of `F`'s routine.
   let mut fallbackPlaced : Array (String × Nat) := #[]
+  -- The initializer's section, from the flag object, placed once.
+  let mut initPlaced : Array Nat := #[]
   for ms in placed do
     let sym := (ms.sec.drop ".text.".length).toString
+    if sym == CpuFlags.init then
+      unless inp.flags == some ms.file do
+        fail s!"the section `{ms.sec}` comes from `{ms.file}`, which is not the flag object"
+      initPlaced := initPlaced.push ms.address
+      continue
     if let some r := inp.routines.find? (·.fallback == some sym) then
       unless inp.callers.any fun c => c.object == ms.file && c.module == r.module do
         fail s!"the section `{ms.sec}` comes from `{ms.file}`, which is not the C object of \
@@ -413,6 +452,57 @@ def check (inp : Input) : Except String Report := do
       unless mem.fallback.map (·.1) == r.fallback do
         fail s!"the evidence of `{mem.symbol}` in `{agg.path}` has the fallback symbol \
           {mem.fallback.map (·.1)}, but its expected-object record has {r.fallback}"
+      unless mem.gate.map (·.1) == r.gate do
+        fail s!"the evidence of `{mem.symbol}` in `{agg.path}` has the gate {mem.gate.map (·.1)}, \
+          but its expected-object record gives {r.gate}"
+  -- The flags of the flag object (`AsmExtern.CpuFlags`): each defined once, in zero-initialised
+  -- memory that is writable and not executable and that the loader does not write. Its
+  -- initializer is checked after the routines.
+  let loads := ps.filter (·.type == PT_LOAD)
+  let mut flagAddrs : Array (String × Nat) := #[]
+  if inp.flags.isSome then
+    for f in CpuFlags.flags do
+      let defs := syms.filter fun s => s.name == f && s.shndx != SHN_UNDEF
+      let #[d] := defs
+        | fail s!"`.symtab` of `{name}` has {defs.size} definitions of the flag `{f}`, not one"
+      unless d.type == 1 && d.size == 1 do
+        fail s!"the flag `{f}` is not an STT_OBJECT of size 1 in `{name}`"
+      unless d.bind == 0 || (d.bind == 1 && d.vis == 2 && h.type == 2) do
+        fail s!"the flag `{f}` is not bound locally in `{name}`"
+      if dsyms.any (·.name == f) then fail s!"`.dynsym` of `{name}` has an entry for `{f}`"
+      let some sec := secs[d.shndx]?
+        | fail s!"the flag `{f}` is in section {d.shndx}, which `{name}` does not have"
+      -- `SHT_NOBITS` (8), `SHF_WRITE | SHF_ALLOC` (3), not `SHF_EXECINSTR` (4).
+      unless sec.type == 8 && sec.flags &&& 3 == 3 && sec.flags &&& 4 == 0 do
+        fail s!"the flag `{f}` is in `{sec.name}`, which is not a writable, non-executable \
+          SHT_NOBITS section"
+      let segs := loads.filter fun q => q.vaddr ≤ d.value && d.value < q.vaddr + q.memsz
+      let #[seg] := segs | fail s!"the flag `{f}` is not in exactly one PT_LOAD segment"
+      unless seg.flags &&& PF_W != 0 && seg.flags &&& PF_X == 0 do
+        fail s!"the flag `{f}` is in a segment that is not writable, or is executable"
+      unless seg.vaddr + seg.filesz ≤ d.value do
+        fail s!"the flag `{f}` is in the file-backed part of its segment, so it is not \
+          zero-initialised"
+      for r in relocs do
+        if r.offset ≤ d.value && d.value < r.offset + 8 then
+          fail s!"the loader writes the flag `{f}` ({relocName r.type} at {hex r.offset}, in \
+            {r.table})"
+      flagAddrs := flagAddrs.push (f, d.value)
+    -- No other symbol names a flag byte: a symbol at one of them, or whose bytes overlap one, is
+    -- an alias that the linker's symbol trace (`-y`) does not show
+    -- (`--defsym=a=asm_extern__cpu_bmi2` defines `a` with size 0 at the flag's address). Section
+    -- and file symbols are not names. Every symbol, not only those with the reserved prefix.
+    let every ← e (symbolsWithPrefix b secs symtab "")
+    let dEvery ← match dynsym? with
+      | some d => e (symbolsWithPrefix b secs d "")
+      | none => pure #[]
+    for x in every ++ dEvery do
+      if x.shndx == SHN_UNDEF || x.type == 3 || x.type == 4 then continue
+      if flagAddrs.contains (x.name, x.value) && x.size == 1 then continue
+      for (f, fa) in flagAddrs do
+        if (x.value ≤ fa && fa < x.value + x.size) || x.value == fa then
+          fail s!"`{name}` has the symbol `{x.name}` at {hex x.value} (size {x.size}), which \
+            names the byte of the flag `{f}`"
   -- Each retained routine.
   for p in retained do
     let sym := p.routine.symbol
@@ -446,10 +536,11 @@ def check (inp : Input) : Except String Report := do
       fail s!"`{sym}` is in a segment that is not readable and executable, or is writable"
     let off := seg.offset + (lo - seg.vaddr)
     unless off + p.size ≤ b.size do fail s!"the bytes of `{sym}` are outside the file"
-    -- With a fallback symbol, the 4 bytes of the relocated displacement are the linker's.
-    let disp := mem.fallback.map (·.2)
+    -- With a fallback symbol, the 4 bytes of the relocated displacement are the linker's, and so
+    -- are those of the gate's.
+    let disps := (mem.fallback.map (·.2)).toList ++ (mem.gate.map (·.2)).toList
     for i in [0:p.size] do
-      if disp.any fun o => o ≤ i && i < o + 4 then continue
+      if disps.any fun o => o ≤ i && i < o + 4 then continue
       unless b.get! (off + i) == mem.bytes.get! i do
         fail s!"bytes of `{sym}` differ from the checked object at offset {i}"
     -- The fallback jump: its displacement resolves to the address of the fallback symbol's
@@ -469,14 +560,82 @@ def check (inp : Input) : Except String Report := do
           of `{fb}` at {hex fd.value} (a jump through the PLT resolves to its stub)"
       if lo ≤ target && target < hi then
         fail s!"the jump of `{sym}` to `{fb}` resolves inside the routine"
+    -- The gate: its displacement, which ends one byte before the gate's end (the immediate 0
+    -- follows it), resolves to the flag of the routine's capability set.
+    if let some (g, o) := mem.gate then
+      unless o + 5 ≤ p.size do fail s!"the displacement of the gate of `{sym}` is outside it"
+      let v ← e (u32 b (off + o))
+      let target := (lo + o + 5 + v + (if v ≥ 2 ^ 31 then 2 ^ 64 - 2 ^ 32 else 0)) % 2 ^ 64
+      let some (_, fa) := flagAddrs.find? (·.1 == g)
+        | fail s!"the gate of `{sym}` reads `{g}`, but `{name}` does not link the flag object that \
+            defines it"
+      unless target == fa do
+        fail s!"the gate of `{sym}` reads {hex target}, not the flag `{g}` at {hex fa}"
     -- Loader writes.
     for r in relocs do
       if r.offset < hi && lo < r.offset + 8 then
         fail s!"the loader writes [{rel r.offset lo}, {rel (r.offset + 8) lo}) with `S` = \
           `{sym}` ({relocName r.type} at {hex r.offset}, in {r.table}), which overlaps the routine"
-  -- Every reserved symbol of the image is a retained routine.
+  -- The flag object's initializer, defined once, its bytes those of the flag object with its
+  -- stores resolved to the flags, and in `.init_array`. It comes after the routines, whose
+  -- segment checks are then the ones that report a change to a segment they share with it.
+  if inp.flags.isSome then
+    let defs := syms.filter fun s => s.name == CpuFlags.init && s.shndx != SHN_UNDEF
+    let #[d] := defs
+      | fail s!"`.symtab` of `{name}` has {defs.size} definitions of `{CpuFlags.init}`, not one"
+    unless d.type == 2 && d.size == CpuFlags.initSize && d.bind == 0 do
+      fail s!"`{CpuFlags.init}` is not a local STT_FUNC of {CpuFlags.initSize} bytes in `{name}`"
+    if dsyms.any (·.name == CpuFlags.init) then
+      fail s!"`.dynsym` of `{name}` has an entry for `{CpuFlags.init}`"
+    let lo := d.value
+    let hi := lo + CpuFlags.initSize
+    let covering := loads.filter fun q => q.vaddr ≤ lo && hi ≤ q.vaddr + q.filesz
+    let overlapping := loads.filter fun q => q.vaddr < hi && lo < q.vaddr + q.memsz
+    let #[seg] := covering
+      | fail s!"`{CpuFlags.init}` is not inside the file-backed part of exactly one PT_LOAD segment"
+    unless overlapping.size == 1 do fail s!"`{CpuFlags.init}` is mapped by more than one segment"
+    unless seg.flags &&& PF_X != 0 && seg.flags &&& PF_W == 0 do
+      fail s!"`{CpuFlags.init}` is in a segment that is not executable, or is writable"
+    let off := seg.offset + (lo - seg.vaddr)
+    unless off + CpuFlags.initSize ≤ b.size do fail s!"the bytes of `{CpuFlags.init}` are outside the file"
+    for i in [0:CpuFlags.initSize] do
+      if CpuFlags.initStores.any fun (o, _) => o ≤ i && i < o + 4 then continue
+      unless b.get! (off + i) == CpuFlags.initBytes.get! i do
+        fail s!"bytes of `{CpuFlags.init}` differ from the flag object at offset {i}"
+    for (o, f) in CpuFlags.initStores do
+      let v ← e (u32 b (off + o))
+      let target := (lo + o + 4 + v + (if v ≥ 2 ^ 31 then 2 ^ 64 - 2 ^ 32 else 0)) % 2 ^ 64
+      unless flagAddrs.contains (f, target) do
+        fail s!"the store of `{CpuFlags.init}` at offset {o} resolves to {hex target}, not to the \
+          flag `{f}`"
+    for r in relocs do
+      if r.offset < hi && lo < r.offset + 8 then
+        fail s!"the loader writes `{CpuFlags.init}` ({relocName r.type} at {hex r.offset})"
+    -- `DT_INIT_ARRAY` (25) and `DT_INIT_ARRAYSZ` (27): a slot holds the initializer's address,
+    -- written by the linker (`ET_EXEC`) or by an `R_X86_64_RELATIVE` relocation. This is for
+    -- liveness only: without the slot, or with a wrong one, the initializer does not run, the flags
+    -- stay 0 and every gated call takes the fallback. Soundness does not rest on it.
+    let (some ia, some iasz) := (tag 25, tag 27)
+      | fail s!"`{name}` has no DT_INIT_ARRAY, so the flag object's initializer does not run"
+    let mut found := false
+    for i in [0:iasz / 8] do
+      let a := ia + 8 * i
+      match relocs.find? (·.offset == a) with
+      | some r => if r.type == 8 && r.addend == lo then found := true
+      | none =>
+        if let some o := fileOffset ps a then
+          if (← e (u64 b o)) == lo then found := true
+    unless found do
+      fail s!"`.init_array` of `{name}` does not hold `{CpuFlags.init}` at {hex lo}"
+    unless initPlaced == #[lo] do
+      fail s!"the link map does not place `.text.{CpuFlags.init}` of the flag object once, at \
+        the address of `{CpuFlags.init}`"
+  -- Every reserved symbol of the image is a retained routine, a fallback symbol, or a symbol of the
+  -- flag object (checked above).
+  let ofFlags (n : String) := inp.flags.isSome && (CpuFlags.flags.contains n || n == CpuFlags.init)
   for s in syms ++ dsyms do
-    unless retained.any (·.routine.symbol == s.name) || inp.routines.any (·.fallback == some s.name) do
+    unless retained.any (·.routine.symbol == s.name) ||
+        inp.routines.any (·.fallback == some s.name) || ofFlags s.name do
       fail s!"`{name}` has the symbol `{s.name}`, which is not a checked routine of the image"
   -- Provenance, from the linker's symbol trace.
   let trace := traceLines inp.linkerOutput
@@ -494,6 +653,20 @@ def check (inp : Input) : Except String Report := do
     else
       unless kind == "definition" && file == agg.path do
         fail s!"`{sym}` comes from `{file}` ({kind}), not from the checked object `{agg.path}`"
+  -- The flags: one definition, by the flag object, and references only from it and from the
+  -- aggregates of routines gated on them.
+  if let some fo := inp.flags then
+    for f in CpuFlags.flags do
+      let defs := trace.filter fun (_, k, s) => s == f && k != "reference"
+      unless defs.map (fun (file, k, _) => (file, k)) == #[(fo, "definition")] do
+        fail s!"the linker's symbol trace does not show exactly one definition of the flag `{f}`, \
+          by the flag object {fo}"
+      for (file, k, s) in trace do
+        if s == f && k == "reference" && file != fo then
+          unless inp.aggregates.any fun a => a.path == file &&
+              a.members.any (·.gate.map (·.1) == some f) do
+            fail s!"`{file}` references the flag `{f}`, but it is not the aggregate of a routine \
+              gated on it"
   for p in retained do
     let sym := p.routine.symbol
     let n := trace.filter fun (_, k, s) => s == sym && k != "reference"

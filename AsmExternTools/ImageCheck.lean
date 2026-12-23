@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Kim Morrison
 -/
+import AsmExtern.CpuFlags
 import AsmExtern.ImageCheck
 import AsmExtern.Manifest
 import AsmExtern.Sha256
@@ -31,6 +32,8 @@ and constructed-ELF fixtures do this). It names:
   evidence of the object check, whose digest must be the member's;
 - `callers`: the caller objects (already compared with their checked recompilation) and their C
   files;
+- `flags` (optional): the flag object (`AsmExtern.CpuFlags`), if it is a link input; its bytes
+  must be `AsmExtern.CpuFlags.object`;
 - `link`: a description of the link, copied into the report;
 - `report`: where to write the report.
 
@@ -114,6 +117,16 @@ def scanRoutines (dir : System.FilePath) :
                  fallback := ← match (← r.getObjVal? "expected").getObjVal? "fallback" with
                    | .error _ => pure none
                    | .ok v => some <$> v.getStr?
+                 gate := ← do
+                   let caps ← match (← r.getObjVal? "expected").getObjVal? "capabilities" with
+                     | .error _ => pure #[]
+                     | .ok v => (← v.getArr?).mapM (·.getStr?)
+                   match caps.toList with
+                     | [] => pure none
+                     | ["bmi2"] => pure (some CpuFlags.bmi2)
+                     | ["adx"] => pure (some CpuFlags.adx)
+                     | ["bmi2", "adx"] => pure (some CpuFlags.bmi2Adx)
+                     | cs => throw s!"unknown capability set {cs}"
                  wrapper := ← match r.getObjVal? "wrapper" with
                    | .error _ => pure none
                    | .ok w => do
@@ -203,7 +216,7 @@ def readAggregate (j : Json) : ExceptT String IO (Aggregate × String × String)
     let ev ← match Json.parse (String.fromUTF8? evBytes |>.getD "") with
       | .ok j => pure j
       | .error e => throw s!"imagecheck: the evidence {evFile} is not JSON: {e}"
-    let (bytes, fallback) ← lift s!"the evidence of `{sym}`" do
+    let (bytes, fallback, gate) ← lift s!"the evidence of `{sym}`" do
       unless (← ev.getObjValAs? String "schema") == "asm_extern.evidence" &&
         (← ev.getObjValAs? Nat "version") == 1 do throw "not evidence, version 1"
       unless (← ev.getObjValAs? String "symbol") == sym do throw "it is another routine's"
@@ -215,8 +228,11 @@ def readAggregate (j : Json) : ExceptT String IO (Aggregate × String × String)
       let fallback ← match ev.getObjVal? "fallback" with
         | .error _ => pure none
         | .ok fb => pure (some (← fb.getObjValAs? String "symbol", ← fb.getObjValAs? Nat "offset"))
-      return (bytes, fallback)
-    members := members.push { symbol := sym, member, bytes, fallback }
+      let gate ← match ev.getObjVal? "gate" with
+        | .error _ => pure none
+        | .ok g => pure (some (← g.getObjValAs? String "symbol", ← g.getObjValAs? Nat "offset"))
+      return (bytes, fallback, gate)
+    members := members.push { symbol := sym, member, bytes, fallback, gate }
   unless bEvidence.size == members.size do
     throw s!"imagecheck: the binding of `{path}` lists other evidence than its member record"
   return ({ module := mod, path, members, recordsSha256 := bRecords }, bInvPath, bInvSha)
@@ -310,9 +326,14 @@ references from it.
 Fallback symbols: the aggregate of a routine with a fallback symbol `F` may also have `F`
 undefined and global (the reference of its one relocation); the caller object of the routine's
 module, and no other input, may also define `F`, globally, as a function its C file names; and
-each fallback symbol of a routine of the image is defined exactly once among all inputs. -/
+each fallback symbol of a routine of the image is defined exactly once among all inputs.
+
+The flag object (`flags`): the trace lists it, and its bytes are `CpuFlags.object`, so its
+symbols are the flags and the initializer; an aggregate may also have a flag undefined, global
+and hidden, if one of its members is gated on it. -/
 def checkInputs (inputs : Array (String × Option String)) (aggregates : Array Aggregate)
-    (callers : Array Caller) (routines : Array Routine) : ExceptT String IO Unit := do
+    (callers : Array Caller) (routines : Array Routine) (flags : Option String := none) :
+    ExceptT String IO Unit := do
   let syms (what : String) (b : ByteArray) : ExceptT String IO (Array Elf.Sym) :=
     lift s!"the link input {what}" (Elf.fileSymbolsWithPrefix b symPrefix)
   let bind (n : Nat) : String := match n with
@@ -326,6 +347,9 @@ def checkInputs (inputs : Array (String × Option String)) (aggregates : Array A
   for c in callers do
     unless inputs.contains (c.object, none) do
       throw s!"imagecheck: the linker's input trace does not list the caller object {c.object}"
+  if let some f := flags then
+    unless inputs.contains (f, none) do
+      throw s!"imagecheck: the linker's input trace does not list the flag object {f}"
   for (file, mem?) in inputs do
     match mem? with
     | some m => archives := archives.insert file ((archives.getD file {}).insert m)
@@ -333,11 +357,19 @@ def checkInputs (inputs : Array (String × Option String)) (aggregates : Array A
       let b ← try IO.FS.readBinFile file catch e =>
         throw s!"imagecheck: cannot read the link input {file}: {e}"
       if b.size ≥ 8 && b.extract 0 8 == "!<arch>\n".toUTF8 then continue  -- only its members count
+      -- The flag object: its bytes are `CpuFlags.object` (compared in `run`).
+      if flags == some file then
+        unless b == CpuFlags.object do
+          throw s!"imagecheck: the link input {file} is not the flag object"
+        continue
       let ss ← syms file b
       if let some agg := aggregates.find? (·.path == file) then
         for x in ss do
           if x.shndx == Elf.SHN_UNDEF && x.bind == 1 &&
               agg.members.any (·.fallback.map (·.1) == some x.name) then continue
+          -- The gate's flag: undefined, global and hidden (the reference of its relocation).
+          if x.shndx == Elf.SHN_UNDEF && x.bind == 1 && x.vis == 2 &&
+              agg.members.any (·.gate.map (·.1) == some x.name) then continue
           unless x.shndx != Elf.SHN_UNDEF && agg.members.any (·.symbol == x.name) do
             throw s!"imagecheck: the aggregate {file} has the symbol `{x.name}`, which is not one \
               of its routines' definitions"
@@ -449,14 +481,21 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
     let cText ← try IO.FS.readFile cFile catch e =>
       throw s!"imagecheck: cannot read the C file {cFile}: {e}"
     return ({ module := mod, object, cFile, cText } : Caller)
+  -- The flag object, if linked: exactly the bytes `AsmExtern.CpuFlags.object`.
+  let flags ← opt "flags"
+  if let some f := flags then
+    let bytes ← try IO.FS.readBinFile f catch e =>
+      throw s!"imagecheck: cannot read the flag object {f}: {e}"
+    unless bytes == CpuFlags.object do
+      throw s!"imagecheck: the flag object {f} is not the fixed object `AsmExtern.CpuFlags.object`"
   let inp : Input :=
-    { name, image, map?, linkerOutput, routines, recordDigests, aggregates, callers }
+    { name, image, map?, linkerOutput, routines, flags, recordDigests, aggregates, callers }
   let report ← match check inp with
     | .ok r => pure r
     | .error e => throw e
   -- Every link input's symbol tables (when the request has the linker's output).
   unless linkerOutput.isEmpty do
-    checkInputs (← traceInputs linkerOutput) aggregates callers inp.routines
+    checkInputs (← traceInputs linkerOutput) aggregates callers inp.routines flags
   let link := (req.getObjVal? "link").toOption.getD .null
   let out := Json.mkObj [("schema", "asm_extern.image"), ("version", (1 : Nat)),
     ("name", name), ("target", (req.getObjVal? "target").toOption.getD .null),

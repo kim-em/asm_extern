@@ -40,6 +40,9 @@ import AsmExternTests.Command
 import AsmExternTests.InPlace
 import AsmExternTests.AddN
 import AsmExternTests.SubN
+import AsmExternTests.Mul1
+import AsmExternTests.AddMul1
+import AsmExternTests.SubMul1
 import Lean.Environment
 
 /-! # Runs the linked assembly and checks its results
@@ -500,6 +503,76 @@ unsafe def subNCallerChecks (check : String → Bool → IO Unit) : IO Unit := d
   check "subN caller distinct: value" (r.toList == subNRef 24 b b 0)
 
 
+/-! The gated routines `mul1`, `addmul1` and `submul1`, which run their `mulx`, `adcx` and `adox`
+rows only when the flag of their capability set is nonzero (`AsmExtern.CpuFlags`). Which path an
+exclusive `r` takes follows from the flag: in place when it is 1, through the fallback (a copy)
+when it is 0. The flag is expected to be what the CPU reports in `/proc/cpuinfo`, or, for the
+copies of `tests/inplace/gate.sh`, what `ASM_EXTERN_FLAGS` says. -/
+
+/-- The expected value of each flag (`bmi2`, `adx`, `bmi2_adx`): from `ASM_EXTERN_FLAGS`
+(`bmi2=0,adx=1,bmi2_adx=0`, say) where it names the flag, otherwise from the CPU flags of
+`/proc/cpuinfo`. -/
+def expectedFlags : IO (String → Bool) := do
+  let cpu ← try IO.FS.readFile "/proc/cpuinfo" catch _ => pure ""
+  let line := ((cpu.splitOn "\n").find? (·.startsWith "flags")).getD ""
+  let has (f : String) := (line.splitOn " ").contains f
+  let env := ((← IO.getEnv "ASM_EXTERN_FLAGS").getD "").splitOn ","
+  let given (f : String) : Option Bool :=
+    (env.find? (·.startsWith s!"{f}=")).map (· == s!"{f}=1")
+  return fun
+    | "bmi2" => (given "bmi2").getD (has "bmi2")
+    | "adx" => (given "adx").getD (has "adx")
+    | f => (given f).getD (has "bmi2" && has "adx")
+
+/-- The little-endian bytes of limbs: `n` limbs of `v` (mod `2 ^ (64 n)`) and the word `c`. -/
+def limbsAndWord (v : Int) (n : Nat) (c : Int) : List UInt8 :=
+  bytesOfNat (v % 2 ^ (64 * n)).toNat (8 * n) ++ bytesOfNat (c % 2 ^ 64).toNat 8
+
+/-- The reference of `mul1`, `addmul1` (`add`) and `submul1` (`sub`) for `r` of `8 (n + 1)`
+bytes: `x * v`, `r + x * v` or `r - x * v` over the low `n` limbs, and the carry or borrow word. -/
+def mulRef (op : String) (r x : ByteArray) (v : UInt64) : List UInt8 :=
+  let n := r.size / 8 - 1
+  let xv : Int := natOfBytes x (8 * n) * v.toNat
+  let rn : Int := natOfBytes r (8 * n)
+  let d : Int := match op with | "add" => rn + xv | "sub" => rn - xv | _ => xv
+  let m : Int := 2 ^ (64 * n)
+  limbsAndWord d n (if op == "sub" then -(d / m) else d / m)
+
+/-- The checks of one gated routine `f` (`name`, with the reference `op` and the flag `flag`):
+on an exclusive `r` it updates `r` in place exactly when the flag is 1, and leaves through the
+fallback otherwise; on a shared `r`, or an `x` too short, it leaves through the fallback. Every
+value is the reference's. Kills, with `tests/inplace/gate.sh`: the gate removed or its `je` made
+`jne` (the path does not follow the flag), and a gate that reads another set's flag. -/
+unsafe def gatedChecks (check : String → Bool → IO Unit) (open_ : String → Bool) (name op flag : String)
+    (f : ByteArray → ByteArray → UInt64 → ByteArray) : IO Unit := do
+  let gate := open_ flag
+  -- Three limbs of all ones times all ones: a carry word in every limb.
+  let x : ByteArray := ⟨Array.replicate 24 0xff⟩
+  let v : UInt64 := 0xffffffffffffffff
+  for (label, rsize, xv, vv) in [("", 32, x, v), (" one limb", 16, x, 3), (" no limbs", 8, x, v)] do
+    let a ← freshBytes rsize
+    let pa ← addrOf a
+    let want := mulRef op a xv vv
+    let b := f a xv vv
+    check s!"{name} exclusive{label}: value" (b.toList == want)
+    check s!"{name} exclusive{label}: path follows the flag ({if gate then "in place" else "fallback"})"
+      (((← addrOf b) == pa) == gate)
+  -- Shared: the caller uses `s` after the call.
+  let s ← freshBytes 32
+  let want := mulRef op s x v
+  let s' := f s x v
+  check s!"{name} shared: value" (s'.toList == want)
+  check s!"{name} shared: original unchanged" (s.toList == List.replicate 32 7)
+  check s!"{name} shared: copied" ((← addrOf s') != (← addrOf s))
+  -- `x` shorter than the limbs of `r`: the size check falls back.
+  let u ← freshBytes 32
+  let pu ← addrOf u
+  let short : ByteArray := ⟨Array.replicate 8 0xff⟩
+  let want := mulRef op u short v
+  let u' := f u short v
+  check s!"{name} short x: value" (u'.toList == want)
+  check s!"{name} short x: copied" ((← addrOf u') != pu)
+
 unsafe def main : IO UInt32 := do
   let failures ← IO.mkRef 0
   let check {α} [BEq α] [ToString α] := @check α _ _ failures
@@ -563,6 +636,10 @@ unsafe def main : IO UInt32 := do
   addNCallerChecks fun name ok => check name ok true
   subNChecks fun name ok => check name ok true
   subNCallerChecks fun name ok => check name ok true
+  let flags ← expectedFlags
+  gatedChecks (fun name ok => check name ok true) flags "mul1" "mul" "bmi2" Mul1.mul1
+  gatedChecks (fun name ok => check name ok true) flags "addmul1" "add" "bmi2_adx" AddMul1.addmul1
+  gatedChecks (fun name ok => check name ok true) flags "submul1" "sub" "bmi2_adx" SubMul1.submul1
   let objFailures ← AsmExternTests.ObjCheck.run
   failures.modify (· + objFailures)
   check "ident 0x8000000000000001" (Subset.ident 0x8000000000000001) 0x8000000000000001
