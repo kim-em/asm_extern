@@ -110,9 +110,9 @@ For the strongest assurance, do all three in a fresh checkout, from a clean buil
 ```
 
 in a file that imports the routine's module, opened in the editor or run with
-`lake lean File.lean`, prints what the attribute recorded for `myXor`: its module, symbol, ISA,
-signature and C prototype, stack budget and stack argument words, entry label, prototype, spec,
-certificate and `include_asm` inputs, and the assembly the build emits.
+`lake lean File.lean`, prints what the attribute recorded for `myXor`: its module, symbol, ISA
+and capabilities, signature and C prototype, stack budget and stack argument words, entry label,
+prototype, spec, certificate and `include_asm` inputs, and the assembly the build emits.
 It then reports the build level that the build directories show: _object-checked_ if the facet's
 evidence for the symbol is there and matches the recorded source and program, _image-checked_ if
 an image record that is newer than the object lists the routine with its certificate, and
@@ -309,11 +309,13 @@ The guarantee rests on the following trusted components and assumptions:
     linking `AsmExtern` links once, defines the flags in zero-filled memory. They are set from
     `cpuid` leaf 7 when the image is initialized; until then they are 0. The image check requires
     the flag object's bytes, its initializer, the initializer's place in `.init_array`, and each
-    gate's reference to its flag. It trusts `cpuid` to report the features, and that no other code
-    in the process writes the flags, as for the routine's bytes above. A process moved to a CPU
-    without the features after the flags are set (by a virtual machine's live migration, or a
-    checkpoint restored elsewhere) faults with `SIGILL` at the first such row, since these
-    encodings raise `#UD` there, rather than computing a wrong result.
+    gate's reference to its flag. It trusts the initializer, whose fixed bytes are GNU `as`'s
+    output for `AsmExtern.CpuFlags.source` and are not proved, to store the right bits of `cpuid`;
+    `cpuid` to report the features; and that no other code in the process writes the flags, as
+    for the routine's bytes above. A process moved to a CPU without the features after the flags
+    are set (by a virtual machine's live migration, or a checkpoint restored elsewhere) faults with
+    `SIGILL` at the first such row, since these encodings raise `#UD` there, rather than computing
+    a wrong result.
 *
   * A real call meets Kraken's {name}`SysV.Call`
   * The call precondition assumes it, including that the `d` bytes below `rsp` (the stack

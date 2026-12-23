@@ -402,8 +402,10 @@ integer instructions with register operands, SSE and SSE2 scalar instructions, t
 moves `movaps`, `movapd`, `movdqa` and `movdqu`, the packed SSE2 byte instructions `pcmpeqb` and
 `pmovmskb`, the SSE bitwise instructions between registers, and three kinds of memory operand:
 constants in a data block after the code, `disp(%rsp)` (stores within the stack budget, loads
-also from the stack arguments), and loads from borrowed objects. The attribute checks the profile
-with a decision procedure that the kernel evaluates, and the check can be stated directly:
+also from the stack arguments), and loads from borrowed objects. An in-place routine may also use
+`mulx`, `adcx` and `adox`, behind a CPU feature gate ({ref "cpu-gate"}[CPU feature gates]). The
+attribute checks the profile with a decision procedure that the kernel evaluates, and the check
+can be stated directly:
 
 ```lean
 theorem double_admits : Profile.admits prog "double" [] = true := by decide +kernel
@@ -432,7 +434,7 @@ followed by the mangled name of the declaration (here `AsmExternTests.AddN.addN`
 defines that symbol as the C function of a wrapper whose body is the prototype, with the
 declaration's own ABI, and the program may leave by a single `jmp` to it.
 The fourth argument is the routine's capability set, `[]` for a routine without a CPU feature
-gate.
+gate ({ref "cpu-gate"}[CPU feature gates]).
 Informally, {name}`ImplementsInPlace` says:
 
 :::paragraph
@@ -494,6 +496,72 @@ out in the last limb, has the same program with `sbbq` in place of `adcq`, and t
 lemmas they share are in `tests/AsmExternTests/Limbs.lean`.
 {ref "in-place-objects"}[Why the in-place assumptions hold] explains why the separation of the
 data from the borrowed arguments holds for every call that Lean's compiler emits.
+
+## CPU feature gates
+%%%
+tag := "cpu-gate"
+%%%
+
+`mulx` (BMI2), and `adcx` and `adox` (ADX), at 64 bits with a register or memory source, are
+outside x86-64-v1. An in-place routine may use them behind a _gate_: right after the guard, two
+instructions read the flag of the routine's capability set and leave through the stub when it is
+0. For `mul1` (`tests/AsmExternTests/Mul1.lean`), which needs BMI2:
+
+```
+mul1:
+  cmpl $1, (%rdi)
+  jne .Lfallback
+  cmpb $0, asm_extern__cpu_bmi2(%rip)
+  je .Lfallback
+  …
+.Lfallback:
+  jmp asm_extern__fallback_AsmExternTests_Mul1_mul1
+```
+
+Each nonempty capability set has its own flag ({name}`AsmExtern.Profile.gateFlag`):
+`asm_extern__cpu_bmi2` for `[.bmi2]`, `asm_extern__cpu_adx` for `[.adx]`, and
+`asm_extern__cpu_bmi2_adx` for `[.bmi2, .adx]`. The gate must be exactly these two instructions,
+at this place, on the flag of the routine's set; its read of the flag is the only reference
+outside the program other than the fallback symbol. The flags are bytes of the flag object
+`AsmExtern.CpuFlags`, which every image that links `AsmExtern` links once, and which sets them from
+`cpuid` leaf 7 when the image is initialized; until then they are 0. Nothing else is needed in the
+lakefile.
+
+The capability set is the fourth argument of the spec:
+
+```lean -keep
+open scoped AsmExtern.InPlace in
+example (prog : Program) (f : ByteArray → ByteArray → UInt64 → ByteArray) : Prop :=
+  ImplementsInPlace prog "mul1" "asm_extern__fallback_AsmExternTests_Mul1_mul1" [.bmi2] f
+```
+
+and the attribute checks the profile with it. The profile admits a capability row only in a
+routine with the gate of a set that includes its feature, so `Profile.admitsInPlace` of `mul1`'s
+program is true with `[.bmi2]` and false with `[]`. In a routine that is not in place, the
+attribute refuses these rows. The attribute line is as for any in-place routine:
+
+```
+theorem mu_implements :
+    ImplementsInPlace mu.prog "mul1" "asm_extern__fallback_AsmExternTests_Mul1_mul1"
+      [.bmi2] mul1.proto := …
+
+@[asm_extern mu_implements] def mul1 := mul1.proto
+```
+
+The spec holds for both values of the flag: with the flag nonzero, the fast path must compute
+`f`; with the flag 0, the routine leaves through the fallback. The proof treats the flag as an
+arbitrary byte outside the object. {name}`AsmExtern.CertifiedInPlace.gate_closed` states the
+second case for a certified routine: from the entry, with the flag byte 0, the run reaches the
+fallback symbol within 5 steps, with the registers and memory of the entry, and runs no `mulx`,
+`adcx` or `adox` on the way. That a nonzero flag means the CPU has the features is an assumption
+({ref "what-you-trust"}[What you trust]).
+
+The examples are `mul1`, `addmul1` and `submul1` (`tests/AsmExternTests/Mul1.lean`,
+`AddMul1.lean` and `SubMul1.lean`): a limb vector times a limb, written, added to, or subtracted
+from `r`. `addmul1` and `submul1` use the set `[.bmi2, .adx]` and keep two carry chains, one in
+`CF` with `adcx` and one in `OF` with `adox`. The runtime tests run each routine on both paths,
+the second through a copy of the test executable with the flags forced to 0
+(`tests/inplace/gate.sh`).
 
 # `include_asm` versus inline assembly
 %%%
