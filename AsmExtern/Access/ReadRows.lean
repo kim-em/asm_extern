@@ -603,6 +603,18 @@ theorem stepOKA_aluLoad_cmpMem {w a b} (hm : memOkS t S K f w.bytes a = true)
   | .regOrMem (.reg q), _ => alu_row
   | .imm c, _ => alu_row
 
+/-- The gate row `cmpb $0, flag(%rip)` (`gateInstr`), with `flag` a gate flag: one read of a byte
+of data memory, allowed as a read of the entry memory (`instrIndexed`), then the flags and `next`
+with `rsp` and data memory unchanged. -/
+theorem stepOKA_gate {l : Kraken.Label} (hl : isGateFlag l = true) :
+    StepOKA t base G r S K f (gateInstr l) := by
+  intro hC hG s0 p next jmp P Q hs hn hall
+  simp only [gateInstr, Instr.interp, Operation.interp, Operand.interp, safeR_exec,
+    Kraken.Effects.All, RegOrMem.interp] at hall ⊢
+  exact load_inMem
+    (fun sp h => .inl (.inr ⟨hG (by simp [gateInstr, instrIndexed, gateMem, hl]), h⟩))
+    (fun _ hx => by alu_tail) hall
+
 /-- `test` of memory with a register or an immediate. -/
 theorem stepOKA_aluLoad_testMem {w a b} (hm : memOkS t S K f w.bytes a = true)
     (hb : regImm b = true) :

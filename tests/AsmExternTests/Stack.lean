@@ -91,7 +91,7 @@ theorem plusTwo.spec :
 
 -- Fixture 1a: only `Implements` is accepted.
 /--
-error: asm_extern: `AsmExternTests.Stack.plusTwo.spec` must state `AsmExtern.Implements prog entry f (stack := d)`, or `AsmExtern.ImplementsInPlace prog entry fb f (stack := d)` for an in-place routine, but its type is
+error: asm_extern: `AsmExternTests.Stack.plusTwo.spec` must state `AsmExtern.Implements prog entry f (stack := d)`, or `AsmExtern.ImplementsInPlace prog entry fb [] f (stack := d)` for an in-place routine, but its type is
   ImplementsWith (2 ^ 64) 0 Inc.prog "inc" fun x => x + 2
 -/
 #guard_msgs in

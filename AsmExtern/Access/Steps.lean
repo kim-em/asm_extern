@@ -88,6 +88,20 @@ theorem step_eq_tree {k : Nat} {i : Instr} (hd : p[k]? = some (.instr i)) (s : M
     (Kraken.Program.directivesAtAddress_addrOf p hd (size_instr_pos hd))]
   simp [Directives.interp, tree, Directive.interp, hsucc]
 
+/-- The step at an instruction, with external labels, is the instruction's closed tree. -/
+theorem _root_.AsmExtern.stepWith_eq_tree (ext : List (Kraken.Label × Int64)) {k : Nat} {i : Instr}
+    (hd : p[k]? = some (.instr i)) (s : MachineData) :
+    Executable.stepWith ext p.toExecutable ⟨s, p.toExecutable.addrOf k⟩ .done =
+      @tree (p.toExecutable.labelsWith ext) i s
+        ⟨p.toExecutable.addrOf k, p.toExecutable.addrOf (k + 1)⟩ := by
+  have hsucc := p.toExecutable.addrOf_succ (program_getElem? k hd)
+  letI : Labels := p.toExecutable.labelsWith ext
+  unfold Executable.stepWith
+  dsimp only
+  rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix
+    (Kraken.Program.directivesAtAddress_addrOf p hd (size_instr_pos hd))]
+  simp [Directives.interp, tree, Directive.interp, hsucc]
+
 /-- An instruction's address lies in the program's span `[S, S + size)`. -/
 theorem containsAddr_instr {k : Nat} {i : Instr} (hd : p[k]? = some (.instr i)) :
     Kraken.Program.ContainsAddr p (p.toExecutable.addrOf k) := by
@@ -106,6 +120,19 @@ theorem step_outside {pc : Int64} (hpc : ¬ Kraken.Program.ContainsAddr p pc) (s
         hpc (Kraken.Program.containsAddr_of_mem_directivesAtAddress p hc (Nat.pos_of_ne_zero hz))⟩
   letI := p.toExecutable.labels
   unfold Executable.step
+  dsimp only
+  rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix hall0, Directives.interp]
+
+/-- `step_outside`, with external labels. -/
+theorem stepWith_outside (ext : List (Kraken.Label × Int64)) {pc : Int64}
+    (hpc : ¬ Kraken.Program.ContainsAddr p pc) (s : MachineData) :
+    Executable.stepWith ext p.toExecutable ⟨s, pc⟩ .done = .done ⟨s, pc⟩ := by
+  have hall0 : Kraken.ZeroSizePrefix (p.toExecutable.directivesAtAddress pc) [] :=
+    ⟨p.toExecutable.directivesAtAddress pc, by simp,
+      fun c hc => Classical.byContradiction fun hz =>
+        hpc (Kraken.Program.containsAddr_of_mem_directivesAtAddress p hc (Nat.pos_of_ne_zero hz))⟩
+  letI := p.toExecutable.labelsWith ext
+  unfold Executable.stepWith
   dsimp only
   rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix hall0, Directives.interp]
 
@@ -148,6 +175,25 @@ theorem eventually_stutter {e : Executable} {Q : MachineState → Prop} {pc : In
   | step _ mid hstep _ ih =>
     subst hst'
     unfold step1 at hstep
+    rw [hst] at hstep
+    exact ih _ hstep rfl
+
+/-- With no external labels, `step1With` is `step1`. -/
+theorem step1With_nil : step1With [] = step1 := by
+  funext e s post
+  rw [step1With, step1, Executable.stepWith_nil]
+
+/-- `eventually_stutter`, with external labels. -/
+theorem eventually_stutterWith {ext : List (Kraken.Label × Int64)} {e : Executable}
+    {Q : MachineState → Prop} {pc : Int64}
+    (hst : ∀ s, Executable.stepWith ext e ⟨s, pc⟩ .done = .done ⟨s, pc⟩) {s : MachineData}
+    (h : Eventually (step1With ext e) Q ⟨s, pc⟩) : Q ⟨s, pc⟩ := by
+  generalize hst' : (⟨s, pc⟩ : MachineState) = st at h
+  induction h generalizing s with
+  | done _ hq => subst hst'; exact hq
+  | step _ mid hstep _ ih =>
+    subst hst'
+    unfold step1With at hstep
     rw [hst] at hstep
     exact ih _ hstep rfl
 

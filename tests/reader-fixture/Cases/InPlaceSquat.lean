@@ -26,7 +26,7 @@ f:
 
 theorem spec :
     ImplementsInPlace prog "f" "asm_extern__fallback_Cases_InPlaceSquat_f"
-      AsmExternTests.InPlace.zeroFirst.proto := by
+      [] AsmExternTests.InPlace.zeroFirst.proto := by
   always_fallback prog
 
 @[asm_extern spec] def f := AsmExternTests.InPlace.zeroFirst.proto

@@ -66,7 +66,7 @@ manifest (`AsmExtern.Manifest`) as
 
 **In-place routines.** For a signature whose first argument is an owned `ByteArray` and whose
 result is a `ByteArray` (`Manifest.Signature.isInPlace`; every other object argument borrowed),
-the spec must state `ImplementsInPlace prog entry F f`, with `F` the string literal
+the spec must state `ImplementsInPlace prog entry F [] f`, with `F` the string literal
 `fallbackSymbolFor foo` (`asm_extern__fallback_` and the mangled name of `foo`). The program is
 admitted by `Profile.admitsInPlace` on `rdi`, the certificate is
 `foo._asm_verified : CertifiedInPlace <literal> "<entry>" F foo d k []`, and the attribute adds the
@@ -408,12 +408,17 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     | _ => pure (false, stmt)
   let notSpec {β} : MetaM β := throwError "asm_extern: `{spec}` must state \
     `AsmExtern.Implements prog entry f (stack := d)`, or `AsmExtern.ImplementsInPlace prog entry \
-    fb f (stack := d)` for an in-place routine, but its type is{indentExpr thm.type}"
+    fb [] f (stack := d)` for an in-place routine, but its type is{indentExpr thm.type}"
   let (α, inst, prog, entry, fbSpec, f, stack, stackArgs) ← match stmt.getAppFn, stmt.getAppArgs with
     | .const n [_], #[α, inst, prog, entry, f, stack, stackArgs] =>
       if n == ``Implements then pure (α, inst, prog, entry, none, f, stack, stackArgs) else notSpec
-    | .const n [_], #[β, inst, prog, entry, fb, f, stack, stackArgs] =>
-      if n == ``ImplementsInPlace then pure (β, inst, prog, entry, some fb, f, stack, stackArgs)
+    | .const n [_], #[β, inst, prog, entry, fb, caps, f, stack, stackArgs] =>
+      if n == ``ImplementsInPlace then
+        unless ← isDefEq caps (Manifest.capsExpr []) do
+          throwError "asm_extern: `{spec}` states `ImplementsInPlace` with the capability set\
+            {indentExpr caps}\nbut the build does not yet check the gate's flag object, so only \
+            the empty set is supported"
+        pure (β, inst, prog, entry, some fb, f, stack, stackArgs)
       else notSpec
     | _, _ => notSpec
   let d ← stackBudget spec stack
@@ -462,7 +467,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
       pure (some fb)
     | true, none => throwError "asm_extern: `{decl}` takes an owned `ByteArray` and returns a \
         `ByteArray`, so it is an in-place routine, and `{spec}` must state \
-        `AsmExtern.ImplementsInPlace prog entry \"{fb}\" f`"
+        `AsmExtern.ImplementsInPlace prog entry \"{fb}\" [] f`"
     | false, some _ => throwError "asm_extern: `{spec}` states `AsmExtern.ImplementsInPlace`, but \
         `{decl}` is not an in-place routine: its first argument must be an owned `ByteArray` and \
         its result a `ByteArray`"

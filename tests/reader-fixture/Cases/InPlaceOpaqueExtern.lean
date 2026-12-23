@@ -32,7 +32,7 @@ f:
 
 theorem spec :
     ImplementsInPlace prog "f" "asm_extern__fallback_Cases_InPlaceOpaqueExtern_f"
-      proto := by
+      [] proto := by
   always_fallback prog
 
 @[asm_extern spec] def f := proto

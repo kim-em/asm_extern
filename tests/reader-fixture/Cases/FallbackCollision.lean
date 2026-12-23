@@ -25,7 +25,7 @@ f:
 
 theorem spec :
     ImplementsInPlace prog "f" "asm_extern__fallback_Cases_FallbackCollision_f"
-      AsmExternTests.InPlace.zeroFirst.proto := by
+      [] AsmExternTests.InPlace.zeroFirst.proto := by
   always_fallback prog
 
 /-- Another function, exported as the fallback symbol of `f`. -/

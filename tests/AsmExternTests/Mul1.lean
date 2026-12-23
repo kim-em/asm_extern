@@ -21,11 +21,13 @@ the `adc` that adds the high word of the previous limb stays in `CF` from one it
 next; the loop control (`jrcxz`, `lea`, `jmp`) writes no flag either. The carry into limb `i` is
 `r9 + CF`.
 
-The profile admits the routine with the capability set `[.bmi2]` and not with `[]`. `@[asm_extern]`
-refuses capability rows until the CPU feature gate exists (plan PR 8), so this module does not
-use the attribute: it proves the statement `ImplementsInPlace` and the profile check directly,
-and applies the stack-frame theorem `ImplementsInPlace.firstReturn` with `[.bmi2]`. The runtime
-tests of the routine come with the gate. -/
+After the guard, the CPU feature gate (`Profile.gateOk`) reads the flag `asm_extern__cpu_bmi2` and
+leaves for the stub if it is 0. The profile admits the routine with the capability set `[.bmi2]`
+and not with `[]`, and `ImplementsInPlace … [.bmi2] …` covers both values of the flag.
+`@[asm_extern]` refuses nonempty capability sets until the build checks the flag object, so this
+module does not use the attribute: it proves the statement and the profile check directly, and
+applies the stack-frame theorem `ImplementsInPlace.firstReturn` with `[.bmi2]`. The runtime tests
+of the routine come with the flag object. -/
 
 public section
 
@@ -59,6 +61,8 @@ def mu.prog : Program := ⸨prog|
 mul1:
   cmpl $1, (%rdi)
   jne .Lfallback
+  cmpb $0, asm_extern__cpu_bmi2(%rip)
+  je .Lfallback
   movq 8(%rdi), %rax
   testq $7, %rax
   jne .Lfallback
@@ -97,22 +101,24 @@ theorem mu_needs_bmi2 :
       [] = false := by
   decide +kernel
 
-/-- The program of the body: the stub's jump made a jump to its own label `.Lfallback`. -/
-abbrev mu.body : Program := mu.prog.set 24 (.instr (jmpInstr ".Lfallback"))
+/-- The program of the body: the stub's jump made a jump to its own label `.Lfallback`, and the
+gate, which names the flag outside the program, made `jmp .` (`bridgeGate`). -/
+abbrev mu.body : Program :=
+  (mu.prog.set 26 (.instr (jmpInstr ".Lfallback"))).set 3 (.instr selfJmp)
 
 /-! ## The blocks of the body -/
 
-/-- The size checks, from index 3 to the setup: each failed check reaches `.Lfallback` with the
+/-- The size checks, from index 5 to the setup: each failed check reaches `.Lfallback` with the
 argument registers, the frame and memory unchanged. -/
 theorem mu_checks [Kraken.WellFormedLayout mu.body] (p px : BitVec 64) (r x : ByteArray) :
-    BlockC (rdS p px x) (wrS p r) mu.body (.idx 3) [.label ".Lfallback", .idx 10]
+    BlockC (rdS p px x) (wrS p r) mu.body (.idx 5) [.label ".Lfallback", .idx 12]
       (fun s => s.regs.rdi.toBitVec = p ∧ s.regs.rsi.toBitVec = px ∧
         ByteArray.At s.regs.rdi.toBitVec r s.dmem ∧ ByteArray.At s.regs.rsi.toBitVec x s.dmem)
       (fun e s s' => s'.regs.rdi = s.regs.rdi ∧ s'.regs.rsi = s.regs.rsi ∧
         s'.regs.rdx = s.regs.rdx ∧ s'.regs.rcx = s.regs.rcx ∧ s'.regs.r8 = s.regs.r8 ∧
         s'.regs.r9 = s.regs.r9 ∧ s'.regs.rsp = s.regs.rsp ∧ SysV.SavedRegs s s' ∧
         s'.zmms = s.zmms ∧ s'.df = s.df ∧ s'.dmem = s.dmem ∧
-        (e = .idx 10 → s'.regs.rax.toNat + 8 = r.size ∧ r.size % 8 = 0 ∧
+        (e = .idx 12 → s'.regs.rax.toNat + 8 = r.size ∧ r.size % 8 = 0 ∧
           s'.regs.rax.toNat ≤ x.size)) := by
   asm_exec
   case span => exact span_of (fun _ h => .inl (.inl h)) (span_size h_pre₁)
@@ -224,7 +230,7 @@ theorem mu_iter [Kraken.WellFormedLayout mu.body] (p d px : BitVec 64) (x : Byte
 data pointer `p + 24`, `r10 = 0`, and the carry `r9 + CF = 0`. -/
 theorem mu_setup [Kraken.WellFormedLayout mu.body] (p px : BitVec 64) (x : ByteArray) (v : UInt64)
     (n : Nat) (rb : List UInt8) (F : Mem 64 → Prop) (hrb : rb.length = 8 * (n + 1)) :
-    BlockC (rdS p px x) (Region (p + 24) (8 * (n + 1))) mu.body (.idx 10) [.label ".Lloop"]
+    BlockC (rdS p px x) (Region (p + 24) (8 * (n + 1))) mu.body (.idx 12) [.label ".Lloop"]
       (fun s => s.regs.rdi.toBitVec = p ∧ s.regs.rsi.toBitVec = px ∧ s.regs.rdx = v ∧
         s.regs.rax.toNat = 8 * n ∧ p.toNat + 24 + 8 * (n + 1) ≤ 2 ^ 47 ∧
         ByteArray.At s.regs.rsi.toBitVec x s.dmem ∧ (Eq (rb.At (p + 24)) ⋆ F) s.dmem)
@@ -244,7 +250,7 @@ theorem mu_setup [Kraken.WellFormedLayout mu.body] (p px : BitVec 64) (x : ByteA
 `rax = rdi`. -/
 theorem mu_tail [Kraken.WellFormedLayout mu.body] (p d px : BitVec 64) (x : ByteArray) (v : UInt64)
     (n : Nat) (rb : List UInt8) (F : Mem 64 → Prop) :
-    BlockC (rdS p px x) (Region d (8 * (n + 1))) mu.body ".Ldone" [.idx 29]
+    BlockC (rdS p px x) (Region d (8 * (n + 1))) mu.body ".Ldone" [.idx 31]
       (fun s => s.regs.rdi.toBitVec = p ∧ s.regs.r11.toBitVec = d ∧ s.regs.r10.toNat = 8 * n ∧
         s.regs.r11.toBitVec.toNat + 8 * (n + 1) ≤ 2 ^ 47 ∧
         ((upTo (mulOp x v) n).1 ++ rb.drop (8 * n)).length = 8 * (n + 1) ∧
@@ -267,9 +273,9 @@ open scoped AsmExtern.InPlace
 /-- **`mul1` updates its argument in place**, or leaves for the fallback with the call intact. -/
 theorem mu_implements :
     ImplementsInPlace mu.prog "mul1" "asm_extern__fallback_AsmExternTests_Mul1_mul1"
-      mul1.proto := by
+      [.bmi2] mul1.proto := by
   refine ⟨by decide, by decide, by decide, ?_⟩
-  intro inst hal fb hfb R ra sa hsa t g ht
+  rintro inst hal fb hfb fa R ra sa hsa t g ⟨ht, hfa⟩
   obtain ⟨v, r⟩ := g
   have h1 : mu.prog.toExecutable.addrOf 1 = inst.start := by
     rw [addrOf_succ_label (k := 0) rfl, Kraken.Executable.addrOf_zero]; rfl
@@ -278,12 +284,12 @@ theorem mu_implements :
   refine guard_step (k := 1) rfl hm (fun i hi => .inl (mem_of_sep_bytes hm
     (by rw [Int.toBytes_length]; exact hi))) ?_
   intro s hregs hzmms hdf hdmem hzf
-  refine .step _ _ (jcc_step (k := 2) (j := 23) rfl (by decide) (Q := Eventually _ _) ?_ ?_)
+  refine .step _ _ (jcc_step (k := 2) (j := 25) rfl (by decide) (Q := Eventually _ _) ?_ ?_)
     (fun _ h => h)
   · intro hnz
     have hv : v ≠ 1 := fun e => by simp [CondCode.interp, hzf.mpr e] at hnz
-    rw [← addrOf_succ_label (k := 23) rfl]
-    refine .step _ _ (jmpExt_step (k := 24) rfl (by decide) (Q := fun st => st = ⟨s, fb⟩) rfl) ?_
+    rw [← addrOf_succ_label (k := 25) rfl]
+    refine .step _ _ (jmpExt_step (k := 26) rfl (by decide) (Q := fun st => st = ⟨s, fb⟩) rfl) ?_
     rintro _ rfl
     refine .done _ (.inr ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩)
     · obtain ⟨ha, hd, hm⟩ := ht
@@ -296,6 +302,31 @@ theorem mu_implements :
   · intro hz
     have hv : v = 1 := hzf.mp (by simpa [CondCode.interp] using hz)
     subst hv
+    -- the gate: to the stub if the flag is 0
+    obtain ⟨b, hb⟩ : ∃ b, s.dmem[fa.toBitVec]? = some b :=
+      ⟨_, Std.ExtHashMap.getElem?_eq_some_getElem (hdmem ▸ hfa.1)⟩
+    refine .step _ _ (gate_step (k := 3) rfl (by decide)
+      (lookup_inPlaceExt (by decide) (by decide)) hb (.inl ⟨⟨hfa.1, hfa.2.1⟩, fun h => absurd h hfa.2.2⟩) (Q := Eventually _ _) ?_) (fun _ h => h)
+    rintro s hr' hz' hdf' hdm' -
+    replace hregs := hr'.trans hregs
+    replace hzmms := hz'.trans hzmms
+    replace hdf := hdf'.trans hdf
+    replace hdmem := hdm'.trans hdmem
+    refine .step _ _ (jcc_step (k := 4) (j := 25) rfl (by decide) (Q := Eventually _ _) ?_ ?_)
+      (fun _ h => h)
+    · rintro -
+      rw [← addrOf_succ_label (k := 25) rfl]
+      refine .step _ _ (jmpExt_step (k := 26) rfl (by decide) (Q := fun st => st = ⟨s, fb⟩) rfl) ?_
+      rintro _ rfl
+      refine .done _ (.inr ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩)
+      · obtain ⟨ha, hd, hm⟩ := ht
+        exact ⟨by simpa [EntryAligned, hregs] using ha, hdf.trans hd, hdmem ▸ by simpa [hregs] using hm⟩
+      · simp [hregs]
+      · simp [SysV.SavedRegs, hregs]
+      · simp [argRegs, hregs]
+      · simp [xmmArgs, xmmOf, hzmms]
+      · rw [hdmem]; exact Outside.refl _ _
+    rintro -
     have hcall := ht
     obtain ⟨hal', htdf, hmt⟩ := ht
     simp only [InPlaceFrame, ↓reduceIte] at hmt
@@ -356,15 +387,20 @@ theorem mu_implements :
         (stepSpans 0 t (1, r) u).1 a := fun _ a h => ⟨(hrd a h).1, fun hs => absurd hs (hrd a h).2⟩
     have hsp2 : ∀ (u : MachineData) a, Region (t.regs.rdi.toBitVec + 24) r.size a →
         (stepSpans 0 t (1, r) u).2 a := fun _ a h => ⟨(hwr a h).1, fun hs => absurd hs (hwr a h).2⟩
-    have hj24 : mu.prog[24]? =
+    have hj26 : mu.prog[26]? =
         some (.instr (jmpInstr "asm_extern__fallback_AsmExternTests_Mul1_mul1")) := rfl
-    letI : Kraken.WellFormedLayout mu.body := setLayout mu.prog 24 (jmpInstr ".Lfallback") _ hj24
+    letI : Kraken.WellFormedLayout (mu.prog.set 26 (.instr (jmpInstr ".Lfallback"))) :=
+      setLayout mu.prog 26 (jmpInstr ".Lfallback") _ hj26
+    have hg3 : (mu.prog.set 26 (.instr (jmpInstr ".Lfallback")))[3]? =
+        some (.instr (Profile.gateInstr "asm_extern__cpu_bmi2")) := rfl
+    letI : Kraken.WellFormedLayout mu.body := setLayout _ 3 selfJmp _ hg3
     have hrunA := (mu_checks t.regs.rdi.toBitVec t.regs.rsi.toBitVec r x).run s
       ⟨by rw [hregs], by rw [hregs], by rw [hregs, hdmem]; exact hBA,
        by rw [hregs, hdmem]; exact hx.part pWt⟩
-    rw [show (Loc.idx 3).index mu.body = 3 from rfl, setLayout_addrOf] at hrunA
-    have hrunA' := (bridge [("asm_extern__fallback_AsmExternTests_Mul1_mul1", fb)] (m := 23) hj24
-      (by decide) (addrOf_succ_label (k := 23) rfl).symm (by decide) hrunA).checkedSWith_of
+    rw [show (Loc.idx 5).index mu.body = 5 from rfl, setLayout_addrOf, setLayout_addrOf] at hrunA
+    have hrunA' := (bridgeGate (inPlaceExt "asm_extern__fallback_AsmExternTests_Mul1_mul1" fb
+        [.bmi2] fa) (m := 25) hj26
+      (by decide) (addrOf_succ_label (k := 25) rfl).symm hg3 (by decide) hrunA).checkedSWith_of
       (sp := stepSpans 0 t (1, r)) hsp1 hsp2
     refine eventually_trans _ _ _ _ hrunA' ?_
     rintro ⟨s1, pc⟩ ⟨e, he, hpc, hrdi, hrsi, hrdx, hrcx, hr8, hr9, hrsp, hsaved, hzm, hdf1, hdm1, hsz⟩
@@ -372,10 +408,11 @@ theorem mu_implements :
     dsimp only at hpc hrdi hrsi hrdx hrcx hr8 hr9 hrsp hsaved hzm hdf1 hdm1 hsz
     rcases he with rfl | rfl
     · simp only [Exit.At] at hpc
-      rw [show labelIdx mu.body ".Lfallback" = 23 by decide, setLayout_addrOf] at hpc
+      rw [show labelIdx mu.body ".Lfallback" = 25 by decide, setLayout_addrOf, setLayout_addrOf]
+        at hpc
       subst hpc
-      rw [← addrOf_succ_label (k := 23) rfl]
-      refine .step _ _ (jmpExt_step (k := 24) rfl (by decide) (Q := fun st => st = ⟨s1, fb⟩) rfl) ?_
+      rw [← addrOf_succ_label (k := 25) rfl]
+      refine .step _ _ (jmpExt_step (k := 26) rfl (by decide) (Q := fun st => st = ⟨s1, fb⟩) rfl) ?_
       rintro _ rfl
       refine .done _ (.inr ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩)
       · obtain ⟨ha, hd, hm⟩ := hcall
@@ -422,9 +459,11 @@ theorem mu_implements :
       have hrunB := hB.run s1
         ⟨by rw [hrdi, hregs], by rw [hrsi, hregs], by rw [hrdx, hregs], by lia, by lia,
          by rw [hrsi, hregs, hdm1, hdmem]; exact hx.part pWt, hmu⟩
-      rw [show (Loc.idx 10).index mu.body = 10 from rfl, setLayout_addrOf] at hrunB
-      have hrunB' := (bridge [("asm_extern__fallback_AsmExternTests_Mul1_mul1", fb)] (m := 23) hj24
-        (by decide) (addrOf_succ_label (k := 23) rfl).symm (by decide) hrunB).checkedSWith_of
+      rw [show (Loc.idx 12).index mu.body = 12 from rfl, setLayout_addrOf, setLayout_addrOf]
+        at hrunB
+      have hrunB' := (bridgeGate (inPlaceExt "asm_extern__fallback_AsmExternTests_Mul1_mul1" fb
+        [.bmi2] fa) (m := 25) hj26
+        (by decide) (addrOf_succ_label (k := 25) rfl).symm hg3 (by decide) hrunB).checkedSWith_of
         (sp := stepSpans 0 t (1, r)) hsp1 (fun u a h => hsp2 u a (by rw [hrn]; exact h))
       refine eventually_trans _ _ _ _ hrunB' ?_
       rintro ⟨w, pc⟩ ⟨e, he, hpc, s', ⟨s'', ⟨hk1, -⟩, hk2, -⟩, hk3, hrax, hmw⟩
@@ -437,7 +476,7 @@ theorem mu_implements :
       have hwρ : w.regs.rsp.toBitVec = t.regs.rsp.toBitVec := by rw [hwsp, hρ]
       have hmf := hF ▸ hmw
       have hmz := ret_frame hmf (fun _ h => h) (fun _ h => h) (fun _ h => h) (fun _ h => h)
-      refine .step _ _ (retWith_step (k := 29) rfl (by rw [hwρ]; exact hmz) ?_
+      refine .step _ _ (retWith_step (k := 31) rfl (by rw [hwρ]; exact hmz) ?_
         (Q := fun u => u = _) rfl) ?_
       · intro i hi
         rw [hwρ]
@@ -492,14 +531,22 @@ theorem mu_implements :
 
 theorem mu_layout : layoutOk mu.prog = true := by decide +kernel
 
-/-- The stack-frame theorem for `mul1`, with the stub at index 24, from the statement and the
+/-- The stack-frame theorem for `mul1`, with the stub at index 26, from the statement and the
 profile check with `[.bmi2]`: every step before the first return or the stub is at an instruction
-that the profile admits with BMI2. -/
+that the profile admits with BMI2, in the run with the flag bound at `fa`. -/
 example [L : Kraken.WellFormedLayout mu.prog] (hal : ConstsAligned mu.prog)
-    (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr mu.prog fb) (R : Mem 64 → Prop) (ra : Int64)
-    (hra : ¬ Kraken.Program.ContainsAddr mu.prog ra) (t : MachineData) (g : Int32 × ByteArray)
-    (ht : PreInPlace 0 mu.prog R (ByteArray → UInt64 → ByteArray) [] ra t g) :=
-  mu_implements.firstReturn mu_admits hal fb hfb R ra hra [] rfl t g ht (js := 24) rfl
+    (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr mu.prog fb) (fa : Int64) (R : Mem 64 → Prop)
+    (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr mu.prog ra) (t : MachineData)
+    (g : Int32 × ByteArray) (ht : PreInPlace 0 mu.prog R (ByteArray → UInt64 → ByteArray) [] ra t g)
+    (hfa : GateByte [.bmi2] 0 fa t) :=
+  mu_implements.firstReturn mu_admits hal fb hfb fa R ra hra [] rfl t g ht hfa (js := 26) rfl
+
+/-- The closed gate for `mul1`, from the profile check with `[.bmi2]`: from the entry, with the flag
+byte 0, the run is at the fallback within 5 steps, and runs no capability row on the way. -/
+example [L : Kraken.WellFormedLayout mu.prog] (fb fa : Int64) (t : MachineData) {v : Int32}
+    {F : Mem 64 → Prop} (hm : t.dmem =⋆ RcCell t.regs.rdi.toBitVec v ⋆ F)
+    (hb : t.dmem[fa.toBitVec]? = some 0) :=
+  admitsInPlace_gate_closed mu_admits (by decide) fb fa t hm hb
 
 /-! The theorems use only the standard axioms. -/
 
@@ -508,6 +555,9 @@ example [L : Kraken.WellFormedLayout mu.prog] (hal : ConstsAligned mu.prog)
 
 /-- info: 'AsmExtern.ImplementsInPlace.firstReturn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms ImplementsInPlace.firstReturn
+
+/-- info: 'AsmExtern.admitsInPlace_gate_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms admitsInPlace_gate_closed
 
 /-! ## Non-vacuity -/
 
@@ -560,6 +610,33 @@ theorem mu_pre_shared (ra : Int64) (v : Int32) (hv : v ≠ 1) :
   rw [sep_comm] at h
   have he := nv_empty.part ⟨_, h⟩
   exact ⟨rfl, nv_r, ⟨_, he⟩, trivial⟩
+
+/-- **Non-vacuity, the gate.** A flag byte for the entry states: the first byte of the size field
+of `r`, at `objAddr + 8`, which is in the entry memory, outside the count cell and the empty
+reservation, and holds 8 (`mu_gate_open`), so the gate lets the entry states through. -/
+theorem mu_gate_byte (ra : Int64) (v : Int32) :
+    GateByte [.bmi2] 0 (Int64.ofBitVec (objAddr + 8)) (nvState v ra) := by
+  simp only [GateByte, Int64.toBitVec_ofBitVec]
+  refine ⟨?_, ?_, ?_⟩
+  · simp only [nvState, objEntryState, nvMem, nvSize, Std.ExtHashMap.union_eq,
+      Std.ExtHashMap.mem_union_iff]
+    exact .inr (.inr (.inr (.inl ((mem_At_iff _ _ _).mpr ⟨0, by simp [Int.toBytes_length], by
+      simp⟩))))
+  · rintro ⟨i, hi, h⟩
+    simp only [nvState, objEntryState, objAddr] at h
+    rw [show (UInt64.ofNat (2 ^ 33)).toBitVec = BitVec.ofNat 64 (2 ^ 33) from rfl] at h
+    bv_omega
+  · rintro ⟨i, hi, -⟩
+    exact absurd hi (Nat.not_lt_zero _)
+
+/-- The flag byte of `mu_gate_byte` is 8, not 0. -/
+theorem mu_gate_open (ra : Int64) (v : Int32) : (nvState v ra).dmem[objAddr + 8]? = some 8 := by
+  simp only [nvState, objEntryState, nvMem, nvSize, union_eq, getElem?_union]
+  rw [get?_At _ _ _ (by simp [Int.toBytes_length]), get?_At _ _ _ (by simp [Int.toBytes_length])]
+  simp only [BitVec.sub_self, BitVec.toNat_zero]
+  rw [show (objAddr + 8 - (nvB + 8)).toNat = 2 ^ 64 - 64 by simp [objAddr, nvB]]
+  simp [Int.toBytes]
+  rfl
 
 end NonVacuity
 

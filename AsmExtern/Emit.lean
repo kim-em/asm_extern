@@ -586,7 +586,8 @@ def capOp? (t : Program) (caps : Profile.Caps) (stack args : Nat) (f : Profile.F
 /-- An instruction of a program whose tail (constants) is `t`, in frame `f`, with the capability
 set `caps`, stack budget `stack` and `args` stack argument words:
 `Profile.instr t caps stack args stores f`, with a reason. An integer instruction is `aluLoad?`'s,
-`capOp?`'s or `admitOp`'s, and must not refer to a tail label. With `stores`, a `mov` to an
+`capOp?`'s, the gate row of `caps` (`Profile.gateOp`) or `admitOp`'s, and must not refer to a
+tail label or a gate flag. With `stores`, a `mov` to an
 indexed address other than the stack is the store row (`Profile.heapStore`), which only an
 in-place routine may use. -/
 def admitInstr (t : Program) (caps : Profile.Caps) (stack args : Nat) (f : Profile.Frame)
@@ -620,6 +621,16 @@ def admitInstr (t : Program) (caps : Profile.Caps) (stack args : Nat) (f : Profi
       | .imm c => let _ ← imm w c
       | _ => throw "the source of a store must be a register or an immediate"
       return
+    | .cmp (.mem ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩) _ =>
+      if Profile.isGateFlag l then
+        unless Profile.gateOp caps o do
+          if Profile.isGateFlag (Profile.gateFlag caps) then
+            throw s!"`{l}` is a gate flag; the gate reads `{Profile.gateFlag caps}`, the flag of \
+              the capability set in use, with `cmpb $0`"
+          else
+            throw s!"`{l}` is a gate flag, but the capability set in use has no flag (it is \
+              empty or not in the order of `Cap.all`)"
+        return
     | _ => pure ()
     if let some r := aluLoad? t stack args f o then
       r
@@ -635,6 +646,8 @@ def admitInstr (t : Program) (caps : Profile.Caps) (stack args : Nat) (f : Profi
     for l in Operation.usedLabels o do
       if (Profile.labelOffset t l).isSome then
         throw s!"label `{l}` follows the last instruction, so jumping to it falls off the end of the routine"
+      if Profile.isGateFlag l then
+        throw s!"`{l}` is a gate flag, which only the gate may name"
   | .regular .. => throw "only 64-bit addressing is supported"
   | .avx .W64 .W128 o => admitSse t stack args f o
   | .avx .W64 _ o => throw s!"`{avxName o}` is outside the profile (256- and 512-bit forms)"
@@ -773,6 +786,12 @@ def aluLoadText {w} (lbl : Label → String) (o : Operation w) : Except String S
     pure s!"imul{s}\t{immText i}, {← m a}, {← rmText d}"
   | o => throw s!"`{opName o}` with a memory operand is not emitted"
 
+/-- The AT&T text of the gate row (`Profile.gateOp`): `cmpb $0, flag(%rip)`. -/
+def gateText {w} (lbl : Label → String) (o : Operation w) : Except String String := do
+  match o with
+  | .cmp (.mem a) (.imm (.int64 c)) => pure s!"cmpb\t{immText c}, {← constText lbl a}"
+  | o => throw s!"`{opName o}` is not the gate row"
+
 /-- The AT&T text of a row that needs a capability (`Profile.capOp`): `mulxq src, lo, hi`,
 `adcxq src, d` and `adoxq src, d`, with a memory source printed by `constText`. -/
 def capText {w} (lbl : Label → String) (o : Operation w) : Except String String := do
@@ -842,6 +861,7 @@ def instrText (t : Program) (caps : Profile.Caps) (stack args : Nat) (f : Profil
   | .regular _ _ o =>
       if Profile.aluLoad t stack args f o then aluLoadText lbl o
       else if Profile.capOp t caps stack args f o then capText lbl o
+      else if Profile.gateOp caps o then gateText lbl o
       else opText lbl o
   | .avx _ .W128 o => sseText lbl o
   | .avx .. => throw "256- and 512-bit vector instructions are not emitted"
@@ -942,7 +962,8 @@ def admitProgram (p : Program) (entry : Label) (caps : Profile.Caps) (stack : Na
         throw s!"directive {idx}: internal error: `Profile.instr` rejects an instruction the emitter admits"
       let alu := match i with
         | .regular .W64 _ o =>
-          Profile.aluLoad t stack args f o || Profile.capOp t caps stack args f o
+          Profile.aluLoad t stack args f o || Profile.capOp t caps stack args f o ||
+            Profile.gateOp caps o
         | _ => false
       if (Profile.rspDelta i).isNone && i matches .regular .. &&
           !(i matches .regular _ _ (.lea _ ⟨some .rip, _, _⟩)) &&
@@ -954,7 +975,8 @@ def admitProgram (p : Program) (entry : Label) (caps : Profile.Caps) (stack : Na
         throw s!"directive {idx}: `ret` with {frameText f} (the frame must be torn down before \
           `ret`)"
       for l in Instr.usedLabels i do
-        if (Profile.labelOffset t l).isNone && Profile.labelFrame L l != f then
+        if (Profile.labelOffset t l).isNone && !Profile.isGateFlag l &&
+            Profile.labelFrame L l != f then
           throw s!"directive {idx}: the jump to `{l}` has {frameText f}, but `{l}` is reached \
             elsewhere with {frameText (Profile.labelFrame L l)}"
       cur := Profile.after stack f i
@@ -969,10 +991,19 @@ def admitProgram (p : Program) (entry : Label) (caps : Profile.Caps) (stack : Na
           throw s!"directive {idx}: label `{l}` is reached by falling through with {frameText g}, \
             but by a jump with {frameText (Profile.labelFrame L l)}"
       cur := some (Profile.labelFrame L l)
+  unless Profile.gateSited stores p do
+    -- The first gate read that is not instruction 2 of the in-place form.
+    let at2 := p.length ≥ 5 && Profile.gateSited stores (p.take 5)
+    let idx := (p.zipIdx.find? fun (d, i) => Profile.isGateD d && !(i == 3 && at2)).elim 0 (·.2)
+    throw s!"directive {idx}: a gate read `cmpb $0, flag(%rip)` is allowed only as instruction 2 \
+      of an in-place routine, after the guard `cmpl $1, (%reg)` and `jne`, and before `je`"
   let _ ← labelNumbers p
-  for l in Program.usedLabels p do
+  for l in Profile.namedLabels p do
     unless l ∈ Kraken.Program.labels p do
       throw s!"the program refers to label `{l}`, which it does not define"
+  for l in Kraken.Program.labels p do
+    if Profile.isGateFlag l then
+      throw s!"the program defines `{l}`, a gate flag, which is a symbol outside the routine"
   unless ((c.reverse.head?.map Profile.isRet).getD false) do
     throw "the program must end in `ret`"
   unless Profile.codeOk t caps stack args stores L c (some {}) do
@@ -981,13 +1012,15 @@ def admitProgram (p : Program) (entry : Label) (caps : Profile.Caps) (stack : Na
     throw "internal error: `Profile.admits` rejects a program the emitter admits"
 
 /-- Admission of a routine with the fallback exit `fb` (`Profile.admitsFallback p entry fb caps
-stack args`), with a reason for the first clause that fails: `fb` is a valid label that `p` does
-not define, named by exactly one directive, the direct jump `jmp fb`; and `p` with that jump
+stack args`), with a reason for the first clause that fails: `fb` is a valid label, not a gate
+flag, that `p` does not define, named by exactly one directive, the direct jump `jmp fb`; and `p` with that jump
 retargeted to the entry label is admitted (`admitProgram`). -/
 def admitFallback (p : Program) (entry fb : Label) (caps : Profile.Caps) (stack : Nat := 0)
     (args : Nat := 0) (stores : Bool := false) : Except String Unit := do
   unless validLabel fb && fb.toList.head? != some '.' do
     throw s!"the fallback symbol `{commentSafe fb}` is not of the form [A-Za-z_][A-Za-z0-9_]*"
+  if Profile.isGateFlag fb then
+    throw s!"the fallback symbol `{fb}` is a gate flag"
   if fb ∈ Kraken.Program.labels p then
     throw s!"the program defines the fallback symbol `{fb}` as a label"
   unless (p.filter fun d => d.usedLabels.contains fb).length == 1 do
@@ -1001,12 +1034,14 @@ def admitFallback (p : Program) (entry fb : Label) (caps : Profile.Caps) (stack 
     throw "internal error: `Profile.admitsFallback` rejects a program the emitter admits"
 
 /-- Admission of a routine that updates the object at `owned` in place, with the fallback exit
-`fb`, with a reason for the first clause that fails: the guard (`Profile.guardOk`) and
+`fb`, with a reason for the first clause that fails: the guard and gate (`Profile.guardOk`) and
 `admitFallback` with stores, so that stores to indexed addresses (`Profile.heapStore`) are
 admitted, as `Profile.admitsInPlace` admits them, and only here. -/
 def admitInPlace (p : Program) (entry fb : Label) (owned : Reg64) (caps : Profile.Caps)
     (stack : Nat := 0) (args : Nat := 0) : Except String Unit := do
-  admitFallback p entry fb caps stack args true
+  -- With a gate, the guard and the gate are checked first: their reasons are more precise than
+  -- `admitProgram`'s for a gate read out of place (`Profile.gateSited`).
+  if caps.isEmpty then admitFallback p entry fb caps stack args true
   let reg := regText (Reg.low owned .W64)
   let .label _ :: .instr i0 :: d1 :: rest := p
     | throw "the program must start with the entry label and two instructions, the guard"
@@ -1016,6 +1051,22 @@ def admitInPlace (p : Program) (entry fb : Label) (owned : Reg64) (caps : Profil
     | throw s!"instruction 1 must be `jne` to a label whose only instruction is `jmp {fb}`"
   unless Profile.stubAt l fb rest do
     throw s!"the code at the target of instruction 1 must be `jmp {fb}` alone"
+  if let _ :: _ := caps then
+    let flag := Profile.gateFlag caps
+    let gate := s!"the gate `cmpb $0, {flag}(%rip)` for the capabilities it uses"
+    let .instr i2 :: d3 :: body := rest
+      | throw s!"instructions 2 and 3 must be {gate}, then `je` to `jmp {fb}`"
+    unless i2 == Profile.gateInstr flag do
+      throw s!"instruction 2 must be {gate}"
+    let .instr (.regular .W64 .W64 (.jcc .z l')) := d3
+      | throw s!"instruction 3 must be `je` to a label whose only instruction is `jmp {fb}`"
+    if flag == fb then
+      throw s!"the fallback symbol must not be the flag `{flag}`"
+    unless Profile.stubAt l' fb body do
+      throw s!"the code at the target of instruction 3 must be `jmp {fb}` alone"
+    if (Program.usedLabels body).contains flag then
+      throw s!"only the gate may name the flag `{flag}`"
+  unless caps.isEmpty do admitFallback p entry fb caps stack args true
   if (Program.usedLabels p).contains entry then
     throw s!"the program jumps to the entry label `{entry}`, into the guard"
   for (d, idx) in rest.zipIdx do
@@ -1032,7 +1083,8 @@ def admitInPlace (p : Program) (entry fb : Label) (owned : Reg64) (caps : Profil
 With `inPlace := some (fb, owned)`, `p` must instead be admitted as a routine that updates the
 object at `owned` in place (`admitInPlace`, which is
 `Profile.admitsInPlace p entry fb owned caps stack args`). The fallback symbol `fb` is then printed
-verbatim, as the global symbol `jmp fb` refers to; every label of `p`, the stub's among them, is printed as a local label `.LS_k`. -/
+verbatim, as the global symbol `jmp fb` refers to, and so is the gate's flag; every label of `p`,
+the stub's among them, is printed as a local label `.LS_k`. -/
 def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
     (caps : Profile.Caps) (stack : Nat := 0) (args : Nat := 0)
     (inPlace : Option (Label × Reg64) := none) : Except String String := do
@@ -1044,7 +1096,7 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
   let lname (l : Label) : Except String String :=
     match nums.lookup l, inPlace with
     | some k, _ => pure s!".L{sym}_{k}"
-    | none, some (fb, _) => if l == fb then pure fb else
+    | none, some (fb, _) => if l == fb || Profile.isGateFlag l then pure l else
       throw s!"the program refers to label `{l}`, which it does not define"
     | none, none => throw s!"the program refers to label `{l}`, which it does not define"
   let mut out := s!"# asm_extern emitter {emitterVersion}: `{commentSafe decl}` in module \

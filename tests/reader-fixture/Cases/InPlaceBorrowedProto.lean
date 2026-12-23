@@ -27,7 +27,7 @@ f:
 
 theorem spec :
     ImplementsInPlace prog "f" "asm_extern__fallback_Cases_InPlaceBorrowedProto_f"
-      AsmExternTests.InPlace.zeroFirst.proto := by
+      [] AsmExternTests.InPlace.zeroFirst.proto := by
   always_fallback prog
 
 def bproto (r : @& ByteArray) : ByteArray := AsmExternTests.InPlace.zeroFirst.proto r

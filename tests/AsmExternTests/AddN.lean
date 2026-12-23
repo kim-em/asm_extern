@@ -242,9 +242,9 @@ open scoped AsmExtern.InPlace
 
 theorem an_implements :
     ImplementsInPlace an.prog "addN" "asm_extern__fallback_AsmExternTests_AddN_addN"
-      addN.proto 8 := by
+      [] addN.proto 8 := by
   refine ⟨by decide, by decide, by decide, ?_⟩
-  intro inst hal fb hfb R ra sa hsa t g ht
+  rintro inst hal fb hfb fa R ra sa hsa t g ⟨ht, -⟩
   obtain ⟨v, r⟩ := g
   have h1 : an.prog.toExecutable.addrOf 1 = inst.start := by
     rw [addrOf_succ_label (k := 0) rfl, Kraken.Executable.addrOf_zero]; rfl
@@ -583,7 +583,7 @@ example [L : Kraken.WellFormedLayout an.prog] (hal : ConstsAligned an.prog)
     (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr an.prog fb) (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr an.prog ra) (t : MachineData) (g : Int32 × ByteArray)
     (ht : PreInPlace 8 an.prog R (ByteArray → ByteArray → UInt64 → ByteArray) [] ra t g) :=
-  an_certified.firstReturn hal fb hfb R ra hra [] rfl t g ht (js := 30) rfl
+  an_certified.firstReturn hal fb hfb 0 R ra hra [] rfl t g ht trivial (js := 30) rfl
 
 /-! The theorems use only the standard axioms. -/
 

@@ -240,7 +240,7 @@ theorem xor_specTrue : True → Implements USizeRoutines.usizeXor.prog "usize_xo
     USizeRoutines.usizeXor.prototype :=
   fun _ => USizeRoutines.usizeXor.spec
 /--
-error: asm_extern: `AsmExternTests.Errors.xor_specTrue` must state `AsmExtern.Implements prog entry f (stack := d)`, or `AsmExtern.ImplementsInPlace prog entry fb f (stack := d)` for an in-place routine, but its type is
+error: asm_extern: `AsmExternTests.Errors.xor_specTrue` must state `AsmExtern.Implements prog entry f (stack := d)`, or `AsmExtern.ImplementsInPlace prog entry fb [] f (stack := d)` for an in-place routine, but its type is
   True → Implements USizeRoutines.usizeXor.prog "usize_xor" USizeRoutines.usizeXor.prototype
 -/
 #guard_msgs in
@@ -314,7 +314,7 @@ theorem inc2.spec : True := trivial
 
 -- A theorem about something else.
 /--
-error: asm_extern: `AsmExternTests.Errors.inc2.spec` must state `AsmExtern.Implements prog entry f (stack := d)`, or `AsmExtern.ImplementsInPlace prog entry fb f (stack := d)` for an in-place routine, but its type is
+error: asm_extern: `AsmExternTests.Errors.inc2.spec` must state `AsmExtern.Implements prog entry f (stack := d)`, or `AsmExtern.ImplementsInPlace prog entry fb [] f (stack := d)` for an in-place routine, but its type is
   True
 -/
 #guard_msgs in

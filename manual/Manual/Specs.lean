@@ -424,13 +424,15 @@ prototype. Its spec is a theorem of the form
 ```lean -keep
 open scoped AsmExtern.InPlace in
 example (prog : Program) (f : ByteArray → ByteArray → ByteArray → UInt64 → ByteArray) : Prop :=
-  ImplementsInPlace prog "addN" "asm_extern__fallback_AsmExternTests_AddN_addN" f (stack := 8)
+  ImplementsInPlace prog "addN" "asm_extern__fallback_AsmExternTests_AddN_addN" [] f (stack := 8)
 ```
 
 where the third argument is the _fallback symbol_ of the declaration: `asm_extern__fallback_`
 followed by the mangled name of the declaration (here `AsmExternTests.AddN.addN`). The attribute
 defines that symbol as the C function of a wrapper whose body is the prototype, with the
 declaration's own ABI, and the program may leave by a single `jmp` to it.
+The fourth argument is the routine's capability set, `[]` for a routine without a CPU feature
+gate.
 Informally, {name}`ImplementsInPlace` says:
 
 :::paragraph
@@ -475,7 +477,7 @@ def addN.proto (r : ByteArray) (x y : @& ByteArray) (cin : UInt64) : ByteArray :
 
 theorem an_implements :
     ImplementsInPlace an.prog "addN" "asm_extern__fallback_AsmExternTests_AddN_addN"
-      addN.proto 8 := …
+      [] addN.proto 8 := …
 
 @[asm_extern an_implements] def addN := addN.proto
 ```
