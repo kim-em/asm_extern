@@ -51,7 +51,7 @@ instructions `andps`, `andnps`, `orps`, `xorps` and their `pd` forms between tho
   * `mulx` (BMI2), `adcx` and `adox` (ADX), outside a gated in-place routine
   * They are outside x86-64-v1 too, and are admitted only in an {ref "in-place"}[in-place
     routine] that first reads the flag of its capability set and leaves through the fallback when
-    the flag is 0. The flag is set from `cpuid` before `main`
+    the flag is 0. The flag is set from `cpuid` when the image is initialized, and is 0 until then
     ({ref "what-you-trust"}[What you trust]).
 *
   * `btc`

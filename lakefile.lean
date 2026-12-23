@@ -81,8 +81,8 @@ def cpuFlagsBytes : ByteArray := Id.run do
     out := out.push (16 * digit cs[2 * i]! + digit cs[2 * i + 1]!)
   return out
 
-/-- The flag object, which defines the gates' flags and sets them from `cpuid` before `main`
-(`AsmExtern.CpuFlags`). It is a `moreLinkObjs` of `AsmExtern`, so every image that links a module
+/-- The flag object, which defines the gates' flags and sets them from `cpuid` when the image is
+initialized (`AsmExtern.CpuFlags`). It is a `moreLinkObjs` of `AsmExtern`, so every image that links a module
 of the library links it once; the image check accepts it as a link input only with exactly the
 bytes `AsmExtern.CpuFlags.object`. -/
 target asm_extern_cpuflags pkg : FilePath := Job.async do

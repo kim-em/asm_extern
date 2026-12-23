@@ -73,7 +73,10 @@ file-backed part of an executable, not writable `PT_LOAD`; its bytes are `CpuFla
 except its three store displacements, each of which resolves to its flag; no loader write
 overlaps it; `DT_INIT_ARRAY` has a slot that holds its address (a `R_X86_64_RELATIVE` addend, or
 the file's word); and the map places the flag object's `.text.asm_extern__cpu_init` once, at that
-address. The symbol trace shows one definition of each flag, by the flag object, and references
+address. The `.init_array` check is for liveness only: if the initializer does not run, the flags
+stay 0 and every gated call takes the fallback, so nothing relies on it for soundness. No other
+symbol of `.symtab` or `.dynsym` is at a flag's byte or overlaps one (an alias, which the symbol
+trace does not show). The symbol trace shows one definition of each flag, by the flag object, and references
 only from it and from aggregates with a member gated on that flag. A gated routine in an image
 without the flag object is rejected.
 
@@ -485,6 +488,17 @@ def check (inp : Input) : Except String Report := do
           fail s!"the loader writes the flag `{f}` ({relocName r.type} at {hex r.offset}, in \
             {r.table})"
       flagAddrs := flagAddrs.push (f, d.value)
+    -- No other symbol names a flag byte: a symbol at one of them, or whose bytes overlap one, is
+    -- an alias that the linker's symbol trace (`-y`) does not show
+    -- (`--defsym=a=asm_extern__cpu_bmi2` defines `a` with size 0 at the flag's address). Section
+    -- and file symbols are not names.
+    for x in syms ++ dsyms do
+      if x.shndx == SHN_UNDEF || x.type == 3 || x.type == 4 then continue
+      if flagAddrs.contains (x.name, x.value) && x.size == 1 then continue
+      for (f, fa) in flagAddrs do
+        if (x.value ≤ fa && fa < x.value + x.size) || x.value == fa then
+          fail s!"`{name}` has the symbol `{x.name}` at {hex x.value} (size {x.size}), which \
+            names the byte of the flag `{f}`"
   -- Each retained routine.
   for p in retained do
     let sym := p.routine.symbol
@@ -594,7 +608,9 @@ def check (inp : Input) : Except String Report := do
       if r.offset < hi && lo < r.offset + 8 then
         fail s!"the loader writes `{CpuFlags.init}` ({relocName r.type} at {hex r.offset})"
     -- `DT_INIT_ARRAY` (25) and `DT_INIT_ARRAYSZ` (27): a slot holds the initializer's address,
-    -- written by the linker (`ET_EXEC`) or by an `R_X86_64_RELATIVE` relocation.
+    -- written by the linker (`ET_EXEC`) or by an `R_X86_64_RELATIVE` relocation. This is for
+    -- liveness only: without the slot, or with a wrong one, the initializer does not run, the flags
+    -- stay 0 and every gated call takes the fallback. Soundness does not rest on it.
     let (some ia, some iasz) := (tag 25, tag 27)
       | fail s!"`{name}` has no DT_INIT_ARRAY, so the flag object's initializer does not run"
     let mut found := false

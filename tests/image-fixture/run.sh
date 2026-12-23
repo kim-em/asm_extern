@@ -336,6 +336,9 @@ relink relr "" -Wl,-z,pack-relative-relocs
 reject relr "DT_RELR"
 relink stripped "" -Wl,-s
 reject stripped "has no symbol table and cannot be image-checked"
+# An alias of a flag, which the linker's symbol trace does not show.
+relink flag-alias "" -Wl,--defsym=flag_alias=asm_extern__cpu_bmi2
+reject flag-alias "has the symbol \`flag_alias\` at"
 relink nopie "" -no-pie
 accept nopie "ET_EXEC"
 "$work/nopie/app" > /dev/null
