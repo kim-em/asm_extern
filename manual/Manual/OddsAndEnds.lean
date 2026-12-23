@@ -36,7 +36,8 @@ immediates and memory sources, the SSE and SSE2 scalar instructions, the 16-byte
 `movaps`, `movapd`, `movdqa` and `movdqu` and the packed SSE2 byte instructions `pcmpeqb` and
 `pmovmskb` on `xmm0`–`xmm15`, and the bitwise
 instructions `andps`, `andnps`, `orps`, `xorps` and their `pd` forms between those registers
-({ref "specs"}[Writing specs and proofs]). Some exclusions are not implied by that summary:
+({ref "specs"}[Writing specs and proofs]). An in-place routine may also use `mulx`, `adcx` and
+`adox`, behind a CPU feature gate ({ref "cpu-gate"}[CPU feature gates]). Some exclusions are not implied by that summary:
 
 :::table +header
 *
@@ -51,7 +52,7 @@ instructions `andps`, `andnps`, `orps`, `xorps` and their `pd` forms between tho
   * `mulx` (BMI2), `adcx` and `adox` (ADX), outside a gated in-place routine
   * They are outside x86-64-v1 too, and are admitted only in an {ref "in-place"}[in-place
     routine] that first reads the flag of its capability set and leaves through the fallback when
-    the flag is 0. The flag is set from `cpuid` when the image is initialized, and is 0 until then
+    the flag is 0 ({ref "cpu-gate"}[CPU feature gates]). The flag is set from `cpuid` when the image is initialized, and is 0 until then
     ({ref "what-you-trust"}[What you trust]).
 *
   * `btc`
