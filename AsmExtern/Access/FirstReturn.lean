@@ -635,7 +635,7 @@ instruction with `rsp` in its frame, reads only what `readSpan` allows and write
 the reservation (`Keep`), and the frames of consecutive steps are in the order `Advance`; the
 `ret` is at the entry `rsp`, and the state right after it satisfies `Q`. -/
 theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {C : Caps} {S K : Nat}
-    (hadm : admits p entry C S K = true) (hSb : S ≤ maxStack) (hKb : K ≤ maxStackArgs)
+    (hadm : admitsRows p entry C S K = true) (hSb : S ≤ maxStack) (hKb : K ≤ maxStackArgs)
     [L : WellFormedLayout p] (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr p ra) (t : MachineData)
     (halign : t.regs.rsp.toBitVec.toNat % 16 = 8) (mr : Mem 64)
@@ -650,7 +650,7 @@ theorem firstReturn_of_eventually {p : Program} {entry : Kraken.Label} {C : Caps
       halign (AtRet p C S K t.regs.rsp.toBitVec) (AtStep p C S K t.regs.rsp.toBitVec)
         (fun _ => False) Q
       ⟨t, L.start⟩ := by
-  have hs := shape_of_admits hadm
+  have hs := shape_of_admitsRows hadm
   have hC := constsOK hs ext
   have hdb := dataBytes_eq hs
   unfold readSpan
@@ -772,8 +772,9 @@ theorem call_parts {p : Program} [WellFormedLayout p] {d k : Nat} {R : Mem 64 �
       rwa [sep_comm_l (Consts p)] at hmr
     refine ⟨_, sep_mono (fun m' h => ⟨stackBytes sa, by rw [stackBytes_length, hsa], h⟩) (fun _ h => h) hmr'⟩
 
-/-- **The first-return theorem for the profile.** Let `p` be admitted by the profile with
-stack budget `d` and `k` stack argument words, and implement `f` with them. For every well-formed
+/-- **The first-return theorem for the profile.** Let `p` pass the profile's rows and shape
+(`admitsRows`, which `admits` implies: `admitsRows_of_admits`) with stack budget `d` and `k`
+stack argument words, and implement `f` with them. For every well-formed
 layout in which the constants are aligned, frame `R`, return address `ra` outside the program's span `[S, S + size)` (code and
 data, addresses modulo 2^64), `k` stack argument words `sa`, and entry state `t` meeting the
 call precondition, every execution from the entry runs to its first `ret`: before it, every step
@@ -789,7 +790,8 @@ frame follows its own (`Advance`); that `ret` is at the entry `rsp`, reads exact
 and transfers to `ra` with `rsp + 8`; and the state right after it satisfies the postcondition of
 `Implements`. -/
 theorem firstReturn {α : Sort u} [SysVFn α] {p : Program} {entry : Kraken.Label} {f : α}
-    {C : Caps} {d k : Nat} (hadm : admits p entry C d k = true) (himpl : Implements p entry f d k)
+    {C : Caps} {d k : Nat} (hadm : admitsRows p entry C d k = true)
+    (himpl : Implements p entry f d k)
     [L : WellFormedLayout p] (hal : ConstsAligned p) (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr p ra) (sa : List UInt64) (hsa : sa.length = k)
     (t : MachineData) (ht : SysV.Call d (Consts p ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆
@@ -803,7 +805,7 @@ theorem firstReturn {α : Sort u} [SysVFn α] {p : Program} {entry : Kraken.Labe
       ⟨t, L.start⟩ := by
   obtain ⟨hd, hk, hm, hspec⟩ := himpl
   have hev := hspec hal R ra sa hsa t ht
-  rw [Profile.entry_pc (shape_of_admits hadm).head hm, ← step1With_nil] at hev
+  rw [Profile.entry_pc (shape_of_admitsRows hadm).head hm, ← step1With_nil] at hev
   obtain ⟨mr, hres, ⟨R1, hcell⟩, hcon, ⟨R2, hargs⟩⟩ := call_parts hsa ht
   exact (firstReturn_of_eventually hadm hd hk ra hra t ht.1 mr hres R1 hcell hcon R2 hargs
     (fun _ h => h.1) hev).mono (fun _ => id) (fun _ => id) (fun _ h => h) fun _ h => h.2
@@ -888,7 +890,7 @@ return slot, the stack arguments, the constants and `O`. For an object argument,
 object's readable footprint, without its header; for a signature without object arguments it
 may be the empty memory, and `Eq ∅` is `emp`. The `ret` itself reads exactly the return slot. -/
 theorem firstReturn_footprint {α : Sort u} [SysVFn α] {p : Program} {entry : Kraken.Label}
-    {f : α} {C : Caps} {d k : Nat} (hadm : admits p entry C d k = true)
+    {f : α} {C : Caps} {d k : Nat} (hadm : admitsRows p entry C d k = true)
     (himpl : Implements p entry f d k)
     [L : WellFormedLayout p] (hal : ConstsAligned p) (O : Mem 64) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr p ra) (sa : List UInt64) (hsa : sa.length = k)
@@ -918,7 +920,7 @@ namespace AsmExtern
 
 /-- The first-return theorem, for a certified routine. -/
 theorem Certified.firstReturn {α : Sort u} [SysVFn α] {lit : Program} {entry : Kraken.Label}
-    {f : α} {stack stackArgs : Nat} {caps : Profile.Caps} (c : Certified lit entry f stack stackArgs caps)
+    {f : α} {stack stackArgs : Nat} (c : Certified lit entry f stack stackArgs)
     [L : WellFormedLayout lit] (hal : ConstsAligned lit) (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr lit ra) (sa : List UInt64) (hsa : sa.length = stackArgs)
     (t : MachineData)
@@ -928,19 +930,19 @@ theorem Certified.firstReturn {α : Sort u} [SysVFn α] {lit : Program} {entry :
       (Profile.readSpan lit t.dmem t.regs.rsp.toBitVec stack stackArgs)
       (Profile.writeSpan lit t.regs.rsp.toBitVec stack) (Profile.Advance lit stack)
       (Profile.Keep t.regs.rsp.toBitVec stack t.dmem) ra t ht.1
-      (Profile.AtRet lit caps stack stackArgs t.regs.rsp.toBitVec)
-      (Profile.AtStep lit caps stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
+      (Profile.AtRet lit [] stack stackArgs t.regs.rsp.toBitVec)
+      (Profile.AtStep lit [] stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
       (fun st => SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ R)) ra t st.data ∧
         SysVFn.Spec f (entryArgs t sa) st.data)
       ⟨t, L.start⟩ :=
-  Profile.firstReturn c.subset c.implements hal R ra hra sa hsa t ht
+  Profile.firstReturn (Profile.admitsRows_of_admits c.subset) c.implements hal R ra hra sa hsa t ht
 
 /-- The footprint of the call, for a certified float routine: for a frame that is the memory
 `O`, every read before the first `ret` is inside the reservation, the return slot, the stack
 arguments, the constants or `O` (`Profile.firstReturn_footprint`). -/
 theorem Certified.firstReturn_footprint {α : Sort u} [SysVFn α] {lit : Program}
     {entry : Kraken.Label} {f : α} {stack stackArgs : Nat}
-    {caps : Profile.Caps} (c : Certified lit entry f stack stackArgs caps) [L : WellFormedLayout lit]
+    (c : Certified lit entry f stack stackArgs) [L : WellFormedLayout lit]
     (hal : ConstsAligned lit) (O : Mem 64)
     (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr lit ra) (sa : List UInt64)
     (hsa : sa.length = stackArgs) (t : MachineData)
@@ -950,11 +952,12 @@ theorem Certified.firstReturn_footprint {α : Sort u} [SysVFn α] {lit : Program
       (fun _ => Profile.CallSpan lit O t.regs.rsp.toBitVec stack stackArgs)
       (Profile.writeSpan lit t.regs.rsp.toBitVec stack) (Profile.Advance lit stack)
       (Profile.Keep t.regs.rsp.toBitVec stack t.dmem) ra t ht.1
-      (Profile.AtRet lit caps stack stackArgs t.regs.rsp.toBitVec)
-      (Profile.AtStep lit caps stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
+      (Profile.AtRet lit [] stack stackArgs t.regs.rsp.toBitVec)
+      (Profile.AtStep lit [] stack stackArgs t.regs.rsp.toBitVec) (fun _ => False)
       (fun st => SysV.Ret stack (Consts lit ⋆ (StackArgs sa t.regs.rsp.toBitVec ⋆ Eq O)) ra t
           st.data ∧ SysVFn.Spec f (entryArgs t sa) st.data)
       ⟨t, L.start⟩ :=
-  Profile.firstReturn_footprint c.subset c.implements hal O ra hra sa hsa t ht
+  Profile.firstReturn_footprint (Profile.admitsRows_of_admits c.subset) c.implements hal O ra hra
+    sa hsa t ht
 
 end AsmExtern

@@ -528,12 +528,14 @@ structure Expected where
   stackArgs : Nat := 0
   /-- For a routine that updates its owned argument in place, the fallback symbol and the
   register of the owned argument: the literal is admitted by `Profile.admitsInPlace` with them,
-  and its object has exactly one relocation, at the jump to the fallback symbol (`checkCore`).
-  The record has both fields `fallback` and `owned`, or neither. -/
+  and its object has one relocation at the jump to the fallback symbol, and with a capability
+  set one more, at the gate (`checkCore`). The record has both fields `fallback` and `owned`,
+  or neither. -/
   inPlace : Option (String × Reg64) := none
   /-- The capability set (`Profile.Caps`): the literal is admitted with it, and it must be
-  exactly the capabilities the literal's instructions need (`Profile.capsOf`). The record lists
-  their names (`Profile.Cap.name`) in the order of `Profile.Cap.all`; `[]` when absent. -/
+  exactly the capabilities the literal's instructions need (`Profile.capsOf`), and be `[]` unless
+  the record is in place. The record lists their names (`Profile.Cap.name`) in the order of
+  `Profile.Cap.all`; `[]` when absent. -/
   caps : Profile.Caps := []
 
 /-- The fallback symbol, if the routine has one. -/

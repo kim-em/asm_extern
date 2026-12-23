@@ -23,7 +23,7 @@ elab "hand_written_triple" : command => liftTermElabM do
     { params := #[{ ty := .uint64, borrow := false }], result := .uint64 }
   let sym := decl.mangle "asm_extern_"
   let (α, inst) := (← Classify.classify (← getConstInfo decl).type).fn
-  let certType := Manifest.certifiedTypeOf α inst (reifyProgram prog) (mkStrLit "inc") decl [] 0
+  let certType := Manifest.certifiedTypeOf α inst (reifyProgram prog) (mkStrLit "inc") decl 0
   let value := mkApp2 (mkConst ``False.elim [.zero]) certType (mkConst ``cheat)
   let cert : DefinitionVal := {
     name := Name.str decl "_asm_verified"

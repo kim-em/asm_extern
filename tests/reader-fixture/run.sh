@@ -272,7 +272,7 @@ batch_fail ForbiddenAxiom \
   'asm_extern: the certificate `Cases.ForbiddenAxiom.f._asm_verified` depends on the axiom `Cases.ForbiddenAxiom.cheat`' \
   "$(facet ForbiddenAxiom)"
 batch_fail CapabilityTriple \
-  'asm_extern: the manifest of `Cases.CapabilityTriple.f` records the capabilities [bmi2], and no routine with a capability is admitted yet: nothing keeps it off CPUs without them' \
+  'asm_extern: the manifest of `Cases.CapabilityTriple.f` records the capabilities [bmi2], but `Cases.CapabilityTriple.f` is not an in-place routine: capability rows are admitted only in gated in-place routines' \
   "$(facet CapabilityTriple)"
 # The attribute accepts it (its axiom check cannot see into a proof imported from a `module`), so
 # the module elaborates; the reader then rejects the build.

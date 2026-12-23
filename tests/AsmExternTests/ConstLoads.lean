@@ -60,7 +60,7 @@ theorem spec [WellFormedLayout prog] (R : Mem 64 → Prop) (ra : Int64) :
             0x4008000000000000#64) 0x3fe0000000000000#64) (by decide) := by
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨-, hdf, hmem⟩
-  have hc := consts_frame admits hmem
+  have hc := consts_frame (Profile.admitsRows_of_admits admits) hmem
   have hd := dataBytes_length
   have hlen : (dataBytes prog).length ≤ 2 ^ 64 := by rw [hd]; decide
   have h4 := code_length

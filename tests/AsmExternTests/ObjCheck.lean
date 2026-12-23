@@ -259,10 +259,20 @@ def aluMemForms : Program :=
 def addA : Program := ⸨prog| f: addl A(%rip), %eax; ret⸩ ++ twoConsts
 def addB : Program := ⸨prog| f: addl B(%rip), %eax; ret⸩ ++ twoConsts
 
+/-- The fallback symbol of the gated fixtures. -/
+def fbSym : String := "asm_extern__fallback_f"
+
+/-- `body` as a gated in-place routine on `rdi` (`Profile.admitsInPlace`), the only kind of
+routine that admits capability rows: the guard `cmpl $1, (%rdi); jne .Lfb`, the gate for `caps`
+(`cmpb $0, flag(%rip); je .Lfb`), `body`, then the fallback stub; `consts` follow the code. -/
+def gated (caps : Profile.Caps) (body : Program) (consts : Program := []) : Program :=
+  ⸨prog| f: cmpl $1, (%rdi); jne .Lfb⸩ ++ [.instr (Profile.gateInstr (Profile.gateFlag caps))] ++
+    ⸨prog| je .Lfb⸩ ++ body ++
+    ⸨prog| jmp .Ldone; .Lfb: jmp asm_extern__fallback_f; .Ldone: ret⸩ ++ consts
+
 /-- Every form of the capability rows (`Profile.capOp`): register sources, an indexed load, a
 constant and a stack load (as in `tests/AsmExternTests/Caps.lean`). -/
-def capForms : Program := ⸨prog|
-f:
+def capForms : Program := gated [.bmi2, .adx] ⸨prog|
   mulxq %rsi, %rax, %r8
   mulxq 24(%rsi,%r10), %rax, %r8
   mulxq .LT(%rip), %rcx, %r9
@@ -272,13 +282,14 @@ f:
   adcxq .LT(%rip), %rax
   adoxq %r12, %r11
   adoxq 24(%rdi,%r10), %rax
-  adoxq 8(%rsp), %rax
-  ret
-.LT:⸩ ++ [.byteArray ⟨#[1, 2, 3, 4, 5, 6, 7, 8]⟩]
+  adoxq 8(%rsp), %rax⸩ (⸨prog| .LT:⸩ ++ [.byteArray ⟨#[1, 2, 3, 4, 5, 6, 7, 8]⟩])
 
-def mulxProg : Program := ⸨prog| f: mulxq %rdi, %rax, %rcx; ret⸩
-def adcxProg : Program := ⸨prog| f: adcxq %rdi, %rax; ret⸩
-def adoxProg : Program := ⸨prog| f: adoxq %rdi, %rax; ret⸩
+def mulxProg : Program := gated [.bmi2] ⸨prog| mulxq %rdi, %rax, %rcx⸩
+def adcxProg : Program := gated [.adx] ⸨prog| adcxq %rdi, %rax⸩
+def adoxProg : Program := gated [.adx] ⸨prog| adoxq %rdi, %rax⸩
+
+/-- The same rows outside an in-place routine, which the profile does not admit. -/
+def mulxBare : Program := ⸨prog| f: mulxq %rdi, %rax, %rcx; ret⸩
 
 /-! ## The harness -/
 
@@ -308,14 +319,17 @@ def verdictOk (v : Verdict) (r : Except String Summary) : Bool × String :=
 /-- Assemble `src` as routine `sym` and check it against `p`. -/
 def checkSource (c : Ctx) (sym : String) (src : String) (p : Program) (entry : String)
     (flags : Option (Array String) := none) (stack args : Nat := 0) (caps : Profile.Caps := [])
-    (recorded : Profile.Caps := caps) : IO (Except String Summary) := do
+    (recorded : Profile.Caps := caps) (inPlace : Option (String × Reg64) := none) :
+    IO (Except String Summary) := do
   let s := c.dir / s!"{sym}.s"
   let o := c.dir / s!"{sym}.o"
   IO.FS.writeFile s src
   let asArgs := flags.getD (asFlagsFor caps) ++ #["-o", o.toString, s.toString]
   if let .error m ← runTool "as" asArgs then
     return .error s!"assembly failed: {m}"
-  checkObject { symbol := sym, entry, program := p, stack, stackArgs := args, caps := recorded } o
+  let e : Expected :=
+    { symbol := sym, entry, program := p, stack, stackArgs := args, caps := recorded, inPlace }
+  checkObject e o
 
 /-- The first label of `p`. -/
 def entryOf (p : Program) : String :=
@@ -324,13 +338,13 @@ def entryOf (p : Program) : String :=
 /-- Emit `p` (then `edit` the source), assemble, and check against `lit` (default `p`). -/
 def caseEmit (c : Ctx) (name : String) (p : Program) (v : Verdict)
     (edit : String → String := id) (lit : Program := p) (flags : Option (Array String) := none)
-    (stack args : Nat := 0) (caps : Profile.Caps := []) (recorded : Profile.Caps := caps) :
-    IO Unit := do
+    (stack args : Nat := 0) (caps : Profile.Caps := []) (recorded : Profile.Caps := caps)
+    (inPlace : Option (String × Reg64) := none) : IO Unit := do
   let sym := s!"asm_extern_{name}"
-  match emit sym name "AsmExternTests.ObjCheck" p (entryOf p) caps stack args with
+  match emit sym name "AsmExternTests.ObjCheck" p (entryOf p) caps stack args inPlace with
   | .error m => report c name false s!"emit failed: {m}"
   | .ok src =>
-    let r ← checkSource c sym (edit src) lit (entryOf lit) flags stack args caps recorded
+    let r ← checkSource c sym (edit src) lit (entryOf lit) flags stack args caps recorded inPlace
     let (ok, d) := verdictOk v r
     report c name ok d
 
@@ -349,10 +363,28 @@ def caseSource (c : Ctx) (name : String) (body : String) (lit : Program) (v : Ve
   let (ok, d) := verdictOk v r
   report c name ok d
 
+/-- `body` (lines of instructions) as the code of `gated caps`, written out: the flag declared
+hidden as the emitter declares it, the guard, the gate, `body`, and the fallback stub. -/
+def gatedBody (caps : Profile.Caps) (body : String) (fb : String := fbSym) : String :=
+  let g := Profile.gateFlag caps
+  s!"\t.hidden\t{g}\n\tcmpl\t$1, (%rdi)\n\tjne\t.Lfb\n\tcmpb\t$0, {g}(%rip)\n\tje\t.Lfb\n{body}\
+    \tjmp\t.Ldone\n.Lfb:\n\tjmp\t{fb}\n.Ldone:\n\tret\n"
+
+/-- `caseSource` for a gated in-place routine whose body is `body` and whose literal is `lit`. -/
+def caseGated (c : Ctx) (name : String) (caps : Profile.Caps) (body : String) (lit : Program)
+    (v : Verdict) : IO Unit := do
+  let sym := s!"asm_extern_{name}"
+  let r ← checkSource c sym (wrap sym (gatedBody caps body)) lit (entryOf lit) (caps := caps)
+    (inPlace := some (fbSym, .rdi))
+  let (ok, d) := verdictOk v r
+  report c name ok d
+
 /-- The emitter must reject `p` with a message containing `msg`. -/
 def caseEmitRejects (c : Ctx) (name : String) (p : Program) (msg : String)
-    (stack args : Nat := 0) (caps : Profile.Caps := []) : IO Unit := do
-  match emit s!"asm_extern_{name}" name "AsmExternTests.ObjCheck" p (entryOf p) caps stack args with
+    (stack args : Nat := 0) (caps : Profile.Caps := [])
+    (inPlace : Option (String × Reg64) := none) : IO Unit := do
+  match emit s!"asm_extern_{name}" name "AsmExternTests.ObjCheck" p (entryOf p) caps stack args
+      inPlace with
   | .ok _ => report c name false "the emitter accepted it"
   | .error m => report c name ((m.splitOn msg).length > 1) s!"expected `{msg}`, got: {m}"
 
@@ -1094,80 +1126,97 @@ def admissionCases (c : Ctx) : IO Unit := do
   for (name, p) in [("all_forms", allForms), ("branches", branches)] ++ boundaryPrograms do
     report c s!"admits {name}" (Profile.admits p (entryOf p) []) "Profile.admits rejects it"
 
-/-- The capability rows: the record's capability set, the assembler's `-march`, and the encodings
-the object check accepts. -/
+/-- The capability rows: the record's capability set, the assembler's `-march`, the encodings
+the object check accepts, and the gate in front of them. Every routine with a capability row is a
+gated in-place routine (`gated`). -/
 def capCases (c : Ctx) : IO Unit := do
   let both : Profile.Caps := [.bmi2, .adx]
+  let ip : Option (String × Reg64) := some (fbSym, .rdi)
   -- Accepted: every form, with exactly the capabilities the program needs.
-  caseEmit c "cap_forms" capForms .accept (stack := 8) (args := 1) (caps := both)
-  caseEmit c "cap_mulx" mulxProg .accept (caps := [.bmi2])
-  caseEmit c "cap_adcx" adcxProg .accept (caps := [.adx])
-  caseEmit c "cap_adox" adoxProg .accept (caps := [.adx])
+  caseEmit c "cap_forms" capForms .accept (stack := 8) (args := 1) (caps := both) (inPlace := ip)
+  caseEmit c "cap_mulx" mulxProg .accept (caps := [.bmi2]) (inPlace := ip)
+  caseEmit c "cap_adcx" adcxProg .accept (caps := [.adx]) (inPlace := ip)
+  caseEmit c "cap_adox" adoxProg .accept (caps := [.adx]) (inPlace := ip)
+  -- Not in place: the emitter and the object check both refuse a capability row outside a gated
+  -- in-place routine (mutant: `Profile.admits` without `capsSited`, or the object check without
+  -- its `inPlace` condition).
+  caseEmitRejects c "cap_bare_emit" mulxBare
+    "a capability is admitted only in an in-place routine" (caps := [.bmi2])
+  caseSource c "cap_bare_object" "\tmulxq\t%rdi, %rax, %rcx\n\tret\n" mulxBare
+    (.reject "but is not an in-place routine") (caps := [.bmi2])
   -- The record's set must be exactly the program's: a capability row without its capability, and
   -- a capability the program does not use, are both rejected.
   caseEmit c "cap_record_empty" mulxProg
     (.reject "the record's capability set [] is not [bmi2]") (caps := [.bmi2]) (recorded := [])
+    (inPlace := ip)
   caseEmit c "cap_record_other" mulxProg
     (.reject "the record's capability set [adx] is not [bmi2]") (caps := [.bmi2])
-    (recorded := [.adx])
+    (recorded := [.adx]) (inPlace := ip)
   caseEmit c "cap_record_extra" mulxProg
     (.reject "the record's capability set [bmi2, adx] is not [bmi2]") (caps := [.bmi2])
-    (recorded := both)
+    (recorded := both) (inPlace := ip)
   caseEmit c "cap_record_v1" double
     (.reject "the record's capability set [bmi2] is not []") (recorded := [.bmi2])
   -- `as` checks the set too: `-march=generic64` refuses the rows.
   caseEmit c "cap_as_generic64" mulxProg (.reject "`mulx' is not supported on `generic64'")
-    (caps := [.bmi2]) (flags := some (asFlagsFor []))
+    (caps := [.bmi2]) (flags := some (asFlagsFor [])) (inPlace := ip)
   caseEmit c "cap_as_adx_only" mulxProg
     (.reject "`mulx' is not supported on `generic64.adx'") (caps := [.bmi2])
-    (flags := some (asFlagsFor [.adx]))
+    (flags := some (asFlagsFor [.adx])) (inPlace := ip)
   caseEmit c "cap_as_bmi2_only" adcxProg
     (.reject "`adcx' is not supported on `generic64.bmi2'") (caps := [.adx])
-    (flags := some (asFlagsFor [.bmi2]))
+    (flags := some (asFlagsFor [.bmi2])) (inPlace := ip)
   -- Outside the profile even with the capability: the 32-bit forms and `mulx` with the same
   -- register for both halves.
-  caseEmitRejects c "cap_mulx32" (⸨prog| f: mulxl %edi, %eax, %ecx; ret⸩)
-    "`mulx` is admitted at 64 bits only" (caps := [.bmi2])
-  caseEmitRejects c "cap_adcx32" (⸨prog| f: adcxl %edi, %eax; ret⸩)
-    "`adcx` is admitted at 64 bits only" (caps := [.adx])
-  caseEmitRejects c "cap_adox32" (⸨prog| f: adoxl %edi, %eax; ret⸩)
-    "`adox` is admitted at 64 bits only" (caps := [.adx])
-  caseEmitRejects c "cap_mulx_same" (⸨prog| f: mulxq %rdi, %rax, %rax; ret⸩)
+  caseEmitRejects c "cap_mulx32" (gated [.bmi2] ⸨prog| mulxl %edi, %eax, %ecx⸩)
+    "`mulx` is admitted at 64 bits only" (caps := [.bmi2]) (inPlace := ip)
+  caseEmitRejects c "cap_adcx32" (gated [.adx] ⸨prog| adcxl %edi, %eax⸩)
+    "`adcx` is admitted at 64 bits only" (caps := [.adx]) (inPlace := ip)
+  caseEmitRejects c "cap_adox32" (gated [.adx] ⸨prog| adoxl %edi, %eax⸩)
+    "`adox` is admitted at 64 bits only" (caps := [.adx]) (inPlace := ip)
+  caseEmitRejects c "cap_mulx_same" (gated [.bmi2] ⸨prog| mulxq %rdi, %rax, %rax⸩)
     "`mulx` with the same register for both halves is not admitted" (caps := [.bmi2])
+    (inPlace := ip)
   -- Objects that differ from the literal. The 32-bit forms and `hi = lo` decode, and differ.
   caseEmit c "cap_mulx_hi_lo" mulxProg (.reject "decodes as `mulxq %rdi, %rax, %rax`")
     (caps := [.bmi2]) (edit := replace "mulxq\t%rdi, %rax, %rcx" "mulxq\t%rdi, %rax, %rax")
+    (inPlace := ip)
   caseEmit c "cap_mulx_swapped" mulxProg (.reject "decodes as `mulxq %rdi, %rcx, %rax`")
     (caps := [.bmi2]) (edit := replace "mulxq\t%rdi, %rax, %rcx" "mulxq\t%rdi, %rcx, %rax")
+    (inPlace := ip)
+  -- The row written out: the bytes `as` emits are accepted.
+  caseGated c "cap_mulx_bytes" [.bmi2] "\t.byte\t0xc4, 0xe2, 0xfb, 0xf6, 0xcf\n" mulxProg .accept
   -- VEX.W = 0: the 32-bit `mulxl`.
-  caseSource c "cap_mulx_vex_w0" "\t.byte\t0xc4, 0xe2, 0x7b, 0xf6, 0xcf\n\tret\n" mulxProg
-    (.reject "decodes as `mulxl %edi, %eax, %ecx`") (caps := [.bmi2])
-  -- VEX.L = 1 (`#UD`), another map and another `pp`: LLVM decodes none of them (`<unknown>`), and
-  -- the rest of the bytes as a second instruction.
-  caseSource c "cap_mulx_vex_l1" "\t.byte\t0xc4, 0xe2, 0xff, 0xf6, 0xcf\n\tret\n" mulxProg
-    (.reject "the object has 3 instructions, but the literal has 2") (caps := [.bmi2])
-  caseSource c "cap_mulx_map" "\t.byte\t0xc4, 0xe3, 0xfb, 0xf6, 0xcf\n\tret\n" mulxProg
-    (.reject "the object has 3 instructions, but the literal has 2") (caps := [.bmi2])
-  caseSource c "cap_mulx_pp" "\t.byte\t0xc4, 0xe2, 0xfa, 0xf6, 0xcf\n\tret\n" mulxProg
-    (.reject "the object has 3 instructions, but the literal has 2") (caps := [.bmi2])
+  caseGated c "cap_mulx_vex_w0" [.bmi2] "\t.byte\t0xc4, 0xe2, 0x7b, 0xf6, 0xcf\n" mulxProg
+    (.reject "decodes as `mulxl %edi, %eax, %ecx`")
+  -- VEX.L = 1 (`#UD`), another map and another `pp`: LLVM decodes none of them (`<unknown>`), so
+  -- its listing does not cover the section.
+  let more := "the disassembly covers"
+  caseGated c "cap_mulx_vex_l1" [.bmi2] "\t.byte\t0xc4, 0xe2, 0xff, 0xf6, 0xcf\n" mulxProg
+    (.reject more)
+  caseGated c "cap_mulx_map" [.bmi2] "\t.byte\t0xc4, 0xe3, 0xfb, 0xf6, 0xcf\n" mulxProg
+    (.reject more)
+  caseGated c "cap_mulx_pp" [.bmi2] "\t.byte\t0xc4, 0xe2, 0xfa, 0xf6, 0xcf\n" mulxProg
+    (.reject more)
   -- A prefix before the VEX prefix (`#UD`), which LLVM decodes as `mulxq` all the same.
-  caseSource c "cap_mulx_66_vex" "\t.byte\t0x66, 0xc4, 0xe2, 0xfb, 0xf6, 0xcf\n\tret\n"
-    mulxProg (.reject "`mulx` must start with the three-byte VEX prefix `c4`") (caps := [.bmi2])
+  caseGated c "cap_mulx_66_vex" [.bmi2] "\t.byte\t0x66, 0xc4, 0xe2, 0xfb, 0xf6, 0xcf\n"
+    mulxProg (.reject "`mulx` must start with the three-byte VEX prefix `c4`")
   -- No REX.W: the 32-bit `adcxl` and `adoxl`.
-  caseSource c "cap_adcx_no_rexw" "\t.byte\t0x66, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n" adcxProg
-    (.reject "decodes as `adcxl %edi, %eax`") (caps := [.adx])
-  caseSource c "cap_adox_no_rexw" "\t.byte\t0xf3, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n" adoxProg
-    (.reject "decodes as `adoxl %edi, %eax`") (caps := [.adx])
+  caseGated c "cap_adcx_no_rexw" [.adx] "\t.byte\t0x66, 0x0f, 0x38, 0xf6, 0xc7\n" adcxProg
+    (.reject "decodes as `adcxl %edi, %eax`")
+  caseGated c "cap_adox_no_rexw" [.adx] "\t.byte\t0xf3, 0x0f, 0x38, 0xf6, 0xc7\n" adoxProg
+    (.reject "decodes as `adoxl %edi, %eax`")
   -- Extra legacy prefixes, which LLVM decodes as `adcxq` and `adoxq`.
-  caseSource c "cap_adcx_66_66" "\t.byte\t0x66, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n"
-    adcxProg (.reject "unexpected legacy prefixes [66, 66] for `adcx`") (caps := [.adx])
-  caseSource c "cap_adcx_cs" "\t.byte\t0x2e, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n"
-    adcxProg (.reject "unexpected legacy prefixes [2e, 66] for `adcx`") (caps := [.adx])
-  caseSource c "cap_adox_66_f3" "\t.byte\t0x66, 0xf3, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n"
-    adoxProg (.reject "unexpected legacy prefixes [66, f3] for `adox`") (caps := [.adx])
-  -- `lock`, which LLVM prints as an instruction of its own.
-  caseSource c "cap_adcx_lock" "\t.byte\t0xf0, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n"
-    adcxProg (.reject "the object has 3 instructions, but the literal has 2") (caps := [.adx])
+  caseGated c "cap_adcx_66_66" [.adx] "\t.byte\t0x66, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n"
+    adcxProg (.reject "unexpected legacy prefixes [66, 66] for `adcx`")
+  caseGated c "cap_adcx_cs" [.adx] "\t.byte\t0x2e, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n"
+    adcxProg (.reject "unexpected legacy prefixes [2e, 66] for `adcx`")
+  caseGated c "cap_adox_66_f3" [.adx] "\t.byte\t0x66, 0xf3, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n"
+    adoxProg (.reject "unexpected legacy prefixes [66, f3] for `adox`")
+  -- `lock`, which LLVM prints as an instruction of its own, so that its listing does not cover
+  -- the section.
+  caseGated c "cap_adcx_lock" [.adx] "\t.byte\t0xf0, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n"
+    adcxProg (.reject more)
   -- The encoding check on its own, for bytes LLVM would not decode as these rows: each field of
   -- the VEX prefix, and the REX prefix of `adcx`.
   let r64 (r : Reg64) : NReg := ⟨r, .W64⟩
@@ -1196,8 +1245,96 @@ def capCases (c : Ctx) : IO Unit := do
       | .error m => !msg.isEmpty && (m.splitOn msg).length > 1
     report c s!"cap encoding {n}" ok (match r with | .ok _ => "accepted" | .error m => m)
   -- `adcx` and `adox` swapped: the mandatory prefix decides which.
-  caseSource c "cap_adcx_as_adox" "\t.byte\t0xf3, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n\tret\n"
-    adcxProg (.reject "decodes as `adoxq %rdi, %rax`") (caps := [.adx])
+  caseGated c "cap_adcx_as_adox" [.adx] "\t.byte\t0xf3, 0x48, 0x0f, 0x38, 0xf6, 0xc7\n"
+    adcxProg (.reject "decodes as `adoxq %rdi, %rax`")
+
+/-- The gate in the object: `cmpb $0, flag(%rip)` is exactly the bytes `80 3d d32 00`, with one
+`R_X86_64_PC32` against the flag at `d32` and addend -5, as GNU `as` emits it; the flag is an
+undefined hidden symbol. Each rejection names the mutant it kills. -/
+def gateCases (c : Ctx) : IO Unit := do
+  let row := "\tmulxq\t%rdi, %rax, %rcx\n"
+  let g := Profile.gateFlag [.bmi2]
+  let sym (n : String) := s!"asm_extern_{n}"
+  -- `gatedBody` with the gate `cmpb $0, g(%rip)` replaced by `gate`.
+  let withGate (gate : String) : String :=
+    (gatedBody [.bmi2] row).replace s!"\tcmpb\t$0, {g}(%rip)\n" gate
+  let raw (pre : String) (reloc : String) : String :=
+    s!"\t.byte\t{pre}0x80, 0x3d\n\t.reloc\t., {reloc}\n\t.long\t0\n\t.byte\t0\n"
+  let case (n body : String) (v : Verdict) : IO Unit := do
+    let r ← checkSource c (sym n) (wrap (sym n) body) mulxProg "f" (caps := [.bmi2])
+      (inPlace := some (fbSym, .rdi))
+    let (ok, d) := verdictOk v r
+    report c n ok d
+  case "gate_as" (gatedBody [.bmi2] row) .accept
+  -- The same bytes and relocation written out, as the cases below build them.
+  case "gate_raw" (withGate (raw "" s!"R_X86_64_PC32, {g}-5")) .accept
+  -- A REX prefix: LLVM decodes the same `cmpb`, with its displacement one byte later (mutant: the
+  -- gate's bytes are not pinned).
+  case "gate_rex" (withGate (raw "0x40, " s!"R_X86_64_PC32, {g}-5"))
+    (.reject "the gate, is not exactly the bytes `80 3d 00 00 00 00 00`")
+  -- The addend -4, which reads the flag one byte off (mutant: the addend is not checked).
+  case "gate_addend" (withGate (raw "" s!"R_X86_64_PC32, {g}-4"))
+    (.reject "does not have the addend -5")
+  -- `R_X86_64_PLT32` against the flag (mutant: the type is not checked).
+  case "gate_plt32" (withGate (raw "" s!"R_X86_64_PLT32, {g}-5"))
+    (.reject "not R_X86_64_PC32")
+  -- The relocation one byte late, at the immediate's position (mutant: its offset is not checked).
+  case "gate_offset" (withGate
+      s!"\t.byte\t0x80, 0x3d, 0\n\t.reloc\t., R_X86_64_PC32, {g}-5\n\t.long\t0\n")
+    (.reject "does not follow the instruction it relocates")
+  -- The flag of another capability set (mutant: the flag's name is not checked).
+  let other := Profile.gateFlag [.adx]
+  case "gate_wrong_flag" ((withGate (raw "" s!"R_X86_64_PC32, {other}-5")).replace
+      s!"\t.hidden\t{g}\n" s!"\t.hidden\t{other}\n")
+    (.reject s!"the object's second symbol is not `{g}`")
+  -- No relocation at the gate: the routine would read a zero displacement, at its own code
+  -- (mutant: the gate's relocation is optional).
+  case "gate_no_reloc" (withGate "\t.byte\t0x80, 0x3d, 0, 0, 0, 0, 0\n")
+    (.reject "is not two relocation entries")
+  -- The flag not hidden, so that the link may resolve it outside the image (mutant: the
+  -- visibility is not checked).
+  case "gate_visible" ((gatedBody [.bmi2] row).replace s!"\t.hidden\t{g}\n" "")
+    (.reject "is not STV_HIDDEN")
+  -- The flag defined in the routine's object, in a section of its own or in the routine's code
+  -- (mutant: the flag may be defined anywhere).
+  case "gate_defined" (gatedBody [.bmi2] row ++
+      s!"\t.pushsection\t.bss.flag,\"aw\",@nobits\n{g}:\n\t.zero\t1\n\t.popsection\n")
+    (.reject "unexpected section `.bss.flag`")
+  case "gate_defined_text" (s!"\t.globl\t{g}\n" ++ gatedBody [.bmi2] row ++ s!"{g}:\n")
+    (.reject s!"`{g}` is defined in the object")
+  -- The aggregate (`checkAggregate`) of two gated routines that share the flag `g`, with their
+  -- own fallback symbols: accepted with the members their checks give, and rejected with a
+  -- member whose gate is recorded at another offset or not at all.
+  let fb2 := "asm_extern__fallback_g"
+  let lit2 := mulxProg.map (Profile.retarget fbSym fb2)
+  let r1 ← checkSource c (sym "agg_a") (wrap (sym "agg_a") (gatedBody [.bmi2] row)) mulxProg "f"
+    (caps := [.bmi2]) (inPlace := some (fbSym, .rdi))
+  let r2 ← checkSource c (sym "agg_b") (wrap (sym "agg_b") (gatedBody [.bmi2] row fb2)) lit2 "f"
+    (caps := [.bmi2]) (inPlace := some (fb2, .rdi))
+  match r1, r2 with
+  | .ok s1, .ok s2 =>
+    let agg := c.dir / "gate_agg.o"
+    let ld ← runTool "ld" #["-r", "-o", agg.toString, (c.dir / s!"{sym "agg_a"}.o").toString,
+      (c.dir / s!"{sym "agg_b"}.o").toString]
+    let raw ← IO.FS.readBinFile agg
+    let m (n : String) (s : Summary) : Checked :=
+      { symbol := sym n, bytes := s.bytes, fallback := s.fallback, gate := s.gate }
+    let aggCase (n : String) (ms : Array Checked) (msg : String) : IO Unit := do
+      let r ← checkAggregateBytes ms raw
+      report c n (ld.isOk && match r with
+        | .ok () => msg.isEmpty
+        | .error e => !msg.isEmpty && (e.splitOn msg).length > 1)
+        (match ld, r with
+          | .error e, _ => e
+          | _, .ok () => "accepted"
+          | _, .error e => e)
+    aggCase "gate_aggregate" #[m "agg_a" s1, m "agg_b" s2] ""
+    aggCase "gate_aggregate_offset" #[m "agg_a" s1,
+      { m "agg_b" s2 with gate := s2.gate.map fun (g, o) => (g, o + 1) }]
+      "is not R_X86_64_PC32 against"
+    aggCase "gate_aggregate_ungated" #[m "agg_a" s1, { m "agg_b" s2 with gate := none }]
+      "is not one relocation entry"
+  | _, _ => report c "gate_aggregate" false s!"a member was rejected"
 
 /-- The expected-object record round-trips through JSON. -/
 def jsonCases (c : Ctx) : IO Unit := do
@@ -1234,6 +1371,7 @@ public def run : IO Nat := do
   floatCases c
   admissionCases c
   capCases c
+  gateCases c
   jsonCases c
   IO.FS.removeDirAll dir
   IO.println s!"objcheck tests: {← c.count.get} cases"

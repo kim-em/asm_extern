@@ -84,7 +84,7 @@ f:
 error: asm_exec: the program is not admitted by the profile with stack budget 0 and 0 stack argument words
 
 Tactic `decide` proved that the proposition
-  Profile.admits storeProg "f" [Profile.Cap.bmi2, Profile.Cap.adx] = true
+  Profile.admitsRows storeProg "f" [Profile.Cap.bmi2, Profile.Cap.adx] = true
 is false
 -/
 #guard_msgs (drop info, check all) in

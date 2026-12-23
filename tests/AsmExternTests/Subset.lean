@@ -105,7 +105,7 @@ info: AsmExternTests.Subset.computedIdent._asm_verified :
       nop
       nop
       ret⸩)
-    "f" computedIdent 0 0 []
+    "f" computedIdent 0 0
 -/
 #guard_msgs in
 #check computedIdent._asm_verified

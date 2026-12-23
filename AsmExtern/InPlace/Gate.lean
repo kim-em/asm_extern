@@ -150,9 +150,9 @@ theorem shape {p : Program} {entry fbSym : Kraken.Label} {caps : Caps} {S K : Na
     exact hf.2
   have hs := shape_of_admits ha
   have hok : (Kraken.Program.labels p).all labelOk = true := by
-    simp only [admits, Bool.and_eq_true] at ha
+    simp only [admits, admitsRows, Bool.and_eq_true] at ha
     rw [← labels_map_retarget fbSym entry]
-    exact ha.1.2.1.2
+    exact ha.1.1.2.1.2
   have hnd : (Kraken.Program.labels p).Nodup := by
     have := hs.nodup
     rwa [labels_map_retarget] at this

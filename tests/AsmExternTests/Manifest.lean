@@ -50,7 +50,7 @@ def rebuilt (m : Manifest.Manifest) : MetaM Expr := do
   let some (.defnInfo d) := (← getEnv).find? m.decl | throwError "no declaration"
   let cls ← classify d.type
   let (α, inst) := cls.fn
-  return certifiedTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) m.decl m.caps
+  return certifiedTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) m.decl
     m.stack cls.sig.stackWords cls.sig.hasPlatformWidth cls.sig.fnLevel
 
 run_meta do

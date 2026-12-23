@@ -243,11 +243,11 @@ def checkRoutine (env : Environment) (r : Routine) : CheckM (Program × String) 
   -- The extern registration that callers use.
   unless getExternNameFor env `c r.decl == some symbol do
     throw s!"`{r.decl}` is not implemented by the symbol `{symbol}`"
-  -- The certificate: `Certified lit "entry" decl stack stackArgs caps`.
+  -- The certificate: `Certified lit "entry" decl stack stackArgs`.
   let some (.thmInfo cert) := env.find? m.certificate
     | throw s!"the certificate `{m.certificate}` is not a theorem"
   let args := cert.type.getAppArgs
-  unless cert.type.isAppOfArity ``Certified 8 && args[3]! == mkStrLit r.entry &&
+  unless cert.type.isAppOfArity ``Certified 7 && args[3]! == mkStrLit r.entry &&
       args[4]! == mkConst r.decl do
     throw s!"the certificate `{m.certificate}` is not about `{r.decl}` with entry \"{r.entry}\""
   let lit := args[2]!

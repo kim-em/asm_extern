@@ -20,7 +20,9 @@ whose code is the literal program `e.program`. The record's capability set `e.ca
 exactly the capabilities the literal's instructions need (`Profile.capsOf`), and the literal must
 be an admitted program with it (`Profile.admits`: entry label first, final `ret`, no reference to
 a trailing label, closed, unique labels, every instruction an integer row, an SSE row or a row of
-the capability set, constants only after the code); this is checked first. It runs
+the capability set, constants only after the code); this is checked first. A record with a
+nonempty capability set must be an in-place routine (`Expected.inPlace`), whose literal then has
+the gate (`Profile.capsSited`, below). It runs
 `llvm-readobj` and `llvm-objdump` (LLVM 15, the LLVM MC disassembler, independent of GNU `as`),
 and requires:
 
@@ -60,6 +62,19 @@ the program, and stores to indexed addresses), and the conditions above change o
 - in the comparison, `F` resolves to the end of that jump (its target in the object, where the
   displacement is zero), and the jump is exempt from the instruction-boundary check.
 The evidence then records `F` and the displacement's offset, for the aggregate and image checks.
+
+**The gate.** If the record also has a nonempty capability set `C`, the literal's instruction 2
+is the gate `cmpb $0, G(%rip)` for the flag `G = Profile.gateFlag C` (`Profile.gateSited`), and
+the conditions change again:
+- the ELF conditions admit exactly two relocations (`checkElf`, 2''–4''): first `R_X86_64_PC32`
+  against the undefined, global, hidden symbol `G`, addend −5, then the one against `F`;
+- the decoded instruction 2 is exactly the bytes `80 3d 00 00 00 00 00` (no prefix, a zero
+  displacement), and the relocation against `G` is at its offset + 2, the displacement; the
+  listing shows it, once, right after that instruction (`parseListing`);
+- in the comparison, `G` resolves to the end of the gate (its target in the object).
+The addend −5 is the distance from the displacement to the end of the instruction (4 bytes of
+displacement and the immediate), so the linked gate reads the byte at `G`. The evidence records `G`
+and the displacement's offset.
 
 In the build, its input is the certified literal: the reader `asm_extern_read` takes it from the
 certificate's type, and the `asm_extern.o` facet runs the check (`asm_extern_objcheck`) on each
@@ -101,6 +116,8 @@ structure Summary where
   bytes : ByteArray
   /-- The fallback symbol and the offset of the displacement it relocates. -/
   fallback : Option (String × Nat) := none
+  /-- For a gated routine, the gate's flag and the offset of the displacement it relocates. -/
+  gate : Option (String × Nat) := none
 
 def fail {α} (sym msg : String) : Except String α :=
   throw s!"asm_extern: object check failed for `{sym}`: {msg}"
@@ -116,6 +133,10 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     let names (cs : Profile.Caps) := cs.map (·.name)
     fail sym s!"the record's capability set {names e.caps} is not {names need}, the capabilities \
       the literal's instructions need"
+  -- Capability rows only in a gated in-place routine.
+  unless e.caps.isEmpty || e.inPlace.isSome do
+    fail sym s!"the record has the capability set {e.caps.map (·.name)}, but is not an in-place \
+      routine: capability rows are admitted only in a gated in-place routine"
   -- The literal must be an admitted program (with its fallback exit, if it has one).
   match e.inPlace with
   | none =>
@@ -127,7 +148,9 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
         routine's own"
     if let .error m := Emit.admitInPlace e.program e.entry fb owned e.caps e.stack e.stackArgs then
       fail sym s!"the literal is not an admitted program: {m}"
-  let (data, relOff) ← (checkElf sym file readobj e.fallback).mapError
+  -- The gate's flag, for an in-place routine with a nonempty capability set.
+  let gate := if e.caps.isEmpty then none else e.fallback.map fun _ => Profile.gateFlag e.caps
+  let (data, relOff, gateOff) ← (checkElf sym file readobj e.fallback gate).mapError
     (s!"asm_extern: object check failed for `{sym}`: " ++ ·)
   let p := e.program
   let consts := (dataBytes p).toArray
@@ -150,7 +173,10 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
   let reloc := match e.fallback, relOff with
     | some fb, some o => some (o, fb)
     | _, _ => none
-  let decoded ← match parseListing sym file objdump limit reloc with
+  let gateReloc := match gate, gateOff with
+    | some g, some o => some (o, g)
+    | _, _ => none
+  let decoded ← match parseListing sym file objdump limit reloc gateReloc with
     | .ok d => pure d
     | .error m => fail sym m
   -- The decoded instructions tile the code, `[0, c)`, and their bytes are the section's; the
@@ -220,12 +246,30 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
         fail sym s!"the displacement of instruction {kf + 1} (`{display d.text}`) is not zero"
       pure (some (fb, kf, d.offset + bs.length))
     | _, _ => pure none
+  -- The gate: instruction 2, exactly the bytes `80 3d d32 00` (`cmpb $0, G(%rip)`, with no
+  -- prefix), whose zero displacement at offset 2 is where the gate relocation applies. Its
+  -- target in the object is therefore its own end, where the comparison resolves `G`.
+  let gateEnd : Option (String × Nat) ← match gateReloc with
+    | none => pure none
+    | some (o, g) =>
+      let some d := decoded[2]? | fail sym "the object has no instruction 2, the gate"
+      unless d.bytes == [0x80, 0x3d, 0, 0, 0, 0, 0] do
+        fail sym s!"instruction 2 (`{display d.text}`), the gate, is not exactly the bytes \
+          `80 3d 00 00 00 00 00` (`cmpb $0, {g}(%rip)` with a zero displacement, no prefix)"
+      unless o == d.offset + 2 do
+        fail sym s!"the relocation against `{g}` is at offset {o}, not at {d.offset + 2}, the \
+          displacement of the gate"
+      pure (some (g, d.offset + 7))
   let addr (l : Kraken.Label) : Except String Nat :=
-    match (Executable.labels exec).label? l, fbJump with
-    | some a, _ => pure a.toBitVec.toNat
-    | none, some (fb, _, t) => if l == fb then pure t else
+    match (Executable.labels exec).label? l, fbJump, gateEnd with
+    | some a, _, _ => pure a.toBitVec.toNat
+    | none, _, some (g, t) => if l == g then pure t else match fbJump with
+      | some (fb, _, t') => if l == fb then pure t' else
+        throw s!"the program refers to label `{l}`, which it does not define"
+      | none => throw s!"the program refers to label `{l}`, which it does not define"
+    | none, some (fb, _, t), none => if l == fb then pure t else
       throw s!"the program refers to label `{l}`, which it does not define"
-    | none, none => throw s!"the program refers to label `{l}`, which it does not define"
+    | none, none, none => throw s!"the program refers to label `{l}`, which it does not define"
   unless (addr e.entry).toOption == some 0 do fail sym s!"the entry label `{e.entry}` is not at offset 0"
   -- Branch targets are instruction boundaries, or the end of the routine if labels follow it
   -- (and there are no constants).
@@ -267,7 +311,8 @@ def checkCore (e : Expected) (file : String) (readobj : Json) (objdump : String)
     unless actual == expected do
       fail sym s!"instruction {k + 1} decodes as `{display d.text}`, but the literal has `{jText}`"
   let fallback := reloc.map fun (o, fb) => (fb, o)
-  return { instructions := decoded.size, size := data.size, bytes := data, fallback }
+  let gate := gateReloc.map fun (o, g) => (g, o)
+  return { instructions := decoded.size, size := data.size, bytes := data, fallback, gate }
 
 /-! ## Running the tools -/
 

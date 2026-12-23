@@ -118,7 +118,7 @@ def retStore : Program := ⸨prog| f: movq %rdi, (%rsp); movq %rdi, %rax; ret⸩
 error: asm_exec: the program is not admitted by the profile with stack budget 8 and 0 stack argument words
 
 Tactic `decide` proved that the proposition
-  Profile.admits retStore "f" [Profile.Cap.bmi2, Profile.Cap.adx] 8 = true
+  Profile.admitsRows retStore "f" [Profile.Cap.bmi2, Profile.Cap.adx] 8 = true
 is false
 -/
 #guard_msgs (drop info, check all) in
@@ -131,7 +131,7 @@ def deepStore : Program := ⸨prog| f: movq %rdi, -16(%rsp); movq %rdi, %rax; re
 error: asm_exec: the program is not admitted by the profile with stack budget 8 and 0 stack argument words
 
 Tactic `decide` proved that the proposition
-  Profile.admits deepStore "f" [Profile.Cap.bmi2, Profile.Cap.adx] 8 = true
+  Profile.admitsRows deepStore "f" [Profile.Cap.bmi2, Profile.Cap.adx] 8 = true
 is false
 -/
 #guard_msgs (drop info, check all) in
@@ -144,7 +144,7 @@ def argStore : Program := ⸨prog| f: movq %rdi, 8(%rsp); movq %rdi, %rax; ret�
 error: asm_exec: the program is not admitted by the profile with stack budget 8 and 1 stack argument words
 
 Tactic `decide` proved that the proposition
-  Profile.admits argStore "f" [Profile.Cap.bmi2, Profile.Cap.adx] 8 1 = true
+  Profile.admitsRows argStore "f" [Profile.Cap.bmi2, Profile.Cap.adx] 8 1 = true
 is false
 -/
 #guard_msgs (drop info, check all) in
@@ -158,7 +158,7 @@ def subRsp : Program := ⸨prog| f: subq $8, %rsp; movq %rdi, %rax; ret⸩
 error: asm_exec: the program is not admitted by the profile with stack budget 8 and 0 stack argument words
 
 Tactic `decide` proved that the proposition
-  Profile.admits subRsp "f" [Profile.Cap.bmi2, Profile.Cap.adx] 8 = true
+  Profile.admitsRows subRsp "f" [Profile.Cap.bmi2, Profile.Cap.adx] 8 = true
 is false
 -/
 #guard_msgs (drop info, check all) in

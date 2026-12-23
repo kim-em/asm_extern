@@ -357,21 +357,22 @@ where
     | .adx => ``Profile.Cap.adx
 
 /-- The type of the certificate `decl._asm_verified`:
-`@Certified α inst lit elit decl stack stackArgs caps`, with the canonical `α` and `inst`
-(`canonFn`) and the capability set as a list literal (`capsExpr`). The number of stack argument words `stackArgs` is the signature's
+`@Certified α inst lit elit decl stack stackArgs`, with the canonical `α` and `inst`
+(`canonFn`). The number of stack argument words `stackArgs` is the signature's
 (`Signature.stackWords`), and `level` the universe of `α` (`Signature.fnLevel`). When `premised`
 (the signature has `USize` or `ISize`, `Signature.hasPlatformWidth`), the statement is under the
 premise `System.Platform.numBits = 64` (`platformPremise`). The attribute, the reader and the
 replay all build it here. -/
-def certifiedTypeOf (α inst : Expr) (lit : Expr) (elit : Expr) (decl : Name) (caps : Profile.Caps)
+def certifiedTypeOf (α inst : Expr) (lit : Expr) (elit : Expr) (decl : Name)
     (stack : Nat) (stackArgs : Nat := 0) (premised : Bool := false) (level : Level := 1) : Expr :=
   withPlatformPremise premised <| mkAppN (mkConst ``Certified [level])
-    #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs, capsExpr caps]
+    #[α, inst, lit, elit, mkConst decl, mkRawNatLit stack, mkRawNatLit stackArgs]
 
 /-- The type of the certificate `decl._asm_verified` of an in-place routine:
 `@CertifiedInPlace β inst lit elit fb decl stack stackArgs caps`, where `β` and `inst` are the canonical
 type and instance of the parameters after the owned `ByteArray` and of the result (`canonFn`),
-`fb` is the fallback symbol as a string literal, and the rest is as in `certifiedTypeOf`. -/
+`fb` is the fallback symbol as a string literal, `caps` the capability set as a list literal
+(`capsExpr`), and the rest is as in `certifiedTypeOf`. -/
 def certifiedInPlaceTypeOf (β inst : Expr) (lit : Expr) (elit : Expr) (fb : String) (decl : Name)
     (caps : Profile.Caps) (stack : Nat) (stackArgs : Nat := 0) (premised : Bool := false)
     (level : Level := 1) : Expr :=
