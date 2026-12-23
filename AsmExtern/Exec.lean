@@ -380,7 +380,8 @@ substitutes the sum, `asm_clean` rewrites the carry to
 `Nat`, `v.toNat + 2 ^ w * carry = a.toNat + b.toNat + c.toNat`, for `lia`. The two words of the
 product of `mulx` satisfy `hi.toNat * 2 ^ w + lo.toNat = a.toNat * b.toNat` (`mulx_split`;
 `mul_split` for `mul`), with `hi.toNat ≤ 2 ^ w - 2` (`mulx_hi_le`). `addmul_limb` is one limb of
-`addmul_1`, whose carries run in two chains, through `CF` (`adcx`) and `OF` (`adox`), and
+`addmul_1`, whose carries run in two chains, through `CF` (`adcx`) and `OF` (`adox`).
+`submul_limb` is one limb of `submul_1`, which runs the second chain on complemented limbs.
 `carry_lt_of_eq` bounds the carry at the end of such a loop. -/
 
 /-- The carry of `adc`, `adcx` and `adox` with carry in `c`: the sum does not fit in `w` bits. -/
@@ -460,6 +461,28 @@ theorem addmul_limb {w : Nat} {v : Int} {a b c m s₁ s₂ : BitVec w} {cf of : 
   have e₁ := adc_carry h₁
   have e₂ := adc_carry h₂
   have e := mulx_split hv
+  rw [Nat.mul_add, Nat.mul_add, ← e, Nat.mul_comm (2 ^ w)]
+  lia
+
+/-- One limb of `submul_1`, in the complement form `m - p - b = ~(~m + p + b)`: the product
+`a * b` of `mulx`, its low word plus the carry limb `c` and `CF` (`adcx`), then plus the
+complement of the limb `m` and `OF` (`adox`). The complement of the sum `s₂` is the limb of
+`m - (a * b + (c + CF + OF))`, and the borrow out is the high word plus the two carry flags. -/
+theorem submul_limb {w : Nat} {v : Int} {a b c m s₁ s₂ : BitVec w} {cf of : Bool}
+    (hv : v = (a.toNat : Int) * b.toNat)
+    (h₁ : s₁ = c + BitVec.ofInt w v + BitVec.ofNat w cf.toNat)
+    (h₂ : s₂ = s₁ + ~~~m + BitVec.ofNat w of.toNat) :
+    (~~~s₂).toNat + (a.toNat * b.toNat + (c.toNat + cf.toNat + of.toNat)) =
+      m.toNat + 2 ^ w * ((BitVec.ofInt w (v >>> w)).toNat +
+        ((s₁.toNat : Int) != (c.toNat : Int) + ((BitVec.ofInt w v).toNat : Int) +
+          (cf.toNat : Int)).toNat +
+        ((s₂.toNat : Int) != (s₁.toNat : Int) + ((~~~m).toNat : Int) + (of.toNat : Int)).toNat) := by
+  have e₁ := adc_carry h₁
+  have e₂ := adc_carry h₂
+  have e := mulx_split hv
+  have hm : (~~~m).toNat = 2 ^ w - 1 - m.toNat := BitVec.toNat_not
+  have hs : (~~~s₂).toNat = 2 ^ w - 1 - s₂.toNat := BitVec.toNat_not
+  have := m.isLt; have := s₂.isLt
   rw [Nat.mul_add, Nat.mul_add, ← e, Nat.mul_comm (2 ^ w)]
   lia
 

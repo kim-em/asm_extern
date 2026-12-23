@@ -145,6 +145,32 @@ theorem limb_blk [Kraken.WellFormedLayout limb] :
   simp only [UInt64.toNat_ofBitVec, UInt64.toNat_toBitVec] at *
   lia
 
+/-! ## One limb of `submul_1` -/
+
+/-- `rdi := ~(~rdi + (lo + r9 + CF) + OF)`, the limb of `rdi - (lo + r9 + CF + OF)`, where
+`r8:rax = rsi * rdx`, with the borrow out in `r8 + CF + OF`. -/
+def sublimb : Program := ⸨prog|
+f:
+  mulxq %rsi, %rax, %r8
+  adcxq %r9, %rax
+  notq %rdi
+  adoxq %rax, %rdi
+  notq %rdi
+  ret⸩
+
+theorem sublimb_admits : Profile.admits sublimb "f" [.bmi2, .adx] = true := by decide +kernel
+
+theorem sublimb_blk [Kraken.WellFormedLayout sublimb] :
+    Block sublimb "f" [.ret] (fun _ => True)
+      (fun _ s s' => s'.regs.rdi.toNat + (s.regs.rsi.toNat * s.regs.rdx.toNat +
+        (s.regs.r9.toNat + s.status.cf.toNat + s.status.of.toNat)) = s.regs.rdi.toNat +
+        2 ^ 64 * (s'.regs.r8.toNat + s'.status.cf.toNat + s'.status.of.toNat)) := by
+  asm_exec
+  subst hrdi₁
+  have := Exec.submul_limb hv hrax₁ hrdi₂
+  simp only [UInt64.toNat_ofBitVec, UInt64.toNat_toBitVec] at *
+  lia
+
 /-! The lemmas and the blocks use only the standard axioms. -/
 
 /-- info: 'AsmExtern.Exec.adc_carry_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -165,6 +191,9 @@ theorem limb_blk [Kraken.WellFormedLayout limb] :
 /-- info: 'AsmExtern.Exec.addmul_limb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Exec.addmul_limb
 
+/-- info: 'AsmExtern.Exec.submul_limb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Exec.submul_limb
+
 /-- info: 'AsmExtern.Exec.carry_lt_of_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Exec.carry_lt_of_eq
 
@@ -182,5 +211,8 @@ theorem limb_blk [Kraken.WellFormedLayout limb] :
 
 /-- info: 'AsmExternTests.CarryChains.limb_blk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms limb_blk
+
+/-- info: 'AsmExternTests.CarryChains.sublimb_blk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms sublimb_blk
 
 end AsmExternTests.CarryChains
