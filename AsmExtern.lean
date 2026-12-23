@@ -33,6 +33,7 @@ public import AsmExtern.Access.Checked
 public import AsmExtern.Emit
 public import AsmExtern.ObjCheck
 public import AsmExtern.ImageCheck
+public import AsmExtern.CpuFlags
 public import AsmExtern.Sha256
 public import AsmExtern.Manifest
 public import AsmExtern.Classify

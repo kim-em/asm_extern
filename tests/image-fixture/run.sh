@@ -413,7 +413,7 @@ cc $cflags -o "$work/consumer" consumers/consumer.c -L "$so/elf" -lasm__extern__
 echo "ok: consumer (the library's call runs the checked routine)"
 # The consumer, and components that reach the library's routine by name, are not image-checked:
 # the routine is not in them, and calls across shared libraries are not covered.
-empty='aggregates=[] callers=[] libraryInventories=[] scan=null map=null linkerOutput=null'
+empty='aggregates=[] callers=[] libraryInventories=[] scan=null map=null linkerOutput=null flags=null'
 request consumer "$work/consumer" $empty
 reject consumer "has the symbol \`$sym\`, which is not a checked routine of the image"
 for c in plt got; do

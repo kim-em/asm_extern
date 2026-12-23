@@ -66,10 +66,12 @@ manifest (`AsmExtern.Manifest`) as
 
 **In-place routines.** For a signature whose first argument is an owned `ByteArray` and whose
 result is a `ByteArray` (`Manifest.Signature.isInPlace`; every other object argument borrowed),
-the spec must state `ImplementsInPlace prog entry F [] f`, with `F` the string literal
-`fallbackSymbolFor foo` (`asm_extern__fallback_` and the mangled name of `foo`). The program is
-admitted by `Profile.admitsInPlace` on `rdi`, the certificate is
-`foo._asm_verified : CertifiedInPlace <literal> "<entry>" F foo d k []`, and the attribute adds the
+the spec must state `ImplementsInPlace prog entry F C f`, with `F` the string literal
+`fallbackSymbolFor foo` (`asm_extern__fallback_` and the mangled name of `foo`) and `C` the
+capability set of the program's rows (`[]`, or for a routine behind the CPU feature gate the set
+its gate's flag stands for). The program is admitted by `Profile.admitsInPlace` on `rdi`, the
+certificate is `foo._asm_verified : CertifiedInPlace <literal> "<entry>" F foo d k C`, and the
+attribute adds the
 fallback wrapper
 
 ```
@@ -414,11 +416,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
       if n == ``Implements then pure (α, inst, prog, entry, none, f, stack, stackArgs) else notSpec
     | .const n [_], #[β, inst, prog, entry, fb, caps, f, stack, stackArgs] =>
       if n == ``ImplementsInPlace then
-        unless ← isDefEq caps (Manifest.capsExpr []) do
-          throwError "asm_extern: `{spec}` states `ImplementsInPlace` with the capability set\
-            {indentExpr caps}\nbut the build does not yet check the gate's flag object, so only \
-            the empty set is supported"
-        pure (β, inst, prog, entry, some fb, f, stack, stackArgs)
+        pure (β, inst, prog, entry, some (fb, caps), f, stack, stackArgs)
       else notSpec
     | _, _ => notSpec
   let d ← stackBudget spec stack
@@ -460,7 +458,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let fb := Manifest.fallbackSymbolFor decl
   let inPlace ← match sig.isInPlace, fbSpec with
     | false, none => pure none
-    | true, some e =>
+    | true, some (e, _) =>
       unless e.consumeMData == mkStrLit fb do
         throwError "asm_extern: the fallback symbol in `{spec}` must be the string literal \
           \"{fb}\", the export name of the fallback wrapper of `{decl}`, but it is{indentExpr e}"
@@ -496,7 +494,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   -- The freeze, the subset, the layout and the certificate, all checked by the kernel.
   let (cert, v) ← certify decl spec canonTy canonical prog entry d k
     (premised := sig.hasPlatformWidth && !dropPremise) (specPremised := specPremised)
-    (level := sig.fnLevel) (inPlace := inPlace)
+    (level := sig.fnLevel) (inPlace := inPlace) (capsSpec := fbSpec.map (·.2))
   -- Emit from the literal in the certificate's type, decoded syntactically; the evaluated value
   -- is only used for a sanity check.
   let (w, entryStr, fbCert) ← readCertificate cert
@@ -516,7 +514,10 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
   let recorded ← fault (asm_extern.testing.jointFault.get opts)
   let emitted ← if asm_extern.testing.emitterFault.get opts then fault true else pure recorded
   let module := (← getEnv).mainModule
-  let src ← match Emit.emit sym decl.toString module.toString emitted entryStr [] d k
+  -- The capability set: that of the certified literal (`Certify.certify` admits one only in a
+  -- gated in-place routine, and checks it against the spec's).
+  let caps := Profile.capsOf w
+  let src ← match Emit.emit sym decl.toString module.toString emitted entryStr caps d k
       (inPlace.map (·, .rdi)) with
     | .ok src => pure src
     | .error e => throwError "asm_extern: the emitter rejects the certified program: {e}"
@@ -542,8 +543,7 @@ meta def addAsmExtern (decl spec : Name) : MetaM Unit := do
     module := if mfault == "module" then `Other.Module else module,
     decl := if mfault == "decl" then decl ++ `other else decl,
     symbol := if mfault == "symbol" then sym ++ "_other" else sym,
-    -- No capability: the attribute admits the program with none (`Certify.certify`).
-    caps := if mfault == "capabilities" then [.bmi2] else [],
+    caps := if mfault == "capabilities" then (if caps.isEmpty then [.bmi2] else []) else caps,
     stack := d, entry := entryStr, program := recorded,
     signature := sigRecorded, cPrototype := cProto, prototype := protoRecorded, spec,
     certificate := if mfault == "certificate" then decl ++ `_asm_other else cert,

@@ -38,13 +38,14 @@ spec `Implements prog entry f (stack := n) (stackArgs := k)` and a declaration `
    evaluation.
 6. **Certificate**: `foo._asm_verified : Certified lit elit foo n k`, or
    `System.Platform.numBits = 64 → Certified lit elit foo n k` for a signature with `USize` or
-   `ISize`, whose encoding is only checked at 64 bits. The last argument is the capability set,
-   empty until a gate keeps capability routines off CPUs without the feature.
+   `ISize`, whose encoding is only checked at 64 bits. Such a routine has no capability row.
 
 For an in-place routine with the fallback symbol `F`, the spec is
-`ImplementsInPlace prog entry F [] f (stack := n) (stackArgs := k)`, the subset theorem is
-`Profile.admitsInPlace lit elit F .rdi [] n k = true` (the guard on `rdi`, the fallback exit and the
-store row), and the certificate is `CertifiedInPlace lit elit F foo n k []`.
+`ImplementsInPlace prog entry F C f (stack := n) (stackArgs := k)`, where `C` must be the
+capability set of the program's rows (`Profile.capsOf`), the subset theorem is
+`Profile.admitsInPlace lit elit F .rdi C n k = true` (the guard on `rdi`, for a nonempty `C` the
+gate, the fallback exit and the store row), and the certificate is
+`CertifiedInPlace lit elit F foo n k C`.
 
 Every declaration is added with kernel checking forced on and synchronous (`Elab.async := false`,
 `debug.skipKernelTC := false`), and the attribute refuses to run when `debug.skipKernelTC` is set.
@@ -280,8 +281,9 @@ meta def underPremise (premised specPremised : Bool) (spec : Name)
 
 /-- Steps 4–6: freeze `prog` and `entry`, check the subset and the layout in the kernel, and add
 the certificate `decl._asm_verified : Certified lit elit decl stack stackArgs`, or, with
-`inPlace := some F`, `decl._asm_verified : CertifiedInPlace lit elit F decl stack stackArgs []` from
-a spec `ImplementsInPlace prog entry F [] decl stack stackArgs`. The canonical type
+`inPlace := some F`, `decl._asm_verified : CertifiedInPlace lit elit F decl stack stackArgs C` from
+a spec `ImplementsInPlace prog entry F C decl stack stackArgs` (its `C`, `capsSpec`, must be
+`Profile.capsOf` of the program). The canonical type
 `α` and instance `inst` must be definitionally equal to the ones in `spec`'s type, `f` to `decl`,
 and the spec's budget and stack argument count to `stack` and `stackArgs`; the kernel checks all
 of this. When `premised`, the certificate is under the premise `System.Platform.numBits = 64`, and
@@ -289,20 +291,27 @@ when `specPremised` the spec is too (it is then applied to the certificate's hyp
 Returns the certificate's name and the evaluated program. -/
 meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat)
     (stackArgs : Nat := 0) (premised specPremised : Bool := false) (level : Level := 1)
-    (inPlace : Option String := none) : MetaM (Name × Program) := do
+    (inPlace : Option String := none) (capsSpec : Option Expr := none) :
+    MetaM (Name × Program) := do
   let frozen := decl ++ `_asm_frozen
   let fz ← freeze frozen m!"the program in `{spec}`" prog (some entry)
   let some (entryStr, elit) := fz.entry | throwError "asm_extern: internal error: no entry"
   let lit := fz.lit
-  -- No capability row: nothing keeps the routine off CPUs without the feature yet, so the
-  -- attribute admits the x86-64-v1 baseline only, and its certificate states the empty set.
-  let caps : Profile.Caps := []
-  for (d, idx) in fz.value.zipIdx do
-    if let .instr i@(.regular _ _ o) := d then
-      if let some c := Profile.Instr.cap? i then
-        throwError "asm_extern: the program is outside the profile: directive {idx}: \
-          `{Emit.opName o}` needs {Emit.capName c}, and `@[asm_extern]` admits no capability \
-          yet: nothing keeps the routine off CPUs without it"
+  -- The capability set: exactly the capabilities of the program's rows (`Profile.capsOf`). A
+  -- capability row stands only in a gated in-place routine (`Profile.capsSited`), whose gate the
+  -- subset check below requires; any other routine has the x86-64-v1 baseline, `[]`.
+  let caps : Profile.Caps := if inPlace.isSome then Profile.capsOf fz.value else []
+  if inPlace.isNone then
+    for (d, idx) in fz.value.zipIdx do
+      if let .instr i@(.regular _ _ o) := d then
+        if let some c := Profile.Instr.cap? i then
+          throwError "asm_extern: the program is outside the profile: directive {idx}: \
+            `{Emit.opName o}` needs {Emit.capName c}, which is admitted only in an in-place \
+            routine, behind the CPU feature gate"
+  if let some cs := capsSpec then
+    unless ← isDefEq cs (Manifest.capsExpr caps) do
+      throwError "asm_extern: `{spec}` states the capability set{indentExpr cs}\nbut the program \
+        needs {caps.map (·.name)}, the capabilities of its instructions"
   -- Subset: first in compiled code, for a located message, then in the kernel.
   let admitted := match inPlace with
     | none => Emit.admitProgram fz.value entryStr caps stack stackArgs

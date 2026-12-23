@@ -24,10 +24,9 @@ next; the loop control (`jrcxz`, `lea`, `jmp`) writes no flag either. The carry 
 After the guard, the CPU feature gate (`Profile.gateOk`) reads the flag `asm_extern__cpu_bmi2` and
 leaves for the stub if it is 0. The profile admits the routine with the capability set `[.bmi2]`
 and not with `[]`, and `ImplementsInPlace … [.bmi2] …` covers both values of the flag.
-`@[asm_extern]` refuses nonempty capability sets until the build checks the flag object, so this
-module does not use the attribute: it proves the statement and the profile check directly, and
-applies the stack-frame theorem `ImplementsInPlace.firstReturn` with `[.bmi2]`. The runtime tests
-of the routine come with the flag object. -/
+`@[asm_extern]` certifies it with `[.bmi2]`; the flag object (`AsmExtern.CpuFlags`) sets the flag
+from `cpuid`. The runtime tests (`tests/AsmExternTests/Main.lean`) run it on both paths, and
+`tests/inplace/gate.sh` runs a copy of the test executable with the flag forced to 0. -/
 
 public section
 
@@ -523,6 +522,22 @@ theorem mu_implements :
           rw [hT24, ← hres] at this; exact this
 
 theorem mu_layout : layoutOk mu.prog = true := by decide +kernel
+
+/-- The certificate. -/
+theorem mu_certified :
+    CertifiedInPlace mu.prog "mul1" "asm_extern__fallback_AsmExternTests_Mul1_mul1" mul1.proto 0 0
+      [.bmi2] :=
+  ⟨mu_implements, mu_admits, mu_layout⟩
+
+/-- `mul1`, implemented by `mu.prog` behind the CPU feature gate. -/
+@[asm_extern mu_implements] def mul1 := mul1.proto
+
+/-- The closed gate for the certified `mul1` (`CertifiedInPlace.gate_closed`): with the flag byte
+0, the run is at the fallback within 5 steps, with the entry state, and runs no capability row. -/
+example [L : Kraken.WellFormedLayout mu.prog] (fb fa : Int64) (t : MachineData) {v : Int32}
+    {F : Mem 64 → Prop} (hm : t.dmem =⋆ RcCell t.regs.rdi.toBitVec v ⋆ F)
+    (hb : t.dmem[fa.toBitVec]? = some 0) :=
+  mu_certified.gate_closed (by decide) fb fa t hm hb
 
 /-- The stack-frame theorem for `mul1`, with the stub at index 26, from the statement and the
 profile check with `[.bmi2]`: every step before the first return or the stub is at an instruction

@@ -108,6 +108,8 @@ structure Rela where
   sym : Nat
   /-- Which table it came from (`DT_RELA` or `DT_JMPREL`). -/
   table : String
+  /-- The addend, as an unsigned 64-bit value. -/
+  addend : Nat := 0
 
 def PT_LOAD := 1
 def PT_DYNAMIC := 2
@@ -243,7 +245,8 @@ def relaTable (b : ByteArray) (ps : Array Phdr) (addr size : Nat) (table : Strin
   for i in [0:size / 24] do
     let o := off + 24 * i
     let info ← u64 b (o + 8)
-    out := out.push { offset := (← u64 b o), type := info % (2 ^ 32), sym := info >>> 32, table }
+    out := out.push { offset := (← u64 b o), type := info % (2 ^ 32), sym := info >>> 32, table,
+                      addend := (← u64 b (o + 16)) }
   return out
 
 /-- The `GNU_PROPERTY_X86_FEATURE_1_AND` values of the GNU property notes in the image's

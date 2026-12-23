@@ -297,6 +297,16 @@ The guarantee rests on the following trusted components and assumptions:
     into the image could patch the routine. Lean source adds C only through inline extern
     patterns, which are filtered ({ref "extern-names"}[Extern and export names]).
 *
+  * If a gate's flag byte is nonzero, the CPU has the features of the routine's capability set
+  * A routine with `mulx`, `adcx` or `adox` rows is an in-place routine that reads its flag before
+    any of them and leaves through the fallback when the flag is 0
+    ({name}`AsmExtern.CertifiedInPlace.gate_closed`). The flag object `AsmExtern.CpuFlags`, which
+    every image linking `AsmExtern` links once, defines the flags in zero-filled memory and sets
+    them from `cpuid` leaf 7 before `main`. The image check requires its bytes, its initializer,
+    the initializer's place in `.init_array`, and each gate's reference to its flag. It trusts
+    `cpuid` to report the features, and that no other code in the process writes the flags, as
+    for the routine's bytes above.
+*
   * A real call meets Kraken's {name}`SysV.Call`
   * The call precondition assumes it, including that the `d` bytes below `rsp` (the stack
     budget, at most 4096, one guard page) are usable by the callee and keep what it stores there

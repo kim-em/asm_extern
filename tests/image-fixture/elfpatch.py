@@ -19,8 +19,11 @@ copies a linked image with one change that the check must reject.
   elfpatch.py dyn-def  IN OUT SYM      rename a `.dynsym` entry that no relocation names to SYM,
                                        defined at SYM's address
   elfpatch.py dyn-undef IN OUT SYM     the same, left undefined
-  elfpatch.py rel32 IN OUT SYM:OFF     add 16 to the 32-bit value at SYM + OFF (a displacement)
+  elfpatch.py rel32 IN OUT SYM:OFF[:N] add N (16 by default) to the 32-bit value at SYM + OFF (a
+                                       displacement)
   elfpatch.py byte  IN OUT SYM:OFF:HEX set the byte at SYM + OFF to HEX
+  elfpatch.py init-array IN OUT SYM    add 1 to the addend of the R_X86_64_RELATIVE entry whose
+                                       addend is SYM's address
   elfpatch.py jmp-to IN OUT SYM:OFF:TGT point the rel32 of the `jmp` at SYM + OFF (its `e9`) at TGT
 """
 import struct
@@ -193,10 +196,22 @@ def main():
     elif cmd == "byte":
         name, off, val = arg.split(":")
         b[file_offset(b, symbol(b, name) + int(off))] = int(val, 16)
+    elif cmd == "init-array":
+        # The R_X86_64_RELATIVE entry of `.rela.dyn` whose addend is SYM's address (an
+        # `.init_array` slot), pointed one byte further.
+        rela = next(x for x in sections(b) if x["name"] == ".rela.dyn")
+        at = symbol(b, arg)
+        for i in range(rela["size"] // 24):
+            o = rela["offset"] + 24 * i
+            if u64(b, o + 8) & 0xFFFFFFFF == 8 and u64(b, o + 16) == at:
+                struct.pack_into("<Q", b, o + 16, at + 1)
+                break
+        else:
+            sys.exit(f"elfpatch: no R_X86_64_RELATIVE entry with the addend {at:#x}")
     elif cmd == "rel32":
-        name, off = arg.split(":")
+        name, off, *n = arg.split(":")
         o = file_offset(b, symbol(b, name) + int(off))
-        struct.pack_into("<I", b, o, (u32(b, o) + 16) % 2**32)
+        struct.pack_into("<I", b, o, (u32(b, o) + (int(n[0]) if n else 16)) % 2**32)
     elif cmd == "jmp-to":
         name, off, tgt = arg.split(":")
         at = symbol(b, name) + int(off)

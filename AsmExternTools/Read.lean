@@ -50,8 +50,8 @@ for a `module`). The request carries no digests. The reader:
    - classifies `X`'s type (`AsmExtern.Classify`, the attribute's code) and requires the
      manifest's signature to be the result;
    - requires the manifest's capability set `c` to be exactly the capabilities that its
-     program's instructions need (`Profile.capsOf`), to be empty unless `X` is an in-place
-     routine, and, until the build checks the gate's flag object, to be empty;
+     program's instructions need (`Profile.capsOf`), and to be empty unless `X` is an in-place
+     routine (whose certificate then states it, and whose subset check requires the gate);
    - requires `X._asm_verified` to be a theorem whose type is equal (`Expr.eqv`) to the type
      rebuilt from the manifest and the classification, `@Certified α inst lit elit X n k` (or
      `@CertifiedInPlace β inst lit elit F X n k c` for an in-place routine), with
@@ -410,8 +410,7 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
     | fail s!"the certificate `{cname}` is not a theorem"
   unless cert.levelParams.isEmpty do fail s!"the certificate `{cname}` is universe polymorphic"
   -- The capability set: exactly the capabilities that the manifest's program needs, so that the
-  -- set is a function of the program. Nothing keeps a capability routine off CPUs without the
-  -- feature yet, so a nonempty set is refused even under a certificate that states it.
+  -- set is a function of the program.
   unless m.caps == Profile.capsOf m.program do
     fail s!"the manifest of `{x}` records the capabilities {m.caps.map (·.name)}, but its literal \
       needs {(Profile.capsOf m.program).map (·.name)}"
@@ -421,9 +420,6 @@ def checkRoutine (env : Environment) (clean : IO.Ref NameHashSet) (mod : Name) (
   unless m.caps.isEmpty || inPlace do
     fail s!"the manifest of `{x}` records the capabilities {m.caps.map (·.name)}, but `{x}` is not \
       an in-place routine: capability rows are admitted only in gated in-place routines"
-  unless m.caps.isEmpty do
-    fail s!"the manifest of `{x}` records the capabilities {m.caps.map (·.name)}, and no routine \
-      with a capability is admitted yet: nothing keeps it off CPUs without them"
   let fb := Manifest.fallbackSymbolFor x
   let expectedType := if inPlace then
       Manifest.certifiedInPlaceTypeOf α inst (reifyProgram m.program) (mkStrLit m.entry) fb x

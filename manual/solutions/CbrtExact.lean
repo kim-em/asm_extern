@@ -1129,14 +1129,14 @@ namespace AsmExtern.KClean
 the bytes of the constants at its data offset, framed. -/
 theorem tail_slice {p : Program} [WellFormedLayout p] {entry : Kraken.Label} {C : Profile.Caps}
     {S K : Nat}
-    (h : Profile.admits p entry C S K = true) {R : DataMem → Prop} {m : DataMem}
+    (h : Profile.admitsRows p entry C S K = true) {R : DataMem → Prop} {m : DataMem}
     (hm : (Consts p ⋆ R) m) (j n : Nat) (hj : j ≤ (Profile.tail p).length)
     (hn : (((Profile.tail p).take j).map unitSize).sum + n ≤ (dataBytes p).length) :
     ∃ R', m =⋆ Eq ((((dataBytes p).drop (((Profile.tail p).take j).map unitSize).sum).take
       n).At (p.toExecutable.addrOf ((Profile.code p).length + j)).toBitVec) ⋆ R' := by
   rw [FloatStep.consts_at_code h] at hm
   have hlt : (dataBytes p).length < 2 ^ 64 := by
-    rw [Profile.dataBytes_eq (Profile.shape_of_admits h)]
+    rw [Profile.dataBytes_eq (Profile.shape_of_admitsRows h)]
     exact Profile.dataSize_tail_lt
   have hlen : (dataBytes p).length ≤ 2 ^ 64 := Nat.le_of_lt hlt
   have ho : (((Profile.tail p).take j).map unitSize).sum < 2 ^ 64 := by lia
@@ -1241,7 +1241,7 @@ theorem const_at {R : DataMem → Prop} {m : DataMem} (hm : (Consts cbrt.prog �
   have hcode : (Profile.code cbrt.prog).length = 189 := by decide +kernel
   have htail : (Profile.tail cbrt.prog).length = 16 := by decide +kernel
   have hlen : (dataBytes cbrt.prog).length = 64 := by rw [FloatStep.dataBytes_eq_data]; decide
-  have := KClean.tail_slice admits_cbrt hm (2 * k) 8 (by lia) (by lia)
+  have := KClean.tail_slice (Profile.admitsRows_of_admits admits_cbrt) hm (2 * k) 8 (by lia) (by lia)
   rwa [hoff, hcode] at this
 
 omit [WellFormedLayout cbrt.prog] in
