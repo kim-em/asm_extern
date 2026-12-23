@@ -23,7 +23,7 @@ next; the loop control (`jrcxz`, `lea`, `jmp`) writes no flag either. The carry 
 
 After the guard, the CPU feature gate (`Profile.gateOk`) reads the flag `asm_extern__cpu_bmi2` and
 leaves for the stub if it is 0. The profile admits the routine with the capability set `[.bmi2]`
-and not with `[]`, and `ImplementsInPlace … (caps := [.bmi2])` covers both values of the flag.
+and not with `[]`, and `ImplementsInPlace … [.bmi2] …` covers both values of the flag.
 `@[asm_extern]` refuses nonempty capability sets until the build checks the flag object, so this
 module does not use the attribute: it proves the statement and the profile check directly, and
 applies the stack-frame theorem `ImplementsInPlace.firstReturn` with `[.bmi2]`. The runtime tests
@@ -273,7 +273,7 @@ open scoped AsmExtern.InPlace
 /-- **`mul1` updates its argument in place**, or leaves for the fallback with the call intact. -/
 theorem mu_implements :
     ImplementsInPlace mu.prog "mul1" "asm_extern__fallback_AsmExternTests_Mul1_mul1"
-      mul1.proto (caps := [.bmi2]) := by
+      [.bmi2] mul1.proto := by
   refine ⟨by decide, by decide, by decide, ?_⟩
   rintro inst hal fb hfb fa R ra sa hsa t g ⟨ht, hfa⟩
   obtain ⟨v, r⟩ := g
@@ -541,6 +541,13 @@ example [L : Kraken.WellFormedLayout mu.prog] (hal : ConstsAligned mu.prog)
     (hfa : GateByte [.bmi2] 0 fa t) :=
   mu_implements.firstReturn mu_admits hal fb hfb fa R ra hra [] rfl t g ht hfa (js := 26) rfl
 
+/-- The closed gate for `mul1`, from the profile check with `[.bmi2]`: from the entry, with the flag
+byte 0, the run is at the fallback within 5 steps, and runs no capability row on the way. -/
+example [L : Kraken.WellFormedLayout mu.prog] (fb fa : Int64) (t : MachineData) {v : Int32}
+    {F : Mem 64 → Prop} (hm : t.dmem =⋆ RcCell t.regs.rdi.toBitVec v ⋆ F)
+    (hb : t.dmem[fa.toBitVec]? = some 0) :=
+  admitsInPlace_gate_closed mu_admits (by decide) fb fa t hm hb
+
 /-! The theorems use only the standard axioms. -/
 
 /-- info: 'AsmExternTests.Mul1.mu_implements' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -548,6 +555,9 @@ example [L : Kraken.WellFormedLayout mu.prog] (hal : ConstsAligned mu.prog)
 
 /-- info: 'AsmExtern.ImplementsInPlace.firstReturn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms ImplementsInPlace.firstReturn
+
+/-- info: 'AsmExtern.admitsInPlace_gate_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms admitsInPlace_gate_closed
 
 /-! ## Non-vacuity -/
 
@@ -602,22 +612,31 @@ theorem mu_pre_shared (ra : Int64) (v : Int32) (hv : v ≠ 1) :
   exact ⟨rfl, nv_r, ⟨_, he⟩, trivial⟩
 
 /-- **Non-vacuity, the gate.** A flag byte for the entry states: the first byte of the size field
-of `x`, at `nvB + 8`, which is in the entry memory, outside the count cell and the empty
-reservation. -/
+of `r`, at `objAddr + 8`, which is in the entry memory, outside the count cell and the empty
+reservation, and holds 8 (`mu_gate_open`), so the gate lets the entry states through. -/
 theorem mu_gate_byte (ra : Int64) (v : Int32) :
-    GateByte [.bmi2] 0 (Int64.ofBitVec (nvB + 8)) (nvState v ra) := by
+    GateByte [.bmi2] 0 (Int64.ofBitVec (objAddr + 8)) (nvState v ra) := by
   simp only [GateByte, Int64.toBitVec_ofBitVec]
   refine ⟨?_, ?_, ?_⟩
   · simp only [nvState, objEntryState, nvMem, nvSize, Std.ExtHashMap.union_eq,
       Std.ExtHashMap.mem_union_iff]
-    exact .inr (.inr (.inr (.inr ((mem_At_iff _ _ _).mpr ⟨0, by simp [Int.toBytes_length], by
+    exact .inr (.inr (.inr (.inl ((mem_At_iff _ _ _).mpr ⟨0, by simp [Int.toBytes_length], by
       simp⟩))))
   · rintro ⟨i, hi, h⟩
-    simp only [nvState, objEntryState, nvB, objAddr] at h
+    simp only [nvState, objEntryState, objAddr] at h
     rw [show (UInt64.ofNat (2 ^ 33)).toBitVec = BitVec.ofNat 64 (2 ^ 33) from rfl] at h
     bv_omega
   · rintro ⟨i, hi, -⟩
     exact absurd hi (Nat.not_lt_zero _)
+
+/-- The flag byte of `mu_gate_byte` is 8, not 0. -/
+theorem mu_gate_open (ra : Int64) (v : Int32) : (nvState v ra).dmem[objAddr + 8]? = some 8 := by
+  simp only [nvState, objEntryState, nvMem, nvSize, union_eq, getElem?_union]
+  rw [get?_At _ _ _ (by simp [Int.toBytes_length]), get?_At _ _ _ (by simp [Int.toBytes_length])]
+  simp only [BitVec.sub_self, BitVec.toNat_zero]
+  rw [show (objAddr + 8 - (nvB + 8)).toNat = 2 ^ 64 - 64 by simp [objAddr, nvB]]
+  simp [Int.toBytes]
+  rfl
 
 end NonVacuity
 

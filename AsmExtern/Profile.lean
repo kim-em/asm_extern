@@ -73,7 +73,9 @@ other memory operand based on `owned` has a displacement below 8.
 flag is a byte outside the program that is nonzero only if the CPU has every feature of `caps`, so
 a run that reaches instruction 4 runs on such a CPU. The gate read is the one admitted reference to
 a label outside the program other than `fb` (`gateOp`, `namedLabels`), and no label of an admitted
-program is a gate flag.
+program is a gate flag. `admits` takes a gate read only with `stores` and only as instruction 2,
+after the form of the guard and before `je` (`gateSited`), so no routine other than an in-place one
+reads a flag, and none reads one anywhere else.
 -/
 
 open Kraken.X64
@@ -332,8 +334,8 @@ def gateMem {w} : RegOrMem w → Bool
 /-- The gate row of the capability set `caps`: `cmpb $0, (gateFlag caps)(%rip)`, for a nonempty
 set in the order of `Cap.all` (so that `gateFlag caps` is a gate flag). It reads the flag byte,
 an address outside the program, so it counts as a read of the entry memory (`instrIndexed`).
-`admits` takes the row anywhere; only `gateOk` gives it a meaning, as instruction 2 of an in-place
-routine and the one directive there that names the flag. -/
+`admits` takes the row only as instruction 2 of an in-place routine (`gateSited`), and `gateOk`
+checks that it is the one directive there that names the flag. -/
 def gateOp (caps : Caps) {w : Width} : Operation w → Bool
   | .cmp (.mem ⟨some .rip, none, .sub (.label l) .after_current_instruction⟩) (.imm (.int64 c)) =>
     w == .W8 && isGateFlag l && l == gateFlag caps && c == 0
@@ -572,9 +574,26 @@ def solve (t : Program) (stack : Nat) (c : Program) :
 def labelFrames (p : Program) (stack : Nat) : List (Kraken.Label × Frame) :=
   solve (tail p) stack (code p) ((code p).length + 1) []
 
+/-- `cmpl $1, 0(%r)` for some register `r`: the form of the in-place guard (`isGuard`). -/
+def isGuardRow : Instr → Bool
+  | .regular .W64 .W32 (.cmp (.mem ⟨some (.reg _), none, .int64 d⟩) (.imm (.int64 c))) =>
+    d == 0 && c == 1
+  | _ => false
+
+/-- Where a gate read (`isGateD`) may stand in an admitted program: only with `stores`, which only
+an in-place routine uses (`admitsInPlace`), and only as instruction 2 of a program that starts with
+the entry label and the form of the in-place guard (`cmpl $1, 0(%r)`, then `jne`), with `je` as
+instruction 3. No other directive is a gate read. `gateOk` checks the rest of the gate. -/
+def gateSited (stores : Bool) : Program → Bool
+  | .label _ :: .instr i0 :: .instr (.regular .W64 .W64 (.jcc .nz _)) :: d3 ::
+      .instr (.regular .W64 .W64 (.jcc .z _)) :: rest =>
+    !isGateD (.instr i0) && (!isGateD d3 || (stores && isGuardRow i0)) && !rest.any isGateD
+  | p => !p.any isGateD
+
 /-- The subset check, for the capability set `caps`, a stack budget `stack` and `args` stack
 argument words (both `0` by default: no stack access at all), and, with `stores` (`false` by
-default), stores to indexed addresses (`heapStore`) for a routine that declares a write span. -/
+default), stores to indexed addresses (`heapStore`) for a routine that declares a write span, and
+the gate read of an in-place routine at its place (`gateSited`). -/
 def admits (p : Program) (entry : Kraken.Label) (caps : Caps) (stack : Nat := 0) (args : Nat := 0)
     (stores : Bool := false) : Bool :=
   let c := code p
@@ -585,7 +604,8 @@ def admits (p : Program) (entry : Kraken.Label) (caps : Caps) (stack : Nat := 0)
   (namedLabels p).all (· ∈ Kraken.Program.labels p) &&           -- closed, but for gate flags
   ((Kraken.Program.labels p).Nodup &&
     (Kraken.Program.labels p).all labelOk &&                      -- printable as identifiers
-    !(Kraken.Program.labels p).any isGateFlag)                    -- no label is a gate flag
+    !(Kraken.Program.labels p).any isGateFlag) &&                 -- no label is a gate flag
+  gateSited stores p                                             -- the gate read at its place
 
 /-! ### The fallback exit -/
 
@@ -605,14 +625,15 @@ def retarget (fb l : Kraken.Label) (d : Directive) : Directive :=
   | d => d
 
 /-- The subset check for a routine with the fallback exit `fb`, a symbol outside the program:
-`fb` is a valid label, not a local one (`.L…`), that `p` does not define, exactly one directive
+`fb` is a valid label, not a gate flag and not a local one (`.L…`), that `p` does not define, exactly one directive
 of `p` names it, that directive is the direct jump `jmp fb`, and `p` with that jump retargeted to
 the entry label is admitted (`admits`). So every other condition is `admits`'s, and the frame
 check gives the jump the entry frame `{}`: `rsp` is at its entry value, as the fallback's caller
 needs. -/
 def admitsFallback (p : Program) (entry fb : Kraken.Label) (caps : Caps) (stack : Nat := 0)
     (args : Nat := 0) (stores : Bool := false) : Bool :=
-  labelOk fb && fb.toList.head? != some '.' && !(Kraken.Program.labels p).contains fb &&
+  (labelOk fb && !isGateFlag fb) && fb.toList.head? != some '.' &&
+    !(Kraken.Program.labels p).contains fb &&
     (p.filter fun d => d.usedLabels.contains fb).length == 1 &&
     (p.filter (jumpsTo fb)).length == 1 &&
     admits (p.map (retarget fb entry)) entry caps stack args stores

@@ -42,7 +42,7 @@ spec `Implements prog entry f (stack := n) (stackArgs := k)` and a declaration `
    empty until a gate keeps capability routines off CPUs without the feature.
 
 For an in-place routine with the fallback symbol `F`, the spec is
-`ImplementsInPlace prog entry F f (stack := n) (stackArgs := k)`, the subset theorem is
+`ImplementsInPlace prog entry F [] f (stack := n) (stackArgs := k)`, the subset theorem is
 `Profile.admitsInPlace lit elit F .rdi [] n k = true` (the guard on `rdi`, the fallback exit and the
 store row), and the certificate is `CertifiedInPlace lit elit F foo n k []`.
 
@@ -281,7 +281,7 @@ meta def underPremise (premised specPremised : Bool) (spec : Name)
 /-- Steps 4–6: freeze `prog` and `entry`, check the subset and the layout in the kernel, and add
 the certificate `decl._asm_verified : Certified lit elit decl stack stackArgs []`, or, with
 `inPlace := some F`, `decl._asm_verified : CertifiedInPlace lit elit F decl stack stackArgs []` from
-a spec `ImplementsInPlace prog entry F decl stack stackArgs`. The canonical type
+a spec `ImplementsInPlace prog entry F [] decl stack stackArgs`. The canonical type
 `α` and instance `inst` must be definitionally equal to the ones in `spec`'s type, `f` to `decl`,
 and the spec's budget and stack argument count to `stack` and `stackArgs`; the kernel checks all
 of this. When `premised`, the certificate is under the premise `System.Platform.numBits = 64`, and
@@ -346,7 +346,7 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat)
       mkLambdaFVars #[x, y] <| match inPlace with
         | none => mkAppN (mkConst ``Implements [level]) #[α, inst, x, y, f, stackE, stackArgsE]
         | some fb => mkAppN (mkConst ``ImplementsInPlace [level])
-          #[α, inst, x, y, mkStrLit fb, f, stackE, stackArgsE, capsE]
+          #[α, inst, x, y, mkStrLit fb, capsE, f, stackE, stackArgsE]
   let heq ← mkCongr (← mkCongrArg motive h1) h2
   let certType := match inPlace with
     | none => Manifest.certifiedTypeOf α inst lit elit decl caps stack stackArgs premised level

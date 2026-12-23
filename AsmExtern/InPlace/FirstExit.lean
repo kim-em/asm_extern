@@ -131,7 +131,7 @@ or the reservation below the red zone of its `rsp`), ending in `RetInPlace` at `
 at `fb`. -/
 theorem ImplementsInPlace.firstExit {β : Sort u} [SysVFn β] {lit : Program}
     {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
-    {C : Profile.Caps} (hi : ImplementsInPlace lit entry fbSym f stack stackArgs C)
+    {C : Profile.Caps} (hi : ImplementsInPlace lit entry fbSym C f stack stackArgs)
     (hadm : Profile.admitsInPlace lit entry fbSym .rdi C stack stackArgs = true)
     [L : WellFormedLayout lit]
     (hal : ConstsAligned lit) (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr lit fb)

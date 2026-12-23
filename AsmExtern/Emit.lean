@@ -991,6 +991,12 @@ def admitProgram (p : Program) (entry : Label) (caps : Profile.Caps) (stack : Na
           throw s!"directive {idx}: label `{l}` is reached by falling through with {frameText g}, \
             but by a jump with {frameText (Profile.labelFrame L l)}"
       cur := some (Profile.labelFrame L l)
+  unless Profile.gateSited stores p do
+    -- The first gate read that is not instruction 2 of the in-place form.
+    let at2 := p.length ≥ 5 && Profile.gateSited stores (p.take 5)
+    let idx := (p.zipIdx.find? fun (d, i) => Profile.isGateD d && !(i == 3 && at2)).elim 0 (·.2)
+    throw s!"directive {idx}: a gate read `cmpb $0, flag(%rip)` is allowed only as instruction 2 \
+      of an in-place routine, after the guard `cmpl $1, (%reg)` and `jne`, and before `je`"
   let _ ← labelNumbers p
   for l in Profile.namedLabels p do
     unless l ∈ Kraken.Program.labels p do
@@ -1006,13 +1012,15 @@ def admitProgram (p : Program) (entry : Label) (caps : Profile.Caps) (stack : Na
     throw "internal error: `Profile.admits` rejects a program the emitter admits"
 
 /-- Admission of a routine with the fallback exit `fb` (`Profile.admitsFallback p entry fb caps
-stack args`), with a reason for the first clause that fails: `fb` is a valid label that `p` does
-not define, named by exactly one directive, the direct jump `jmp fb`; and `p` with that jump
+stack args`), with a reason for the first clause that fails: `fb` is a valid label, not a gate
+flag, that `p` does not define, named by exactly one directive, the direct jump `jmp fb`; and `p` with that jump
 retargeted to the entry label is admitted (`admitProgram`). -/
 def admitFallback (p : Program) (entry fb : Label) (caps : Profile.Caps) (stack : Nat := 0)
     (args : Nat := 0) (stores : Bool := false) : Except String Unit := do
   unless validLabel fb && fb.toList.head? != some '.' do
     throw s!"the fallback symbol `{commentSafe fb}` is not of the form [A-Za-z_][A-Za-z0-9_]*"
+  if Profile.isGateFlag fb then
+    throw s!"the fallback symbol `{fb}` is a gate flag"
   if fb ∈ Kraken.Program.labels p then
     throw s!"the program defines the fallback symbol `{fb}` as a label"
   unless (p.filter fun d => d.usedLabels.contains fb).length == 1 do
@@ -1031,7 +1039,9 @@ def admitFallback (p : Program) (entry fb : Label) (caps : Profile.Caps) (stack 
 admitted, as `Profile.admitsInPlace` admits them, and only here. -/
 def admitInPlace (p : Program) (entry fb : Label) (owned : Reg64) (caps : Profile.Caps)
     (stack : Nat := 0) (args : Nat := 0) : Except String Unit := do
-  admitFallback p entry fb caps stack args true
+  -- With a gate, the guard and the gate are checked first: their reasons are more precise than
+  -- `admitProgram`'s for a gate read out of place (`Profile.gateSited`).
+  if caps.isEmpty then admitFallback p entry fb caps stack args true
   let reg := regText (Reg.low owned .W64)
   let .label _ :: .instr i0 :: d1 :: rest := p
     | throw "the program must start with the entry label and two instructions, the guard"
@@ -1056,6 +1066,7 @@ def admitInPlace (p : Program) (entry fb : Label) (owned : Reg64) (caps : Profil
       throw s!"the code at the target of instruction 3 must be `jmp {fb}` alone"
     if (Program.usedLabels body).contains flag then
       throw s!"only the gate may name the flag `{flag}`"
+  unless caps.isEmpty do admitFallback p entry fb caps stack args true
   if (Program.usedLabels p).contains entry then
     throw s!"the program jumps to the entry label `{entry}`, into the guard"
   for (d, idx) in rest.zipIdx do

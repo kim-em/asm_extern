@@ -29,7 +29,7 @@ The loop needs a register for the limb of `r`, and the other caller-saved regist
 The gate after the guard reads the flag `asm_extern__cpu_bmi2_adx`. The profile admits the
 routine with `[.bmi2, .adx]` and not with `[.bmi2]`, `[.adx]` or `[]`. As for `mul1`, the module
 does not use `@[asm_extern]`, which refuses nonempty capability sets until the build checks the
-flag object: it proves `ImplementsInPlace … (caps := [.bmi2, .adx])` and the profile check directly,
+flag object: it proves `ImplementsInPlace … [.bmi2, .adx] …` and the profile check directly,
 and applies `ImplementsInPlace.firstReturn`. The runtime tests come with the flag object. -/
 
 public section
@@ -323,7 +323,7 @@ open scoped AsmExtern.InPlace
 /-- **`submul1` updates its argument in place**, or leaves for the fallback with the call intact. -/
 theorem sm_implements :
     ImplementsInPlace sm.prog "submul1" "asm_extern__fallback_AsmExternTests_SubMul1_submul1"
-      submul1.proto (caps := [.bmi2, .adx]) := by
+      [.bmi2, .adx] submul1.proto := by
   refine ⟨by decide, by decide, by decide, ?_⟩
   rintro inst hal fb hfb fa R ra sa hsa t g ⟨ht, hfa⟩
   obtain ⟨v, r⟩ := g
@@ -589,6 +589,13 @@ example [L : Kraken.WellFormedLayout sm.prog] (hal : ConstsAligned sm.prog)
     (hfa : GateByte [.bmi2, .adx] 0 fa t) :=
   sm_implements.firstReturn sm_admits hal fb hfb fa R ra hra [] rfl t g ht hfa (js := 30) rfl
 
+/-- The closed gate for `submul1`, from the profile check with `[.bmi2, .adx]`: from the entry, with the flag
+byte 0, the run is at the fallback within 5 steps, and runs no capability row on the way. -/
+example [L : Kraken.WellFormedLayout sm.prog] (fb fa : Int64) (t : MachineData) {v : Int32}
+    {F : Mem 64 → Prop} (hm : t.dmem =⋆ RcCell t.regs.rdi.toBitVec v ⋆ F)
+    (hb : t.dmem[fa.toBitVec]? = some 0) :=
+  admitsInPlace_gate_closed sm_admits (by decide) fb fa t hm hb
+
 /-! The theorems use only the standard axioms. -/
 
 /-- info: 'AsmExternTests.SubMul1.sm_implements' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -596,6 +603,9 @@ example [L : Kraken.WellFormedLayout sm.prog] (hal : ConstsAligned sm.prog)
 
 /-- info: 'AsmExtern.ImplementsInPlace.firstReturn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms ImplementsInPlace.firstReturn
+
+/-- info: 'AsmExtern.admitsInPlace_gate_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms admitsInPlace_gate_closed
 
 /-! ## Non-vacuity -/
 
@@ -648,6 +658,33 @@ theorem sm_pre_shared (ra : Int64) (v : Int32) (hv : v ≠ 1) :
   rw [sep_comm] at h
   have he := nv_empty.part ⟨_, h⟩
   exact ⟨rfl, nv_r, ⟨_, he⟩, trivial⟩
+
+/-- **Non-vacuity, the gate.** A flag byte for the entry states: the first byte of the size field
+of `r`, at `objAddr + 8`, which is in the entry memory, outside the count cell and the empty
+reservation, and holds 8 (`sm_gate_open`), so the gate lets the entry states through. -/
+theorem sm_gate_byte (ra : Int64) (v : Int32) :
+    GateByte [.bmi2, .adx] 0 (Int64.ofBitVec (objAddr + 8)) (nvState v ra) := by
+  simp only [GateByte, Int64.toBitVec_ofBitVec]
+  refine ⟨?_, ?_, ?_⟩
+  · simp only [nvState, objEntryState, nvMem, nvSize, Std.ExtHashMap.union_eq,
+      Std.ExtHashMap.mem_union_iff]
+    exact .inr (.inr (.inr (.inl ((mem_At_iff _ _ _).mpr ⟨0, by simp [Int.toBytes_length], by
+      simp⟩))))
+  · rintro ⟨i, hi, h⟩
+    simp only [nvState, objEntryState, objAddr] at h
+    rw [show (UInt64.ofNat (2 ^ 33)).toBitVec = BitVec.ofNat 64 (2 ^ 33) from rfl] at h
+    bv_omega
+  · rintro ⟨i, hi, -⟩
+    exact absurd hi (Nat.not_lt_zero _)
+
+/-- The flag byte of `sm_gate_byte` is 8, not 0. -/
+theorem sm_gate_open (ra : Int64) (v : Int32) : (nvState v ra).dmem[objAddr + 8]? = some 8 := by
+  simp only [nvState, objEntryState, nvMem, nvSize, union_eq, getElem?_union]
+  rw [get?_At _ _ _ (by simp [Int.toBytes_length]), get?_At _ _ _ (by simp [Int.toBytes_length])]
+  simp only [BitVec.sub_self, BitVec.toNat_zero]
+  rw [show (objAddr + 8 - (nvB + 8)).toNat = 2 ^ 64 - 64 by simp [objAddr, nvB]]
+  simp [Int.toBytes]
+  rfl
 
 end NonVacuity
 

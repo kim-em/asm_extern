@@ -79,7 +79,7 @@ error: asm_extern: the type of an in-place routine depends on its first argument
 /-! ### Specs -/
 
 /--
-error: asm_extern: `AsmExternTests.InPlaceErrors.plain` takes an owned `ByteArray` and returns a `ByteArray`, so it is an in-place routine, and `AsmExternTests.Inc.inc.spec` must state `AsmExtern.ImplementsInPlace prog entry "asm_extern__fallback_AsmExternTests_InPlaceErrors_plain" f`
+error: asm_extern: `AsmExternTests.InPlaceErrors.plain` takes an owned `ByteArray` and returns a `ByteArray`, so it is an in-place routine, and `AsmExternTests.Inc.inc.spec` must state `AsmExtern.ImplementsInPlace prog entry "asm_extern__fallback_AsmExternTests_InPlaceErrors_plain" [] f`
 -/
 #guard_msgs in
 @[asm_extern Inc.inc.spec] def plain := InPlace.zeroFirst.proto
@@ -113,7 +113,7 @@ noGuard:
 call intact. -/
 theorem ng_implements :
     ImplementsInPlace ng.prog "noGuard" "asm_extern__fallback_AsmExternTests_InPlaceErrors_noGuard"
-      InPlace.zeroFirst.proto := by
+      [] InPlace.zeroFirst.proto := by
   refine ⟨by decide, by decide, by decide, ?_⟩
   rintro inst hal fb hfb fa R ra sa hsa t g ⟨ht, -⟩
   rw [Profile.entry_pc rfl (by decide)]
@@ -182,7 +182,7 @@ macro "always_fallback " p:term:max : tactic => `(tactic| (
 
 theorem tk_implements :
     ImplementsInPlace tk.prog "taken" "asm_extern__fallback_AsmExternTests_InPlaceErrors_taken"
-      InPlace.zeroFirst.proto := by
+      [] InPlace.zeroFirst.proto := by
   always_fallback tk.prog
 
 /-! ### The fallback wrapper cannot be added
@@ -202,7 +202,7 @@ postponed:
 
 theorem pp_implements :
     ImplementsInPlace pp.prog "postponed"
-      "asm_extern__fallback_AsmExternTests_InPlaceErrors_postponed" InPlace.zeroFirst.proto := by
+      "asm_extern__fallback_AsmExternTests_InPlaceErrors_postponed" [] InPlace.zeroFirst.proto := by
   always_fallback pp.prog
 
 /--
@@ -223,7 +223,7 @@ declared:
 
 theorem dc_implements :
     ImplementsInPlace dc.prog "declared"
-      "asm_extern__fallback_AsmExternTests_InPlaceErrors_declared" InPlace.zeroFirst.proto := by
+      "asm_extern__fallback_AsmExternTests_InPlaceErrors_declared" [] InPlace.zeroFirst.proto := by
   always_fallback dc.prog
 
 /-- A declaration with the name of the fallback wrapper of `declared`. -/

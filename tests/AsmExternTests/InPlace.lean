@@ -136,7 +136,7 @@ theorem zeroFirst_data (r : ByteArray) :
 intact. -/
 theorem zf_implements :
     ImplementsInPlace zf.prog "zeroFirst" "asm_extern__fallback_AsmExternTests_InPlace_zeroFirst"
-      zeroFirst.proto := by
+      [] zeroFirst.proto := by
   refine ⟨by decide, by decide, by decide, ?_⟩
   rintro inst hal fb hfb fa R ra sa hsa t g ⟨ht, -⟩
   obtain ⟨v, r⟩ := g

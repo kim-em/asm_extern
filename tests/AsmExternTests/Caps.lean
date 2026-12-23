@@ -285,6 +285,148 @@ theorem definesFlag_rejected :
     admitsInPlace definesFlag "f" "asm_extern__fallback_f" .rdi [.bmi2, .adx] = false := by
   decide +kernel
 
+/-! ## The gate read elsewhere
+
+`admits` takes a gate read only with `stores`, which only an in-place routine uses, and only as
+instruction 2, after the form of the guard and before `je` (`Profile.gateSited`). -/
+
+/-- A routine that is not in place reads a flag (mutant: `admits` takes the gate row anywhere). -/
+def gateNotInPlace : Program := ⸨prog|
+f:
+  cmpb $0, asm_extern__cpu_bmi2(%rip)
+  movq %rdi, %rdx
+  mulxq %rsi, %rax, %rcx
+  ret⸩
+
+theorem gateNotInPlace_rejected :
+    [false, true].all (fun s => !admits gateNotInPlace "f" [.bmi2] 0 0 s) = true := by
+  decide +kernel
+
+/-- `inPlace` without its store, so that only the gate needs `stores` (mutant: `gateSited`
+ignores `stores`). -/
+def gateNoStore : Program := ⸨prog|
+f:
+  cmpl $1, (%rdi)
+  jne .Lfb
+  cmpb $0, asm_extern__cpu_bmi2_adx(%rip)
+  je .Lfb
+  xorl %r10d, %r10d
+  mulxq 24(%rsi,%r10), %rax, %r8
+  adcxq %r9, %rax
+  adoxq 24(%rdi,%r10), %rax
+  movq %rdi, %rax
+  jmp .Ldone
+.Lfb:
+  jmp asm_extern__fallback_f
+.Ldone:
+  ret⸩
+
+theorem gateNoStore_needs_stores :
+    admitsFallback gateNoStore "f" "asm_extern__fallback_f" [.bmi2, .adx] = false ∧
+      admitsFallback gateNoStore "f" "asm_extern__fallback_f" [.bmi2, .adx] 0 0 true = true ∧
+      admitsInPlace gateNoStore "f" "asm_extern__fallback_f" .rdi [.bmi2, .adx] = true := by
+  decide +kernel
+
+/-- The gate at instruction 2, but instruction 0 is not of the guard's form (mutant: `gateSited`
+does not check the guard). -/
+def gateNoGuard : Program := ⸨prog|
+f:
+  cmpl $0, (%rdi)
+  jne .Lfb
+  cmpb $0, asm_extern__cpu_bmi2_adx(%rip)
+  je .Lfb
+  xorl %r10d, %r10d
+  mulxq 24(%rsi,%r10), %rax, %r8
+  adcxq %r9, %rax
+  adoxq 24(%rdi,%r10), %rax
+  movq %rdi, %rax
+  jmp .Ldone
+.Lfb:
+  jmp asm_extern__fallback_f
+.Ldone:
+  ret⸩
+
+theorem gateNoGuard_rejected :
+    admitsFallback gateNoGuard "f" "asm_extern__fallback_f" [.bmi2, .adx] 0 0 true = false := by
+  decide +kernel
+
+/-- The gate read as instruction 0, in place of the guard (mutant: `gateSited` does not look at
+instruction 0). -/
+def gateFirst : Program := ⸨prog|
+f:
+  cmpb $0, asm_extern__cpu_bmi2_adx(%rip)
+  jne .Lfb
+  cmpl $1, (%rdi)
+  je .Lfb
+  xorl %r10d, %r10d
+  mulxq 24(%rsi,%r10), %rax, %r8
+  adcxq %r9, %rax
+  adoxq 24(%rdi,%r10), %rax
+  movq %rdi, %rax
+  jmp .Ldone
+.Lfb:
+  jmp asm_extern__fallback_f
+.Ldone:
+  ret⸩
+
+theorem gateFirst_rejected :
+    admitsFallback gateFirst "f" "asm_extern__fallback_f" [.bmi2, .adx] 0 0 true = false := by
+  decide +kernel
+
+/-- The emitter's reasons for these: `admitProgram` for the routine that is not in place,
+`admitFallback` for the others, and for `wrongFlag`, whose gate row does not read the flag of the
+capability set (`admitInPlace` reports the gate first). -/
+def reason' (p : Program) (stores : Bool) : String :=
+  match Emit.admitProgram p "f" [.bmi2] 0 0 stores with
+  | .ok () => "admitted"
+  | .error m => m
+
+def sitedReason (p : Program) (stores : Bool) : String :=
+  match Emit.admitFallback p "f" "asm_extern__fallback_f" [.bmi2, .adx] 0 0 stores with
+  | .ok () => "admitted"
+  | .error m => m
+
+/--
+info: ["directive 1: a gate read `cmpb $0, flag(%rip)` is allowed only as instruction 2 of an in-place routine, after the guard `cmpl $1, (%reg)` and `jne`, and before `je`",
+  "directive 1: a gate read `cmpb $0, flag(%rip)` is allowed only as instruction 2 of an in-place routine, after the guard `cmpl $1, (%reg)` and `jne`, and before `je`",
+  "with the jump to `asm_extern__fallback_f` retargeted to the entry label: directive 3: a gate read `cmpb $0, flag(%rip)` is allowed only as instruction 2 of an in-place routine, after the guard `cmpl $1, (%reg)` and `jne`, and before `je`",
+  "admitted",
+  "with the jump to `asm_extern__fallback_f` retargeted to the entry label: directive 3: a gate read `cmpb $0, flag(%rip)` is allowed only as instruction 2 of an in-place routine, after the guard `cmpl $1, (%reg)` and `jne`, and before `je`",
+  "with the jump to `asm_extern__fallback_f` retargeted to the entry label: directive 1: a gate read `cmpb $0, flag(%rip)` is allowed only as instruction 2 of an in-place routine, after the guard `cmpl $1, (%reg)` and `jne`, and before `je`",
+  "with the jump to `asm_extern__fallback_f` retargeted to the entry label: directive 3: `asm_extern__cpu_bmi2` is a gate flag; the gate reads `asm_extern__cpu_bmi2_adx`, the flag of the capability set in use, with `cmpb $0`"]
+-/
+#guard_msgs in
+#eval [false, true].map (fun s => reason' gateNotInPlace s) ++
+  [(gateNoStore, false), (gateNoStore, true), (gateNoGuard, true), (gateFirst, true),
+    (wrongFlag, true)].map
+    fun (p, s) => sitedReason p s
+
+/-- A gate flag as the fallback symbol (mutant: `admitsFallback` takes a gate flag for `fb`). -/
+def fallbackFlag : Program := ⸨prog|
+f:
+  jmp asm_extern__cpu_adx
+  ret⸩
+
+theorem fallbackFlag_rejected :
+    admitsFallback fallbackFlag "f" "asm_extern__cpu_adx" [] = false ∧
+      admitsFallback fallbackFlag "f" "asm_extern__fallback_f" [] = false := by
+  decide +kernel
+
+/-- The same program with a fallback symbol that is not a flag is admitted. -/
+def fallbackPlain : Program := ⸨prog|
+f:
+  jmp asm_extern__fallback_f
+  ret⸩
+
+theorem fallbackPlain_admits : admitsFallback fallbackPlain "f" "asm_extern__fallback_f" [] = true := by
+  decide +kernel
+
+/-- info: "the fallback symbol `asm_extern__cpu_adx` is a gate flag" -/
+#guard_msgs in
+#eval match Emit.admitFallback fallbackFlag "f" "asm_extern__cpu_adx" [] with
+  | .ok () => "admitted"
+  | .error m => m
+
 /-- The emitter's reason for each gate rejection. -/
 def gateReason (p : Program) : String :=
   match Emit.admitInPlace p "f" "asm_extern__fallback_f" .rdi [.bmi2, .adx] with
@@ -293,7 +435,7 @@ def gateReason (p : Program) : String :=
 
 /--
 info: ["admitted", "instruction 2 must be the gate `cmpb $0, asm_extern__cpu_bmi2_adx(%rip)` for the capabilities it uses",
-  "with the jump to `asm_extern__fallback_f` retargeted to the entry label: directive 3: `asm_extern__cpu_bmi2` is a gate flag; the gate reads `asm_extern__cpu_bmi2_adx`, the flag of the capability set in use, with `cmpb $0`",
+  "instruction 2 must be the gate `cmpb $0, asm_extern__cpu_bmi2_adx(%rip)` for the capabilities it uses",
   "instruction 3 must be `je` to a label whose only instruction is `jmp asm_extern__fallback_f`",
   "instruction 2 must be the gate `cmpb $0, asm_extern__cpu_bmi2_adx(%rip)` for the capabilities it uses",
   "instructions 2 and 3 must be the gate `cmpb $0, asm_extern__cpu_bmi2_adx(%rip)` for the capabilities it uses, then `je` to `jmp asm_extern__fallback_f`",

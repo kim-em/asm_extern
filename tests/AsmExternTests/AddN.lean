@@ -242,7 +242,7 @@ open scoped AsmExtern.InPlace
 
 theorem an_implements :
     ImplementsInPlace an.prog "addN" "asm_extern__fallback_AsmExternTests_AddN_addN"
-      addN.proto 8 := by
+      [] addN.proto 8 := by
   refine ⟨by decide, by decide, by decide, ?_⟩
   rintro inst hal fb hfb fa R ra sa hsa t g ⟨ht, -⟩
   obtain ⟨v, r⟩ := g

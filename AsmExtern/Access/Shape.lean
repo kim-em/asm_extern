@@ -146,7 +146,7 @@ structure Shape (p : Program) (entry : Kraken.Label) (C : Caps) (S K : Nat := 0)
 theorem shape_of_admits {p : Program} {entry : Kraken.Label} {C : Caps} {S K : Nat} {W : Bool}
     (h : admits p entry C S K W = true) : Shape p entry C S K W := by
   simp only [admits, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨hhead, hlast⟩, hdirs⟩, hclosed⟩, ⟨hnodup, -⟩, hng⟩ := h
+  obtain ⟨⟨⟨⟨⟨hhead, hlast⟩, hdirs⟩, hclosed⟩, ⟨hnodup, -⟩, hng⟩, -⟩ := h
   refine ⟨?_, hdirs, ?_, fun l hl => by
     simpa using List.all_eq_true.mp hclosed l hl, by simpa using hnodup, fun l hl => by
     simpa using List.any_eq_false.mp (by simpa using hng) l hl⟩

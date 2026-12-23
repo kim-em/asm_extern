@@ -677,7 +677,7 @@ reservation and that data, and the state satisfies `Intact` (the jump changes no
 PC), or, when `ra = fb`, possibly `RetInPlace` instead. -/
 theorem ImplementsInPlace.firstReturn {β : Sort u} [SysVFn β] {lit : Program}
     {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
-    {C : Caps} (hi : ImplementsInPlace lit entry fbSym f stack stackArgs C)
+    {C : Caps} (hi : ImplementsInPlace lit entry fbSym C f stack stackArgs)
     (hadm : admitsInPlace lit entry fbSym .rdi C stack stackArgs = true)
     [L : WellFormedLayout lit]
     (hal : ConstsAligned lit) (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr lit fb)

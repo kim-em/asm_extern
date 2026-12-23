@@ -357,7 +357,7 @@ of `RetInPlace` or `Intact` except at foreign bytes. The spans are stated over t
 needs `t.dmem` to be the footprint, which is the instance `R := Eq O` (`PreInPlace.mem`). -/
 theorem ImplementsInPlace.firstExit_frame {β : Sort u} [SysVFn β] {lit : Program}
     {entry fbSym : Kraken.Label} {f : ByteArray → β} {stack stackArgs : Nat}
-    {C : Profile.Caps} (hi : ImplementsInPlace lit entry fbSym f stack stackArgs C)
+    {C : Profile.Caps} (hi : ImplementsInPlace lit entry fbSym C f stack stackArgs)
     (hadm : Profile.admitsInPlace lit entry fbSym .rdi C stack stackArgs = true)
     [L : WellFormedLayout lit]
     (hal : ConstsAligned lit) (fb : Int64) (hfb : ¬ Kraken.Program.ContainsAddr lit fb)

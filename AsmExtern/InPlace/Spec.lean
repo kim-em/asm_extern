@@ -12,7 +12,7 @@ public import AsmExtern.Certificate
 /-!
 # In-place update of an exclusive `ByteArray`
 
-`ImplementsInPlace prog entry fb f` states that the procedure at `entry` computes
+`ImplementsInPlace prog entry fb caps f` states that the procedure at `entry` computes
 `f : ByteArray → β` in place on its first argument, an owned `ByteArray` in `rdi`, or leaves
 through a direct jump to the external label `fb` (the fallback, Lean's compiled code for `f`'s
 prototype) with the call intact. The design is `inplace-exclusive.md` §2.3 and §5.3.
@@ -313,7 +313,7 @@ byte is readable (`GateByte`), whatever it holds. The steps are checked (`CallSp
 `fbSym` and the flag bound (`inPlaceExt`): the first against `guardSpans`, every later one against
 `stepSpans` of the state it starts from. -/
 def ImplementsInPlaceWith {β : Sort u} [SysVFn β] (d k : Nat) (prog : Program)
-    (entry fbSym : Kraken.Label) (f : ByteArray → β) (caps : Profile.Caps) : Prop :=
+    (entry fbSym : Kraken.Label) (caps : Profile.Caps) (f : ByteArray → β) : Prop :=
   ∃ h : entry ∈ Kraken.Program.labels prog,
     ∀ [WellFormedLayout prog], ConstsAligned prog →
     ∀ (fb : Int64), ¬ Kraken.Program.ContainsAddr prog fb → ∀ (fa : Int64),
@@ -324,12 +324,12 @@ def ImplementsInPlaceWith {β : Sort u} [SysVFn β] (d k : Nat) (prog : Program)
         (fun t g s => Intact d (InPlaceFrame prog R β sa t g) ra t s) h
 
 /-- `ImplementsInPlaceWith`, with the budget at most `maxStack` and at most `maxStackArgs` stack
-argument words, as `Implements`, and the capability set `caps` (`[]` by default: no gate). -/
+argument words, as `Implements`. The capability set `caps` is explicit: `[]` for a routine with
+no gate. -/
 def ImplementsInPlace {β : Sort u} [SysVFn β] (prog : Program) (entry fbSym : Kraken.Label)
-    (f : ByteArray → β) (stack : Nat := 0) (stackArgs : Nat := 0) (caps : Profile.Caps := []) :
-    Prop :=
+    (caps : Profile.Caps) (f : ByteArray → β) (stack : Nat := 0) (stackArgs : Nat := 0) : Prop :=
   stack ≤ maxStack ∧ stackArgs ≤ maxStackArgs ∧
-    ImplementsInPlaceWith stack stackArgs prog entry fbSym f caps
+    ImplementsInPlaceWith stack stackArgs prog entry fbSym caps f
 
 /-- Everything the build relies on, about the literal `lit` of an in-place routine: it implements
 `f` in place with the fallback `fbSym` and the gate of the capability set `caps`, it is admitted
@@ -337,7 +337,7 @@ by the profile as an in-place routine on `rdi` with `caps` (`Profile.admitsInPla
 and its stub, the gate, the one external jump, and stores), and it has a well-formed layout. -/
 structure CertifiedInPlace {β : Sort u} [SysVFn β] (lit : Program) (entry fbSym : Kraken.Label)
     (f : ByteArray → β) (stack stackArgs : Nat) (caps : Profile.Caps) : Prop where
-  implements : ImplementsInPlace lit entry fbSym f stack stackArgs caps
+  implements : ImplementsInPlace lit entry fbSym caps f stack stackArgs
   subset : Profile.admitsInPlace lit entry fbSym .rdi caps stack stackArgs = true
   layout : layoutOk lit = true
 
