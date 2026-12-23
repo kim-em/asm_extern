@@ -256,20 +256,20 @@ theorem add_sub_base' (a b : BitVec 64) : a + b - a = b := by
 `(Profile.code p).length`, which is also the index of a tail label placed there, so the
 address `kstep` gives that label is the base of the constants. -/
 theorem consts_at_code {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
-    {C : Profile.Caps} {S K : Nat} (h : Profile.admits p entry C S K = true) :
+    {C : Profile.Caps} {S K : Nat} (h : Profile.admitsRows p entry C S K = true) :
     Consts p = Eq ((dataBytes p).At
       (p.toExecutable.addrOf (Profile.code p).length).toBitVec) := by
-  rw [consts_eq, Profile.addrOf_dataIdx (Profile.shape_of_admits h)]
+  rw [consts_eq, Profile.addrOf_dataIdx (Profile.shape_of_admitsRows h)]
 
 /-- In an admitted program whose constants need 16-byte alignment, the alignment of the layout,
 at the address where `consts_at_code` puts the constants. -/
 theorem aligned_at_code {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
-    {C : Profile.Caps} {S K : Nat} (h : Profile.admits p entry C S K = true)
+    {C : Profile.Caps} {S K : Nat} (h : Profile.admitsRows p entry C S K = true)
     (hc : constAlign p = 16)
     (hal : ConstsAligned p) :
     (p.toExecutable.addrOf (Profile.code p).length).toBitVec.toNat % 16 = 0 := by
   unfold ConstsAligned at hal
-  rwa [hc, Profile.addrOf_dataIdx (Profile.shape_of_admits h)] at hal
+  rwa [hc, Profile.addrOf_dataIdx (Profile.shape_of_admitsRows h)] at hal
 
 /-- The address of the directive at an index `k` of the tail, as an offset from the start of the
 constants, at the index `c`: the number `n` of data bytes before it. `asm_exec` places every tail
@@ -285,7 +285,7 @@ theorem toBitVec_addrOf_tail {p : Program} [Kraken.WellFormedLayout p] {c k n : 
 
 /-- The constants as the first conjunct of the call's memory, for `load_consts`. -/
 theorem consts_frame {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
-    {C : Profile.Caps} {S K : Nat} (h : Profile.admits p entry C S K = true) {d : Nat}
+    {C : Profile.Caps} {S K : Nat} (h : Profile.admitsRows p entry C S K = true) {d : Nat}
     {R : DataMem → Prop} {ra : Int64}
     {t : MachineData}
     (hm : (RetCell ra t.regs.rsp.toBitVec ⋆ (Reserve d t.regs.rsp.toBitVec ⋆ (Consts p ⋆ R)))
@@ -323,15 +323,15 @@ theorem dataSize_eq_data (p : Program) :
 the bytes of the constants at its data offset, framed: the premise `h_mem` of a load of the
 constants. -/
 theorem tail_slice {p : Program} [Kraken.WellFormedLayout p] {entry : Kraken.Label}
-    {C : Profile.Caps} {S K : Nat} (h : Profile.admits p entry C S K = true) {R : DataMem → Prop}
-    {m : DataMem}
+    {C : Profile.Caps} {S K : Nat} (h : Profile.admitsRows p entry C S K = true)
+    {R : DataMem → Prop} {m : DataMem}
     (hm : (Consts p ⋆ R) m) (j n : Nat) (hj : j ≤ (Profile.tail p).length)
     (hn : (((Profile.tail p).take j).map unitSize).sum + n ≤ (dataBytes p).length) :
     ∃ R', m =⋆ Eq ((((dataBytes p).drop (((Profile.tail p).take j).map unitSize).sum).take
       n).At (p.toExecutable.addrOf ((Profile.code p).length + j)).toBitVec) ⋆ R' := by
   rw [consts_at_code h] at hm
   have hlt : (dataBytes p).length < 2 ^ 64 := by
-    rw [Profile.dataBytes_eq (Profile.shape_of_admits h)]
+    rw [Profile.dataBytes_eq (Profile.shape_of_admitsRows h)]
     exact Profile.dataSize_tail_lt
   have hlen : (dataBytes p).length ≤ 2 ^ 64 := Nat.le_of_lt hlt
   have ho : (((Profile.tail p).take j).map unitSize).sum < 2 ^ 64 := by lia

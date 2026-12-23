@@ -28,14 +28,15 @@ example [L : WellFormedLayout Double.double.prog] (hal : ConstsAligned Double.do
     (hra : ¬ Kraken.Program.ContainsAddr Double.double.prog ra) (t : MachineData)
     (ht : SysV.Call 0 (Consts Double.double.prog ⋆ (StackArgs [] t.regs.rsp.toBitVec ⋆
       WithPre R (SysVFn.Pre (UInt64 → UInt64) (entryArgs t)))) ra t) :=
-  firstReturn Double.double_admits Double.double.spec hal R ra hra [] rfl t ht
+  firstReturn (admitsRows_of_admits Double.double_admits) Double.double.spec hal R ra hra [] rfl t
+    ht
 
 example [L : WellFormedLayout Max.umax.prog] (hal : ConstsAligned Max.umax.prog)
     (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr Max.umax.prog ra) (t : MachineData)
     (ht : SysV.Call 0 (Consts Max.umax.prog ⋆ (StackArgs [] t.regs.rsp.toBitVec ⋆
       WithPre R (SysVFn.Pre (UInt64 → UInt64 → UInt64) (entryArgs t)))) ra t) :=
-  firstReturn Max.umax_admits Max.umax.spec hal R ra hra [] rfl t ht
+  firstReturn (admitsRows_of_admits Max.umax_admits) Max.umax.spec hal R ra hra [] rfl t ht
 
 /-- With the empty frame, every read before the first `ret` is in the reservation, the return
 slot, the stack arguments or the constants. -/
@@ -43,14 +44,16 @@ example [L : WellFormedLayout Double.double.prog] (hal : ConstsAligned Double.do
     (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr Double.double.prog ra) (t : MachineData)
     (ht : SysV.Call 0 (Consts Double.double.prog ⋆ (StackArgs [] t.regs.rsp.toBitVec ⋆
       WithPre (Eq ∅) (SysVFn.Pre (UInt64 → UInt64) (entryArgs t)))) ra t) :=
-  firstReturn_footprint Double.double_admits Double.double.spec hal ∅ ra hra [] rfl t ht
+  firstReturn_footprint (admitsRows_of_admits Double.double_admits) Double.double.spec hal ∅ ra hra
+    [] rfl t ht
 
 example [L : WellFormedLayout BitScan.ctz32.prog] (hal : ConstsAligned BitScan.ctz32.prog)
     (R : Mem 64 → Prop) (ra : Int64)
     (hra : ¬ Kraken.Program.ContainsAddr BitScan.ctz32.prog ra) (t : MachineData)
     (ht : SysV.Call 0 (Consts BitScan.ctz32.prog ⋆ (StackArgs [] t.regs.rsp.toBitVec ⋆
       WithPre R (SysVFn.Pre (UInt32 → UInt32) (entryArgs t)))) ra t) :=
-  firstReturn BitScan.ctz32_admits BitScan.ctz32.spec hal R ra hra [] rfl t ht
+  firstReturn (admitsRows_of_admits BitScan.ctz32_admits) BitScan.ctz32.spec hal R ra hra [] rfl
+    t ht
 
 /-- Branches, an early `ret`, a full-width immediate, a 32-bit `%cl` shift (Q16) and a trailing
 label are admitted. -/

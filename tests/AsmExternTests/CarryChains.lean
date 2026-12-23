@@ -30,7 +30,7 @@ f:
   mulxq %rdi, %rax, %rcx
   ret⸩
 
-theorem mul128_admits : Profile.admits mul128 "f" [.bmi2] = true := by decide +kernel
+theorem mul128_admits : Profile.admitsRows mul128 "f" [.bmi2] = true := by decide +kernel
 
 /-- The high word times `2 ^ 64` plus the low word is the product, and `mulx` keeps the flags. -/
 theorem mul128_blk [Kraken.WellFormedLayout mul128] :
@@ -71,7 +71,7 @@ f:
   adoxq %r11, %r10
   ret⸩
 
-theorem chains_admits : Profile.admits chains "f" [.adx] = true := by decide +kernel
+theorem chains_admits : Profile.admitsRows chains "f" [.adx] = true := by decide +kernel
 
 theorem chains_blk [Kraken.WellFormedLayout chains] :
     Block chains "f" [.ret] (fun _ => True)
@@ -106,7 +106,7 @@ f:
   adoxq %rax, %r9
   ret⸩
 
-theorem fold_admits : Profile.admits fold "f" [.adx] = true := by decide +kernel
+theorem fold_admits : Profile.admitsRows fold "f" [.adx] = true := by decide +kernel
 
 theorem fold_blk [Kraken.WellFormedLayout fold] :
     Block fold "f" [.ret]
@@ -133,7 +133,7 @@ f:
   adoxq %rdi, %rax
   ret⸩
 
-theorem limb_admits : Profile.admits limb "f" [.bmi2, .adx] = true := by decide +kernel
+theorem limb_admits : Profile.admitsRows limb "f" [.bmi2, .adx] = true := by decide +kernel
 
 theorem limb_blk [Kraken.WellFormedLayout limb] :
     Block limb "f" [.ret] (fun _ => True)
@@ -158,7 +158,7 @@ f:
   notq %rdi
   ret⸩
 
-theorem sublimb_admits : Profile.admits sublimb "f" [.bmi2, .adx] = true := by decide +kernel
+theorem sublimb_admits : Profile.admitsRows sublimb "f" [.bmi2, .adx] = true := by decide +kernel
 
 theorem sublimb_blk [Kraken.WellFormedLayout sublimb] :
     Block sublimb "f" [.ret] (fun _ => True)

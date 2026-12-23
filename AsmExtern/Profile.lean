@@ -75,7 +75,8 @@ a run that reaches instruction 4 runs on such a CPU. The gate read is the one ad
 a label outside the program other than `fb` (`gateOp`, `namedLabels`), and no label of an admitted
 program is a gate flag. `admits` takes a gate read only with `stores` and only as instruction 2,
 after the form of the guard and before `je` (`gateSited`), so no routine other than an in-place one
-reads a flag, and none reads one anywhere else.
+reads a flag, and none reads one anywhere else. With a nonempty `caps`, `admits` requires that
+gate (`capsSited`): capability rows stand only in gated in-place routines.
 -/
 
 open Kraken.X64
@@ -590,12 +591,23 @@ def gateSited (stores : Bool) : Program → Bool
     !isGateD (.instr i0) && (!isGateD d3 || (stores && isGuardRow i0)) && !rest.any isGateD
   | p => !p.any isGateD
 
-/-- The subset check, for the capability set `caps`, a stack budget `stack` and `args` stack
-argument words (both `0` by default: no stack access at all), and, with `stores` (`false` by
+/-- Where capability rows may stand: with a nonempty capability set, only in a program whose
+instruction 2 is a gate read, which `gateSited` places after the form of the in-place guard and
+before `je`, with `stores`. So `admits` takes the rows of `capOp` only in a gated in-place
+routine; `admitsInPlace` checks the rest of the gate (`gateOk`). -/
+def capsSited (caps : Caps) (stores : Bool) (p : Program) : Bool :=
+  caps.isEmpty || (stores && match p with
+    | _ :: _ :: _ :: d3 :: _ => isGateD d3
+    | _ => false)
+
+/-- The rows of the subset check, for the capability set `caps`, a stack budget `stack` and `args`
+stack argument words (both `0` by default: no stack access at all), and, with `stores` (`false` by
 default), stores to indexed addresses (`heapStore`) for a routine that declares a write span, and
-the gate read of an in-place routine at its place (`gateSited`). -/
-def admits (p : Program) (entry : Kraken.Label) (caps : Caps) (stack : Nat := 0) (args : Nat := 0)
-    (stores : Bool := false) : Bool :=
+the gate read of an in-place routine at its place (`gateSited`). Every fact about a program's
+shape that the proofs use comes from it (`Shape`), so `asm_exec` checks it with every capability,
+on bodies whose gate a proof has replaced (`bridgeGate`). -/
+def admitsRows (p : Program) (entry : Kraken.Label) (caps : Caps) (stack : Nat := 0)
+    (args : Nat := 0) (stores : Bool := false) : Bool :=
   let c := code p
   let t := tail p
   p.head? == some (.label entry) &&                              -- entry is the first directive
@@ -606,6 +618,12 @@ def admits (p : Program) (entry : Kraken.Label) (caps : Caps) (stack : Nat := 0)
     (Kraken.Program.labels p).all labelOk &&                      -- printable as identifiers
     !(Kraken.Program.labels p).any isGateFlag) &&                 -- no label is a gate flag
   gateSited stores p                                             -- the gate read at its place
+
+/-- The subset check: `admitsRows`, and, for a nonempty `caps`, the gate that capability rows
+need (`capsSited`). -/
+def admits (p : Program) (entry : Kraken.Label) (caps : Caps) (stack : Nat := 0) (args : Nat := 0)
+    (stores : Bool := false) : Bool :=
+  admitsRows p entry caps stack args stores && capsSited caps stores p
 
 /-! ### The fallback exit -/
 

@@ -56,7 +56,7 @@ It checks that:
 
 It then freezes the program to a literal and adds, with forced kernel checking
 (`AsmExtern.Certify`), `foo._asm_frozen`, `foo._asm_subset`, `foo._asm_layout` and the
-certificate `foo._asm_verified : Certified <literal> "<entry>" foo d k []`, whose axioms are
+certificate `foo._asm_verified : Certified <literal> "<entry>" foo d k`, whose axioms are
 audited. For a signature with `USize` or `ISize` the certificate is
 `System.Platform.numBits = 64 → Certified …`, whether or not the spec has the premise. It
 checks the compiler's lowering of `foo` against the expected signature, decodes the literal back

@@ -38,23 +38,33 @@ f:
   ret
 .LT:⸩ ++ [.byteArray ⟨#[1, 2, 3, 4, 5, 6, 7, 8]⟩]
 
-theorem allForms_admits : admits allForms "f" [.bmi2, .adx] 8 1 = true := by decide +kernel
+theorem allForms_rows : admitsRows allForms "f" [.bmi2, .adx] 8 1 = true := by decide +kernel
 
 /-- The order of the set does not matter. -/
-theorem allForms_admits' : admits allForms "f" [.adx, .bmi2] 8 1 = true := by decide +kernel
+theorem allForms_rows' : admitsRows allForms "f" [.adx, .bmi2] 8 1 = true := by decide +kernel
 
-/-- Without a capability, or with only one of the two, the program is outside the profile. -/
+/-- Without a capability, or with only one of the two, the rows are outside the profile. -/
 theorem allForms_needs_both :
-    [[], [.bmi2], [.adx]].all (fun c => !admits allForms "f" c 8 1) = true := by decide +kernel
+    [[], [.bmi2], [.adx]].all (fun c => !admitsRows allForms "f" c 8 1) = true := by decide +kernel
+
+/-- The routine is not in place and has no gate, so the profile does not admit it with any
+capability set (mutant: `admits` without `capsSited`). -/
+theorem allForms_needs_gate :
+    [false, true].all (fun s => !admits allForms "f" [.bmi2, .adx] 8 1 s) = true := by
+  decide +kernel
 
 /-- `mulx` needs BMI2 only, and `adcx` and `adox` ADX only. -/
 def mulxOnly : Program := ⸨prog| f: movq %rdi, %rdx; mulxq %rsi, %rax, %rcx; ret⸩
 def adxOnly : Program := ⸨prog| f: adcxq %rsi, %rax; adoxq %rdi, %rax; ret⸩
 
-theorem mulxOnly_admits : admits mulxOnly "f" [.bmi2] = true := by decide +kernel
-theorem adxOnly_admits : admits adxOnly "f" [.adx] = true := by decide +kernel
-theorem mulxOnly_needs_bmi2 : admits mulxOnly "f" [.adx] = false := by decide +kernel
-theorem adxOnly_needs_adx : admits adxOnly "f" [.bmi2] = false := by decide +kernel
+theorem mulxOnly_rows : admitsRows mulxOnly "f" [.bmi2] = true := by decide +kernel
+theorem adxOnly_rows : admitsRows adxOnly "f" [.adx] = true := by decide +kernel
+theorem mulxOnly_needs_bmi2 : admitsRows mulxOnly "f" [.adx] = false := by decide +kernel
+theorem adxOnly_needs_adx : admitsRows adxOnly "f" [.bmi2] = false := by decide +kernel
+
+/-- The reviewer's example: `movq %rsi,%rdx; mulxq %rdi,%rax,%rcx; ret`, not in place, is outside
+the profile with `[.bmi2]` (`capsSited`). -/
+theorem mulxOnly_needs_gate : admits mulxOnly "f" [.bmi2] = false := by decide +kernel
 
 /-- The rows in an in-place routine: the indexed loads of `addmul_1`'s loop, with its store, after
 the gate on the flag for BMI2 and ADX (`Profile.gateOk`). -/
@@ -447,7 +457,7 @@ info: ["admitted", "instruction 2 must be the gate `cmpb $0, asm_extern__cpu_bmi
 #eval [inPlace, noGate, wrongFlag, jneGate, lateGate, labelledGate, gateToBody, flagTwice,
   definesFlag].map gateReason
 
--- The gate is printed with the flag as a global symbol, like the fallback symbol.
+-- The gate is printed with the flag as a global symbol, like the fallback symbol, declared hidden.
 /--
 info: # asm_extern emitter 1: `f` in module `M`. Generated; do not edit.
 	.section	.text.asm_extern_f,"ax",@progbits
@@ -456,6 +466,7 @@ info: # asm_extern emitter 1: `f` in module `M`. Generated; do not edit.
 	.hidden	asm_extern_f
 	.type	asm_extern_f,@function
 asm_extern_f:
+	.hidden	asm_extern__cpu_bmi2_adx
 .Lasm_extern_f_0:
 	cmpl	$1, (%rdi)
 	jnz	.Lasm_extern_f_1
@@ -489,7 +500,7 @@ def pastConst : Program :=
 
 theorem rejected :
     [mulx32, adcx32, adox32, mulxSame, mulxRsp, adcxRsp, belowRes, pastConst].all
-      (fun p => !admits p "f" [.bmi2, .adx] 8 1) = true := by decide +kernel
+      (fun p => !admitsRows p "f" [.bmi2, .adx] 8 1) = true := by decide +kernel
 
 /-- The emitter's reasons. -/
 def reason (p : Program) (caps : Caps) (stack args : Nat) : String :=
@@ -497,9 +508,13 @@ def reason (p : Program) (caps : Caps) (stack args : Nat) : String :=
   | .error m => m
   | .ok _ => "admitted"
 
-/-- info: "admitted" -/
+/-- info: "a capability is admitted only in an in-place routine whose instruction 2 is the gate `cmpb $0, asm_extern__cpu_bmi2_adx(%rip)`" -/
 #guard_msgs in
 #eval reason allForms [.bmi2, .adx] 8 1
+
+/-- info: "a capability is admitted only in an in-place routine whose instruction 2 is the gate `cmpb $0, asm_extern__cpu_bmi2(%rip)`" -/
+#guard_msgs in
+#eval reason mulxOnly [.bmi2] 0 0
 
 /-- info: "directive 1: `mulx` needs BMI2, which is not in the routine's capability set" -/
 #guard_msgs in
@@ -549,7 +564,10 @@ def reason (p : Program) (caps : Caps) (stack args : Nat) : String :=
     | .instr i => (Emit.admitInstr (tail p) c 8 1 {} i).isOk == Profile.instr (tail p) c 8 1 false {} i
     | _ => true
 
-/-! ## The emitter's text -/
+/-! ## The emitter's text
+
+Printed without the admission check (`Emit.emitText`): outside a gated in-place routine the
+emitter rejects these rows (`reason` above). -/
 
 /--
 info: .Lasm_extern_f_0:
@@ -568,14 +586,15 @@ info: .Lasm_extern_f_0:
 	.byte	1,2,3,4,5,6,7,8
 -/
 #guard_msgs in
-#eval IO.print <| match Emit.emit "asm_extern_f" "f" "M" allForms "f" [.bmi2, .adx] 8 1 with
+#eval IO.print <| match Emit.emitText "asm_extern_f" "f" "M" allForms [.bmi2, .adx] 8 1 none with
   | .ok s => "\n".intercalate (((s.splitOn "\n").drop 7).take 14) ++ "\n"
   | .error e => e
 
 /-! ## The access rule
 
 The first-return theorem holds for every capability set: here for a routine with a `mulx` row,
-proved with `asm_exec` and admitted with `[.bmi2]`. -/
+proved with `asm_exec`, whose rows and shape the profile admits with `[.bmi2]` (`admitsRows`; the
+routine has no gate, so `admits` rejects it). -/
 
 def mulLo.prototype (a b : UInt64) : UInt64 := a * b
 
@@ -587,13 +606,13 @@ theorem mulLo.spec : Implements mulLo "f" mulLo.prototype := by
   apply BitVec.eq_of_toNat_eq
   simp [mulLo.prototype]
 
-theorem mulLo_admits : admits mulLo "f" [.bmi2] = true := by decide +kernel
+theorem mulLo_rows : admitsRows mulLo "f" [.bmi2] = true := by decide +kernel
 
 example [L : Kraken.WellFormedLayout mulLo] (hal : ConstsAligned mulLo) (R : Mem 64 → Prop)
     (ra : Int64) (hra : ¬ Kraken.Program.ContainsAddr mulLo ra) (t : MachineData)
     (ht : SysV.Call 0 (Consts mulLo ⋆ (StackArgs [] t.regs.rsp.toBitVec ⋆
       WithPre R (SysVFn.Pre (UInt64 → UInt64 → UInt64) (entryArgs t)))) ra t) :=
-  firstReturn mulLo_admits mulLo.spec hal R ra hra [] rfl t ht
+  firstReturn mulLo_rows mulLo.spec hal R ra hra [] rfl t ht
 
 /-- info: 'AsmExtern.Profile.stepOKA_capOp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms stepOKA_capOp

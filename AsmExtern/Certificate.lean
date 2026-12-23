@@ -14,15 +14,15 @@ For `@[asm_extern spec] def foo := P` with `spec : Implements prog entry foo (st
 (stackArgs := k)`, the attribute adds one theorem
 
 ```
-theorem foo._asm_verified : AsmExtern.Certified lit elit foo n k caps
+theorem foo._asm_verified : AsmExtern.Certified lit elit foo n k
 ```
 
 where `lit` is the frozen literal of the program (`AsmExtern.reifyProgram`), `elit` the entry
 label as a string literal, `n` the stack budget and `k` the number of stack argument words of
-`foo`'s signature, as raw numerals, and `caps` the routine's capability set (`Profile.Caps`, a
-list literal; the manifest records the same set, and the attribute admits only `[]`). Its type mentions nothing else: the program is a literal, not
-a constant whose meaning depends on other declarations. It is everything the build relies on,
-about the literal.
+`foo`'s signature, as raw numerals. The profile check is with the empty capability set: capability
+rows stand only in gated in-place routines (`CertifiedInPlace`). Its type mentions nothing else:
+the program is a literal, not a constant whose meaning depends on other declarations. It is
+everything the build relies on, about the literal.
 
 The layout field is a Boolean the kernel evaluates (`layoutOk`), from which `mkLayout` builds a
 well-formed layout in which the constants start at `2^32`. The non-vacuity theorem
@@ -50,13 +50,13 @@ def layoutOk (p : Program) : Bool :=
     decide (Kraken.Program.labels p).Nodup
 
 /-- Everything the build relies on, about the literal program `lit`: it implements `f` with stack
-budget `stack` and `stackArgs` stack argument words, it is admitted by the profile with the
-capability set `caps` (`[]` is the x86-64-v1 baseline), and it has a well-formed layout
-(`mkLayout`), so `implements` is not vacuous. -/
+budget `stack` and `stackArgs` stack argument words, it is admitted by the profile with the empty
+capability set (the x86-64-v1 baseline: capability rows need a gate, so only an in-place routine
+has them), and it has a well-formed layout (`mkLayout`), so `implements` is not vacuous. -/
 structure Certified {α : Sort u} [SysVFn α] (lit : Program) (entry : Kraken.Label) (f : α)
-    (stack stackArgs : Nat) (caps : Profile.Caps) : Prop where
+    (stack stackArgs : Nat) : Prop where
   implements : Implements lit entry f stack stackArgs
-  subset : Profile.admits lit entry caps stack stackArgs = true
+  subset : Profile.admits lit entry [] stack stackArgs = true
   layout : layoutOk lit = true
 
 end AsmExtern

@@ -36,8 +36,8 @@ spec `Implements prog entry f (stack := n) (stackArgs := k)` and a declaration `
 5. **Subset and layout**: `foo._asm_subset : Profile.admits lit elit [] n k = true` (no
    capability: the x86-64-v1 baseline) and `foo._asm_layout : layoutOk lit = true`, both by kernel
    evaluation.
-6. **Certificate**: `foo._asm_verified : Certified lit elit foo n k []`, or
-   `System.Platform.numBits = 64 → Certified lit elit foo n k []` for a signature with `USize` or
+6. **Certificate**: `foo._asm_verified : Certified lit elit foo n k`, or
+   `System.Platform.numBits = 64 → Certified lit elit foo n k` for a signature with `USize` or
    `ISize`, whose encoding is only checked at 64 bits. The last argument is the capability set,
    empty until a gate keeps capability routines off CPUs without the feature.
 
@@ -279,7 +279,7 @@ meta def underPremise (premised specPremised : Bool) (spec : Name)
     mkLambdaFVars #[h] (← mk s)
 
 /-- Steps 4–6: freeze `prog` and `entry`, check the subset and the layout in the kernel, and add
-the certificate `decl._asm_verified : Certified lit elit decl stack stackArgs []`, or, with
+the certificate `decl._asm_verified : Certified lit elit decl stack stackArgs`, or, with
 `inPlace := some F`, `decl._asm_verified : CertifiedInPlace lit elit F decl stack stackArgs []` from
 a spec `ImplementsInPlace prog entry F [] decl stack stackArgs`. The canonical type
 `α` and instance `inst` must be definitionally equal to the ones in `spec`'s type, `f` to `decl`,
@@ -349,14 +349,14 @@ meta def certify (decl spec : Name) (α inst prog entry : Expr) (stack : Nat)
           #[α, inst, x, y, mkStrLit fb, capsE, f, stackE, stackArgsE]
   let heq ← mkCongr (← mkCongrArg motive h1) h2
   let certType := match inPlace with
-    | none => Manifest.certifiedTypeOf α inst lit elit decl caps stack stackArgs premised level
+    | none => Manifest.certifiedTypeOf α inst lit elit decl stack stackArgs premised level
     | some fb =>
       Manifest.certifiedInPlaceTypeOf α inst lit elit fb decl caps stack stackArgs premised level
   let certValue ← underPremise premised specPremised spec fun s => do
     let impl ← mkEqMP heq s
     return match inPlace with
       | none => mkAppN (mkConst ``Certified.mk [level])
-        #[α, inst, lit, elit, f, stackE, stackArgsE, capsE, impl, mkConst subsetName,
+        #[α, inst, lit, elit, f, stackE, stackArgsE, impl, mkConst subsetName,
           mkConst layoutName]
       | some fb => mkAppN (mkConst ``CertifiedInPlace.mk [level])
         #[α, inst, lit, elit, mkStrLit fb, f, stackE, stackArgsE, capsE, impl,
@@ -378,7 +378,7 @@ meta def readCertificate (certName : Name) : MetaM (Program × String × Option 
     throwError "asm_extern: the type of `{certName}` is not a `Certified` or `CertifiedInPlace` \
       statement"
   let (lit, elit, fb) ← match ty.getAppFn, ty.getAppArgs with
-    | .const n [_], #[_, _, lit, elit, _, _, _, _] =>
+    | .const n [_], #[_, _, lit, elit, _, _, _] =>
       if n == ``Certified then pure (lit, elit, none) else notCert
     | .const n [_], #[_, _, lit, elit, .lit (.strVal fb), _, _, _, _] =>
       if n == ``CertifiedInPlace then pure (lit, elit, some fb) else notCert

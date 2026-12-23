@@ -4652,9 +4652,10 @@ elab_rules : tactic
     let mut stk : Option StackState := none
     let mut constsRw : Option (TSyntax `tactic) := none
     if general then
-      -- The constants, at a literal address, as the first conjunct of the memory. The subset
-      -- check is used only for the program's shape, which does not depend on the capability set,
-      -- so it is checked with every capability: a routine with BMI2 or ADX rows steps too.
+      -- The constants, at a literal address, as the first conjunct of the memory. The rows of
+      -- the subset check (`Profile.admitsRows`) are used only for the program's shape, which does
+      -- not depend on the capability set, so they are checked with every capability: a routine
+      -- with BMI2 or ADX rows steps too, also a body whose gate a proof has replaced.
       let g ← getMainGoal
       let (len, bytes) ← g.withContext <| constLiterals (ty.getArg! 2)
       let prog ← g.withContext <| Term.exprToSyntax (ty.getArg! 2)

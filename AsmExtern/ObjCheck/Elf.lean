@@ -42,7 +42,18 @@ relocation, as GNU `as` emits it for `jmp F` with `F` undefined:
   addend −4. Its offset is returned: the caller checks that it is the 4-byte displacement of the
   literal's jump to `F`.
 
-It returns the contents of `.text.S`, and the relocation's offset if there is a fallback.
+For a gated routine, with the gate's flag `G` (`gate`, given only with a fallback symbol), the
+conditions admit exactly one more relocation, as GNU `as` emits it for `cmpb $0, G(%rip)` with `G`
+undefined and declared `.hidden` (`Emit.emit`):
+- 2''. `.rela.text.S` has two entries, and `.symtab` four symbols;
+- 3''. symbol 2 is `G`: undefined, `STB_GLOBAL`, `STT_NOTYPE`, `STV_HIDDEN`, value and size 0, and
+  `F` is symbol 3;
+- 4''. the first entry is `R_X86_64_PC32` against symbol 2 with addend −5 (the `imm8` follows the
+  displacement), the second is the fallback's, against symbol 3. The first offset is returned
+  too: the caller checks that it is the displacement of the gate, instruction 2.
+
+It returns the contents of `.text.S`, the fallback relocation's offset if there is a fallback,
+and the gate relocation's offset if there is a gate.
 -/
 
 open Lean
@@ -134,13 +145,19 @@ def checkHeaderBytes (b : ByteArray) : Except String Unit := do
   need (le 52 2 == 64 && le 54 2 == 0 && le 56 2 == 0 && le 58 2 == 64)
     "the ELF header's sizes are not those of `as`"
 
-/-- `R_X86_64_PLT32`, the type of the one admitted relocation. -/
+/-- `R_X86_64_PLT32`, the type of the fallback relocation. -/
 def R_X86_64_PLT32 : Nat := 4
 
-/-- Check conditions 1–4 for routine `sym` in the file `path` (2'–4' with a fallback symbol), and
-return the bytes of `.text.sym` and the offset of the fallback relocation. -/
-def checkElf (sym path : String) (readobj : Json) (fallback : Option String := none) :
-    Except String (ByteArray × Option Nat) := do
+/-- `R_X86_64_PC32`, the type of the gate relocation. -/
+def R_X86_64_PC32 : Nat := 2
+
+/-- Check conditions 1–4 for routine `sym` in the file `path` (2'–4' with a fallback symbol, 2''–4''
+with a gate), and return the bytes of `.text.sym` and the offsets of the fallback and gate
+relocations. -/
+def checkElf (sym path : String) (readobj : Json) (fallback : Option String := none)
+    (gate : Option String := none) : Except String (ByteArray × Option Nat × Option Nat) := do
+  need (gate.isNone || fallback.isSome) "a gate needs a fallback symbol"
+  let nrel := if gate.isSome then 2 else 1
   let files ← (readobj.getArr?).mapError fun _ => "llvm-readobj output is not an array"
   let #[file] := files | throw "llvm-readobj output does not describe exactly one file"
   let obj ← (file.getObj?).mapError fun _ => "llvm-readobj output is not an object"
@@ -208,15 +225,17 @@ def checkElf (sym path : String) (readobj : Json) (fallback : Option String := n
   -- `.symtab` links to `.strtab`; `info` is the index of the first global symbol (after the null
   -- symbol); each entry is 24 bytes, and there are two.
   role symtab 2 0 strtab.index 1 24
-  let nsyms := if fallback.isSome then 3 else 2
-  need (symtab.size == 24 * nsyms)
-    s!"`.symtab` must hold exactly {if fallback.isSome then "three" else "two"} symbols"
+  let nsyms := if gate.isSome then 4 else if fallback.isSome then 3 else 2
+  need (symtab.size == 24 * nsyms) s!"`.symtab` must hold exactly \
+    {match nsyms with | 2 => "two" | 3 => "three" | _ => "four"} symbols"
   -- The relocation section: `SHT_RELA = 4`, `SHF_INFO_LINK = 0x40`, right after `.text.S`.
   if fallback.isSome then
     let r ← get rela
     role r 4 0x40 symtab.index t.index 24
-    need (r.index == t.index + 1 && r.align == 8 && r.size == 24 && r.data.size == 24)
-      s!"section `{rela}` is not one relocation entry for `{text}`, right after it"
+    need (r.index == t.index + 1 && r.align == 8 && r.size == 24 * nrel &&
+        r.data.size == 24 * nrel)
+      s!"section `{rela}` is not {if nrel == 1 then "one relocation entry" else
+        "two relocation entries"} for `{text}`, right after it"
   role strtab 3 0 0 0 0
   role shstrtab 3 0 0 0 0
   need ((← str f ["ElfHeader", "StringTableSectionIndex"]) == toString shstrtab.index)
@@ -230,10 +249,12 @@ def checkElf (sym path : String) (readobj : Json) (fallback : Option String := n
     need ((← get n).size == 0) s!"section `{n}` must be empty"
   -- 3. Symbols.
   let syms ← arr f ["Symbols"]
-  need (syms.size == nsyms) <| match fallback with
-    | none => s!"the object must have exactly one symbol, `{sym}`, but has {syms.size - 1}"
-    | some fb => s!"the object must have exactly two symbols, `{sym}` and `{fb}`, but has \
+  need (syms.size == nsyms) <| match fallback, gate with
+    | none, _ => s!"the object must have exactly one symbol, `{sym}`, but has {syms.size - 1}"
+    | some fb, none => s!"the object must have exactly two symbols, `{sym}` and `{fb}`, but has \
         {syms.size - 1}"
+    | some fb, some g => s!"the object must have exactly three symbols, `{sym}`, `{g}` and \
+        `{fb}`, but has {syms.size - 1}"
   let some s0 := syms[0]? | throw "the object has no symbols"
   let some s1 := syms[1]? | throw "the object has no symbols"
   let s0 ← field s0 "Symbol"
@@ -255,11 +276,23 @@ def checkElf (sym path : String) (readobj : Json) (fallback : Option String := n
   for s in secs do
     need ((s.type != 4 && s.type != 9) || (fallback.isSome && s.name == rela))
       s!"the object has a relocation section `{s.name}`"
-  let some fb := fallback | return (⟨t.data⟩, none)
+  let some fb := fallback | return (⟨t.data⟩, none, none)
+  -- 3''. The gate's flag, symbol 2, before the fallback symbol.
+  let fbIdx := if gate.isSome then 3 else 2
+  if let some g := gate then
+    let some sg := syms[2]? | throw "the object has no flag symbol"
+    let sg ← field sg "Symbol"
+    need ((← str sg ["Name", "Value"]) == g) s!"the object's second symbol is not `{g}`"
+    need ((← nat sg ["Section", "RawValue"]) == 0) s!"`{g}` is defined in the object"
+    need ((← nat sg ["Binding", "RawValue"]) == 1) s!"`{g}` is not STB_GLOBAL"
+    need ((← nat sg ["Type", "RawValue"]) == 0) s!"`{g}` is not STT_NOTYPE"
+    need ((← symOther sg) == 2) s!"`{g}` is not STV_HIDDEN"
+    need ((← nat sg ["Value"]) == 0 && (← nat sg ["Size"]) == 0) s!"`{g}` has a value or a size"
   -- 3'. The fallback symbol.
-  let some s2 := syms[2]? | throw "the object has no fallback symbol"
+  let some s2 := syms[fbIdx]? | throw "the object has no fallback symbol"
   let s2 ← field s2 "Symbol"
-  need ((← str s2 ["Name", "Value"]) == fb) s!"the object's second symbol is not `{fb}`"
+  need ((← str s2 ["Name", "Value"]) == fb)
+    s!"the object's {if gate.isSome then "third" else "second"} symbol is not `{fb}`"
   need ((← nat s2 ["Section", "RawValue"]) == 0) s!"`{fb}` is defined in the object"
   need ((← nat s2 ["Binding", "RawValue"]) == 1) s!"`{fb}` is not STB_GLOBAL"
   need ((← nat s2 ["Type", "RawValue"]) == 0) s!"`{fb}` is not STT_NOTYPE"
@@ -267,21 +300,35 @@ def checkElf (sym path : String) (readobj : Json) (fallback : Option String := n
   need ((← nat s2 ["Value"]) == 0 && (← nat s2 ["Size"]) == 0) s!"`{fb}` has a value or a size"
   -- 4'. The relocation entry: `r_offset`, `r_info` (symbol index in the high 32 bits, type in
   -- the low ones) and `r_addend`, little-endian.
+  -- 4''. With a gate, the first entry is the gate's.
   let r ← get rela
   let le (i n : Nat) : Nat := (List.range n).foldr (fun k acc => acc * 256 + (r.data[i + k]!).toNat) 0
-  let info := le 8 8
+  let gateOff ← match gate with
+    | none => pure none
+    | some g =>
+      let info := le 8 8
+      need (info % 2 ^ 32 == R_X86_64_PC32)
+        s!"the first relocation in `{rela}` has type {info % 2 ^ 32}, not R_X86_64_PC32"
+      need (info / 2 ^ 32 == 2) s!"the first relocation in `{rela}` is not against `{g}`"
+      need (le 16 8 == 2 ^ 64 - 5) s!"the first relocation in `{rela}` does not have the addend -5"
+      pure (some (le 0 8))
+  let b := 24 * (nrel - 1)
+  let info := le (b + 8) 8
   need (info % 2 ^ 32 == R_X86_64_PLT32)
-    s!"the relocation in `{rela}` has type {info % 2 ^ 32}, not R_X86_64_PLT32"
-  need (info / 2 ^ 32 == 2) s!"the relocation in `{rela}` is not against `{fb}`"
-  need (le 16 8 == 2 ^ 64 - 4) s!"the relocation in `{rela}` does not have the addend -4"
-  return (⟨t.data⟩, some (le 0 8))
+    s!"the fallback relocation in `{rela}` has type {info % 2 ^ 32}, not R_X86_64_PLT32"
+  need (info / 2 ^ 32 == fbIdx) s!"the fallback relocation in `{rela}` is not against `{fb}`"
+  need (le (b + 16) 8 == 2 ^ 64 - 4)
+    s!"the fallback relocation in `{rela}` does not have the addend -4"
+  return (⟨t.data⟩, some (le b 8), gateOff)
 
-/-- A checked routine, from its evidence: its symbol, the bytes of its `.text.S`, and its fallback
-symbol with the offset of the displacement that the one relocation applies to. -/
+/-- A checked routine, from its evidence: its symbol, the bytes of its `.text.S`, its fallback
+symbol with the offset of the displacement that its relocation applies to, and, for a gated
+routine, the gate's flag with the offset of the gate's displacement. -/
 structure Checked where
   symbol : String
   bytes : ByteArray
   fallback : Option (String × Nat) := none
+  gate : Option (String × Nat) := none
 
 /-- The checks on the `ld -r` aggregate of a module's routine objects, `members` (from their
 evidence): ELF64 x86-64 `ET_REL`; the sections
@@ -294,7 +341,10 @@ than those below); the symbols are the null symbol, local section symbols, and f
 A routine with a fallback symbol `F` also has `.rela.text.S` (`SHT_RELA`, `SHF_INFO_LINK`, linked
 to `.symtab`, applying to `.text.S`), with exactly one entry: `R_X86_64_PLT32` against `F` at
 the offset its evidence records, addend −4; and `F` is a symbol of the aggregate: undefined,
-`STB_GLOBAL`, `STT_NOTYPE`, `STV_DEFAULT`, once. -/
+`STB_GLOBAL`, `STT_NOTYPE`, `STV_DEFAULT`, once. A gated routine with the flag `G` has two entries
+there: first `R_X86_64_PC32` against `G` at the offset its evidence records, addend −5, then the
+fallback's; and `G` is a symbol of the aggregate: undefined, `STB_GLOBAL`, `STT_NOTYPE`,
+`STV_HIDDEN`, once (routines with the same capability set share it). -/
 def checkAggregate (path : String) (readobj : Json) (members : Array Checked) :
     Except String Unit := do
   let files ← (readobj.getArr?).mapError fun _ => "llvm-readobj output is not an array"
@@ -357,13 +407,23 @@ def checkAggregate (path : String) (readobj : Json) (members : Array Checked) :
       s!"the fallback symbol `{fb}` of `{sym}` is a routine's symbol, or another routine's fallback"
     let t ← get s!".text.{sym}"
     let r ← get s!".rela.text.{sym}"
+    let nrel := if m.gate.isSome then 2 else 1
     need (r.type == 4 && r.flags == 0x40 && r.link == (← get ".symtab").index &&
-        r.info == t.index && r.entsize == 24 && r.size == 24 && r.data.size == 24)
-      s!"section `{r.name}` of the aggregate is not one relocation entry for `{t.name}`"
+        r.info == t.index && r.entsize == 24 && r.size == 24 * nrel && r.data.size == 24 * nrel)
+      s!"section `{r.name}` of the aggregate is not {if nrel == 1 then "one relocation entry" else
+        "two relocation entries"} for `{t.name}`"
     let le (i n : Nat) : Nat := (List.range n).foldr (fun k acc => acc * 256 + (r.data[i + k]!).toNat) 0
-    let info := le 8 8
+    if let some (g, goff) := m.gate then
+      let info := le 8 8
+      let some x := syms[info / 2 ^ 32]? | throw s!"the relocation in `{r.name}` names no symbol"
+      need (le 0 8 == goff && info % 2 ^ 32 == R_X86_64_PC32 && le 16 8 == 2 ^ 64 - 5 &&
+          (← str x ["Name", "Value"]) == g)
+        s!"the first relocation in `{r.name}` of the aggregate is not R_X86_64_PC32 against \
+          `{g}` at offset {goff}, addend -5, as the evidence of `{sym}` records"
+    let b := 24 * (nrel - 1)
+    let info := le (b + 8) 8
     let some x := syms[info / 2 ^ 32]? | throw s!"the relocation in `{r.name}` names no symbol"
-    need (le 0 8 == off && info % 2 ^ 32 == R_X86_64_PLT32 && le 16 8 == 2 ^ 64 - 4 &&
+    need (le b 8 == off && info % 2 ^ 32 == R_X86_64_PLT32 && le (b + 16) 8 == 2 ^ 64 - 4 &&
         (← str x ["Name", "Value"]) == fb)
       s!"the relocation in `{r.name}` of the aggregate is not R_X86_64_PLT32 against `{fb}` at \
         offset {off}, addend -4, as the evidence of `{sym}` records"
@@ -392,6 +452,15 @@ def checkAggregate (path : String) (readobj : Json) (members : Array Checked) :
       continue
     need (!seen.contains name) s!"the aggregate has the symbol `{name}` more than once"
     seen := seen.push name
+    if members.any (·.gate.map (·.1) == some name) then
+      -- A gate's flag: the reference of a gate relocation.
+      need (!members.any (·.symbol == name) && !members.any (·.fallback.map (·.1) == some name))
+        s!"the flag `{name}` is a routine's symbol or a fallback symbol"
+      need ((← nat s ["Section", "RawValue"]) == 0 && (← nat s ["Binding", "RawValue"]) == 1 &&
+        ty == 0 && (← symOther s) == 2 && (← nat s ["Value"]) == 0 && (← nat s ["Size"]) == 0)
+        s!"the flag `{name}` is not undefined, STB_GLOBAL, STT_NOTYPE and STV_HIDDEN in the \
+          aggregate"
+      continue
     if members.any (·.fallback.map (·.1) == some name) then
       -- A fallback symbol: the reference of the one relocation.
       need ((← nat s ["Section", "RawValue"]) == 0 && (← nat s ["Binding", "RawValue"]) == 1 &&
@@ -413,5 +482,7 @@ def checkAggregate (path : String) (readobj : Json) (members : Array Checked) :
     need (seen.contains m.symbol) s!"the aggregate does not define `{m.symbol}`"
     if let some (fb, _) := m.fallback then
       need (seen.contains fb) s!"the aggregate has no symbol `{fb}`"
+    if let some (g, _) := m.gate then
+      need (seen.contains g) s!"the aggregate has no symbol `{g}`"
 
 end AsmExtern.ObjCheck

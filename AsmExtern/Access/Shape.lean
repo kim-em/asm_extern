@@ -143,9 +143,9 @@ structure Shape (p : Program) (entry : Kraken.Label) (C : Caps) (S K : Nat := 0)
   nodup : (Kraken.Program.labels p).Nodup
   noGate : ∀ l ∈ Kraken.Program.labels p, isGateFlag l = false
 
-theorem shape_of_admits {p : Program} {entry : Kraken.Label} {C : Caps} {S K : Nat} {W : Bool}
-    (h : admits p entry C S K W = true) : Shape p entry C S K W := by
-  simp only [admits, Bool.and_eq_true] at h
+theorem shape_of_admitsRows {p : Program} {entry : Kraken.Label} {C : Caps} {S K : Nat}
+    {W : Bool} (h : admitsRows p entry C S K W = true) : Shape p entry C S K W := by
+  simp only [admitsRows, Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨⟨hhead, hlast⟩, hdirs⟩, hclosed⟩, ⟨hnodup, -⟩, hng⟩, -⟩ := h
   refine ⟨?_, hdirs, ?_, fun l hl => by
     simpa using List.all_eq_true.mp hclosed l hl, by simpa using hnodup, fun l hl => by
@@ -164,6 +164,15 @@ theorem shape_of_admits {p : Program} {entry : Kraken.Label} {C : Caps} {S K : N
       refine ⟨r.reverse, ?_⟩
       rw [← List.reverse_reverse (code p), hc]
       simp
+
+theorem admitsRows_of_admits {p : Program} {entry : Kraken.Label} {C : Caps} {S K : Nat}
+    {W : Bool} (h : admits p entry C S K W = true) : admitsRows p entry C S K W = true := by
+  simp only [admits, Bool.and_eq_true] at h
+  exact h.1
+
+theorem shape_of_admits {p : Program} {entry : Kraken.Label} {C : Caps} {S K : Nat} {W : Bool}
+    (h : admits p entry C S K W = true) : Shape p entry C S K W :=
+  shape_of_admitsRows (admitsRows_of_admits h)
 
 /-! ### Addresses -/
 

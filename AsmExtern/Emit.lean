@@ -29,6 +29,7 @@ rather than linked. Its output layout is:
 	.hidden	S
 	.type	S,@function
 S:
+	<for a gated in-place routine: `.hidden G`, the flag of its gate>
 .LS_0:
 	<instructions and labels>
 	<for aligned constants: the padding, `padLines`>
@@ -1008,6 +1009,9 @@ def admitProgram (p : Program) (entry : Label) (caps : Profile.Caps) (stack : Na
     throw "the program must end in `ret`"
   unless Profile.codeOk t caps stack args stores L c (some {}) do
     throw "internal error: `Profile.codeOk` rejects a program the emitter admits"
+  unless Profile.capsSited caps stores p do
+    throw s!"a capability is admitted only in an in-place routine whose instruction 2 is the gate \
+      `cmpb $0, {Profile.gateFlag caps}(%rip)`"
   unless Profile.admits p entry caps stack args stores do
     throw "internal error: `Profile.admits` rejects a program the emitter admits"
 
@@ -1077,21 +1081,10 @@ def admitInPlace (p : Program) (entry fb : Label) (owned : Reg64) (caps : Profil
   unless Profile.admitsInPlace p entry fb owned caps stack args do
     throw "internal error: `Profile.admitsInPlace` rejects a program the emitter admits"
 
-/-- Emit the source for `p` as the routine `sym`. `p` must be admitted (`admitProgram`, which is
-`Profile.admits p entry caps stack args`). `decl` and `module` only appear in the header comment.
-
-With `inPlace := some (fb, owned)`, `p` must instead be admitted as a routine that updates the
-object at `owned` in place (`admitInPlace`, which is
-`Profile.admitsInPlace p entry fb owned caps stack args`). The fallback symbol `fb` is then printed
-verbatim, as the global symbol `jmp fb` refers to, and so is the gate's flag; every label of `p`,
-the stub's among them, is printed as a local label `.LS_k`. -/
-def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
-    (caps : Profile.Caps) (stack : Nat := 0) (args : Nat := 0)
-    (inPlace : Option (Label × Reg64) := none) : Except String String := do
-  unless validSymbol sym do throw s!"`{sym}` is not a valid symbol name"
-  match inPlace with
-  | none => admitProgram p entry caps stack args
-  | some (fb, owned) => admitInPlace p entry fb owned caps stack args
+/-- The source for `p` as the routine `sym`, without the admission check: `emit` calls it only
+after admitting `p`, and the tests call it to print rows that are admitted only behind a gate. -/
+def emitText (sym : String) (decl module : String) (p : Program) (caps : Profile.Caps)
+    (stack args : Nat) (inPlace : Option (Label × Reg64)) : Except String String := do
   let nums ← labelNumbers p
   let lname (l : Label) : Except String String :=
     match nums.lookup l, inPlace with
@@ -1103,6 +1096,10 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
     `{commentSafe module}`. Generated; do not edit.\n"
   out := out ++ s!"\t.section\t.text.{sym},\"ax\",@progbits\n\t.p2align\t4\n\t.globl\t{sym}\n\
     \t.hidden\t{sym}\n\t.type\t{sym},@function\n{sym}:\n"
+  -- The gate's flag, defined outside the routine: hidden, so that the gate's `R_X86_64_PC32`
+  -- can only resolve inside the image (the object check requires `STV_HIDDEN`).
+  if inPlace.isSome && !caps.isEmpty then
+    out := out ++ s!"\t.hidden\t{Profile.gateFlag caps}\n"
   let t := Profile.tail p
   let codeLen := (Profile.code p).length
   let align := constAlign p
@@ -1129,5 +1126,22 @@ def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
   out := out ++ s!".L{sym}_end:\n\t.size\t{sym}, .L{sym}_end-{sym}\n\
     \t.section\t.note.GNU-stack,\"\",@progbits\n" ++ shstkNote
   return out
+
+/-- Emit the source for `p` as the routine `sym`. `p` must be admitted (`admitProgram`, which is
+`Profile.admits p entry caps stack args`). `decl` and `module` only appear in the header comment.
+
+With `inPlace := some (fb, owned)`, `p` must instead be admitted as a routine that updates the
+object at `owned` in place (`admitInPlace`, which is
+`Profile.admitsInPlace p entry fb owned caps stack args`). The fallback symbol `fb` is then printed
+verbatim, as the global symbol `jmp fb` refers to, and so is the gate's flag; every label of `p`,
+the stub's among them, is printed as a local label `.LS_k`. -/
+def emit (sym : String) (decl module : String) (p : Program) (entry : Label)
+    (caps : Profile.Caps) (stack : Nat := 0) (args : Nat := 0)
+    (inPlace : Option (Label × Reg64) := none) : Except String String := do
+  unless validSymbol sym do throw s!"`{sym}` is not a valid symbol name"
+  match inPlace with
+  | none => admitProgram p entry caps stack args
+  | some (fb, owned) => admitInPlace p entry fb owned caps stack args
+  emitText sym decl module p caps stack args inPlace
 
 end AsmExtern.Emit

@@ -138,25 +138,36 @@ object check compares the constants' bytes with the section's contents instead).
 With `reloc = some (o, F)` (a routine with a fallback symbol), the listing has exactly one
 relocation line, `R_X86_64_PLT32 F-0x4` at offset `o`, right after the instruction whose last 4
 bytes start at `o`; it is removed before the lines are read. Any other relocation line is
-rejected, as before. -/
+rejected, as before.
+
+With `gate = some (o, G)` (a gated routine), the listing also has exactly one relocation line
+`R_X86_64_PC32 G-0x5` at offset `o`, right after the instruction whose bytes end at `o + 5` (the
+gate's displacement, then its `imm8`); it is removed too. -/
 def parseListing (sym file : String) (out : String) (limit : Option Nat := none)
-    (reloc : Option (Nat × String) := none) : Except String (Array Decoded) := do
+    (reloc : Option (Nat × String) := none) (gate : Option (Nat × String) := none) :
+    Except String (Array Decoded) := do
   let lines := (out.splitOn "\n").filter (!·.trimAscii.isEmpty)
+  -- Remove the relocation line `ty s-0x{a}` at offset `o`, right after the instruction whose
+  -- bytes end at `o + n`.
+  let remove (lines : List String) (o : Nat) (ty s : String) (a n : Nat) :
+      Except String (List String) := do
+    let hex := String.ofList (Nat.toDigits 16 o)
+    let want := s!"{String.ofList (List.replicate (16 - hex.length) '0')}{hex}:  \
+      {ty}\t{s}-0x{String.ofList (Nat.toDigits 16 a)}"
+    match lines.findIdx? (·.trimAscii.toString == want) with
+    | none => throw s!"the disassembly does not list the relocation `{want}`"
+    | some i =>
+      let ok := i > 0 && match (lines[i - 1]?).map (parseLine · (some sym)) with
+        | some (.ok d) => d.offset + d.bytes.length == o + n
+        | _ => false
+      unless ok do throw s!"the relocation `{want}` does not follow the instruction it relocates"
+      pure (lines.eraseIdx i)
   let lines ← match reloc with
     | none => pure lines
-    | some (o, fb) =>
-      let hex := String.ofList (Nat.toDigits 16 o)
-      let want := s!"{String.ofList (List.replicate (16 - hex.length) '0')}{hex}:  \
-        R_X86_64_PLT32\t{fb}-0x4"
-      match lines.findIdx? (·.trimAscii.toString == want) with
-      | none => throw s!"the disassembly does not list the relocation `{want}`"
-      | some i =>
-        -- The line before it is the jump, whose bytes end at `o + 4`.
-        let ok := i > 0 && match (lines[i - 1]?).map (parseLine · (some sym)) with
-          | some (.ok d) => d.offset + d.bytes.length == o + 4
-          | _ => false
-        unless ok do throw s!"the relocation `{want}` does not follow the instruction it relocates"
-        pure (lines.eraseIdx i)
+    | some (o, fb) => remove lines o "R_X86_64_PLT32" fb 4 4
+  let lines ← match gate with
+    | none => pure lines
+    | some (o, g) => remove lines o "R_X86_64_PC32" g 5 5
   match lines with
   | header :: secLine :: symbol :: insns =>
     unless header == s!"{file}:\tfile format elf64-x86-64" do
